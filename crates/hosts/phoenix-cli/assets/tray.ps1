@@ -8,7 +8,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][int]$Port,
-    [string]$UiUrl = 'http://127.0.0.1:3000',
+    [string]$UiUrl = '',
     [string]$StateDir = '',
     [string]$WorkingDir = '',
     [Parameter(Mandatory = $false)][string]$LogDir = "",
@@ -28,6 +28,24 @@ if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
 if (-not $StateDir) { $StateDir = Join-Path $env:APPDATA 'phoenix\tray' }
 [System.IO.Directory]::CreateDirectory($StateDir) | Out-Null
 $pidPath = Join-Path $StateDir 'tray.pid'
+
+# This asset is also deployed next to the app data, where no checkout exists.
+# When the repository is available, load its shared endpoint helpers; otherwise
+# use the host/port the launcher supplied.
+$configScript = Join-Path $WorkingDir 'scripts/config.ps1'
+if (-not (Test-Path -LiteralPath $configScript)) {
+    $assetConfig = Join-Path $PSScriptRoot 'config.ps1'
+    if (Test-Path -LiteralPath $assetConfig) { $configScript = $assetConfig }
+}
+if (Test-Path -LiteralPath $configScript) { . $configScript }
+$script:TrayHost = if ($script:PhoenixHost) { $script:PhoenixHost } else { if ($env:PHOENIX_HOST) { $env:PHOENIX_HOST } else { '127.0.0.1' } }
+if ([string]::IsNullOrWhiteSpace($UiUrl)) {
+    if (Get-Command Get-DevUiUrl -ErrorAction SilentlyContinue) {
+        $UiUrl = Get-DevUiUrl
+    } else {
+        $UiUrl = "http://$($script:TrayHost):$Port"
+    }
+}
 $uiAddress = [Uri]$UiUrl
 if ($uiAddress.Scheme -notin @('http', 'https')) { throw 'The tray UI address must use HTTP(S).' }
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PhoenixTrayIcons { [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle); }'
@@ -85,7 +103,12 @@ $script:nextProbe = [DateTime]::MinValue
 function Test-PhoenixHealth {
     if ($null -eq $script:healthTask) {
         if ([DateTime]::UtcNow -lt $script:nextProbe) { return $null }
-        $script:healthTask = $httpClient.GetAsync(("http://127.0.0.1:{0}/api/ready" -f $Port))
+        $readyUrl = if (Get-Command Get-PhoenixReadyUrl -ErrorAction SilentlyContinue) {
+            Get-PhoenixReadyUrl -Port $Port
+        } else {
+            "http://$($script:TrayHost):$Port/api/ready"
+        }
+        $script:healthTask = $httpClient.GetAsync($readyUrl)
         return $null
     }
     if (-not $script:healthTask.IsCompleted) { return $null }
@@ -131,7 +154,7 @@ function Set-Autostart {
 function Start-PhoenixService {
     $connection = [System.Net.Sockets.TcpClient]::new()
     try {
-        if ($connection.ConnectAsync('127.0.0.1', $Port).Wait(500) -and $connection.Connected) { return }
+        if ($connection.ConnectAsync($script:TrayHost, $Port).Wait(500) -and $connection.Connected) { return }
     } catch { } finally { $connection.Dispose() }
     # `service run` is the supervisor itself: it owns the server, restarts it on
     # failure and writes the pid file that `service stop` reads. Starting it directly
@@ -239,7 +262,7 @@ $timer.Interval = 1000
 $timer.add_Tick($refresh)
 $timer.Start()
 
-if (-not $Quiet) { Write-Host ("Phoenix tray started for 127.0.0.1:{0}" -f $Port) }
+if (-not $Quiet) { Write-Host ("Phoenix tray started for {0}:{1}" -f $script:TrayHost, $Port) }
 [System.IO.File]::WriteAllText($pidPath, $PID.ToString(), [System.Text.Encoding]::ASCII)
 
 try {

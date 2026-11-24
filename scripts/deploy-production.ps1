@@ -26,12 +26,14 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BaseUrl = 'http://127.0.0.1:8181',
+    [string]$BaseUrl = '',
     [string]$TaskName = 'com.phoenix.agent',
     [int]$TimeoutSeconds = 180
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'config.ps1')
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) { $BaseUrl = Get-PhoenixUrl }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $built = Join-Path $repoRoot 'target\debug\phoenix.exe'
 $installRoot = Join-Path $env:APPDATA 'phoenix'
@@ -54,7 +56,7 @@ if ($task) {
     # Give the supervisor a moment to release the port and the store lock.
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 1
-        if (-not (Get-NetTCPConnection -State Listen -LocalPort 8181 -ErrorAction SilentlyContinue)) { break }
+        if (-not (Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue)) { break }
     }
     Write-Ok 'the task is stopped'
 } else {

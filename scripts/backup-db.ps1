@@ -1,7 +1,7 @@
 # Exports the local Phoenix SurrealDB to a timestamped .surql file.
 # The output contains real workspace data — never commit it.
 param(
-  [string]$Endpoint = "ws://127.0.0.1:8000",
+  [string]$Endpoint = "",
   [string]$Namespace = "phoenix",
   [string]$Database = "phoenix",
   [string]$User = "root",
@@ -11,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'config.ps1')
+
+# An omitted endpoint uses the shared SurrealDB URL from config/endpoints.json.
+if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
 
 if ([string]::IsNullOrWhiteSpace($PassFile)) {
   if ($env:APPDATA) {

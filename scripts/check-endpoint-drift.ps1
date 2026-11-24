@@ -6,14 +6,32 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
 Set-Location $root
 
-# Regexes for ports that must come from config/endpoints.json.
+# Regexes for values that must come from config/endpoints.json, plus the
+# credentials, personal identifiers and machine paths that must never appear in
+# tracked source. Each entry carries the message shown for a violation.
 $patterns = @(
-  '\b127\.0\.0\.1:8181\b', '\blocalhost:8181\b', '\bEXPOSE 8181\b',
-  '\b127\.0\.0\.1:3000\b', '\blocalhost:3000\b',
-  '\b127\.0\.0\.1:8000\b', '\blocalhost:8000\b',
-  '\b127\.0\.0\.1:11434\b', '\blocalhost:11434\b',
-  '\b127\.0\.0\.1:1234\b', '\blocalhost:1234\b'
+  [pscustomobject]@{ Regex = '\b127\.0\.0\.1:8181\b'; Message = 'hardcoded Phoenix port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\blocalhost:8181\b'; Message = 'hardcoded Phoenix port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\bEXPOSE 8181\b'; Message = 'hardcoded Phoenix port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\b127\.0\.0\.1:3000\b'; Message = 'hardcoded dev UI port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\blocalhost:3000\b'; Message = 'hardcoded dev UI port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\b127\.0\.0\.1:8000\b'; Message = 'hardcoded SurrealDB port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\blocalhost:8000\b'; Message = 'hardcoded SurrealDB port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\b127\.0\.0\.1:11434\b'; Message = 'hardcoded Ollama port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\blocalhost:11434\b'; Message = 'hardcoded Ollama port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\b127\.0\.0\.1:1234\b'; Message = 'hardcoded LM Studio port; use config/endpoints.json' }
+  [pscustomobject]@{ Regex = '\blocalhost:1234\b'; Message = 'hardcoded LM Studio port; use config/endpoints.json' }
+
+  [pscustomobject]@{ Regex = '\bsk-or-v1-[0-9a-fA-F]{20,}\b'; Message = 'raw OpenRouter API key; move it to the OS credential store' }
+  [pscustomobject]@{ Regex = 'PREM KUMAR'; Message = 'personal username in source; use neutral wording' }
+  [pscustomobject]@{ Regex = 'C:\\phx-t\b'; Message = 'machine-specific target path C:\phx-t; use PHOENIX_TARGET_DIR' }
+  [pscustomobject]@{ Regex = 'C:\\phx-dev\b'; Message = 'machine-specific target path C:\phx-dev; use PHOENIX_TARGET_DIR' }
+  [pscustomobject]@{ Regex = 'reviewer\s*=\s*["\x27]prem["\x27]'; Message = 'personal reviewer name in demo data; use a neutral value' }
 )
+
+$regexes = @($patterns | ForEach-Object { $_.Regex })
+$messageByRegex = @{}
+foreach ($spec in $patterns) { $messageByRegex[$spec.Regex] = $spec.Message }
 
 # Files that intentionally contain literals: the source of truth, fallbacks,
 # the checker itself, documentation, and not-yet-migrated test/native surfaces.
@@ -76,9 +94,10 @@ foreach ($file in $files) {
   if (-not (Test-Path $file)) { continue }
   $extension = [System.IO.Path]::GetExtension($file)
   if ($extension -notin @('.rs','.ts','.tsx','.js','.mjs','.json','.toml','.yml','.yaml','.ps1','.sh','.cs','.xml')) { continue }
-  $matches = Select-String -Path $file -Pattern $patterns -ErrorAction SilentlyContinue
+  $matches = Select-String -Path $file -Pattern $regexes -ErrorAction SilentlyContinue
   foreach ($match in $matches) {
-    $violations += "${file}:$($match.LineNumber): $($match.Line.Trim())"
+    $message = $messageByRegex[$match.Pattern]
+    $violations += "${file}:$($match.LineNumber): $message - $($match.Line.Trim())"
   }
 }
 

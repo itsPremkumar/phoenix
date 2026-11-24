@@ -1,0 +1,6 @@
+{
+  "local_owner_scope": "local-user",
+  "legacy_owner": "__legacy__",
+  "owner_role": "owner",
+  "session_cookie": "phoenix_session"
+}

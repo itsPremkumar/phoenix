@@ -1,0 +1,68 @@
+# Configuration guide — where to change things
+
+> This document describes the **current** configuration layout after the first
+> hardcode-removal wave. Full rationale and remaining work:
+> [`HARDCODE_REMOVAL_PLAN.md`](../HARDCODE_REMOVAL_PLAN.md).
+
+## Override order
+
+```
+built-in fallback  →  config file  →  PHOENIX_* env var  →  CLI flag
+```
+
+A value in a config file wins over the code fallback. An environment variable
+wins over the config file. A CLI flag wins over everything.
+
+## Where to change a value
+
+| I want to change… | Edit this |
+|---|---|
+| A port or the local host | `config/endpoints.json` (single source of truth). Regenerate `.endpoints.env` with `scripts/generate-endpoint-env.ps1`. |
+| A port for one process only | Env var: `PHOENIX_PORT`, `PHOENIX_DEV_UI_PORT`, `SURREAL_PORT`, `OLLAMA_PORT`, `LM_STUDIO_PORT`, `VLLM_PORT` / `PHOENIX_VLLM_PORT`, `PEER_HINTS_PORT`, `OTLP_PORT`. |
+| A Cargo target directory | `PHOENIX_TARGET_DIR` env var (scripts fall back to `%TEMP%\phoenix-target`). |
+| Pinned tool versions | `config/versions.json`. |
+| An API key / password | **Never** in source. Use `env:NAME` or `file:PATH` in `phoenix.toml` / `llm.yaml`. Local template: `config/secrets.example.env`. |
+| The local owner ID / session cookie | `config/owner.json`. |
+| Provider quota/pricing claims shown in the UI | `config/catalogs/quota-claims.json`. The frontend reads it from `GET /api/models/providers/quota-claims`; no strings are baked into the page code. |
+| A storage key, invite scheme, or SSE payload key | `config/protocol.json`, then regenerate `frontend/src/lib/generated/protocol.ts`. **These are wire/storage contracts — changing a value strands existing data. Prefer adding a new key.** |
+| A schema for a config file | `config/schema/*.schema.json`. |
+| A provider/model catalog | `crates/kernel/phoenix-config/catalog/`, `profiles/`, or `config/catalogs/` (migration in progress). |
+| A default timeout/budget/limit | `phoenix.toml` / `llm.yaml` (config) or `crates/kernel/phoenix-config/src/lib.rs` (built-in fallback). |
+| A database table definition | Still in `crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs`; moving to `config/migrations/*.surql` is Phase 4 of the plan. |
+
+## Shared PowerShell helpers
+
+All build/dev/service scripts dot-source `scripts/config.ps1`:
+
+```powershell
+. (Join-Path $PSScriptRoot "config.ps1")
+$health = Get-PhoenixHealthUrl          # http://<host>:<phoenix port>/api/health
+$surreal = Get-SurrealUrl               # ws://<host>:<surreal port>
+$env:CARGO_TARGET_DIR = $script:TargetDir
+```
+
+This removes repeated `8181`, `8000`, `4.0.1`, and machine-specific paths from
+25+ scripts.
+
+## Validation / checks
+
+```powershell
+# Port + secret + machine-path drift (report-only)
+powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1 -ReportOnly
+
+# Config schema check (when the CLI command lands)
+phoenix config validate --profile local
+
+# Frontend contract tests
+cd frontend; node --test tests/unit/*.test.mjs
+```
+
+## Known remaining hardcodes (see the plan)
+
+* `crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs` — ~3,600 lines of DDL (Phase 4).
+* Port literals in `crates/platform/storage/phoenix-surreal-engine/src/config.rs`,
+  `crates/hosts/phoenix-api-parity-peer/`, and two catalog JSON files — flagged by
+  the drift check; some are intentional fallbacks/tests, others belong to work in progress.
+* Redaction prefix lists still exist in 4 crates (Phase 5).
+* `frontend/src-tauri/tauri.conf.json` still carries `http://127.0.0.1:8181` for dev;
+  generate it from `endpoints.json` (Phase 1 follow-up).

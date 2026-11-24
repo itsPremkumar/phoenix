@@ -5,6 +5,7 @@ const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "c
 
 import { apiFetch, ApiClientError } from "./api-client";
 import { honestToolStatus } from "./sse-reducer";
+import { FALLBACK_LADDER } from "./reasoning-effort";
 import type { ToolCallStatus } from "@/types/chat";
 
 /**
@@ -594,8 +595,13 @@ export interface ModelCatalog {
   reasoningEffortLabels: Record<string, string>;
 }
 
-/** The vocabulary a read that carried none must fall back to. */
-export const FALLBACK_EFFORT_LEVELS: readonly string[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+/**
+ * The vocabulary a read that carried none must fall back to.
+ *
+ * Aliased from `reasoning-effort.ts` so the ladder has exactly one definition;
+ * the two modules must never disagree about rung order.
+ */
+export const FALLBACK_EFFORT_LEVELS: readonly string[] = FALLBACK_LADDER;
 
 export async function fetchModelCatalog(): Promise<ModelCatalog> {
   try {

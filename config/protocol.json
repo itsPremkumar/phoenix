@@ -1,0 +1,15 @@
+{
+  "storageKeys": {
+    "history": "alpha-chat-history",
+    "operatorName": "alpha_operator_name",
+    "themeMode": "alpha_theme_mode",
+    "density": "alpha_density"
+  },
+  "invite": {
+    "uriScheme": "alpha://connect"
+  },
+  "sseKeys": {
+    "toolMeta": "alpha_tool_meta",
+    "toolReceipt": "alpha_tool_receipt"
+  }
+}

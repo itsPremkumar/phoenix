@@ -11,13 +11,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/config.ps1')
+
 $seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$endpointsFile = Join-Path (Split-Path -Parent $seedDir) "config/endpoints.json"
-if ([string]::IsNullOrWhiteSpace($Endpoint) -and (Test-Path $endpointsFile)) {
-  $endpoints = Get-Content $endpointsFile -Raw | ConvertFrom-Json
-  $Endpoint = "ws://$($endpoints.host):$($endpoints.surreal)"
-}
-if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = "ws://127.0.0.1:8000" }
+if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
 
 # Resolve operator-specific locations at runtime rather than baking in one
 # machine's paths. Explicit parameters and environment overrides win.

@@ -2,7 +2,7 @@
 .SYNOPSIS
     Phoenix AI Agent - Production Windows Launcher & Orchestrator
 .DESCRIPTION
-    1. Verifies/Starts the Phoenix Agent Backend Service (127.0.0.1:8181).
+    1. Verifies/Starts the Phoenix Agent Backend Service (config/endpoints.json).
     2. Ensures the Windows System Tray notification icon is active.
     3. Launches the Dedicated Standalone Native Application Window (Chromium App Mode).
 #>
@@ -13,6 +13,8 @@ param(
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
+
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/config.ps1')
 
 $appDataDir = Join-Path $env:APPDATA 'phoenix'
 $binDir = Join-Path $appDataDir 'bin'
@@ -38,7 +40,7 @@ function Test-Port {
     param([int]$Port)
     $tcp = New-Object System.Net.Sockets.TcpClient
     try {
-        $ar = $tcp.BeginConnect('127.0.0.1', $Port, $null, $null)
+        $ar = $tcp.BeginConnect($script:PhoenixHost, $Port, $null, $null)
         if ($ar.AsyncWaitHandle.WaitOne(400)) {
             $tcp.EndConnect($ar)
             return $true
@@ -52,7 +54,7 @@ function Test-Port {
 }
 
 # 2. Ensure Backend Service is Running
-$backendPort = 8181
+$backendPort = $script:PhoenixPort
 if (-not (Test-Port -Port $backendPort)) {
     Write-Log "Backend port $backendPort not responding. Starting phoenix.exe serve..."
     if (Test-Path $phoenixExe) {
@@ -92,7 +94,7 @@ if (-not $trayRunning -and (Test-Path $trayScript)) {
         '-File', "`"$trayScript`"",
         '-Exe', "`"$phoenixExe`"",
         '-Port', "$backendPort",
-        '-UiUrl', "http://127.0.0.1:$backendPort",
+        '-UiUrl', (Get-PhoenixUrl),
         '-StateDir', (Join-Path $appDataDir 'tray'),
         '-WorkingDir', (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
         '-LogDir', $logsDir,
@@ -106,9 +108,9 @@ if ($NoWindow) {
 }
 
 # 4. Resolve Target UI URL
-$uiUrl = "http://127.0.0.1:$backendPort"
-if ($Dev -or (Test-Port -Port 3000)) {
-    $uiUrl = "http://127.0.0.1:3000"
+$uiUrl = Get-PhoenixUrl
+if ($Dev -or (Test-Port -Port $script:DevUiPort)) {
+    $uiUrl = Get-DevUiUrl
 }
 Write-Log "Launching UI window for $uiUrl"
 

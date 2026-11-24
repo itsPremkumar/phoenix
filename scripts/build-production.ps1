@@ -20,6 +20,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'config.ps1')
+# Build and verify the binary from the same shared target directory.
+$env:CARGO_TARGET_DIR = $script:TargetDir
 function Invoke-Checked {
   param([string]$Program, [string[]]$Arguments)
   & $Program @Arguments
@@ -64,7 +67,7 @@ try {
   Write-Host "Building the phoenix executable ($profile)" -ForegroundColor Cyan
   Invoke-Checked -Program 'cargo' -Arguments $cargo
   $binaryName = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { 'phoenix.exe' } else { 'phoenix' }
-  Invoke-Checked -Program (Join-Path $root "target/$profile/$binaryName") -Arguments @('--version')
+  Invoke-Checked -Program (Join-Path $script:TargetDir "$profile/$binaryName") -Arguments @('--version')
   $arguments = @('scripts/package-production.mjs', '--profile', $profile, '--frontend-dist', $dist, '--pnpm-version', $actualPnpm)
   if ($OutputRoot) { $arguments += @('--output-root', $OutputRoot) }
   Invoke-Checked -Program 'node' -Arguments $arguments

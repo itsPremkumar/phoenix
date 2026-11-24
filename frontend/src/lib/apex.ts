@@ -124,6 +124,40 @@ const APEX_RUNG_LABELS: Record<ApexProfile, string> = {
 };
 
 /**
+ * Per-session ceilings the UI mission form starts from.
+ *
+ * Served by `GET /api/models/providers/quota-claims` (the `apex.missionBudgets`
+ * field of `config/catalogs/quota-claims.json`). Zero means *not loaded*, not a
+ * zero budget: an unloaded catalog prints no budget sentence at all rather
+ * than claiming a ceiling the server never declared.
+ */
+export const APEX_MISSION_BUDGET = { tokens: 0, toolCalls: 0, minutes: 0 };
+
+/** The part of each hint that does not depend on the served budget. */
+const APEX_RUNG_TAILS: Record<ApexProfile, string> = {
+  off: "",
+  assist: "Restricted capabilities.",
+  autonomous: "Every authority with moderate limits.",
+  apex_max: "Highest limits; protected actions still need a human.",
+};
+
+function budgetNumber(value: number): string {
+  return Number.isInteger(value) && value >= 1000 && value % 1000 === 0
+    ? `${value / 1000}k`
+    : value.toLocaleString("en-US");
+}
+
+/**
+ * The one sentence that carries the budget, built once from the one budget
+ * object. Three rungs used to repeat the same literal; now they share this.
+ */
+function missionBudgetSentence(): string {
+  const { tokens, toolCalls, minutes } = APEX_MISSION_BUDGET;
+  if (tokens <= 0 || toolCalls <= 0 || minutes <= 0) return "";
+  return `UI missions start at ${budgetNumber(tokens)} tokens, ${budgetNumber(toolCalls)} tool calls, ${budgetNumber(minutes)} minutes.`;
+}
+
+/**
  * One line per rung, each a claim `alpha.apex.contract` actually makes, so the
  * menu cannot promise an authority the contract does not grant:
  *
@@ -136,14 +170,21 @@ const APEX_RUNG_LABELS: Record<ApexProfile, string> = {
  * `Record<ApexProfile, string>` is the drift guard: a profile added to
  * `ApexProfile` without a hint here is a type error, not an empty menu row.
  */
+function rungHint(profile: ApexProfile): string {
+  if (profile === "off") {
+    return "APEX is not in force; Phoenix executes requests normally.";
+  }
+  const budget = missionBudgetSentence();
+  return budget
+    ? `Unlimited profile defaults; ${budget} ${APEX_RUNG_TAILS[profile]}`
+    : `Unlimited profile defaults. ${APEX_RUNG_TAILS[profile]}`;
+}
+
 const APEX_RUNG_HINTS: Record<ApexProfile, string> = {
-  off: "APEX is not in force; Phoenix executes requests normally.",
-  assist:
-    "Unlimited profile defaults; UI missions start at 100k tokens, 200 tool calls, 60 minutes. Restricted capabilities.",
-  autonomous:
-    "Unlimited profile defaults; UI missions start at 100k tokens, 200 tool calls, 60 minutes. Every authority with moderate limits.",
-  apex_max:
-    "Unlimited profile defaults; UI missions start at 100k tokens, 200 tool calls, 60 minutes. Highest limits; protected actions still need a human.",
+  off: rungHint("off"),
+  assist: rungHint("assist"),
+  autonomous: rungHint("autonomous"),
+  apex_max: rungHint("apex_max"),
 };
 
 /**
@@ -156,6 +197,56 @@ export const APEX_RUNGS: readonly ApexRung[] = APEX_PROFILES.map((value) => ({
   label: APEX_RUNG_LABELS[value],
   hint: APEX_RUNG_HINTS[value],
 }));
+
+/** Rebuild the hints in place so importers of `APEX_RUNGS` see the served numbers. */
+function refreshApexRungHints(): void {
+  for (const profile of APEX_PROFILES) {
+    const hint = rungHint(profile);
+    APEX_RUNG_HINTS[profile] = hint;
+    const rung = APEX_RUNGS.find((entry) => entry.value === profile);
+    if (rung) rung.hint = hint;
+  }
+}
+
+const QUOTA_CLAIMS_PATH = "/api/models/providers/quota-claims";
+let budgetRequest: Promise<void> | null = null;
+
+function positiveNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Apply only well-formed served numbers; a bad field leaves the budget unloaded. */
+function applyMissionBudgets(raw: unknown): void {
+  const root = raw && typeof raw === "object" ? (raw as Rec) : {};
+  const apex = rec(root.apex);
+  const budgets = rec(apex.missionBudgets);
+  const tokens = positiveNumber(budgets.tokens);
+  const toolCalls = positiveNumber(budgets.toolCalls);
+  const minutes = positiveNumber(budgets.minutes);
+  if (tokens === 0 || toolCalls === 0 || minutes === 0) return;
+  APEX_MISSION_BUDGET.tokens = tokens;
+  APEX_MISSION_BUDGET.toolCalls = toolCalls;
+  APEX_MISSION_BUDGET.minutes = minutes;
+  refreshApexRungHints();
+}
+
+/** Read the mission ceilings once; a failed read leaves every budget unloaded. */
+export function loadApexMissionBudget(): Promise<void> {
+  if (budgetRequest) return budgetRequest;
+  budgetRequest = (async () => {
+    try {
+      if (typeof fetch !== "function") return;
+      const response = await fetch(QUOTA_CLAIMS_PATH, { headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      applyMissionBudgets(await response.json());
+    } catch {
+      // No catalog, no claim: the hints stay budget-free rather than stale.
+    }
+  })();
+  return budgetRequest;
+}
+
+void loadApexMissionBudget();
 
 /**
  * What the composer chip discloses, in words, about what its menu does.

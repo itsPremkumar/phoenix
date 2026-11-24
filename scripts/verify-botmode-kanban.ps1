@@ -21,7 +21,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BaseUrl = 'http://127.0.0.1:8181',
+    [string]$BaseUrl = '',
     [string]$Channel = 'webhook',
     [string]$BotName = 'kanban-bot',
     [string]$Secret = 'verify-secret',
@@ -29,6 +29,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'config.ps1')
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) { $BaseUrl = Get-PhoenixUrl }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $repoRoot 'target\debug\phoenix.exe'
 
@@ -99,7 +101,7 @@ $listenerJob = $null
 function Start-CallbackListener([int]$port) {
     Remove-Item $callbackDir -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $callbackDir | Out-Null
-    $prefix = "http://127.0.0.1:$port/"
+    $prefix = "http://$($script:PhoenixHost):$port/"
     $script:listenerJob = Start-Job -ScriptBlock {
         param($prefix, $outDir)
         $l = New-Object System.Net.HttpListener
@@ -140,9 +142,9 @@ if (-not (Test-Path $exe)) {
     exit 1
 }
 
-$existing = Get-NetTCPConnection -State Listen -LocalPort 8181 -ErrorAction SilentlyContinue
+$existing = Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue
 foreach ($conn in $existing) {
-    Write-Step "stopping the server already on 8181 (PID $($conn.OwningProcess))"
+    Write-Step "stopping the server already on $($script:PhoenixPort) (PID $($conn.OwningProcess))"
     Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Seconds 3
@@ -211,7 +213,7 @@ try {
         bot_id = $botId
         allowed_users = @('operator-1')
         allowed_chats = @('ops-room')
-        callback_url = "http://127.0.0.1:$CallbackPort/hook"
+        callback_url = "http://$($script:PhoenixHost):$CallbackPort/hook"
         admin_principals = @('operator-1')
     }
     if ($bind.Status -ge 400) {

@@ -8,6 +8,26 @@
 $ErrorActionPreference = 'Stop'
 
 $Repo = "itsPremkumar/phoenix"
+
+# Load the shared endpoint/version helpers. From a checkout the local copy is
+# used; the published one-liner (`irm .../install.ps1 | iex`) has no checkout,
+# so fetch the same three small files from the public repository into TEMP.
+# The GitHub URLs below are intentional public URLs, not machine paths.
+$configScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'scripts/config.ps1' } else { '' }
+if ($configScript -and -not (Test-Path -LiteralPath $configScript)) { $configScript = Join-Path $PSScriptRoot 'config.ps1' }
+if (-not (Test-Path -LiteralPath $configScript)) {
+    $configBoot = Join-Path $env:TEMP ("phoenix-config-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'scripts'), (Join-Path $configBoot 'config') | Out-Null
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/scripts/config.ps1" `
+        -OutFile (Join-Path $configBoot 'scripts/config.ps1') -UseBasicParsing
+    foreach ($name in @('endpoints.json', 'versions.json')) {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/config/$name" `
+            -OutFile (Join-Path $configBoot "config/$name") -UseBasicParsing
+    }
+    $configScript = Join-Path $configBoot 'scripts/config.ps1'
+}
+. $configScript
+
 $InstallDir = Join-Path $env:LOCALAPPDATA "phoenix\bin"
 $ConfigDir = Join-Path $env:APPDATA "phoenix"
 $AssetName = "phoenix-x86_64-pc-windows-msvc.zip"
@@ -62,13 +82,13 @@ Write-Host "==> Installing & starting always-on self-healing service + tray icon
 
 for ($i = 0; $i -lt 30; $i++) {
     try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8181/api/health" -UseBasicParsing -TimeoutSec 2
+        $resp = Invoke-WebRequest -Uri (Get-PhoenixHealthUrl) -UseBasicParsing -TimeoutSec 2
         if ($resp.StatusCode -eq 200) {
-            Start-Process "http://127.0.0.1:8181"
+            Start-Process (Get-PhoenixUrl)
             break
         }
     } catch {
         Start-Sleep -Seconds 1
     }
 }
-Write-Host "Phoenix is running (always-on + tray icon) at http://127.0.0.1:8181" -ForegroundColor Green
+Write-Host "Phoenix is running (always-on + tray icon) at $(Get-PhoenixUrl)" -ForegroundColor Green

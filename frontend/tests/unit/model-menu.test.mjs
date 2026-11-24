@@ -28,6 +28,12 @@ const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
 
+// Quota/pricing claims are no longer written into the code — they are served
+// from config/catalogs/quota-claims.json. Stub fetch BEFORE importing because
+// the module starts its read at import time (model-menu.ts:250).
+const quotaClaims = JSON.parse(read("../../../config/catalogs/quota-claims.json"));
+globalThis.fetch = async () => ({ ok: true, json: async () => quotaClaims });
+
 // Both imports are `import type`, so the transpile elides them. The stubs stay
 // as guards: if either ever becomes a value import, this fails loudly instead
 // of resolving against a path that does not exist from here.
@@ -48,7 +54,12 @@ const {
   keyProviderTiers,
   selectedModelLabel,
   initialSelectedModel,
+  loadQuotaClaims,
 } = await import(toDataUrl(code));
+
+async function withLoadedClaims() {
+  await loadQuotaClaims();
+}
 
 /** The subset of `AIModel` these helpers read. */
 const model = (overrides = {}) => ({
@@ -190,7 +201,8 @@ test("the summary names failing and unprobed providers separately, and omits zer
 
 /* ══ Key-provider tiers ═══════════════════════════════════════════════════ */
 
-test("keyProviderTiers lists only the tiers present, in label order", () => {
+test("keyProviderTiers lists only the tiers present, in label order", async () => {
+  await withLoadedClaims();
   assert.deepEqual(keyProviderTiers(QUICK_KEY_PROVIDERS), ["free", "trial", "paid"]);
   // An absent tier earns no heading — a group label over nothing reads as a
   // measured empty set rather than "this deployment offers none".
@@ -198,9 +210,10 @@ test("keyProviderTiers lists only the tiers present, in label order", () => {
   assert.deepEqual(keyProviderTiers([]), []);
 });
 
-test("the shipped provider list marks every commercial entry as billable", () => {
+test("the shipped provider list marks every commercial entry as billable", async () => {
   // The tier is the difference between a key you add to never pay and one that
   // starts billing. A paid provider labelled as free is the expensive mistake.
+  await withLoadedClaims();
   const commercial = QUICK_KEY_PROVIDERS.filter((p) => ["openai", "anthropic", "deepseek"].includes(p.id));
   assert.equal(commercial.length, 3);
   for (const p of commercial) assert.equal(p.tier, "paid", `${p.id} must be marked billable`);

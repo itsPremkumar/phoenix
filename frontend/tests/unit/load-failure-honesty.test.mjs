@@ -83,6 +83,7 @@ let apiCode = transpile(read("../../src/lib/api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/, `from "${apiClientStubUrl}"`);
 apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/, `from "${moduleUrl("sse-reducer")}"`);
 apiCode = apiCode.replace(/from\s+"@\/types\/chat"/, `from "${typesStubUrl}"`);
+apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/, `from "${moduleUrl("reasoning-effort")}"`);
 const { fetchThreads, fetchThreadsResult, fetchThreadHistory, fetchThreadHistoryResult, fetchProvidersCatalog } = await import(toDataUrl(apiCode));
 const { ApiClientError, getCallCount, setResponse, setResponses } = await import(apiClientStubUrl);
 

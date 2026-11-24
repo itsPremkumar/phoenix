@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
+. (Join-Path $PSScriptRoot 'config.ps1')
 Set-Location $root
 
 function Get-RamGb {
@@ -31,7 +32,9 @@ if ($Jobs -le 0) {
   $Jobs = [math]::Max(1, [math]::Min($cores, [math]::Min(8, $byRam)))
 }
 
-$env:CARGO_TARGET_DIR = if ($TargetDir) { $TargetDir } else { Join-Path $env:USERPROFILE 'phx-build' }
+# An explicit -TargetDir still wins; otherwise use the shared target directory
+# (PHOENIX_TARGET_DIR, or its TEMP-based default) from scripts/config.ps1.
+$env:CARGO_TARGET_DIR = if ($TargetDir) { $TargetDir } else { $script:TargetDir }
 
 # Use sccache when installed; never require it.
 $wrapper = Get-Command sccache -ErrorAction SilentlyContinue

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phoenix product defaults (config/defaults/*.toml)",
+  "description": "Open-ended shape for future TOML files under config/defaults/. Each key maps to a former `fn default_*` value in crates/kernel/phoenix-config; the Rust fallback remains the last resort. Keys are intentionally not enumerated yet, so additional properties are allowed.",
+  "type": "object",
+  "additionalProperties": true
+}

@@ -20,10 +20,12 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$PhoenixUrl = "http://127.0.0.1:8181"
+    [string]$PhoenixUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/config.ps1')
+if ([string]::IsNullOrWhiteSpace($PhoenixUrl)) { $PhoenixUrl = Get-PhoenixUrl }
 $script:headers = @{ "Content-Type" = "application/json" }
 
 function Invoke-Api {
@@ -252,7 +254,7 @@ if ($releaseScope -and $releaseScope.scope.status -in @("planning", "draft")) {
     }
     try {
         Invoke-Api -Method POST -Path "/api/completion/scopes/scope-demo-release/gates/gate-manual/review" -Body @{
-            reviewer = "prem"
+            reviewer = "reviewer"
             verdict = "pass"
             notes = "The completion views render measured state, including unavailable reads."
         } | Out-Null

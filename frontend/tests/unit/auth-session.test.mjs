@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 function compiled(name, rewrite = (source) => source) {
   const source = rewrite(readFileSync(new URL(name, import.meta.url), "utf8"));
@@ -12,7 +13,8 @@ function compiled(name, rewrite = (source) => source) {
 }
 const apiUrl = compiled("../../src/lib/api-client.ts");
 const auth = await import(compiled("../../src/lib/auth-session.ts", (source) => source.replace('"./api-client"', JSON.stringify(apiUrl))));
-const history = await import(compiled("../../src/lib/history-store.ts"));
+const history = await import(compiled("../../src/lib/history-store.ts", (source) =>
+  source.replace('from "@/lib/generated/protocol"', `from "${moduleUrl("generated/protocol")}"`)));
 const measured = { authenticated: true, id: "usr_owner", kind: "session", email: "owner@fixture.test", display_name: null, roles: ["owner"] };
 
 function runtime(t, handler) {

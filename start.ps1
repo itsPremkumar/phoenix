@@ -1,23 +1,21 @@
 <#
 .SYNOPSIS
-    Run the Phoenix backend RELEASE build with the exact settings used during
-    the 2026-11-17 debugging session.
+    Run the Phoenix backend RELEASE build with the repository's build settings.
 
 .DESCRIPTION
-    This reproduces the command used to launch build12:
+    Builds with:
 
         cargo build --release -p phoenix-cli -j 1
 
-    with the two environment corrections that made the build possible:
+    with two environment corrections:
 
-      1. A short, space-free CARGO_TARGET_DIR (C:\phx-t). The checkout path
-         contains a space ("PREM KUMAR"), which pushed rustc's command line
-         to 44,105 characters and failed with "filename or extension is too
-         long (os error 206)".
+      1. A short, space-free CARGO_TARGET_DIR from PHOENIX_TARGET_DIR (or a
+         phoenix-target directory under TEMP). A checkout path that contains
+         spaces can push rustc's command line past the Windows limit and fail
+         with "filename or extension is too long (os error 206)".
 
-      2. No sccache wrapper (it overflows the Windows command line on this
-         workspace). Disabled globally in %USERPROFILE%\.cargo\config.toml;
-         the env vars below also neutralise it if the config still lists it.
+      2. No sccache wrapper (it can overflow the Windows command line for this
+         workspace). The env vars below neutralise it if a config re-enables it.
 
     The build is launched through WMI so it is NOT a child of this shell's
     process tree. A harness/session restart would otherwise kill it silently
@@ -39,7 +37,8 @@
 .NOTES
     This is a BUILD-ONLY launcher. It does not install the binary or start the
     service. For the full setup use .\setup.ps1; for a Vite-like dev loop use
-    .\dev-backend.ps1; to run the built server use C:\phx-t\release\phoenix.exe serve.
+    .\dev-backend.ps1; to run the built server use the phoenix.exe under the
+    configured CARGO_TARGET_DIR's release folder.
 #>
 [CmdletBinding()]
 param(
@@ -49,11 +48,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot
+. (Join-Path $repoRoot 'scripts/config.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 
-$targetDir = Join-Path $env:SystemDrive "phx-t"
-if ($targetDir -match '\s') { $targetDir = Join-Path $env:SystemDrive "phxt" }
+# The target directory is operator-controlled (PHOENIX_TARGET_DIR) and never a
+# drive-root path baked into this script.
+$targetDir = $script:TargetDir
 
 $outLog = Join-Path $tmpDir "$LogPrefix.out.log"
 $errLog = Join-Path $tmpDir "$LogPrefix.err.log"
@@ -63,7 +64,7 @@ $env:RUSTC_WRAPPER = ""
 $env:CARGO_BUILD_RUSTC_WRAPPER = ""
 $env:CARGO_TARGET_DIR = $targetDir
 
-# The exact cargo invocation used in the debugging session:
+# The cargo invocation:
 $inner = 'cd /d "{0}" && cargo build --release -p phoenix-cli -j 1 > "{1}" 2> "{2}"' -f `
     $repoRoot, $outLog, $errLog
 $launch = 'cmd.exe /c {0}' -f $inner

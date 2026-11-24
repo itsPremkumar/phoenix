@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { documentBranding } from "../../scripts/document-branding.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const source = (path) => readFile(new URL(`../../src/${path}`, import.meta.url), "utf8");
 
@@ -10,7 +11,8 @@ async function loadModule(path) {
   const { outputText } = ts.transpileModule(await source(path), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   });
-  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const resolved = outputText.replace(/from "@\/lib\/generated\/protocol"/g, `from "${moduleUrl("generated/protocol")}"`);
+  return import(`data:text/javascript;base64,${Buffer.from(resolved).toString("base64")}`);
 }
 
 /**

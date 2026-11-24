@@ -1,4 +1,5 @@
 import { ChatMessage, Thread } from "@/types/chat";
+import { HISTORY_STORAGE_KEY } from "@/lib/generated/protocol";
 
 /**
  * In-memory chat history cache for the current browser session.
@@ -8,7 +9,7 @@ import { ChatMessage, Thread } from "@/types/chat";
  * merges without writing to `indexedDB` or `localStorage`.
  */
 
-const DB_NAME = "alpha-chat-history";
+const DB_NAME = HISTORY_STORAGE_KEY;
 
 export interface ThreadMeta {
   botName: string | null;

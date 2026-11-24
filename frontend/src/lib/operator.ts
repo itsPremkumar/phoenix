@@ -35,7 +35,9 @@
  * a plausible-looking zero or empty string.
  */
 
-const NAME_STORAGE_KEY = "alpha_operator_name";
+import { OPERATOR_NAME_STORAGE_KEY as PROTOCOL_OPERATOR_NAME_STORAGE_KEY } from "@/lib/generated/protocol";
+
+const NAME_STORAGE_KEY = PROTOCOL_OPERATOR_NAME_STORAGE_KEY;
 const NAME_MAX_LENGTH = 64;
 
 /** The generic glyph shown when no operator name has been configured. */

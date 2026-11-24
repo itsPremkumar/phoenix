@@ -7,13 +7,14 @@
     1. Verifies Rust (cargo), Node.js, and pnpm
     2. Copies .env.example, phoenix.toml.example, and llm.example.yaml if missing
     3. Installs and builds the frontend (frontend/dist)
-    4. Installs SurrealDB 4.0.1 when it is missing or the wrong version
+    4. Installs the SurrealDB version pinned in config/versions.json when it
+       is missing or the wrong version
     5. Makes sure a SurrealDB server is listening for the configured endpoint
     6. Builds and installs phoenix-cli
     7. Creates the workspace roots the security jail is configured with
     8. Runs `phoenix doctor`
-    9. Optionally installs the always-on service and launches Phoenix on
-       http://127.0.0.1:8181
+    9. Optionally installs the always-on service and launches Phoenix on its
+       configured URL (config/endpoints.json)
 
   THE BUILD RUNS IN A SHORT, SPACE-FREE TARGET DIRECTORY. This is not a
   preference, it is a requirement on Windows. Cargo hands rustc one --extern
@@ -53,12 +54,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $RepoRoot 'scripts/config.ps1')
 Set-Location $RepoRoot
 
-# Keep in step with the SurrealDB version the storage crate is pinned to.
-# crates/hosts/phoenix-cli/src/server/surreal_sidecar.rs rejects any other one.
-$SurrealVersion = '4.0.1'
-$DefaultSurrealEndpoint = 'ws://127.0.0.1:8000'
+# Versions and endpoints come from the shared configuration. Keep in step with
+# the SurrealDB version the storage crate is pinned to; the sidecar rejects
+# any other one.
+$DefaultSurrealEndpoint = Get-SurrealUrl
 $DefaultSurrealNamespace = 'phoenix'
 $DefaultSurrealDatabase = 'phoenix'
 
@@ -178,7 +180,7 @@ function New-SecurePassword {
     [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 
-# Turns "ws://127.0.0.1:8000" into "127.0.0.1:8000".
+# Turns a ws://host:port endpoint into its host:port authority.
 function Get-EndpointAuthority {
     param([string]$Endpoint)
     $authority = $Endpoint -replace '^[a-zA-Z0-9+.-]+://', ''
@@ -198,7 +200,7 @@ function Test-PortListening {
     param([string]$Authority, [int]$TimeoutMs = 400)
     $parts = $Authority.Split(':')
     $hostName = $parts[0]
-    $port = if ($parts.Count -gt 1) { [int]$parts[1] } else { 8000 }
+    $port = if ($parts.Count -gt 1) { [int]$parts[1] } else { $script:SurrealPort }
     try {
         $client = New-Object System.Net.Sockets.TcpClient
         $async = $client.BeginConnect($hostName, $port, $null, $null)
@@ -219,8 +221,7 @@ function Test-PortListening {
 function Resolve-BuildTargetDir {
     $candidates = @(
         (Join-Path $RepoRoot 'target'),
-        (Join-Path $env:TEMP 'phoenix-target'),
-        (Join-Path $env:SystemDrive 'phx-t')
+        $script:TargetDir
     )
     foreach ($candidate in $candidates) {
         if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
@@ -237,7 +238,7 @@ function Resolve-BuildTargetDir {
         }
     }
     throw ("Could not find a short, space-free directory for the build target. " +
-           "Tried: " + ($candidates -join ', ') + ". Set CARGO_TARGET_DIR to one and retry.")
+           "Tried: " + ($candidates -join ', ') + ". Set PHOENIX_TARGET_DIR to one and retry.")
 }
 
 # How many crates may be compiled at the same time.
@@ -276,7 +277,7 @@ function Resolve-SurrealExe {
     $candidates = @(
         (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe'),
         (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe'),
-        (Join-Path $env:USERPROFILE '.surrealdb\components\db\4.0.1\surreal.exe')
+        (Join-Path $env:USERPROFILE ".surrealdb\components\db\$($script:SurrealVersion)\surreal.exe")
     )
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
@@ -633,11 +634,11 @@ if (-not $NoLaunch) {
         & $phoenixExe tray --install
     }
 
-    Write-Step "Waiting for backend & SurrealDB at http://127.0.0.1:8181/api/health"
+    Write-Step "Waiting for backend & SurrealDB at $(Get-PhoenixHealthUrl)"
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
         try {
-            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8181/api/health" -UseBasicParsing -TimeoutSec 2
+            $resp = Invoke-WebRequest -Uri (Get-PhoenixHealthUrl) -UseBasicParsing -TimeoutSec 2
             if ($resp.StatusCode -eq 200) {
                 $ready = $true
                 break
@@ -650,16 +651,16 @@ if (-not $NoLaunch) {
 
     if ($ready) {
         Write-Host "Phoenix is running (always-on + tray icon active)!" -ForegroundColor Green
-        Start-Process "http://127.0.0.1:8181"
+        Start-Process (Get-PhoenixUrl)
     }
     else {
         Write-Warning "Server did not answer within 60s; check 'phoenix service status' or 'phoenix service logs'."
         Write-Host "  - Always-on + Tray: phoenix service install --with-tray"
-        Write-Host "  - Web UI:           http://127.0.0.1:8181"
+        Write-Host "  - Web UI:           $(Get-PhoenixUrl)"
     }
 }
 else {
     Write-Host "  - Always-on + Tray: phoenix service install --with-tray"
-    Write-Host "  - Web UI:           http://127.0.0.1:8181"
+    Write-Host "  - Web UI:           $(Get-PhoenixUrl)"
     Write-Host "  - CLI TUI:          phoenix tui"
 }

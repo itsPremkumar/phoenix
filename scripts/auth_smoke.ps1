@@ -7,6 +7,7 @@
 
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot 'config.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $phoenix = Join-Path $repo "target\debug\phoenix.exe"
 if (-not (Test-Path $phoenix)) {
@@ -36,7 +37,7 @@ function Invoke-Phoenix {
 try {
     $config = @"
 [server]
-bind = "127.0.0.1"
+bind = "$($script:PhoenixHost)"
 port = 18181
 
 [auth]
@@ -50,7 +51,7 @@ url = "smoke.db"
 id = "smoke"
 enabled = true
 kind = "open_ai_compatible"
-base_url = "http://127.0.0.1:9/v1"
+base_url = "http://$($script:PhoenixHost):9/v1"
 
 [[models]]
 id = "smoke-chat"

@@ -98,9 +98,14 @@ export const GROUP_LABELS: Record<ModelGroupKey, string> = {
  *
  * The tier is not decoration: it is the difference between a key you can add
  * to never pay (a recurring $0 quota) and one that starts billing you. A flat
- * list that put "OpenAI" beside "Google Gemini (15 RPM free)" would hide that
- * behind two rows of identical weight, which is why the form renders the tiers
- * as optgroups rather than one alphabetised list.
+ * list that put "OpenAI" beside a free-tier provider would hide that behind
+ * two rows of identical weight, which is why the form renders the tiers as
+ * optgroups rather than one alphabetised list.
+ *
+ * The quota/pricing *claims* are no longer written here. They live in
+ * `config/catalogs/quota-claims.json` and arrive from
+ * `GET /api/models/providers/quota-claims`; a failed read leaves these
+ * containers empty rather than restoring a stale copy of the catalog in code.
  */
 export type KeyProviderTier = "free" | "trial" | "paid";
 
@@ -110,26 +115,139 @@ export interface KeyProviderOption {
   tier: KeyProviderTier;
 }
 
-export const KEY_PROVIDER_TIER_LABELS: Record<KeyProviderTier, string> = {
-  free: "Recurring $0 free tier",
-  trial: "Free trial credits",
-  paid: "Commercial frontier — may bill you",
+/** Path of the catalog endpoint. Kept here so the only fetch is in this module. */
+export const QUOTA_CLAIMS_PATH = "/api/models/providers/quota-claims";
+
+/** One provider row as the catalog endpoint sends it. */
+export interface QuotaClaimProvider {
+  id: string;
+  label: string;
+  claim?: string;
+  tier?: string;
+  url?: string;
+}
+
+/** The full response of `GET /api/models/providers/quota-claims`. */
+export interface QuotaClaimsResponse {
+  providers?: QuotaClaimProvider[];
+  tierLabels?: Record<string, string>;
+  apex?: {
+    missionBudgets?: { tokens?: number; toolCalls?: number; minutes?: number };
+  };
+}
+
+/**
+ * These two exports are the stable API existing callers import. They start
+ * empty and are filled **in place** when the catalog loads, so an importer
+ * holding the original array/object reference sees the served data without
+ * any caller needing to change how it imports them.
+ */
+export const KEY_PROVIDER_TIER_LABELS: Record<KeyProviderTier, string> = {} as Record<KeyProviderTier, string>;
+export const QUICK_KEY_PROVIDERS: KeyProviderOption[] = [];
+
+/** Catalog tier names → the three optgroups the composer renders. */
+const UI_TIER_BY_CLAIM_TIER: Readonly<Record<string, KeyProviderTier>> = {
+  free: "free",
+  recurring_free: "free",
+  free_gateway: "free",
+  keyless_free: "free",
+  trial: "trial",
+  free_credits: "trial",
+  trial_credits: "trial",
+  paid: "paid",
+  commercial: "paid",
 };
 
-export const QUICK_KEY_PROVIDERS: KeyProviderOption[] = [
-  { id: "gemini", label: "Google Gemini (15 RPM free)", tier: "free" },
-  { id: "groq", label: "GroqCloud (14,400 RPD free)", tier: "free" },
-  { id: "sambanova", label: "SambaNova Cloud (free tier)", tier: "free" },
-  { id: "mistral", label: "Mistral La Plateforme (free)", tier: "free" },
-  { id: "cohere", label: "Cohere Coral (1,000 req/mo free)", tier: "free" },
-  { id: "cloudflare", label: "Cloudflare Workers AI (free)", tier: "free" },
-  { id: "openrouter", label: "OpenRouter (:free & Union Alpha)", tier: "free" },
-  { id: "nvidia", label: "NVIDIA NIM (1,000 credits)", tier: "trial" },
-  { id: "cerebras", label: "Cerebras (1M tokens/day)", tier: "trial" },
-  { id: "openai", label: "OpenAI (GPT-4o / o3-mini)", tier: "paid" },
-  { id: "anthropic", label: "Anthropic (Claude 3.7 Sonnet)", tier: "paid" },
-  { id: "deepseek", label: "DeepSeek official (V3 & R1)", tier: "paid" },
-];
+const UI_TIERS: readonly KeyProviderTier[] = ["free", "trial", "paid"];
+
+/** Catalog keys accepted for each optgroup, in preference order. */
+const TIER_LABEL_KEYS: Readonly<Record<KeyProviderTier, readonly string[]>> = {
+  free: ["free", "recurring_free", "free_gateway", "keyless_free"],
+  trial: ["trial", "trial_credits", "free_credits"],
+  paid: ["paid"],
+};
+
+function claimToOption(claim: QuotaClaimProvider): KeyProviderOption | null {
+  if (!claim || typeof claim.id !== "string" || !claim.id) return null;
+  const tier = typeof claim.tier === "string" ? UI_TIER_BY_CLAIM_TIER[claim.tier] : undefined;
+  if (!tier) return null;
+  const name = typeof claim.label === "string" && claim.label.trim() ? claim.label.trim() : claim.id;
+  const detail = typeof claim.claim === "string" ? claim.claim.trim() : "";
+  return { id: claim.id, label: detail && !name.includes(detail) ? `${name} (${detail})` : name, tier };
+}
+
+/** Replace the exported containers in place; no server data, no rows. */
+function applyQuotaClaims(raw: QuotaClaimsResponse | null): void {
+  const servedProviders = Array.isArray(raw?.providers) ? raw!.providers! : [];
+  const options: KeyProviderOption[] = [];
+  for (const entry of servedProviders) {
+    const option = claimToOption(entry);
+    if (option) options.push(option);
+  }
+  QUICK_KEY_PROVIDERS.splice(0, QUICK_KEY_PROVIDERS.length, ...options);
+
+  for (const tier of UI_TIERS) delete KEY_PROVIDER_TIER_LABELS[tier];
+  const rawLabels = raw?.tierLabels;
+  if (rawLabels && typeof rawLabels === "object") {
+    for (const tier of UI_TIERS) {
+      for (const key of TIER_LABEL_KEYS[tier]) {
+        const value = rawLabels[key];
+        if (typeof value === "string" && value) {
+          KEY_PROVIDER_TIER_LABELS[tier] = value;
+          break;
+        }
+      }
+    }
+  }
+}
+
+function notifyQuotaClaimsListeners(): void {
+  for (const listener of claimsListeners) listener();
+}
+
+let claimsRequest: Promise<QuotaClaimsResponse | null> | null = null;
+const claimsListeners = new Set<() => void>();
+
+/**
+ * Observe a completed catalog read (successful or failed).
+ *
+ * A UI host that wants to re-render the key-form on arrival can subscribe here
+ * without changing the import sites of `QUICK_KEY_PROVIDERS` /
+ * `KEY_PROVIDER_TIER_LABELS`. Returns an unsubscribe function.
+ */
+export function subscribeQuotaClaims(listener: () => void): () => void {
+  claimsListeners.add(listener);
+  return () => claimsListeners.delete(listener);
+}
+
+/**
+ * Load the catalog once. A missing endpoint, a non-2xx answer or malformed
+ * JSON all resolve to `null` with the exported containers left empty — the
+ * client never falls back to a baked-in copy of the claims.
+ */
+export function loadQuotaClaims(): Promise<QuotaClaimsResponse | null> {
+  if (claimsRequest) return claimsRequest;
+  claimsRequest = (async () => {
+    try {
+      if (typeof fetch !== "function") return null;
+      const response = await fetch(QUOTA_CLAIMS_PATH, { headers: { Accept: "application/json" } });
+      if (!response.ok) return null;
+      const raw = (await response.json()) as QuotaClaimsResponse;
+      applyQuotaClaims(raw);
+      return raw;
+    } catch {
+      return null;
+    } finally {
+      notifyQuotaClaimsListeners();
+    }
+  })();
+  return claimsRequest;
+}
+
+// Start the read when the menu module is imported. The containers above are
+// mutated in place, so a re-render after the read picks the rows up without
+// changing Composer's or ModelMenu's import site.
+void loadQuotaClaims();
 
 /** The tiers actually present, in label order — so an empty tier is not rendered as a heading with nothing under it. */
 export function keyProviderTiers(providers: KeyProviderOption[]): KeyProviderTier[] {

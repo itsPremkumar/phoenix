@@ -101,6 +101,9 @@ fn apply_env_overrides(endpoints: &mut Endpoints) {
     override_port("SURREAL_PORT", &mut endpoints.surreal);
     override_port("OLLAMA_PORT", &mut endpoints.ollama);
     override_port("LM_STUDIO_PORT", &mut endpoints.lm_studio);
+    override_port("VLLM_PORT", &mut endpoints.vllm);
+    // Alias used by the remediation plan / PHOENIX_-prefixed configuration.
+    override_port("PHOENIX_VLLM_PORT", &mut endpoints.vllm);
     override_port("PEER_HINTS_PORT", &mut endpoints.peer_hints);
     override_port("OTLP_PORT", &mut endpoints.otlp);
 }
@@ -204,5 +207,34 @@ mod tests {
         assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.phoenix), "http://example.test:9000");
         assert_eq!(format!("ws://{}:{}", endpoints.host, endpoints.surreal), "ws://example.test:9100");
         assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.ollama), "http://example.test:9200");
+    }
+
+    #[test]
+    fn vllm_port_env_override_is_applied() {
+        // Env vars are process-global and Rust tests run in parallel. `VLLM_PORT`
+        // is not touched by any other test in this crate. The guard restores the
+        // original value even on panic so the override cannot leak; note that a
+        // lock here would only protect other tests that use the same guard.
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => env::set_var("VLLM_PORT", value),
+                    None => env::remove_var("VLLM_PORT"),
+                }
+            }
+        }
+
+        let _guard = EnvGuard(env::var_os("VLLM_PORT"));
+        env::set_var("VLLM_PORT", "18080");
+        let mut endpoints = Endpoints::default();
+        apply_env_overrides(&mut endpoints);
+        assert_eq!(endpoints.vllm, 18_080);
+
+        // A malformed override is ignored and the parsed fallback remains.
+        env::set_var("VLLM_PORT", "not-a-port");
+        let mut endpoints = Endpoints::default();
+        apply_env_overrides(&mut endpoints);
+        assert_eq!(endpoints.vllm, fallback::VLLM);
     }
 }

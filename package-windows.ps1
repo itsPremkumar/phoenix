@@ -10,6 +10,7 @@
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path $PSScriptRoot
+. (Join-Path $repoRoot 'scripts/config.ps1')
 Set-Location $repoRoot
 
 Write-Host "=== Packaging Phoenix Windows Desktop App ===" -ForegroundColor Cyan
@@ -18,7 +19,9 @@ $tmpDir = Join-Path $repoRoot ".tmp"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
-$env:CARGO_TARGET_DIR = Join-Path $repoRoot "target"
+# The build target comes from the shared configuration (PHOENIX_TARGET_DIR or
+# its TEMP-based default), so the staging path below always matches the build.
+$env:CARGO_TARGET_DIR = $script:TargetDir
 # Reuse the configured compiler cache only after an actual rustc probe. A live
 # sccache stats endpoint alone does not prove that the server can launch rustc.
 $useSccache = $false
@@ -81,7 +84,7 @@ if ($backendBuildExitCode -ne 0) { throw "cargo build failed (exit code $backend
 Write-Host "`n3. Staging sidecar binary for Tauri..." -ForegroundColor Yellow
 $sidecarDir = Join-Path $repoRoot "frontend\src-tauri\bin"
 New-Item -ItemType Directory -Force -Path $sidecarDir | Out-Null
-$builtExe = Join-Path $repoRoot "target\release\phoenix.exe"
+$builtExe = Join-Path $env:CARGO_TARGET_DIR "release\phoenix.exe"
 $sidecarExe = Join-Path $sidecarDir "phoenix-x86_64-pc-windows-msvc.exe"
 Copy-Item -Path $builtExe -Destination $sidecarExe -Force
 

@@ -11,6 +11,7 @@
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'config.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $binary = if ($env:PHOENIX_BIN) { $env:PHOENIX_BIN } else { Join-Path $root 'target\debug\phoenix.exe' }
 if (-not (Test-Path $binary)) {
@@ -37,7 +38,7 @@ url = '$($workspace -replace '\\','/')/phoenix.db'
 id = "local"
 enabled = true
 kind = "open_ai_compatible"
-base_url = "http://127.0.0.1:11434/v1"
+base_url = "$(Get-OllamaUrl)/v1"
 api_key = "env:PHOENIX_SMOKE_KEY"
 
 [[models]]

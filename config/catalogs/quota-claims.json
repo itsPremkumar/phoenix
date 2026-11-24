@@ -1,0 +1,105 @@
+{
+  "providers": [
+    {
+      "id": "gemini",
+      "label": "Google Gemini",
+      "claim": "15 RPM free",
+      "tier": "recurring_free",
+      "url": "https://ai.google.dev/gemini-api/docs/rate-limits"
+    },
+    {
+      "id": "groq",
+      "label": "GroqCloud",
+      "claim": "14,400 RPD free",
+      "tier": "recurring_free",
+      "url": "https://console.groq.com/docs/rate-limits"
+    },
+    {
+      "id": "sambanova",
+      "label": "SambaNova Cloud",
+      "claim": "free tier",
+      "tier": "recurring_free",
+      "url": "https://cloud.sambanova.ai/"
+    },
+    {
+      "id": "mistral",
+      "label": "Mistral La Plateforme",
+      "claim": "free",
+      "tier": "recurring_free",
+      "url": "https://console.mistral.ai/"
+    },
+    {
+      "id": "cohere",
+      "label": "Cohere Coral",
+      "claim": "1,000 req/mo free",
+      "tier": "recurring_free",
+      "url": "https://dashboard.cohere.com/"
+    },
+    {
+      "id": "cloudflare",
+      "label": "Cloudflare Workers AI",
+      "claim": "free",
+      "tier": "recurring_free",
+      "url": "https://developers.cloudflare.com/workers-ai/"
+    },
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "claim": ":free & Union Alpha",
+      "tier": "recurring_free",
+      "url": "https://openrouter.ai/"
+    },
+    {
+      "id": "nvidia",
+      "label": "NVIDIA NIM",
+      "claim": "1,000 credits",
+      "tier": "trial_credits",
+      "url": "https://build.nvidia.com/"
+    },
+    {
+      "id": "cerebras",
+      "label": "Cerebras",
+      "claim": "1M tokens/day",
+      "tier": "trial_credits",
+      "url": "https://cloud.cerebras.ai/"
+    },
+    {
+      "id": "openai",
+      "label": "OpenAI",
+      "claim": "GPT-4o / o3-mini",
+      "tier": "paid",
+      "url": "https://platform.openai.com/"
+    },
+    {
+      "id": "anthropic",
+      "label": "Anthropic",
+      "claim": "Claude 3.7 Sonnet",
+      "tier": "paid",
+      "url": "https://console.anthropic.com/"
+    },
+    {
+      "id": "deepseek",
+      "label": "DeepSeek official",
+      "claim": "V3 & R1",
+      "tier": "paid",
+      "url": "https://platform.deepseek.com/"
+    }
+  ],
+  "tierLabels": {
+    "recurring_free": "Recurring $0 free tier",
+    "free": "Recurring $0 free tier",
+    "free_gateway": "Recurring $0 free tier",
+    "keyless_free": "Recurring $0 free tier",
+    "free_credits": "Free trial credits",
+    "trial_credits": "Free trial credits",
+    "trial": "Free trial credits",
+    "paid": "Commercial frontier — may bill you"
+  },
+  "apex": {
+    "missionBudgets": {
+      "tokens": 100000,
+      "toolCalls": 200,
+      "minutes": 60
+    }
+  }
+}

@@ -23,13 +23,17 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$PhoenixUrl = "http://127.0.0.1:8181",
-    [int]$Port = 3000,
+    [string]$PhoenixUrl = "",
+    [int]$Port = 0,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+. (Join-Path $PSScriptRoot 'config.ps1')
+# Unspecified URLs and ports come from config/endpoints.json.
+if ([string]::IsNullOrWhiteSpace($PhoenixUrl)) { $PhoenixUrl = Get-PhoenixUrl }
+if ($Port -le 0) { $Port = $script:DevUiPort }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontend = Join-Path $repoRoot "frontend"
 $binary = Join-Path $repoRoot "target/debug/phoenix.exe"
@@ -46,7 +50,7 @@ if (-not (Test-Path (Join-Path $frontend "node_modules/.bin/vite.cmd"))) {
 }
 
 $apiUri = [Uri]$PhoenixUrl
-$localHosts = @("localhost", "127.0.0.1", "::1")
+$localHosts = @("localhost", $script:PhoenixHost, "::1")
 $isLocalApi = $localHosts -contains $apiUri.Host
 $apiPort = if ($apiUri.IsDefaultPort) { if ($apiUri.Scheme -eq "https") { 443 } else { 80 } } else { $apiUri.Port }
 
@@ -112,11 +116,11 @@ try {
     Write-Step "The runtime is live: $($health.status) $($health.version)"
 
     # ── The UI ─────────────────────────────────────────────────────────────
-    Write-Step "Starting the operator UI on http://127.0.0.1:$Port"
+    Write-Step "Starting the operator UI on http://$($script:PhoenixHost):$Port"
     $env:PHOENIX_API_URL = $PhoenixUrl
     Push-Location $frontend
     try {
-        pnpm exec vite --host 127.0.0.1 --port $Port --strictPort
+        pnpm exec vite --host $script:PhoenixHost --port $Port --strictPort
     } finally {
         Pop-Location
     }

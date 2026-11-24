@@ -12,11 +12,13 @@ use phoenix_security::Secret;
 
 pub mod ports;
 pub mod profile;
+pub mod validate;
 
 pub use profile::{
     apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
     ProviderProfileRegistry, BUILTIN_PROFILES,
 };
+pub use validate::validate_endpoints_json;
 
 pub mod serde_secret {
     use super::*;

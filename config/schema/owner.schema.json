@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phoenix owner identity",
+  "description": "Operator identity defaults injected into generated DDL and seed data (config/owner.json). The defaults mirror the values currently hardcoded in the Rust schema and config modules.",
+  "type": "object",
+  "properties": {
+    "local_owner_scope": {
+      "type": "string",
+      "default": "local-user",
+      "description": "Owner scope for data created by the local operator (formerly LOCAL_OWNER_SCOPE and DEFAULT 'local-user' in DDL)."
+    },
+    "legacy_owner": {
+      "type": "string",
+      "default": "__legacy__",
+      "description": "Owner ID assigned to pre-ownership records (formerly DEFAULT '__legacy__' in DDL)."
+    },
+    "owner_role": {
+      "type": "string",
+      "default": "owner",
+      "description": "Role granted to the operator identity."
+    },
+    "session_cookie": {
+      "type": "string",
+      "default": "phoenix_session",
+      "description": "Name of the authenticated operator session cookie."
+    }
+  },
+  "additionalProperties": false
+}

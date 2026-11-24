@@ -23,7 +23,8 @@
 
 .PARAMETER Mode
     `check` (default, fastest — skips codegen/linking), `test`, or `serve`
-    (rebuilds `phoenix.exe` and restarts `phoenix serve` on port 8181).
+    (rebuilds `phoenix.exe` and restarts `phoenix serve` on the configured
+    Phoenix port).
 
 .PARAMETER Crate
     Cargo package to check/test (defaults to `phoenix-api`; `serve` always builds `phoenix-cli`).
@@ -32,7 +33,8 @@
     Optional test name filter when `-Mode test` is selected.
 
 .PARAMETER Port
-    Backend port to restart when `-Mode serve` is selected (default: 8181).
+    Backend port to restart when `-Mode serve` is selected (default: the Phoenix
+    port from config/endpoints.json).
 
 .PARAMETER DebounceMs
     Milliseconds to wait after the last file save before running (default: 600).
@@ -48,7 +50,7 @@ param(
     [string]$Mode = "check",
     [string]$Crate = "phoenix-api",
     [string]$TestFilter = "",
-    [int]$Port = 8181,
+    [int]$Port = 0,
     [int]$DebounceMs = 600
 )
 
@@ -61,22 +63,24 @@ $repoRoot = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Cargo.toml")) {
 else {
     Split-Path -Parent $PSScriptRoot
 }
+. (Join-Path $repoRoot 'scripts/config.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
 
-# The checkout lives under a path with a space ("PREM KUMAR"). Cargo passes
-# every --extern / -L path to rustc on one command line and Windows caps that
-# at 32,767 characters; with the target dir inside the checkout the invocation
-# for phoenix-subagents reached 44,105 and failed with "filename or extension
-# is too long (os error 206)". Use a short, space-free directory instead, and
-# keep it separate from the release target so the two do not share a lock.
-$env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive "phx-dev"
-if ($env:CARGO_TARGET_DIR -match '\s') {
-    $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive "phxdev"
+# An unspecified port comes from the shared endpoint configuration.
+if (-not $PSBoundParameters.ContainsKey('Port') -or $Port -le 0) {
+    $Port = $script:PhoenixPort
 }
+
+# Cargo passes every --extern / -L path to rustc on one command line and Windows
+# caps that at 32,767 characters; a target directory inside a checkout whose
+# path has spaces can fail with "filename or extension is too long (os error
+# 206)". Use the short, space-free directory supplied by PHOENIX_TARGET_DIR (or
+# its TEMP-based default) so builds do not depend on the checkout location.
+$env:CARGO_TARGET_DIR = $script:TargetDir
 [System.IO.Directory]::CreateDirectory($env:CARGO_TARGET_DIR) | Out-Null
 Write-Host "Dev target directory: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray
 

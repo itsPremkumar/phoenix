@@ -3,10 +3,9 @@
 param([string]$Output = "")
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'config.ps1')
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
-$source = Join-Path $root "config/endpoints.json"
-if (-not (Test-Path $source)) { throw "Missing $source" }
-$endpoints = Get-Content $source -Raw | ConvertFrom-Json
+$endpoints = $script:Endpoints
 
 if ([string]::IsNullOrWhiteSpace($Output)) {
   $Output = Join-Path $root ".endpoints.env"

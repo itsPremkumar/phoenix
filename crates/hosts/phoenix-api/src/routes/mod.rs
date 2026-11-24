@@ -3,6 +3,7 @@ pub use phoenix_api_collaboration::collaboration;
 pub use phoenix_api_core::core;
 pub mod parity;
 pub mod company;
+pub mod models_quota_claims;
 pub use phoenix_api_evolution::evolution;
 pub use phoenix_api_execution::execution;
 pub use phoenix_api_governance::governance;
