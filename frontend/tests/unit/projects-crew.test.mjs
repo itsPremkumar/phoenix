@@ -3,10 +3,21 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
+const compileOptions = { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } };
 const source = readFileSync(new URL("../../src/lib/projects.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
+const compiled = ts.transpileModule(source, compileOptions).outputText;
+
+// projects.ts initialises from the generated seed config. Load that module for
+// real so the test exercises the shipped data rather than a hand-written stub.
+const generatedSource = readFileSync(
+  new URL("../../src/lib/generated/project-templates.ts", import.meta.url),
+  "utf8",
+);
+const generatedCompiled = ts.transpileModule(generatedSource, compileOptions).outputText;
+const generatedExports = {};
+new Function("exports", "require", generatedCompiled)(generatedExports, (dependency) => {
+  assert.fail(`the generated template module must have no runtime imports, got ${dependency}`);
+});
 
 function loadProjects(overrides = {}) {
   const calls = [];
@@ -33,6 +44,7 @@ function loadProjects(overrides = {}) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
+    if (dependency === "./generated/project-templates") return generatedExports;
     assert.equal(dependency, "./http");
     return http;
   });
@@ -315,6 +327,27 @@ test("an unknown template id falls back to blank rather than throwing", async ()
   const { projects } = loadProjects();
   assert.equal(projects.getProjectTemplate("nope").id, "blank");
   assert.equal(projects.getProjectTemplate("feature").name, "Feature build");
+});
+
+test("generated templates mirror the seed config rather than hand-written TS data", () => {
+  const seed = JSON.parse(
+    readFileSync(new URL("../../../seed/templates/project-templates.json", import.meta.url), "utf8"),
+  );
+  const shape = (templates) =>
+    templates.map(({ id, name, roles, collaboration }) => ({ id, name, roles, collaboration }));
+  assert.deepEqual(shape(generatedExports.SEED_PROJECT_TEMPLATES), shape(seed));
+});
+
+test("runtime templates override the generated defaults but still fall back to blank", async () => {
+  const { projects } = loadProjects();
+  projects.setProjectTemplates([
+    { id: "custom", name: "Custom", summary: "", instructions: "", roles: [], collaboration: {} },
+  ]);
+  assert.deepEqual(
+    projects.PROJECT_TEMPLATES.map((template) => template.id),
+    ["custom"],
+  );
+  assert.equal(projects.getProjectTemplate("nope").id, "blank");
 });
 
 // ------------------------------------------------------------ component wiring

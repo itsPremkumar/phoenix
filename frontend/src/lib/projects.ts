@@ -1,4 +1,5 @@
 import { get, send, pick } from "./http";
+import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
 
 export interface Project {
   id: string;
@@ -670,10 +671,37 @@ export interface ProjectTemplate {
   collaboration: CollaborationPatch;
 }
 
-// Project templates are served by the runtime/DB, never embedded in the bundle.
-export const PROJECT_TEMPLATES: ProjectTemplate[] = [];
+/**
+ * Quick-start templates are configuration, not runtime bot data: the initial
+ * list is generated from `seed/templates/project-templates.json` into
+ * `./generated/project-templates`, so the bundle ships a usable default while
+ * the names/roles still live in one seed config file. The runtime/DB may
+ * override the list later via `setProjectTemplates`; until then these generated
+ * defaults are what the picker shows.
+ */
+function fromSeed(template: (typeof SEED_PROJECT_TEMPLATES)[number]): ProjectTemplate {
+  return {
+    ...template,
+    roles: [...template.roles],
+    collaboration: { ...template.collaboration },
+  };
+}
 
-/** Look a template up by id. An unknown id yields the blank template, never a crash. */
+export let PROJECT_TEMPLATES: ProjectTemplate[] = SEED_PROJECT_TEMPLATES.map(fromSeed);
+
+/** Replace the picker's templates with runtime data (e.g. a server/DB response). */
+export function setProjectTemplates(templates: ProjectTemplate[]): void {
+  PROJECT_TEMPLATES = Array.isArray(templates) ? [...templates] : SEED_PROJECT_TEMPLATES.map(fromSeed);
+}
+
+/**
+ * Look a template up by id. An unknown id yields the blank template, never a
+ * crash — even if a runtime override arrived without a blank entry.
+ */
 export function getProjectTemplate(id: string): ProjectTemplate {
-  return PROJECT_TEMPLATES.find((template) => template.id === id) || PROJECT_TEMPLATES[0];
+  return (
+    PROJECT_TEMPLATES.find((template) => template.id === id) ??
+    PROJECT_TEMPLATES.find((template) => template.id === SEED_BLANK_TEMPLATE.id) ??
+    fromSeed(SEED_BLANK_TEMPLATE)
+  );
 }

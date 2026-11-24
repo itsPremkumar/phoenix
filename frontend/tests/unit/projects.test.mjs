@@ -8,6 +8,20 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
+// projects.ts now imports seed-driven templates from a generated module. Load
+// the real generated file so this suite exercises the same data as production.
+const templateSource = readFileSync(
+  new URL("../../src/lib/generated/project-templates.ts", import.meta.url),
+  "utf8",
+);
+const templateCompiled = ts.transpileModule(templateSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const templateExports = {};
+new Function("exports", "require", templateCompiled)(templateExports, (dependency) => {
+  throw new Error(`unexpected dependency in generated template module: ${dependency}`);
+});
+
 function loadProjects(overrides = {}) {
   const calls = [];
   const exports = {};
@@ -33,6 +47,7 @@ function loadProjects(overrides = {}) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
+    if (dependency === "./generated/project-templates") return templateExports;
     assert.equal(dependency, "./http");
     return http;
   });
