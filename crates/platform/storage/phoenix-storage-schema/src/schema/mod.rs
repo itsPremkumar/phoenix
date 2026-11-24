@@ -1,3 +1,13 @@
+//! Legacy DDL literals. Kept unchanged for API compatibility and because
+//! external tooling parses this file as a schema manifest.
+//!
+//! New code should prefer [`migrations::migration_statements`], which returns
+//! the same DDL from the checked-in, compile-time embedded `.surql` migration
+//! files under `config/migrations/`.
+
+#[path = "../migrations.rs"]
+pub mod migrations;
+
 pub const EMBEDDING_DIMENSION: usize = 384;
 
 pub const SCHEMA_REVISION: u32 = 1;

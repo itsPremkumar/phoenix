@@ -1,0 +1,72 @@
+# Fast Phase 6 regression guard: static sweeps + a frontend typecheck only.
+# No Rust build and no test suites, so a PR gets an answer in minutes.
+name: Hardcode checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardcode-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hardcode-check:
+    name: Secret/PII sweep, drift report and frontend types
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        # Guards against the sweep scripts running without a work tree:
+        # both use git grep / git ls-files over tracked files.
+
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: pwsh
+        run: |
+          # Guards against CI pinning a Node version that has drifted from the
+          # repo's documented source of truth. Malformed JSON fails the job.
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
+          Write-Host "Node from config/versions.json: $($v.node)"
+
+      - name: Secret / PII sweep (blocking)
+        # Guards against raw credentials, personal identifiers and machine paths
+        # re-entering tracked source. Endpoint drift inside this script is only
+        # informational; this step fails the job on hard findings.
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/verify-hardcodes.ps1
+
+      - name: Endpoint drift report (informational)
+        # Guards visibility only: reports topology literals still outside the
+        # allow-list while migration is in progress. Non-blocking by design.
+        continue-on-error: true
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1 -ReportOnly
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          # Guards against an unpinned pnpm: packageManager in frontend/package.json
+          # pins 11.25.0, matching config/versions.json. No install here.
+          package_json_file: frontend/package.json
+          run_install: false
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        # Guards against lockfile drift; reproducible, no full test suite.
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck frontend (blocking)
+        working-directory: frontend
+        # Guards against type regressions from migrated config/endpoint constants
+        # without running the 3127-test suite or any Vite/Rust build.
+        run: pnpm exec tsc --noEmit
