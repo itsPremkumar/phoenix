@@ -3,7 +3,8 @@
 > **Status:** Proposed — awaiting approval per workstream
 > **Prepared:** 2026-11-22
 > **Supersedes:** the earlier deletion-oriented draft of this document
-> **Sources:** `HARDCODED_DATA_AUDIT.md`, `DUPLICATION_AUDIT.md`, plus independent verification in this repo.
+> **Sources:** the historical audit documents (now removed; available in git
+> history) plus independent verification in this repo.
 
 ---
 

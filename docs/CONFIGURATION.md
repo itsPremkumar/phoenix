@@ -1,8 +1,8 @@
 # Configuration guide — where to change things
 
-> This document describes the **current** configuration layout after the first
-> hardcode-removal wave. Full rationale and remaining work:
-> [`HARDCODE_REMOVAL_PLAN.md`](../HARDCODE_REMOVAL_PLAN.md).
+> This document describes the **current** configuration layout. The historical
+> audit/plan documents were removed after the work was completed; their content
+> remains available in git history.
 
 ## Override order
 
