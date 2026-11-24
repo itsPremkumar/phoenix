@@ -1,7 +1,7 @@
 # Phoenix AI Agent — Build & Fix Report
 
 **Date:** 2026-11-17 16:11 IST
-**Repository:** `C:\Users\PREM KUMAR\Videos\phoenix` (branch `main`)
+**Repository:** `<repo-root>` (branch `main`)
 **Goal:** make Phoenix compile, run, and complete real agent turns — fixing every error found.
 
 ---
@@ -27,7 +27,7 @@ hours of failed builds that all looked identical: a clean log that just stopped.
 |---|---|---|
 | **RAM** | **5.9 GB** total, ~1–2 GB usable free | Parallel cargo jobs are OOM-killed; `-j 1` mandatory |
 | Cores | 16 | Core count is the wrong job-count metric here |
-| Checkout path | `C:\Users\PREM KUMAR\Videos\phoenix` — **contains a space** | Breaks rustc's command line |
+| Checkout path | `<repo-root>` — **contains a space** | Breaks rustc's command line |
 | Rust / cargo | 1.100.0, `stable-x86_64-pc-windows-msvc` | New artifact layout: `target/release/build/<pkg>/<hash>/out/`, **no `target/release/deps/`** |
 | SurrealDB | 4.0.1 at `C:\Program Files\SurrealDB\surreal.exe` | Code requires exactly 4.0.1; already running on `127.0.0.1:8000` |
 | Node / pnpm | 24.21.0 / 11.25.0 | pnpm only from inside `frontend/` (home `package.json` forces yarn at root) |
@@ -42,7 +42,7 @@ sccache: caused by: The filename or extension is too long. (os error 206)
 error: could not compile `phoenix-subagents` (lib)
 ```
 Cargo passes one `--extern` and one `-L` per dependency, each an absolute path into
-the target dir. With `PREM KUMAR` in the path each path must be quoted. Measured
+the target dir. With `the user's account` in the path each path must be quoted. Measured
 rustc invocation for `phoenix-subagents`: **44,105 chars**; Windows limit: **32,767**.
 
 **Fix:** `%USERPROFILE%\.cargo\config.toml` → `target-dir = "C:/phx-t"`.
@@ -64,9 +64,9 @@ Every build died at 13–30 minutes with **no error in the log**. Measurements:
 That build (build9) ran **5+ hours** without a silent death.
 
 ```powershell
-$cmd = 'cmd.exe /c cd /d "C:\Users\PREM KUMAR\Videos\phoenix" && cargo build ... > .tmp\buildN.err.log 2>&1'
+$cmd = 'cmd.exe /c cd /d "<repo-root>" && cargo build ... > .tmp\buildN.err.log 2>&1'
 Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
-  -Arguments @{ CommandLine = $cmd; CurrentDirectory = "C:\Users\PREM KUMAR\Videos\phoenix" }
+  -Arguments @{ CommandLine = $cmd; CurrentDirectory = "<repo-root>" }
 ```
 
 ### 3.3 Out-of-memory kills on the two hub crates (fixed)
@@ -111,7 +111,7 @@ of losing cross-crate inlining is negligible.
 **Fix:** removed `rustc-wrapper` from `%USERPROFILE%\.cargo\config.toml` (with a
 documented explanation and a per-invocation opt-in comment). Verified: no sccache
 process, empty env vars, `rustc → cargo → rustup → cmd` parent chain.
-The binary remains installed at `C:\Users\PREM KUMAR\.cargo\bin\sccache.exe`.
+The binary remains installed at `<user-home>\.cargo\bin\sccache.exe`.
 
 ---
 
@@ -255,7 +255,7 @@ strip = "symbols"
 ```
 ```powershell
 cargo build --profile fast -p phoenix-cli -j 1
-# binary: C:\phx-t\fast\phoenix.exe
+# binary: $env:PHOENIX_TARGET_DIR\fast\phoenix.exe
 ```
 First `fast` build populates a new target dir (~2–2.5 h); subsequent one-file fixes
 drop to ~13 s–3 min. **Do not alternate `--release` and `--profile fast`** — each
@@ -269,7 +269,7 @@ invalidates the other's incremental cache.
 cargo build --release -p phoenix-cli -j 1
 ```
 
-It sets `CARGO_TARGET_DIR = C:\phx-t`, neutralises sccache, and launches the
+It sets `CARGO_TARGET_DIR = $env:PHOENIX_TARGET_DIR`, neutralises sccache, and launches the
 build through WMI so it survives harness/session restarts (see §3.2). Logs go
 to `.tmp\build.out.log` and `.tmp\build.err.log` (or use `-LogPrefix buildN`).
 
@@ -280,7 +280,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -NoBuild  # show
 
 This is build-only: it does not install the binary or start the service. For
 the full setup use `setup.ps1`; for a dev watch loop use `dev-backend.ps1`;
-to run the built server use `C:\phx-t\release\phoenix.exe serve`.
+to run the built server use `$env:PHOENIX_TARGET_DIR\release\phoenix.exe serve`.
 
 > Note: `start.ps1` exists because there was no `start.ps1` in the original repo
 > and no existing script reproduced this exact build — `setup.ps1` uses
@@ -300,21 +300,21 @@ one of three modes:
 .\dev-backend.ps1 -Mode serve                  # rebuild + restart backend on :8181
 ```
 
-It uses the **dev profile** (`C:\phx-dev\debug\phoenix.exe`): no LTO, opt-level 0
+It uses the **dev profile** (`$env:PHOENIX_TARGET_DIR\debug\phoenix.exe`): no LTO, opt-level 0
 for workspace crates, opt-level 1 for dependencies, incremental on. The first
 run compiles the graph once; later one-file edits recompile only that crate.
 `cargo-watch` is used when installed, otherwise a .NET `FileSystemWatcher`.
 
 Fixed for this machine (all three were real blockers):
 1. `CARGO_TARGET_DIR` was the repo `target/` → space in path → 32,767-char overflow.
-   Now a short space-free `C:\phx-dev`, separate from the release target so the
+   Now a short space-free `$env:PHOENIX_TARGET_DIR`, separate from the release target so the
    two never contend for the build lock.
 2. sccache wrapper references removed (harmful here — see §3.5).
 3. `Start-Process` for the server was in the harness process tree → killed on
    restart. Now launched via WMI (`WmiPrvSE → cmd → phoenix serve`) and tracked
    by the listening port.
 
-Verified: script parses clean (800 tokens), target dir resolves to `C:\phx-dev`.
+Verified: script parses clean (800 tokens), target dir resolves to `$env:PHOENIX_TARGET_DIR`.
 
 ### 9.5 Don'ts
 - Don't re-enable sccache (dep-info spawn overflow; no benefit once warm)

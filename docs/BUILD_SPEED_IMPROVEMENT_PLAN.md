@@ -24,7 +24,7 @@ measured empirically in this session (builds 6–12).
 
 | Technique | Why it helped | Evidence |
 |---|---|---|
-| Short space-free `CARGO_TARGET_DIR = C:\phx-t` | removed quoting that doubled path lengths | `phoenix-subagents` 44,105 chars → compiles |
+| Short space-free `CARGO_TARGET_DIR = $env:PHOENIX_TARGET_DIR` | removed quoting that doubled path lengths | `phoenix-subagents` 44,105 chars → compiles |
 | No sccache wrapper | its dep-info re-spawn overflowed cmdline and died under memory pressure | `os error 206`, "server shut down" warnings |
 | `-j 1` | 5.9 GB cannot host two 2 GB LLVM instances | repeated silent OOM kills at -j>1 |
 | WMI-detached launch | harness killed process trees at 13–30 min | build9+ ran 5 h without dying |

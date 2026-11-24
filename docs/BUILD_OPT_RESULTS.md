@@ -1,7 +1,7 @@
 # Build optimization results — `optimize/code-and-build` worktree
 
 Machine: 5.9 GB RAM / 16 cores / `-j 1` mandatory · rustc 1.100.0 stable-msvc + rust-lld · sccache off
-Target dir for every measurement in this file: `C:\phx-opt` (cold-started fresh for baseline).
+Target dir for every measurement in this file: `$env:PHOENIX_TARGET_DIR` (cold-started fresh for baseline).
 Toolchain: `stable-x86_64-pc-windows-msvc` pinned in rust-toolchain.toml. Flags constant between measurements.
 
 ---

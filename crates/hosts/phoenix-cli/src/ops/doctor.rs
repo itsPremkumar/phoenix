@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use phoenix_config::ports;
 use phoenix_config::{Config, ConfigError, ConfigLoadOptions};
 use phoenix_security::PathJail;
 use phoenix_storage_surrealdb::Store;
@@ -924,7 +925,7 @@ mod tests {
             },
             server: phoenix_config::ServerConfig {
                 bind: "127.0.0.1".into(),
-                port: 8181,
+                port: ports::phoenix_port(),
                 ..Default::default()
             },
             ..Config::default()

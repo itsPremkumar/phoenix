@@ -1,7 +1,67 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+
+// Voicebox (STT/TTS) address resolution. `config/endpoints.json` is the source
+// of truth: Voicebox shares the SurrealDB port there. PHOENIX_VOICEBOX_URL is
+// an explicit full-URL override. The literal below is a LAST-RESORT fallback
+// used only when no configuration is available, preserving offline behaviour.
+const VOICEBOX_URL_FALLBACK: &str = "http://127.0.0.1:8000";
+const ENDPOINTS_HOST_FALLBACK: &str = "127.0.0.1";
+
+static VOICEBOX_BASE_URL: OnceLock<String> = OnceLock::new();
+
+fn voicebox_base_url() -> &'static str {
+    VOICEBOX_BASE_URL.get_or_init(|| {
+        // 1. Explicit full-URL override.
+        if let Ok(raw) = std::env::var("PHOENIX_VOICEBOX_URL") {
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                return raw.trim_end_matches('/').to_string();
+            }
+        }
+
+        // 2. Shared endpoint config: `host` + `surreal` port (Voicebox uses the
+        //    same port as SurrealDB), preserving the `http://host:8000` shape.
+        let mut paths = Vec::new();
+        if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+            if !file.trim().is_empty() {
+                paths.push(PathBuf::from(file));
+            }
+        }
+        paths.push(PathBuf::from("config/endpoints.json"));
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                paths.push(dir.join("config/endpoints.json"));
+            }
+        }
+        for path in paths {
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let host = value
+                .get("host")
+                .and_then(|entry| entry.as_str())
+                .filter(|host| !host.is_empty())
+                .unwrap_or(ENDPOINTS_HOST_FALLBACK);
+            let Some(port) = value.get("surreal").and_then(|entry| entry.as_u64()) else {
+                continue;
+            };
+            if !(1..=65535).contains(&port) {
+                continue;
+            }
+            return format!("http://{}:{}", host, port);
+        }
+
+        // 3. Final documented fallback (offline installs).
+        VOICEBOX_URL_FALLBACK.to_string()
+    })
+}
 
 pub mod plugin;
 pub mod router;
@@ -52,7 +112,7 @@ impl SttEngine {
         match self {
             SttEngine::OpenAiCompatible => "https://api.openai.com/v1",
             SttEngine::Groq => "https://api.groq.com/openai/v1",
-            SttEngine::Voicebox => "http://127.0.0.1:8000",
+            SttEngine::Voicebox => voicebox_base_url(),
             SttEngine::LocalWhisper => "",
         }
     }
@@ -93,7 +153,7 @@ impl TtsEngine {
     pub fn default_base_url(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "https://api.openai.com/v1",
-            TtsEngine::Voicebox => "http://127.0.0.1:8000",
+            TtsEngine::Voicebox => voicebox_base_url(),
             TtsEngine::LocalPiper => "",
         }
     }

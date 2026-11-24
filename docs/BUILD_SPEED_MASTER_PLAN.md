@@ -96,10 +96,10 @@ cargo update -p <crate> --precise <version>
 
 | # | Action | Why |
 |---|---|---|
-| C1 | **Antivirus/Defender exclusions** for `C:\phx-t`, `C:\phx-opt`, `C:\Users\PREM KUMAR\.cargo`, both worktree paths, and `%USERPROFILE%\.rustup` | real-time scanning of thousands of rlib/rmeta writes is a classic hidden 10–30% Windows build tax. This box runs third-party security software (the AV blocked the VS installer before) — check ITS console for exclusions; `Get-MpPreference` is provider-blocked here |
+| C1 | **Antivirus/Defender exclusions** for `$env:PHOENIX_TARGET_DIR`, `$env:PHOENIX_TARGET_DIR`, `<user-home>\.cargo`, both worktree paths, and `%USERPROFILE%\.rustup` | real-time scanning of thousands of rlib/rmeta writes is a classic hidden 10–30% Windows build tax. This box runs third-party security software (the AV blocked the VS installer before) — check ITS console for exclusions; `Get-MpPreference` is provider-blocked here |
 | C2 | **Static pagefile sizing** (e.g. fixed 16 GB on the fastest drive) | currently 12.6 GB allocated / 1.36 GB in use and growing — a fixed pagefile avoids dynamic-resize stalls mid-compile |
 | C3 | **RAM upgrade to 16+ GB** | THE fundamental fix: unlocks `-j 2/4` (16 cores are idle), removes swap entirely, makes `-Zthreads` parallel frontend safe. Everything else is a mitigation until this lands |
-| C4 | Put `CARGO_TARGET_DIR` on the fastest SSD (already `C:\phx-t` / `C:\phx-opt`) | verify both are NVMe-grade, not HDD |
+| C4 | Put `CARGO_TARGET_DIR` on the fastest SSD (already `$env:PHOENIX_TARGET_DIR` / `$env:PHOENIX_TARGET_DIR`) | verify both are NVMe-grade, not HDD |
 
 ## TIER D — FREE FUTURE WINS (already announced upstream; just keep the toolchain current)
 

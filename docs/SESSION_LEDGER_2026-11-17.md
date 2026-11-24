@@ -1,5 +1,5 @@
 # SESSION LEDGER — Optimization Mission, 2026-11-17 → 11-18
-**Branch:** `optimize/code-and-build` · **Worktree:** `C:\Users\PREM KUMAR\Videos\phoenix-opt` · **Base:** `f5d67de` (main)
+**Branch:** `optimize/code-and-build` · **Worktree:** `<user-home>\Videos\phoenix-opt` · **Base:** `f5d67de` (main)
 **Result:** **55 commits · 132 files changed · +16,991 / −15,178 lines · 2 crates retired · zero functionality removed**
 **Status at writing:** build12 (main tree, 8h50m+, on `phoenix-api`) still holds the machine; the automated pipeline (PID 9068) compiles all 55 commits the moment it lands. Nothing pushed, nothing merged.
 
@@ -140,7 +140,7 @@ turn with zero %TEMP% files, capabilities probes, frontend) → the 2 deferred d
 E1 share-generics / E5 hakari / E7 nextest / O3 `-j 2` re-test / duplicate-version batch →
 final report.
 
-**User actions:** AV exclusions for `C:\phx-t`, `C:\phx-opt`, `C:\phx-dev`, `.cargo`,
+**User actions:** AV exclusions for `$env:PHOENIX_TARGET_DIR`, `$env:PHOENIX_TARGET_DIR`, `$env:PHOENIX_TARGET_DIR`, `.cargo`,
 `.rustup`, worktrees (the classic hidden 10–30% Windows tax) · fixed-size pagefile ·
 RAM upgrade to 16+ GB someday (the only true unlock: `-j 4` + no swap + parallel frontend
 → ~1–1.5 h builds).

@@ -44,6 +44,49 @@ function Set-Status([string]$text) {
     [System.Windows.Forms.Application]::DoEvents()
 }
 
+# Resolve the Phoenix UI URL. The port comes from PHOENIX_PORT, then the
+# generated .endpoints.env (when present), then the historical fallback below
+# for fully offline installs. No port is hardcoded in the launch calls.
+function Get-PhoenixUrl {
+    $hostName = '127.0.0.1'
+    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { $hostName = $env:PHOENIX_HOST }
+
+    $port = $null
+    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PORT)) {
+        $candidate = $env:PHOENIX_PORT.Trim()
+        if ($candidate -match '^\d+$') { $port = [int]$candidate }
+    }
+    if (-not $port) {
+        # .endpoints.env is generated from config/endpoints.json by
+        # scripts/generate-endpoint-env.ps1 and is gitignored.
+        $launcherDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+        $envCandidates = @(
+            (Join-Path (Get-Location) '.endpoints.env'),
+            (Join-Path $launcherDir '.endpoints.env'),
+            (Join-Path $env:USERPROFILE 'Videos\phoenix\.endpoints.env'),
+            (Join-Path $env:USERPROFILE 'phoenix\.endpoints.env')
+        )
+        foreach ($envFile in $envCandidates) {
+            if (-not (Test-Path $envFile)) { continue }
+            foreach ($line in Get-Content $envFile) {
+                if ($line -match '^\s*PHOENIX_PORT\s*=\s*(\d+)\s*$') {
+                    $port = [int]$Matches[1]
+                    break
+                }
+            }
+            if ($port) { break }
+        }
+    }
+    if (-not $port -or $port -lt 1 -or $port -gt 65535) {
+        # Final documented fallback: the historical Phoenix port, used only when
+        # no configuration source is available (fully offline install).
+        $port = 8181
+    }
+    return "http://$($hostName):$($port)"
+}
+
+$phoenixUrl = Get-PhoenixUrl
+
 $form.Show()
 [System.Windows.Forms.Application]::DoEvents()
 
@@ -95,7 +138,7 @@ try {
             Set-Status 'Starting always-on service + tray icon...'
             Start-Process -FilePath (Join-Path $dest 'phoenix.exe') -ArgumentList 'service','install','--with-tray' -WindowStyle Hidden
             Start-Sleep -Seconds 3
-            Start-Process 'http://127.0.0.1:8181'
+            Start-Process $phoenixUrl
             $form.Close()
             exit 0
         }
@@ -111,7 +154,7 @@ try {
         Set-Status 'Starting installed Phoenix agent + tray icon...'
         Start-Process -FilePath $cliBin -ArgumentList 'service','install','--with-tray' -WindowStyle Hidden
         Start-Sleep -Seconds 3
-        Start-Process 'http://127.0.0.1:8181'
+        Start-Process $phoenixUrl
         $form.Close()
         exit 0
     }

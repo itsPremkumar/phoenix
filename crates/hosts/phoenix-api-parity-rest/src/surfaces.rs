@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 
+use phoenix_config::ports;
 use phoenix_security::identity::Principal;
 use phoenix_security::identity::{Action, Permission, PrincipalKind, Resource, Role};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation, ToolRegistry};
@@ -2167,10 +2168,11 @@ async fn local_health(
     if query.keys().any(|key| key != "base_url") {
         return bad("only the `base_url` query parameter is accepted");
     }
+    let default_base_url = format!("{}/v1", ports::ollama_base_url());
     let base_url = query
         .get("base_url")
         .map(String::as_str)
-        .unwrap_or("http://127.0.0.1:11434/v1");
+        .unwrap_or(default_base_url.as_str());
     let health = probe_loopback_model_endpoint(base_url).await;
     ok(json!({
         "base_url": health.0,
@@ -2936,6 +2938,7 @@ mod background_job_tests {
         normalized_loopback_models_url, parse_job_command, redact_job_environment,
         should_clear_provider_api_key, truncate_job_output, valid_job_env_name,
     };
+    use phoenix_config::ports;
     use std::collections::BTreeMap;
 
     #[test]
@@ -2969,10 +2972,10 @@ mod background_job_tests {
     #[test]
     fn local_model_probe_rejects_non_loopback_and_url_credentials() {
         assert_eq!(
-            normalized_loopback_models_url("http://127.0.0.1:1234/v1")
+            normalized_loopback_models_url(&format!("{}/v1", ports::lm_studio_base_url()))
                 .unwrap()
                 .as_str(),
-            "http://127.0.0.1:1234/v1/models"
+            format!("{}/v1/models", ports::lm_studio_base_url()).as_str()
         );
         assert_eq!(
             normalized_loopback_models_url("http://[::1]:1234/v1")
@@ -2988,12 +2991,12 @@ mod background_job_tests {
     #[tokio::test]
     async fn provider_endpoint_policy_allows_https_and_explicit_localhost_only() {
         assert!(
-            super::validate_provider_base_url("http://127.0.0.1:11434/v1", true)
+            super::validate_provider_base_url(&format!("{}/v1", ports::ollama_base_url()), true)
                 .await
                 .is_ok()
         );
         assert!(
-            super::validate_provider_base_url("http://127.0.0.1:11434/v1", false)
+            super::validate_provider_base_url(&format!("{}/v1", ports::ollama_base_url()), false)
                 .await
                 .is_err()
         );

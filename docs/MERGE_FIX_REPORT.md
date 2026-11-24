@@ -69,7 +69,7 @@ All fixes preserve features. No application functionality was removed.
 ## Verification
 
 - Gate: `cargo check --workspace --all-targets -j 1` (run with `-j 1` due to
-  ~5.9 GB RAM and a short target dir `C:\phx-t` to avoid command-line overflow).
+  ~5.9 GB RAM and a short target dir `$env:PHOENIX_TARGET_DIR` to avoid command-line overflow).
 - Logs: `.tmp\check_mergeN.err.log` (N = 5..15).
 - Final release build and runtime verification are tracked in the main
   optimization ledger / are performed after this check passes.

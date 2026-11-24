@@ -15,9 +15,88 @@ use crate::shim::config::wire_dialect::is_official_host;
 use crate::shim::config::{AgentConfig, Config, ProviderConfig, WireDialect};
 use anyhow::Result;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// Ollama endpoint resolution
+// ---------------------------------------------------------------------------
+// `config/endpoints.json` (plus the PHOENIX_OLLAMA_HOST override) is the source
+// of truth for the local Ollama address. The literal below is a LAST-RESORT
+// fallback used only when no configuration file is discoverable (e.g. a fully
+// offline install), preserving historical behaviour. Do not add new hardcodes.
+const OLLAMA_V1_URL_FALLBACK: &str = "http://localhost:11434/v1";
+const ENDPOINTS_HOST_FALLBACK: &str = "127.0.0.1";
+
+static OLLAMA_V1_URL: OnceLock<String> = OnceLock::new();
+
+/// Candidate locations for the shared endpoint config, in priority order.
+fn endpoint_config_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+        if !file.trim().is_empty() {
+            paths.push(PathBuf::from(file));
+        }
+    }
+    paths.push(PathBuf::from("config/endpoints.json"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("config/endpoints.json"));
+        }
+    }
+    paths
+}
+
+/// Resolves the Ollama OpenAI-compatible base URL, keeping the `/v1` suffix.
+fn ollama_v1_base_url() -> &'static str {
+    OLLAMA_V1_URL.get_or_init(|| {
+        // 1. Explicit override: accept a full base URL or a bare `host[:port]`;
+        //    in both cases the `/v1` suffix is preserved.
+        if let Ok(raw) = std::env::var("PHOENIX_OLLAMA_HOST") {
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                let base = if raw.contains("://") {
+                    raw.to_string()
+                } else {
+                    format!("http://{}", raw)
+                };
+                let base = base.trim_end_matches('/');
+                return if base.ends_with("/v1") {
+                    base.to_string()
+                } else {
+                    format!("{}/v1", base)
+                };
+            }
+        }
+
+        // 2. Shared endpoint config: `host` + `ollama` port from endpoints.json.
+        for path in endpoint_config_paths() {
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let host = value
+                .get("host")
+                .and_then(|entry| entry.as_str())
+                .filter(|host| !host.is_empty())
+                .unwrap_or(ENDPOINTS_HOST_FALLBACK);
+            let Some(port) = value.get("ollama").and_then(|entry| entry.as_u64()) else {
+                continue;
+            };
+            if !(1..=65535).contains(&port) {
+                continue;
+            }
+            return format!("http://{}:{}/v1", host, port);
+        }
+
+        // 3. Final documented fallback (offline installs).
+        OLLAMA_V1_URL_FALLBACK.to_string()
+    })
+}
 
 type ProviderFactoryFn = Box<
     dyn Fn(&Config) -> Pin<Box<dyn Future<Output = Result<Option<Arc<dyn Provider>>>> + Send + '_>>
@@ -844,7 +923,7 @@ fn vision_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String> {
         "openrouter" => Some("https://openrouter.ai/api/v1".to_string()),
         "minimax" => Some("https://api.minimax.io/v1".to_string()),
         "qwen" => Some(QWEN_DEFAULT_DASHSCOPE_URL.to_string()),
-        "ollama" => Some("http://localhost:11434/v1".to_string()),
+        "ollama" => Some(ollama_v1_base_url().to_string()),
         "opencrabs" => Some(super::opencrabs_install::OPENCRABS_BASE_URL.to_string()),
         _ => None,
     }
@@ -1080,7 +1159,7 @@ fn generation_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String>
             "openrouter" => "https://openrouter.ai/api/v1".to_string(),
             "minimax" => "https://api.minimax.io/v1".to_string(),
             "qwen" => QWEN_DEFAULT_DASHSCOPE_URL.to_string(),
-            "ollama" => "http://localhost:11434/v1".to_string(),
+            "ollama" => ollama_v1_base_url().to_string(),
             "gemini" => GEMINI_GENERATION_MARKER_URL.to_string(),
             "opencrabs" => super::opencrabs_install::OPENCRABS_BASE_URL.to_string(),
             _ => return None,
@@ -1565,7 +1644,7 @@ fn try_create_ollama(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         .base_url
         .clone()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "http://localhost:11434/v1/chat/completions".to_string());
+        .unwrap_or_else(|| format!("{}/chat/completions", ollama_v1_base_url()));
 
     let base_url = if base_url.contains("/chat/completions") {
         base_url

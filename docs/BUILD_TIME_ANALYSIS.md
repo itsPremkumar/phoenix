@@ -226,7 +226,7 @@ published crate.
 | `[profile.release.package.phoenix-api] opt-level = 1, codegen-units = 16` | rank 2 — stays under 2,400 MB |
 | `[profile.release.package.phoenix-agent-engine / phoenix-supervisor / phoenix-cli] opt-level = 1, codegen-units = 16` | remaining large host crates |
 | sccache removed from cargo config | removes `os error 206` dep-info overflow |
-| short `C:\phx-t` target dir | removes space-in-path command-line overflow |
+| short `$env:PHOENIX_TARGET_DIR` target dir | removes space-in-path command-line overflow |
 | `-j 1` | prevents concurrent 2 GB LLVM peaks on 5.9 GB |
 | WMI-detached build | prevents 13–30 min silent process-tree kills |
 

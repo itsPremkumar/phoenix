@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use phoenix_config::ports;
 use phoenix_config::{Config, ModelConfig, ProviderConfig};
 use phoenix_core::{Message, ProviderKind};
 
@@ -72,28 +73,30 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
     },
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct LocalServer {
     id: &'static str,
     kind: ProviderKind,
-    base_url: &'static str,
+    base_url: String,
     models_path: &'static str,
 }
 
-const LOCAL_SERVERS: &[LocalServer] = &[
-    LocalServer {
-        id: "ollama",
-        kind: ProviderKind::Ollama,
-        base_url: "http://127.0.0.1:11434",
-        models_path: "/api/tags",
-    },
-    LocalServer {
-        id: "lmstudio",
-        kind: ProviderKind::OpenAiCompatible,
-        base_url: "http://127.0.0.1:1234",
-        models_path: "/models",
-    },
-];
+fn local_servers() -> Vec<LocalServer> {
+    vec![
+        LocalServer {
+            id: "ollama",
+            kind: ProviderKind::Ollama,
+            base_url: ports::ollama_base_url(),
+            models_path: "/api/tags",
+        },
+        LocalServer {
+            id: "lmstudio",
+            kind: ProviderKind::OpenAiCompatible,
+            base_url: ports::lm_studio_base_url(),
+            models_path: "/models",
+        },
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
@@ -335,7 +338,7 @@ async fn detect_local_servers() -> Vec<Candidate> {
         Err(_) => return Vec::new(),
     };
     let mut candidates = Vec::new();
-    for server in LOCAL_SERVERS {
+    for server in local_servers() {
         let url = format!("{}{}", server.base_url, server.models_path);
         let Ok(response) = client.get(&url).send().await else {
             continue;
@@ -581,7 +584,7 @@ mod tests {
         let candidate = Candidate {
             provider_id: "ollama".into(),
             kind: ProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".into(),
+            base_url: ports::ollama_base_url(),
             api_key_ref: None,
             model: "llama3.2:latest".into(),
             source: "test".into(),
@@ -643,7 +646,7 @@ mod tests {
         let candidate = Candidate {
             provider_id: "ollama".into(),
             kind: ProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".into(),
+            base_url: ports::ollama_base_url(),
             api_key_ref: None,
             model: "llama3.2:latest".into(),
             source: "test".into(),

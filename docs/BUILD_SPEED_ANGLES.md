@@ -7,7 +7,7 @@ This supplements `BUILD_SPEED_IMPROVEMENT_PLAN.md`. These are the angles we had
 
 ## NEW ANGLE 1 — Duplicate crate versions are being compiled multiple times
 
-Measured from `Cargo.lock` and the actual rlibs in `C:\phx-t\release\build`:
+Measured from `Cargo.lock` and the actual rlibs in `$env:PHOENIX_TARGET_DIR\release\build`:
 
 | Crate | Versions in lock | Distinct rlibs built |
 |---|---|---|
