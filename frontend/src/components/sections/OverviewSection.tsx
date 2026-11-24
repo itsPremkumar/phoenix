@@ -244,7 +244,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
                             <h4 className="text-[13px] font-semibold leading-tight">{card.title}</h4>
                             {card.domain && (
                               <Badge tone={error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue"} title={error ?? detail ?? "Live count"}>
-                                {configuredOff ? "off by config" : count === null ? "â€” not reported" : `${count} live`}
+                                {configuredOff ? "off by config" : count === null ? "— not reported" : `${count} live`}
                               </Badge>
                             )}
                           </div>

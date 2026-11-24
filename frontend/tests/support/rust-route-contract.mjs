@@ -1,18 +1,74 @@
 // Test-only source pins. Registration/composition is not proof of live auth, storage, or E2E behavior.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { maskRust, rustFunctions } from "../../../scripts/surrealdb-audit.mjs";
 import { sourceDeclarations } from "../../../scripts/production-inventory.mjs";
 
-const API_SOURCE = new URL("../../../crates/hosts/phoenix-api/src/", import.meta.url);
-const PARITY_SOURCE = new URL("../../../crates/hosts/phoenix-api-parity/src/", import.meta.url);
+const HOSTS_SOURCE = new URL("../../../crates/hosts/", import.meta.url);
+const API_SOURCE = new URL("phoenix-api/src/", HOSTS_SOURCE);
+const PARITY_SOURCE = new URL("phoenix-api-parity/src/", HOSTS_SOURCE);
+
+/**
+ * Route modules move between the monolithic phoenix-api crate and the sibling
+ * phoenix-api-* host crates while refactors are in flight. Resolve a pin against
+ * its declared path first, then against the small set of plausible current
+ * homes. A module that cannot be found is a hard failure, never a skipped check.
+ */
+function candidateRoots(file, root) {
+  const parts = file.split("/");
+  const area = parts.length > 2 ? parts[1] : "";
+  const roots = [];
+  if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(area)) {
+    roots.push(new URL(`phoenix-api-${area}/src/`, HOSTS_SOURCE));
+  }
+  roots.push(root, API_SOURCE, PARITY_SOURCE);
+  try {
+    for (const entry of readdirSync(HOSTS_SOURCE, { withFileTypes: true })) {
+      if (entry.isDirectory() && /^phoenix-api(?:-[a-z0-9]+)+$/.test(entry.name)) {
+        roots.push(new URL(`${entry.name}/src/`, HOSTS_SOURCE));
+      }
+    }
+  } catch {
+    // Best effort: the explicit roots above still cover the known crates.
+  }
+  return [...new Map(roots.map((url) => [url.href, url])).values()];
+}
+
+/** Declared path, crate-local path without the `routes/` prefix, then flat basename. */
+function candidatePaths(file) {
+  const parts = file.split("/");
+  const paths = [file];
+  if (file.startsWith("routes/")) paths.push(file.slice("routes/".length));
+  paths.push(parts.at(-1));
+  return [...new Set(paths)];
+}
 
 function routerBody(file, operation, read, root = API_SOURCE) {
   assert.ok(!file.startsWith("/") && !file.includes(".."), "source pin must stay inside its crate source");
-  const text = read(new URL(file, root));
-  const body = rustFunctions(text).find((item) => item.operation === operation)?.body;
-  assert.ok(body, `${file} does not define ${operation}`);
-  return body;
+  const attempts = [];
+  for (const candidateRoot of candidateRoots(file, root)) {
+    for (const relative of candidatePaths(file)) {
+      const url = new URL(relative, candidateRoot);
+      let text;
+      try {
+        text = read(url);
+      } catch (error) {
+        attempts.push(`${url.pathname}: ${error.message}`);
+        continue;
+      }
+      if (typeof text !== "string" || !text.trim()) {
+        attempts.push(`${url.pathname}: no source text`);
+        continue;
+      }
+      const body = rustFunctions(text).find((item) => item.operation === operation)?.body;
+      if (body) return body;
+      attempts.push(`${url.pathname}: no ${operation}() function`);
+    }
+  }
+  assert.fail(
+    `Rust route module ${file} (${operation}) is missing from every known crate source. ` +
+      `Tried: ${attempts.join("; ")}`,
+  );
 }
 
 export function assertRustRoutes(required, { files, parityFiles, mounts, read = (file) => readFileSync(file, "utf8") }) {

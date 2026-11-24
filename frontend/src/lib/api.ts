@@ -185,7 +185,7 @@ export async function fetchThreads(limit?: number): Promise<Thread[]> {
 }
 
 export interface CreateThreadOptions {
-  /** Specialist bot owning this conversation â€” stored on the server thread. */
+  /** Specialist bot owning this conversation — stored on the server thread. */
   botName?: string | null;
   projectId?: string | null;
 }
@@ -376,7 +376,7 @@ function messageFromRow(message: any, index: number, toolResults?: Map<string, T
             status: "failed" as const,
           })),
         ],
-        // `null` when the Gateway stamped no time â€” never "now". Painting the
+        // `null` when the Gateway stamped no time — never "now". Painting the
         // page-load instant onto an unstamped history row makes a fabricated
         // time indistinguishable from a measured one (see lib/time.ts).
         createdAt: message.created_at || inner.created_at || null,
@@ -429,7 +429,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
     const status = typeof raw.status === "string" && TODO_STATUSES.has(raw.status) ? raw.status as TodoItem["status"] : "pending";
     items.push({
       id: typeof raw.id === "string" && raw.id ? raw.id : `todo-${items.length}`,
-      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}â€¦` : trimmed,
+      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}…` : trimmed,
       status,
       index: items.length,
     });
@@ -441,7 +441,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
  * Collapse feed rows that resolve to the same message id.
  *
  * The render list keys messages by `msg.id`, so two rows carrying the same id
- * â€” a re-journaled turn, or a legacy row whose message id equals the run id â€”
+ * — a re-journaled turn, or a legacy row whose message id equals the run id —
  * crash the chat view with a React duplicate-key error. The local archive merge
  * (`mergeMessages`) already treats same-id rows as one message; the direct
  * server-history path applies the same rule so both paths agree. First
@@ -583,13 +583,13 @@ export interface LLMProviderCatalogItem {
  *
  * The ladder and labels travel with the models on purpose. A client that
  * hardcodes its own copy of the rung order/labels drifts the moment a provider
- * adds a level, and the drift is invisible â€” the picker just shows a name the
+ * adds a level, and the drift is invisible — the picker just shows a name the
  * server has never heard of. An absent field means an older Gateway, so the
  * caller's fallback vocabulary applies; it is never invented as an empty list.
  */
 export interface ModelCatalog {
   models: AIModel[];
-  /** Canonical effort rungs, weakest â†’ strongest. */
+  /** Canonical effort rungs, weakest → strongest. */
   reasoningEffortLevels: string[];
   /** Display label per rung, keyed by the names above. */
   reasoningEffortLabels: Record<string, string>;
@@ -781,7 +781,7 @@ export async function searchCommands(q: string): Promise<SlashCommandInfo[]> {
       .filter((row): row is SlashCommandInfo => row !== null);
   } catch (err) {
     // Same contract as fetchCommands: a failed search must not render as
-    // "no command matches" â€” that is how a broken search looks like a real
+    // "no command matches" — that is how a broken search looks like a real
     // "there is no such command".
     throw err instanceof Error ? err : new ApiClientError("response");
   }
