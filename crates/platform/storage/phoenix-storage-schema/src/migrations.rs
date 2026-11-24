@@ -1,21 +1,20 @@
 //! Versioned, compile-time embedded SurrealDB schema migrations.
 //!
-//! The DDL that used to live exclusively in Rust string literals under
-//! [`crate::schema`] is now also checked in as `.surql` files under
-//! `config/migrations/`. This module embeds those files with `include_str!`,
-//! so there is no runtime filesystem access and no behaviour change for
-//! existing deployments.
+//! The DDL now lives solely in `.surql` files under `config/migrations/`.
+//! This module embeds those files with `include_str!`, so there is no runtime
+//! filesystem access and no behaviour change for existing deployments.
 //!
-//! New code should prefer [`migrations`] over the legacy
-//! `*_SCHEMA` constants. The constants remain public and unchanged for API
-//! compatibility (and because a number of tools parse the Rust source as a
-//! schema manifest).
+//! `schema::all_statements()` delegates to [`migration_statements`], keeping
+//! the historical statement sequence intact for every existing consumer. The
+//! only DDL constant still in `crate::schema` is `SUBSTRATE_SCHEMA`, retained
+//! because `phoenix-storage-contracts` consumes it as a `&[&str]` value.
 //!
 //! Each returned `&'static str` from [`migration_statements`] is one
 //! *statement group*: the exact contents of one of the original raw string
 //! literals. A group can contain several semicolon-separated DDL statements,
-//! mirroring the legacy `&[&str]` slices one-for-one. This deliberate 1:1
-//! mapping is verified by the unit tests at the bottom of this file.
+//! mirroring the legacy `&[&str]` slices one-for-one. The unit tests at the
+//! bottom of this file guard the resulting statement counts, key table
+//! definitions, deterministic ordering and non-empty groups.
 //!
 //! ## Runtime use
 //!
@@ -217,8 +216,8 @@ fn split_statements(file: &'static str) -> impl Iterator<Item = &'static str> {
 
 /// All base-schema DDL statement groups, in `all_statements()` order.
 ///
-/// The returned strings are byte-for-byte identical to the corresponding
-/// literals in the legacy `*_SCHEMA` constants.
+/// This is the single source of truth behind `schema::all_statements()`; the
+/// returned strings preserve the historical statement sequence byte-for-byte.
 pub fn migration_statements() -> Vec<&'static str> {
     MIGRATION_FILES
         .iter()
@@ -228,7 +227,7 @@ pub fn migration_statements() -> Vec<&'static str> {
 
 /// DDL statement groups for server-scoped permission overrides.
 ///
-/// Byte-for-byte equivalent to `crate::schema::SERVER_PERMISSIONS_SCHEMA`.
+/// Applied last, after all base-schema migration groups.
 pub fn server_permissions_statements() -> Vec<&'static str> {
     split_statements(SERVER_PERMISSIONS_FILE.content).collect()
 }
@@ -461,39 +460,59 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// The `.surql` files replaced the old Rust literals one-for-one: 213 base
+    /// statement groups plus one server-permissions group. Pinning the counts
+    /// catches accidental file deletions or duplicate separators.
     #[test]
-    fn migration_statement_count_matches_hardcoded_slices() {
-        let embedded = migration_statements();
-        let hardcoded = crate::schema::all_statements();
-        assert_eq!(
-            embedded.len(),
-            hardcoded.len(),
-            "migration files and hardcoded schema slices must contain the same number of statements"
-        );
+    fn migration_statement_counts_are_stable() {
+        assert_eq!(migration_statements().len(), 213);
+        assert_eq!(server_permissions_statements().len(), 1);
     }
 
     #[test]
-    fn migration_statements_are_byte_identical_to_hardcoded_slices() {
-        let embedded = migration_statements();
-        let hardcoded = crate::schema::all_statements();
-        assert_eq!(embedded.len(), hardcoded.len());
-        for (index, (from_file, from_const)) in embedded.iter().zip(hardcoded.iter()).enumerate() {
-            assert_eq!(
-                from_file, from_const,
-                "statement group {index} differs between .surql migration and Rust literal"
+    fn migration_statements_define_key_tables() {
+        let all: Vec<&'static str> = migration_statements()
+            .into_iter()
+            .chain(server_permissions_statements())
+            .collect();
+        for definition in [
+            "DEFINE TABLE IF NOT EXISTS memory_item",
+            "DEFINE TABLE IF NOT EXISTS session_peer",
+            "DEFINE TABLE IF NOT EXISTS phoenix_project",
+        ] {
+            assert!(
+                all.iter().any(|statement| statement.contains(definition)),
+                "migrations are missing `{definition}`"
             );
         }
     }
 
     #[test]
-    fn server_permissions_migration_matches_hardcoded_slice() {
-        let embedded = server_permissions_statements();
-        let hardcoded = crate::schema::SERVER_PERMISSIONS_SCHEMA;
-        assert_eq!(embedded.len(), hardcoded.len());
-        for (index, (from_file, from_const)) in embedded.iter().zip(hardcoded.iter()).enumerate() {
-            assert_eq!(
-                from_file, from_const,
-                "server permissions statement group {index} differs"
+    fn migration_statements_have_deterministic_order() {
+        let first = migrations(OwnerConfig::defaults());
+        let second = migrations(OwnerConfig::defaults());
+        let versions: Vec<u32> = first.iter().map(|migration| migration.version).collect();
+        assert_eq!(versions, (1..=22).chain(std::iter::once(99)).collect::<Vec<_>>());
+        for (left, right) in first.iter().zip(second.iter()) {
+            assert_eq!(left.name, right.name);
+            assert_eq!(left.statements, right.statements);
+        }
+        assert_eq!(migration_statements(), migration_statements());
+        assert_eq!(server_permissions_statements(), server_permissions_statements());
+    }
+
+    #[test]
+    fn migration_statement_groups_are_not_empty() {
+        for (index, statement) in migration_statements().iter().enumerate() {
+            assert!(
+                !statement.trim().is_empty(),
+                "base statement group {index} is empty"
+            );
+        }
+        for (index, statement) in server_permissions_statements().iter().enumerate() {
+            assert!(
+                !statement.trim().is_empty(),
+                "server permissions statement group {index} is empty"
             );
         }
     }

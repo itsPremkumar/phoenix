@@ -845,7 +845,7 @@ impl SurrealEngine {
     }
 
     pub async fn apply_server_permissions(&self) -> SurrealResult<()> {
-        for stmt in schema::SERVER_PERMISSIONS_SCHEMA {
+        for stmt in migrations::server_permissions_statements() {
             self.execute(stmt).await?;
         }
         Ok(())
