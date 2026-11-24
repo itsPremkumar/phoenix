@@ -74,7 +74,21 @@ use crate::providers::{
     ollama, openai,
 };
 
+/// Returns the provider definitions used by production call sites.
+///
+/// The on-disk catalog is preferred: when it yields at least one definition it
+/// is returned verbatim. Otherwise the embedded `FIXED_PROVIDERS` definitions
+/// are used, unchanged, as the safety net. Ordering is preserved in both cases.
 pub fn fixed_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
+    crate::declarative_loader::provider_configs_preferring_catalog()
+}
+
+/// Embedded provider definitions only.
+///
+/// This is the fallback used when the on-disk catalog is absent, unreadable or
+/// empty. It deliberately does not consult the config catalog so the loader can
+/// fall back without recursing into [`fixed_provider_configs`].
+pub(crate) fn embedded_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
     declarative_providers::fixed_provider_configs()
 }
 

@@ -1,9 +1,10 @@
-//! Optional runtime loader for the on-disk provider definition catalog.
+//! Runtime loader for the on-disk provider definition catalog.
 //!
-//! This module is purely additive: the embedded `FIXED_PROVIDERS` definitions
-//! and `fixed_provider_configs()` remain unchanged and are still the fallback
-//! for every existing call site. The loader makes the config-driven source
-//! available so a later pass can switch over without touching those callers.
+//! The config-driven catalog is now the preferred source for
+//! [`fixed_provider_configs`](crate::providers::declarative::fixed_provider_configs).
+//! When the catalog yields no definitions, the embedded `FIXED_PROVIDERS`
+//! definitions are used unchanged as the safety net. The embedded catalog,
+//! `include_dir!` and `FIXED_PROVIDERS` are intentionally left in place.
 
 use std::{
     ffi::OsStr,
@@ -37,6 +38,31 @@ pub fn config_provider_definitions() -> &'static [DeclarativeProviderConfig] {
             load_config_provider_definitions_from_env(std::env::var_os(CATALOG_DIR_ENV).as_deref())
         })
         .as_slice()
+}
+
+/// Returns the provider definitions production should use.
+///
+/// The cached on-disk catalog is tried first; a non-empty result wins. An
+/// empty result (including when `PHOENIX_PROVIDER_CATALOG_DIR` points at a
+/// missing/unreadable directory) falls back to the embedded definitions.
+pub(crate) fn provider_configs_preferring_catalog() -> anyhow::Result<Vec<DeclarativeProviderConfig>>
+{
+    prefer_config_or_embedded(config_provider_definitions().to_vec())
+}
+
+/// Selects config-driven definitions when present, otherwise the embedded ones.
+///
+/// Takes the already-loaded config definitions explicitly so this precedence
+/// rule can be unit tested without touching process-global environment or the
+/// [`CONFIG_PROVIDER_DEFINITIONS`] cache.
+fn prefer_config_or_embedded(
+    from_config: Vec<DeclarativeProviderConfig>,
+) -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
+    if from_config.is_empty() {
+        crate::providers::declarative::embedded_provider_configs()
+    } else {
+        Ok(from_config)
+    }
 }
 
 fn load_config_provider_definitions_from_env(
@@ -200,9 +226,72 @@ mod tests {
 
     #[test]
     fn missing_catalog_dir_from_env_returns_empty() {
-        let missing = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("definitely-missing-provider-catalog");
+        let missing =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("definitely-missing-provider-catalog");
         let definitions = load_config_provider_definitions_from_env(Some(missing.as_os_str()));
         assert!(definitions.is_empty());
+    }
+
+    fn temp_catalog_dir(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "phoenix-provider-catalog-{label}-{}-{nonce}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn explicit_catalog_override_is_preferred_over_embedded() {
+        let dir = temp_catalog_dir("override");
+        std::fs::create_dir_all(&dir).expect("temp catalog dir should be creatable");
+        std::fs::write(dir.join("groq.json"), crate::providers::groq::JSON)
+            .expect("copied provider definition should be writable");
+
+        let definitions = load_config_provider_definitions_from_env(Some(dir.as_os_str()));
+        assert_eq!(
+            definitions.len(),
+            1,
+            "override should discover exactly the copied provider"
+        );
+        assert_eq!(definitions[0].name, "groq");
+
+        let selected = prefer_config_or_embedded(definitions).expect("selection should succeed");
+        assert_eq!(
+            selected.len(),
+            1,
+            "config definitions should win over the embedded catalog"
+        );
+        assert_eq!(selected[0].name, "groq");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_catalog_override_falls_back_to_embedded_unchanged() {
+        let missing = temp_catalog_dir("invalid").join("does-not-exist");
+        let definitions = load_config_provider_definitions_from_env(Some(missing.as_os_str()));
+        assert!(
+            definitions.is_empty(),
+            "invalid override must not discover any definitions"
+        );
+
+        let selected = prefer_config_or_embedded(definitions).expect("selection should succeed");
+        let embedded = crate::providers::declarative::embedded_provider_configs()
+            .expect("embedded providers should load");
+        assert_eq!(selected.len(), embedded.len());
+        assert!(
+            selected
+                .iter()
+                .map(|config| config.name.as_str())
+                .eq(embedded.iter().map(|config| config.name.as_str())),
+            "fallback should be the embedded list, unchanged and in the same order"
+        );
+        assert!(
+            selected.iter().any(|config| config.name == "groq"),
+            "embedded fallback should contain a known provider"
+        );
     }
 }
