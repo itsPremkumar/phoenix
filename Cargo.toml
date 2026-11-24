@@ -190,6 +190,9 @@ members = [
 "crates/platform/storage/phoenix-storage-swarm-repos",
 "crates/platform/storage/phoenix-storage-work-repos",
 "crates/platform/storage/phoenix-storage-memory-records",
+"crates/platform/storage/phoenix-storage-misc-repos",
+"crates/platform/storage/phoenix-storage-continuity",
+"crates/platform/storage/phoenix-storage-persistence",
 "crates/platform/storage/phoenix-storage-memory-graph",
 "crates/platform/storage/phoenix-storage-company-repos",
 "crates/platform/storage/phoenix-storage-evolution-repos",
@@ -218,6 +221,9 @@ phoenix-storage-core-repos = { path = "crates/platform/storage/phoenix-storage-c
 phoenix-storage-swarm-repos = { path = "crates/platform/storage/phoenix-storage-swarm-repos" }
 phoenix-storage-work-repos = { path = "crates/platform/storage/phoenix-storage-work-repos" }
 phoenix-storage-memory-records = { path = "crates/platform/storage/phoenix-storage-memory-records" }
+phoenix-storage-misc-repos = { path = "crates/platform/storage/phoenix-storage-misc-repos" }
+phoenix-storage-continuity = { path = "crates/platform/storage/phoenix-storage-continuity" }
+phoenix-storage-persistence = { path = "crates/platform/storage/phoenix-storage-persistence" }
 phoenix-storage-memory-graph = { path = "crates/platform/storage/phoenix-storage-memory-graph" }
 phoenix-storage-company-repos = { path = "crates/platform/storage/phoenix-storage-company-repos" }
 phoenix-storage-evolution-repos = { path = "crates/platform/storage/phoenix-storage-evolution-repos" }

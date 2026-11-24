@@ -1,0 +1,29 @@
+[package]
+name = "phoenix-storage-continuity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-artifacts = { workspace = true }
+phoenix-storage-contracts = { workspace = true }
+phoenix-storage-core-repos = { workspace = true }
+phoenix-surreal-engine = { workspace = true }
+phoenix-storage-records = { workspace = true }
+phoenix-storage-schema = { workspace = true }
+phoenix-plugin-sdk.workspace = true
+axum.workspace = true
+tracing.workspace = true
+phoenix-storage-persistence = { workspace = true }
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+surrealdb.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+
+

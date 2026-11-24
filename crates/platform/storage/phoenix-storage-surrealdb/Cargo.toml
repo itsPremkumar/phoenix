@@ -32,6 +32,9 @@ phoenix-storage-core-repos = { workspace = true }
 phoenix-storage-swarm-repos = { workspace = true }
 phoenix-storage-work-repos = { workspace = true }
 phoenix-storage-memory-records = { workspace = true }
+phoenix-storage-misc-repos = { workspace = true }
+phoenix-storage-continuity = { workspace = true }
+phoenix-storage-persistence = { workspace = true }
 phoenix-storage-memory-graph = { workspace = true }
 phoenix-storage-company-repos = { workspace = true }
 phoenix-storage-evolution-repos = { workspace = true }

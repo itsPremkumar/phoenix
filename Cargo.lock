@@ -10535,6 +10535,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-continuity"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
+ "phoenix-storage-artifacts",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-persistence",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-contracts"
 version = "0.1.0"
 dependencies = [
@@ -10678,6 +10703,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-misc-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-live",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-persistence"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-records"
 version = "0.1.0"
 dependencies = [
@@ -10713,6 +10784,7 @@ dependencies = [
  "phoenix-storage-attachments",
  "phoenix-storage-backup",
  "phoenix-storage-company-repos",
+ "phoenix-storage-continuity",
  "phoenix-storage-contracts",
  "phoenix-storage-core-repos",
  "phoenix-storage-evolution-repos",
@@ -10720,6 +10792,8 @@ dependencies = [
  "phoenix-storage-live",
  "phoenix-storage-memory-graph",
  "phoenix-storage-memory-records",
+ "phoenix-storage-misc-repos",
+ "phoenix-storage-persistence",
  "phoenix-storage-records",
  "phoenix-storage-schema",
  "phoenix-storage-swarm-repos",
