@@ -107,6 +107,10 @@ const inspector = await loadFile("runs-inspector");
 
 const jsxRuntime = { react: resolveUrl("react"), "react/jsx-runtime": resolveUrl("react/jsx-runtime") };
 const lucide = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
+// The status → icon/colour tables now live in their own lib module. Emit it as
+// a sibling so the rewritten import resolves as a real file, like every other
+// dependency in this graph; its own lucide import is pointed at the same bundle.
+const uiCatalogRef = emit("ui-catalog", compile("../../src/lib/ui-catalog.ts", { specifiers: { "lucide-react": lucide } }));
 const timeRef = emit("time", compile("../../src/lib/time.ts"));
 // UI primitives import browser focus/scroll helpers. Server-rendered markup
 // tests do not exercise those effects, so emit explicit no-op hooks rather
@@ -120,7 +124,7 @@ const a11yRef = emit(
 const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef } }));
 const toolPillRef = emit(
   "ToolPill",
-  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide } })
+  compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef } })
 );
 // The picker filter and the timeline filter each own a pure client module, and
 // the timeline also moved into its own component so it can own its controls.

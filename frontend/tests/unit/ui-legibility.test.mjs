@@ -37,6 +37,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { uiCatalogUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -1454,7 +1455,10 @@ const chatViewSource = read("../../src/components/ChatView.tsx");
 // regex block out of the view's source, which meant this suite asserted against
 // whatever prose happened to sit between two braces; it is now the real module.
 const { freeCatalogTone, FREE_TONE_DOT } = await load(
-  transpile(read("../../src/lib/freeCatalogTone.ts")),
+  transpile(read("../../src/lib/freeCatalogTone.ts")).replace(
+    /from\s+"\.\/ui-catalog"/,
+    `from "${uiCatalogUrl()}"`,
+  ),
 );
 
 test("a catalog the server calls 1/10 healthy is not drawn green", () => {

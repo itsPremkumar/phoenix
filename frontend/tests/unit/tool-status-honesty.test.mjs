@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
-import { moduleUrl } from "../support/test-modules.mjs";
+import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -42,7 +42,11 @@ const pillCode = transpile(read("../../src/components/ToolPill.tsx"), { jsx: ts.
   // are pointed at the real packages on disk.
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
   .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
-  .replace(/from\s+"lucide-react"/, `from "${pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href}"`);
+  .replace(/from\s+"lucide-react"/, `from "${pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href}"`)
+  // The status → icon/colour tables moved into lib/ui-catalog. Point the
+  // component at the transpiled catalog instead of the bare path alias, which a
+  // data-URL module cannot resolve.
+  .replace(/from\s+"@\/lib\/ui-catalog"/, `from "${uiCatalogUrl()}"`);
 
 const { ToolPill, toolStatusView } = await load(pillCode);
 const { createElement } = await import(resolveUrl("react"));
