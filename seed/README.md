@@ -20,8 +20,8 @@ the database contains.
 | `006_kanban_cards.surql` | 4 starter kanban cards (`task`) |
 | `007_company.surql` | starter company (`phoenix_company_document`) |
 | `templates/blueprints.rs` | company blueprint definitions (loaded by `phoenix-company-workspace`) |
-| `templates/*.json` | archetype and project-template catalogs |
-| `catalogs/free-models.json` | frontend free-model fallback catalog |
+| `templates/project-templates.json` | project-template catalog (generated into the frontend) |
+| `008_config.surql` | blueprints, archetypes and free-model catalogs (the active seed; older standalone JSON copies were removed) |
 | `frontend-demo/demo-data.ts` | sample entities for the gated Overview preview |
 | `import.ps1` | applies every `.surql` in filename order to the running DB |
 

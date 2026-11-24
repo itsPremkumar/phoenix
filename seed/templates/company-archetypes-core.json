@@ -1,7 +1,0 @@
-[
-  ["company", "Autonomous AI Company & Startup", "A full enterprise company: executive, product & engineering, security & SRE, and research & growth."],
-  ["open_source", "Open Source Maintainer Collective", "Continuous repository maintenance, issue triage, PR review, SemVer releases, and documentation."],
-  ["security_soc", "24/7 Security Operations Center & Red/Blue Swarm", "Continuous telemetry monitoring, CVE hunting, automated patch synthesis, and penetration testing."],
-  ["research_lab", "Autonomous Scientific & Discovery Lab", "Literature crawling, hypothesis generation, simulation execution, and paper synthesis."],
-  ["custom", "Dynamic Custom Collective", "A perpetual organization synthesized from any prompt — a game studio, data pipeline, newsroom, or trading desk."]
-]
