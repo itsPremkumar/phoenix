@@ -115,14 +115,26 @@ if ($Dev -or (Test-Port -Port $script:DevUiPort)) {
 Write-Log "Launching UI window for $uiUrl"
 
 # 5. Launch Dedicated Standalone Application Window
-$edgeExe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-$chromeExe = "C:\Program Files\Google\Chrome\Application\chrome.exe"
-$browser = $null
-
-if (Test-Path $edgeExe) {
-    $browser = $edgeExe
-} elseif (Test-Path $chromeExe) {
-    $browser = $chromeExe
+# Resolve the browser without baking in Program Files paths. Operators can set
+# PHOENIX_BROWSER explicitly; otherwise use Windows App Paths / PATH lookup.
+$browser = $env:PHOENIX_BROWSER
+if (-not $browser) {
+    foreach ($appName in @('msedge.exe', 'chrome.exe')) {
+        $appPath = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$appName" -ErrorAction SilentlyContinue
+        if ($appPath -and (Test-Path $appPath.'(default)')) {
+            $browser = $appPath.'(default)'
+            break
+        }
+    }
+}
+if (-not $browser) {
+    foreach ($commandName in @('msedge', 'chrome')) {
+        $command = Get-Command $commandName -ErrorAction SilentlyContinue
+        if ($command) {
+            $browser = $command.Source
+            break
+        }
+    }
 }
 
 if ($browser) {
