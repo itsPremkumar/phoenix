@@ -13,6 +13,25 @@ $ErrorActionPreference = "Stop"
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/config.ps1')
 
+# Seed files ship with the default owner ids baked into their SurrealQL. Read
+# the configured values so a custom owner scope is honoured at import time
+# instead of forcing every operator to edit the seed files by hand.
+$localOwner = 'local-user'
+$legacyOwner = '__legacy__'
+$ownerConfigPath = Join-Path $script:RepoRoot 'config/owner.json'
+if (Test-Path -LiteralPath $ownerConfigPath) {
+  $ownerConfig = Get-Content -LiteralPath $ownerConfigPath -Raw | ConvertFrom-Json
+  if ($ownerConfig.local_owner_scope) { $localOwner = [string]$ownerConfig.local_owner_scope }
+  if ($ownerConfig.legacy_owner) { $legacyOwner = [string]$ownerConfig.legacy_owner }
+}
+if ($env:PHOENIX_LOCAL_OWNER_SCOPE) { $localOwner = $env:PHOENIX_LOCAL_OWNER_SCOPE }
+if ($env:PHOENIX_LEGACY_OWNER) { $legacyOwner = $env:PHOENIX_LEGACY_OWNER }
+foreach ($ownerId in @($localOwner, $legacyOwner)) {
+  if ($ownerId -notmatch '^[A-Za-z0-9_-]{1,128}$' -or $localOwner -eq $legacyOwner) {
+    throw "Invalid owner id in config/owner.json: '$ownerId' (expected 1-128 letters, digits, _ or -, and the two ids must differ)"
+  }
+}
+
 $seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
 
@@ -47,6 +66,14 @@ $pass = (Get-Content $PassFile -Raw).Trim()
 
 Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
   Write-Host "Importing $($_.Name)"
-  & $Cli import --endpoint $Endpoint --namespace $Namespace --database $Database --username $User --password $pass $_.FullName
-  if ($LASTEXITCODE -ne 0) { throw "Failed to import $($_.Name)" }
+  $sourceText = Get-Content -LiteralPath $_.FullName -Raw
+  $resolvedText = $sourceText.Replace("'local-user'", "'$localOwner'").Replace("'__legacy__'", "'$legacyOwner'")
+  $tempSeed = Join-Path $env:TEMP "phoenix-seed-$($_.Name)"
+  try {
+    [System.IO.File]::WriteAllText($tempSeed, $resolvedText, [System.Text.UTF8Encoding]::new($false))
+    & $Cli import --endpoint $Endpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed
+    if ($LASTEXITCODE -ne 0) { throw "Failed to import $($_.Name)" }
+  } finally {
+    if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }
+  }
 }

@@ -22,13 +22,13 @@ wins over the config file. A CLI flag wins over everything.
 | A Cargo target directory | `PHOENIX_TARGET_DIR` env var (scripts fall back to `%TEMP%\phoenix-target`). |
 | Pinned tool versions | `config/versions.json`. |
 | An API key / password | **Never** in source. Use `env:NAME` or `file:PATH` in `phoenix.toml` / `llm.yaml`. Local template: `config/secrets.example.env`. |
-| The local owner ID / session cookie | `config/owner.json`. |
+| The local owner ID / session cookie | `config/owner.json`. The seed importer (`seed/import.ps1`) substitutes its values into `seed/*.surql` at import time, so the seeds stay portable. |
 | Provider quota/pricing claims shown in the UI | `config/catalogs/quota-claims.json`. The frontend reads it from `GET /api/models/providers/quota-claims`; no strings are baked into the page code. |
 | A storage key, invite scheme, or SSE payload key | `config/protocol.json`, then regenerate `frontend/src/lib/generated/protocol.ts`. **These are wire/storage contracts — changing a value strands existing data. Prefer adding a new key.** |
 | A schema for a config file | `config/schema/*.schema.json`. |
-| A provider/model catalog | `crates/kernel/phoenix-config/catalog/`, `profiles/`, or `config/catalogs/` (migration in progress). |
-| A default timeout/budget/limit | `phoenix.toml` / `llm.yaml` (config) or `crates/kernel/phoenix-config/src/lib.rs` (built-in fallback). |
-| A database table definition | Still in `crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs`; moving to `config/migrations/*.surql` is Phase 4 of the plan. |
+| A provider/model catalog | `config/catalogs/models.yaml` and `config/catalogs/profiles.toml` (with embedded blobs as fallback), or `config/catalogs/providers/*.json` for individual providers. |
+| A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then `phoenix.toml` / `llm.yaml`; built-in Rust literals are last-resort fallbacks. |
+| A database table definition | `config/migrations/*.surql` — the single source of truth. The runtime runner tracks versions/checksums in `schema_version`. |
 
 ## Shared PowerShell helpers
 
