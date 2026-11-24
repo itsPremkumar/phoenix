@@ -67,7 +67,7 @@ struct Route {
     taken: Option<bool>,
 }
 
-pub(super) async fn query<T: SurrealValue>(
+pub async fn query<T: SurrealValue>(
     transaction: &mut Transaction<Any>,
     statement: &str,
     parameters: Vec<Param>,
@@ -93,7 +93,7 @@ fn checked_usage(current: u64, incoming: i64) -> SurrealResult<u64> {
         .ok_or_else(|| SurrealError::Record("persisted execution usage overflowed".into()))
 }
 
-pub(super) async fn budget_snapshot(
+pub async fn budget_snapshot(
     transaction: &mut Transaction<Any>,
     owner: &str,
     tasks: Vec<RecordId>,
@@ -272,7 +272,7 @@ fn budget_blockers(label: &str, budget: Budget, used: BudgetSnapshot) -> Vec<Str
     blockers
 }
 
-pub(super) async fn goal_budget(
+pub async fn goal_budget(
     transaction: &mut Transaction<Any>,
     task: &TaskRecord,
     owner: &str,
@@ -320,12 +320,12 @@ pub(super) async fn goal_budget(
     }))
 }
 
-pub(super) struct DispatchCheck {
+pub struct DispatchCheck {
     pub blockers: Vec<String>,
     pub fences: Vec<RecordId>,
 }
 
-pub(super) async fn swarm_budget(
+pub async fn swarm_budget(
     transaction: &mut Transaction<Any>,
     task: &TaskRecord,
     owner: &str,
@@ -392,7 +392,7 @@ pub(super) async fn swarm_budget(
     }))
 }
 
-pub(super) async fn check(
+pub async fn check(
     transaction: &mut Transaction<Any>,
     task: &TaskRecord,
     owner: &str,

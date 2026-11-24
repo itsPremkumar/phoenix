@@ -102,7 +102,7 @@ struct EventRecord {
     created_at: Datetime,
 }
 #[derive(Debug, Clone, SurrealValue)]
-pub(super) struct SwarmPlanRevisionRecord {
+pub struct SwarmPlanRevisionRecord {
     record_id: String,
     swarm_id: RecordId,
     pub(super) version: i64,
@@ -117,7 +117,7 @@ pub(super) struct SwarmPlanRevisionRecord {
     reviewed_at: Option<Datetime>,
 }
 #[derive(Debug, Clone, SurrealValue)]
-pub(super) struct PlanVersionRecord {
+pub struct PlanVersionRecord {
     pub(super) version: i64,
 }
 

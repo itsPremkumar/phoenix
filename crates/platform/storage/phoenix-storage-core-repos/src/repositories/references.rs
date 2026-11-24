@@ -13,7 +13,7 @@ struct ThreadContext {
     record_id: String,
 }
 
-pub(crate) async fn verify_run_thread(
+pub async fn verify_run_thread(
     tx: &mut surrealdb::method::Transaction<Any>,
     owner: &str,
     run_id: Option<&str>,

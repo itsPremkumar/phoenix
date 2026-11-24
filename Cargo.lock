@@ -10513,6 +10513,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-company-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-contracts"
 version = "0.1.0"
 dependencies = [
@@ -10532,6 +10553,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-core-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-evolution-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-governance-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-live"
 version = "0.1.0"
 dependencies = [
@@ -10543,6 +10628,27 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "phoenix-storage-memory-graph"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -10580,8 +10686,13 @@ dependencies = [
  "phoenix-storage-artifacts",
  "phoenix-storage-attachments",
  "phoenix-storage-backup",
+ "phoenix-storage-company-repos",
  "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-evolution-repos",
+ "phoenix-storage-governance-repos",
  "phoenix-storage-live",
+ "phoenix-storage-memory-graph",
  "phoenix-storage-records",
  "phoenix-storage-schema",
  "phoenix-surreal-engine",

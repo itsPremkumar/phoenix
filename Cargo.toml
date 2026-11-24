@@ -186,6 +186,11 @@ members = [
     "crates/platform/storage/phoenix-storage-live",
     "crates/platform/storage/phoenix-storage-backup",
 "crates/platform/storage/phoenix-storage-contracts",
+"crates/platform/storage/phoenix-storage-core-repos",
+"crates/platform/storage/phoenix-storage-memory-graph",
+"crates/platform/storage/phoenix-storage-company-repos",
+"crates/platform/storage/phoenix-storage-evolution-repos",
+"crates/platform/storage/phoenix-storage-governance-repos",
 ]
 
 [workspace.package]
@@ -206,6 +211,11 @@ phoenix-storage-attachments = { path = "crates/platform/storage/phoenix-storage-
 phoenix-storage-live = { path = "crates/platform/storage/phoenix-storage-live" }
 phoenix-storage-backup = { path = "crates/platform/storage/phoenix-storage-backup" }
 phoenix-storage-contracts = { path = "crates/platform/storage/phoenix-storage-contracts" }
+phoenix-storage-core-repos = { path = "crates/platform/storage/phoenix-storage-core-repos" }
+phoenix-storage-memory-graph = { path = "crates/platform/storage/phoenix-storage-memory-graph" }
+phoenix-storage-company-repos = { path = "crates/platform/storage/phoenix-storage-company-repos" }
+phoenix-storage-evolution-repos = { path = "crates/platform/storage/phoenix-storage-evolution-repos" }
+phoenix-storage-governance-repos = { path = "crates/platform/storage/phoenix-storage-governance-repos" }
 phoenix-api-governance = { path = "crates/hosts/phoenix-api-governance" }
 phoenix-api-evolution = { path = "crates/hosts/phoenix-api-evolution" }
 phoenix-goal-engine = { path = "crates/plugins/delegation/phoenix-goal-engine" }

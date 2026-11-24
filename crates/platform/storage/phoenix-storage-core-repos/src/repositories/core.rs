@@ -691,7 +691,7 @@ impl SurrealCoreStore {
         &self.engine
     }
 
-    pub(crate) fn id(table: &str, identifier: &str) -> RecordId {
+    pub fn id(table: &str, identifier: &str) -> RecordId {
         RecordId::new(table, identifier)
     }
 
