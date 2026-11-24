@@ -189,7 +189,7 @@ pub mod runner;
 
 pub type JobResult<T> = Result<T, MemoryError>;
 
-pub(crate) fn storage_error(message: impl std::fmt::Display) -> MemoryError {
+pub fn storage_error(message: impl std::fmt::Display) -> MemoryError {
     MemoryError::Storage(message.to_string())
 }
 
@@ -222,7 +222,7 @@ pub const CALIBRATION_FLOOR: f64 = 0.35;
 
 pub const SCAN_LIMIT: usize = 512;
 
-pub(crate) fn now_rfc3339() -> String {
+pub fn now_rfc3339() -> String {
     phoenix_utils::time::now_rfc3339()
 }
 
@@ -437,7 +437,7 @@ pub struct FactSelector {
     pub limit: usize,
 }
 
-pub(crate) fn is_valid_at(valid_from: Option<&str>, valid_until: Option<&str>, at: &str) -> bool {
+pub fn is_valid_at(valid_from: Option<&str>, valid_until: Option<&str>, at: &str) -> bool {
     let from_ok = match valid_from {
         Some(from) => instant_le(from, at),
         None => true,
@@ -578,7 +578,7 @@ pub trait SubstrateApi: Send + Sync {
 
 pub type Substrate = Arc<dyn SubstrateApi>;
 
-pub(crate) fn job_request(owner: &str, workspace: &str, content: &str) -> RememberRequest {
+pub fn job_request(owner: &str, workspace: &str, content: &str) -> RememberRequest {
     let mut req = RememberRequest::new(owner, workspace, content);
     req.workspace = Some(workspace.to_string());
     req

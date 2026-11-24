@@ -7,28 +7,28 @@ pub use phoenix_storage_surrealdb as storage_backend;
 use phoenix_storage_surrealdb::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
-pub use phoenix_memory_support::operations::backup;
-pub use phoenix_memory_retrieval::retrieval::benchmark;
-pub use phoenix_memory_cognition::cognition::consensus;
-pub use phoenix_memory_cognition::cognition::consequence;
+pub use phoenix_memory_support::backup;
+pub use phoenix_memory_retrieval::benchmark;
+pub use phoenix_memory_cognition::consensus;
+pub use phoenix_memory_cognition::consequence;
 pub use phoenix_memory_service::consolidation;
 pub use phoenix_memory_service::context;
 pub use phoenix_memory_service::decay;
-pub use phoenix_memory_cognition::cognition::epistemic;
-pub use phoenix_memory_cognition::cognition::failure;
+pub use phoenix_memory_cognition::epistemic;
+pub use phoenix_memory_cognition::failure;
 pub use phoenix_memory_service::grounding;
-pub use phoenix_memory_support::operations::health;
+pub use phoenix_memory_support::health;
 pub use phoenix_memory_retrieval::memory_tools;
-pub use phoenix_memory_support::plugins::plugin;
+pub use phoenix_memory_support::plugin;
 pub use phoenix_memory_types::policy;
-pub use phoenix_memory_cognition::cognition::preferences;
+pub use phoenix_memory_cognition::preferences;
 pub use phoenix_memory_retrieval::retrieval;
 pub use phoenix_memory_service::agentic_router;
-pub mod router;
-pub use phoenix_memory_cognition::lifecycle::sentinel;
+pub use phoenix_memory_support::router;
+pub use phoenix_memory_cognition::sentinel;
 pub use phoenix_memory_service::service;
 pub use phoenix_memory_retrieval::strategies;
-pub use phoenix_memory_cognition::cognition::summarize;
+pub use phoenix_memory_cognition::summarize;
 pub use phoenix_memory_types::types;
 
 pub use phoenix_memory_brain::brain;
@@ -66,7 +66,7 @@ pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
 pub use plugin::{
     MemoryBackupService, MemoryBenchmarkService, MemoryDecayAssessment, MemoryDecayService,
     MemoryHealthService, MemoryPlugin, MemoryRerankerPlugin, MemoryRerankerRegistry,
-    MemoryRerankerRegistryPlugin, MemoryRetrievalPlugin, MemoryServiceBinding,
+    MemoryRerankerRegistryPlugin, MemoryRetrievalPlugin,
     FAILURE_RECOVERY_PLUGIN, FAILURE_RECOVERY_SERVICE, MEMORY_RERANKER_REGISTRY_PLUGIN,
     MEMORY_RERANKER_REGISTRY_SERVICE, TRUST_RERANKER_PLUGIN,
 };
@@ -90,7 +90,7 @@ pub use service::{
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
-pub use phoenix_memory_service::{MemoryError, content_hash};
+pub use phoenix_memory_service::{MemoryError, content_hash, MemoryServiceBinding};
 
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -334,6 +334,12 @@ mod agent_memory_tests {
         assert!(hits.is_empty());
     }
 }
+
+
+
+
+
+
 
 
 
