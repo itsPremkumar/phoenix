@@ -2,9 +2,9 @@ pub mod apex;
 pub use phoenix_api_company_core::companies;
 pub use phoenix_api_company_core::company;
 pub use phoenix_api_company_core::company_blueprints;
-pub mod enterprise_pipeline;
-pub mod enterprise_releases;
-pub mod war_rooms;
+pub use phoenix_api_company_enterprise::enterprise_pipeline;
+pub use phoenix_api_company_enterprise::enterprise_releases;
+pub use phoenix_api_company_enterprise::war_rooms;
 pub mod workforce;
 pub mod workforce_restart_recovery;
 
@@ -70,3 +70,4 @@ pub fn router() -> Router<AppState> {
         .merge(workforce::router())
         .merge(workforce_restart_recovery::router())
 }
+

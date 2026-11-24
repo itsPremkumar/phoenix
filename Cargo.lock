@@ -8171,12 +8171,14 @@ dependencies = [
  "phoenix-api-cognitive",
  "phoenix-api-collaboration",
  "phoenix-api-company-core",
+ "phoenix-api-company-enterprise",
  "phoenix-api-core",
  "phoenix-api-evolution",
  "phoenix-api-execution",
  "phoenix-api-governance",
  "phoenix-api-kernel",
  "phoenix-api-parity-completion",
+ "phoenix-api-parity-ext",
  "phoenix-api-parity-peer",
  "phoenix-api-shared-helpers",
  "phoenix-apply-patch",
@@ -8304,6 +8306,34 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-api-company-enterprise"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "hex",
+ "phoenix-agent",
+ "phoenix-api-kernel",
+ "phoenix-api-shared-helpers",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-memory",
+ "phoenix-models",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "phoenix-tools",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -8456,6 +8486,34 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "phoenix-api-parity-ext"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "hex",
+ "phoenix-agent",
+ "phoenix-api-kernel",
+ "phoenix-api-shared-helpers",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-memory",
+ "phoenix-models",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "phoenix-tools",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9959,6 +10017,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

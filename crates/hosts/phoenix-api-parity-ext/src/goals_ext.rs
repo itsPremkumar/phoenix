@@ -56,7 +56,7 @@ fn alpha_timestamp(record: &phoenix_storage_surrealdb::LedgerRecord, field: &str
     }
 }
 
-pub(super) fn alpha_contract_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
+pub fn alpha_contract_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     json!({
         "id": record.record_id,
         "owner_id": record.owner_id,
@@ -152,7 +152,7 @@ fn alpha_attempt_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value
     })
 }
 
-pub(super) fn require_goal_contract_permission(
+pub fn require_goal_contract_permission(
     state: &AppState,
     principal: &Principal,
     action: Action,

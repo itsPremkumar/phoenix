@@ -2,23 +2,23 @@ pub use phoenix_api_shared_helpers::parity_helpers::*;
 use phoenix_api_kernel::AppState;
 
 pub mod agents_ext;
-pub mod apex_tail;
-pub mod arena_ext;
-pub mod autonomy;
+pub use phoenix_api_parity_ext::apex_tail;
+pub use phoenix_api_parity_ext::arena_ext;
+pub use phoenix_api_parity_ext::autonomy;
 pub mod channels_ext;
 pub mod company_ops;
 pub use phoenix_api_parity_completion::completion;
 pub use phoenix_api_parity_completion::completion_engine;
-pub mod evolution_ext;
+pub use phoenix_api_parity_ext::evolution_ext;
 pub mod free_router;
-pub mod gateway_aliases;
-pub mod goals_ext;
+pub use phoenix_api_parity_ext::gateway_aliases;
+pub use phoenix_api_parity_ext::goals_ext;
 pub mod harness;
-pub mod integrations;
+pub use phoenix_api_parity_ext::integrations;
 pub mod intelligence;
-pub mod mcp_ext;
-pub mod missions_ext;
-pub mod mods_ext;
+pub use phoenix_api_parity_ext::mcp_ext;
+pub use phoenix_api_parity_ext::missions_ext;
+pub use phoenix_api_parity_ext::mods_ext;
 pub mod office;
 pub mod ops_tail;
 pub use phoenix_api_parity_peer::peer_delivery;
@@ -31,7 +31,7 @@ pub mod projects;
 pub mod scheduled;
 pub mod surfaces;
 pub mod tail;
-pub mod workflows_ext;
+pub use phoenix_api_parity_ext::workflows_ext;
 
 use axum::Router;
 
@@ -63,4 +63,5 @@ pub fn router() -> Router<AppState> {
         .merge(workflows_ext::router())
         .merge(tail::router())
 }
+
 
