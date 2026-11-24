@@ -13,3 +13,5 @@ reqwest.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Needed by the Windows proxy auto-detection backend (WinHttp + Foundation).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
