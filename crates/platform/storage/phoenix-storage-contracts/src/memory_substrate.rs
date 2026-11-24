@@ -8,7 +8,7 @@ use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema::{
     EMBEDDING_DIMENSION, MEMORY_BLACKBOARD_TABLE, MEMORY_PARAMETRIC_REGISTRY_TABLE,
-    MEMORY_RECALLED_EDGE_TABLE, MEMORY_TABLE, SESSION_TABLE, SUBSTRATE_SCHEMA,
+    MEMORY_RECALLED_EDGE_TABLE, MEMORY_TABLE, SESSION_TABLE,
 };
 
 pub const CALIBRATION_FLOOR: f64 = 0.35;
@@ -1009,7 +1009,7 @@ impl MemorySubstrate {
     }
 
     pub async fn apply_schema(&self) -> SurrealResult<()> {
-        for statement in SUBSTRATE_SCHEMA {
+        for statement in phoenix_storage_schema::migrations::substrate_statements() {
             self.engine.execute(statement).await?;
         }
         Ok(())

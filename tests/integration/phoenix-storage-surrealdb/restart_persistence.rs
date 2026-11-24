@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{Duration, Utc};
 use phoenix_storage_surrealdb::memory_substrate::{MemorySubstrate, RememberRequest};
-use phoenix_storage_surrealdb::schema::SUBSTRATE_SCHEMA;
+use phoenix_storage_surrealdb::schema::migrations::substrate_statements;
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use serde_json::json;
 
@@ -230,19 +230,20 @@ fn test_surrealkv_restart_durability_across_engine_drops() {
                 .expect("phase 2: re-open file-backed SurrealEngine");
             let substrate = MemorySubstrate::new(engine);
 
+            let statements = substrate_statements();
             assert!(
-                !SUBSTRATE_SCHEMA.is_empty(),
-                "SUBSTRATE_SCHEMA must not be empty"
+                !statements.is_empty(),
+                "substrate migration must not be empty"
             );
-            for statement in SUBSTRATE_SCHEMA {
+            for statement in &statements {
                 substrate.shared_engine().execute(statement).await.expect(
-                    "direct execution of SUBSTRATE_SCHEMA statement must succeed idempotently",
+                    "direct execution of a substrate migration statement must succeed idempotently",
                 );
             }
             substrate
                 .apply_schema()
                 .await
-                .expect("phase 2: re-apply SUBSTRATE_SCHEMA idempotently");
+                .expect("phase 2: re-apply substrate schema idempotently");
 
             let ep = substrate
                 .get_record(OWNER_A, &ep_id)

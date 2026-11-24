@@ -5,9 +5,10 @@
 //! filesystem access and no behaviour change for existing deployments.
 //!
 //! `schema::all_statements()` delegates to [`migration_statements`], keeping
-//! the historical statement sequence intact for every existing consumer. The
-//! only DDL constant still in `crate::schema` is `SUBSTRATE_SCHEMA`, retained
-//! because `phoenix-storage-contracts` consumes it as a `&[&str]` value.
+//! the historical statement sequence intact for every existing consumer. No
+//! DDL remains in Rust: callers that consumed the former `schema::SUBSTRATE_SCHEMA`
+//! constant now use [`substrate_statements`], which returns the same five
+//! statement groups embedded from `0003_substrate.surql`.
 //!
 //! Each returned `&'static str` from [`migration_statements`] is one
 //! *statement group*: the exact contents of one of the original raw string
@@ -173,11 +174,22 @@ struct MigrationFile {
     kind: MigrationKind,
 }
 
+/// The `0003_substrate` file. Also exposed directly via
+/// [`substrate_statements`] for callers that previously consumed the Rust
+/// `SUBSTRATE_SCHEMA` constant; declared once so both paths embed the exact
+/// same bytes.
+const SUBSTRATE_MIGRATION: MigrationFile = MigrationFile {
+    version: 3,
+    name: "0003_substrate",
+    content: include_str!("../../../../../config/migrations/0003_substrate.surql"),
+    kind: MigrationKind::Base,
+};
+
 /// Base schema files, in `crate::schema::all_statements()` order.
 static MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 1, name: "0001_base", content: include_str!("../../../../../config/migrations/0001_base.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 2, name: "0002_cognition", content: include_str!("../../../../../config/migrations/0002_cognition.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 3, name: "0003_substrate", content: include_str!("../../../../../config/migrations/0003_substrate.surql"), kind: MigrationKind::Base },
+    SUBSTRATE_MIGRATION,
     MigrationFile { version: 4, name: "0004_core", content: include_str!("../../../../../config/migrations/0004_core.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 5, name: "0005_mod", content: include_str!("../../../../../config/migrations/0005_mod.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 6, name: "0006_company_os", content: include_str!("../../../../../config/migrations/0006_company_os.surql"), kind: MigrationKind::Base },
@@ -230,6 +242,16 @@ pub fn migration_statements() -> Vec<&'static str> {
 /// Applied last, after all base-schema migration groups.
 pub fn server_permissions_statements() -> Vec<&'static str> {
     split_statements(SERVER_PERMISSIONS_FILE.content).collect()
+}
+
+/// The five statement groups formerly exposed as `schema::SUBSTRATE_SCHEMA`.
+///
+/// These are the exact groups embedded from `0003_substrate.surql`, in file
+/// order. No owner substitution is applied: the former Rust constant carried
+/// the file's literals verbatim, and callers executing them one-by-one must
+/// see identical DDL.
+pub fn substrate_statements() -> Vec<&'static str> {
+    split_statements(SUBSTRATE_MIGRATION.content).collect()
 }
 
 /// Load every embedded migration, computing checksums and substituting owner
@@ -461,12 +483,45 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// The `.surql` files replaced the old Rust literals one-for-one: 213 base
-    /// statement groups plus one server-permissions group. Pinning the counts
-    /// catches accidental file deletions or duplicate separators.
+    /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`) plus
+    /// one server-permissions group. Pinning the counts catches accidental
+    /// file deletions or duplicate separators.
     #[test]
     fn migration_statement_counts_are_stable() {
         assert_eq!(migration_statements().len(), 213);
+        assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
+    }
+
+    #[test]
+    fn substrate_statements_match_the_embedded_migration() {
+        let substrate = substrate_statements();
+        assert_eq!(substrate.len(), 5);
+
+        // All five groups appear, in order, in the full base-schema sequence.
+        let all = migration_statements();
+        let mut cursor = 0;
+        for group in &substrate {
+            let position = all[cursor..]
+                .iter()
+                .position(|statement| *statement == *group)
+                .expect("substrate group missing from embedded migrations");
+            cursor += position + 1;
+        }
+
+        // Each historical group is still represented by its defining DDL.
+        for definition in [
+            "DEFINE FIELD IF NOT EXISTS trigger_when",
+            "DEFINE INDEX IF NOT EXISTS memory_item_hnsw",
+            "DEFINE TABLE IF NOT EXISTS linked_to",
+            "DEFINE TABLE IF NOT EXISTS corroborated_by",
+            "DEFINE FIELD IF NOT EXISTS payload ON TABLE memory_blackboard",
+        ] {
+            assert!(
+                substrate.iter().any(|statement| statement.contains(definition)),
+                "substrate groups are missing `{definition}`"
+            );
+        }
     }
 
     #[test]
