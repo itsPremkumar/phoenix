@@ -11,7 +11,7 @@ mod error;
 mod native_roots;
 mod network_policy;
 mod openai_headers;
-use phoenix_outbound_proxy as outbound_proxy;
+mod outbound_proxy;
 mod request;
 mod request_builder;
 mod request_draft;

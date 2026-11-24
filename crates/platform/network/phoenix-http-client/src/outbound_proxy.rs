@@ -20,6 +20,15 @@ use sha2::Digest;
 use sha2::Sha256;
 use thiserror::Error;
 
+pub use phoenix_outbound_proxy::ClientRouteClass;
+pub use phoenix_outbound_proxy::OutboundProxyPolicy;
+pub use phoenix_outbound_proxy::OutboundProxyRoute;
+pub use phoenix_outbound_proxy::RouteFailureClass;
+#[cfg(target_os = "macos")]
+pub use phoenix_outbound_proxy::MacosSystemProxyConfiguration;
+#[cfg(target_os = "macos")]
+pub use phoenix_outbound_proxy::macos_system_proxy_configuration;
+
 const SYSTEM_PROXY_SUCCESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const SYSTEM_PROXY_UNAVAILABLE_CACHE_TTL: Duration = Duration::from_secs(5);
 const SYSTEM_PROXY_CACHE_MAX_ENTRIES: usize = 256;
@@ -27,97 +36,11 @@ const SYSTEM_PROXY_CACHE_MAX_ENTRIES: usize = 256;
 static ASYNC_SYSTEM_PROXY_RESOLUTION_PERMIT: Semaphore = Semaphore::const_new(1);
 
 #[cfg(target_os = "macos")]
+#[path = "../../phoenix-outbound-proxy/src/outbound_proxy/macos.rs"]
 mod macos;
 #[cfg(target_os = "windows")]
+#[path = "../../phoenix-outbound-proxy/src/outbound_proxy/windows.rs"]
 mod windows;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientRouteClass {
-    Auth,
-    Api,
-    WebSocket,
-    Other,
-}
-
-impl fmt::Display for ClientRouteClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Auth => "auth",
-            Self::Api => "api",
-            Self::WebSocket => "wss",
-            Self::Other => "other",
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouteFailureClass {
-    ProxyResolutionUnavailable,
-    ConnectTimeout,
-    ProxyAuthenticationRequired,
-    TlsError,
-    InvalidProxyConfig,
-    UnsupportedProxyScheme,
-    ResolverError,
-}
-
-impl fmt::Display for RouteFailureClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ProxyResolutionUnavailable => "proxy_resolution_unavailable",
-            Self::ConnectTimeout => "connect_timeout",
-            Self::ProxyAuthenticationRequired => "proxy_407",
-            Self::TlsError => "tls_error",
-            Self::InvalidProxyConfig => "invalid_proxy_config",
-            Self::UnsupportedProxyScheme => "unsupported_proxy_scheme",
-            Self::ResolverError => "resolver_error",
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutboundProxyPolicy {
-    ReqwestDefault,
-    RespectSystemProxy,
-}
-
-#[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacosSystemProxyConfiguration {
-    Automatic,
-    Manual,
-    Direct,
-    Unavailable,
-}
-
-#[cfg(target_os = "macos")]
-pub fn macos_system_proxy_configuration(request_url: &str) -> MacosSystemProxyConfiguration {
-    macos::configuration(request_url)
-}
-
-#[derive(Clone, Hash, PartialEq, Eq)]
-pub enum OutboundProxyRoute {
-    TransportDefault,
-    Direct,
-    Proxy {
-        url: String,
-        no_proxy: Option<String>,
-    },
-}
-
-impl fmt::Debug for OutboundProxyRoute {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TransportDefault => f.write_str("TransportDefault"),
-            Self::Direct => f.write_str("Direct"),
-            Self::Proxy { .. } => f
-                .debug_struct("Proxy")
-                .field("url", &"<redacted>")
-                .field("no_proxy", &"<redacted>")
-                .finish(),
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct HttpClientFactory {
