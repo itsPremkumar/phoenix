@@ -9,7 +9,7 @@ use crate::error::{SurrealError, SurrealResult};
 
 /// String form of a record id's key (String/Uuid/Number pass through, anything
 /// else serializes). Every repository previously carried a private copy.
-pub(crate) fn record_key_from_key_ref(key: &RecordIdKey) -> String {
+pub fn record_key_from_key_ref(key: &RecordIdKey) -> String {
     match key {
         RecordIdKey::String(value) => value.clone(),
         RecordIdKey::Uuid(value) => value.to_string(),
@@ -19,12 +19,12 @@ pub(crate) fn record_key_from_key_ref(key: &RecordIdKey) -> String {
 }
 
 /// String form of a full record id's key.
-pub(crate) fn record_key_from_id(id: &RecordId) -> String {
+pub fn record_key_from_id(id: &RecordId) -> String {
     record_key_from_key_ref(&id.key)
 }
 
 /// `None`/blank becomes SQL `NONE`; otherwise a trimmed string value.
-pub(crate) fn optional_text(value: Option<&str>) -> Value {
+pub fn optional_text(value: Option<&str>) -> Value {
     match value.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => Value::from_t(text.to_string()),
         None => Value::None,
@@ -32,14 +32,14 @@ pub(crate) fn optional_text(value: Option<&str>) -> Value {
 }
 
 /// Strict RFC3339 parse with the shared record-shape error text.
-pub(crate) fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
+pub fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
     value
         .parse::<Datetime>()
         .map_err(|error| SurrealError::Record(format!("invalid RFC3339 datetime: {error}")))
 }
 
 /// Lowercase hex encoding of a byte string (used for deterministic key material).
-pub(crate) fn hex_encode(value: &str) -> String {
+pub fn hex_encode(value: &str) -> String {
     value
         .as_bytes()
         .iter()

@@ -1,6 +1,5 @@
-mod hashing_embedding;
-pub use hashing_embedding::HashingEmbedding;
-
 pub mod audit_recorder;
-pub mod chunks;
 pub mod export;
+
+pub use phoenix_storage_contracts::support::chunks;
+pub use phoenix_storage_contracts::support::HashingEmbedding;

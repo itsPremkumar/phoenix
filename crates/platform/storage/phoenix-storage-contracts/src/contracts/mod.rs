@@ -7,7 +7,6 @@ pub mod assessment;
 pub mod assistant_repository;
 pub use crate::records::assistants;
 pub use crate::records::audit;
-pub use crate::support::audit_recorder;
 pub mod audit_repository;
 pub mod automations;
 pub mod autopilot;
@@ -33,7 +32,6 @@ pub mod context_windows;
 pub mod conversation_repository;
 pub use crate::records::core_records;
 pub use crate::records::cron;
-pub mod cron_repository;
 pub mod cross_session;
 pub mod delegation_repository;
 pub mod effects;
@@ -45,7 +43,6 @@ pub use crate::records::evolution;
 pub mod evolution_repository;
 pub mod expert_repository;
 pub use crate::records::feedback;
-pub use crate::support::export;
 pub mod file_intent_repository;
 pub mod goal_contract_repository;
 pub mod goal_repository;
@@ -95,7 +92,6 @@ pub use crate::records::search;
 pub mod search_repository;
 pub mod session_snapshot;
 pub mod skill_repository;
-pub use crate::compat::store;
 pub use crate::records::skills;
 pub mod task_repository;
 pub use crate::records::threads;
@@ -115,7 +111,6 @@ pub use self::approval_repository::ApprovalRepository;
 pub use self::artifact_repository::ArtifactRepository;
 pub use self::assistant_repository::AssistantRepository;
 pub use self::audit::AuditRow;
-pub use self::audit_recorder::{AuditRecorder, AuditRecorderPlugin};
 pub use self::audit_repository::AuditReadRepository;
 pub use self::automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
@@ -148,7 +143,6 @@ pub use self::core_records::{
     TaskRow, ThreadRow, UsageRecord, UsageTotals,
 };
 pub use self::cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
-pub use self::cron_repository::{CronRepository, StoreCronRepository};
 pub use self::cross_session::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionInputReceipt, SessionMessageRow,
     SessionPeerRow,
@@ -161,11 +155,6 @@ pub use self::estop_repository::EstopRepository;
 pub use self::evolution_repository::EvolutionRepository;
 pub use self::expert_repository::ExpertCatalogRow;
 pub use self::expert_repository::ExpertRepository;
-pub use self::export::{
-    build_export, build_export_from_repositories, export_thread, export_thread_from_repositories,
-    import_thread, import_thread_from_repository, parse_export, render_html, render_markdown,
-    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
-};
 pub use self::feedback::{
     FeedbackEvent, FeedbackKind, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision,
 };
@@ -237,7 +226,6 @@ pub use self::skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,
 };
-pub use self::store::{Repositories, Store};
 pub use self::task_repository::{TaskGoalBudgetState, TaskRepository};
 pub use self::threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,

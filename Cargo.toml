@@ -185,6 +185,7 @@ members = [
     "crates/platform/storage/phoenix-storage-attachments",
     "crates/platform/storage/phoenix-storage-live",
     "crates/platform/storage/phoenix-storage-backup",
+"crates/platform/storage/phoenix-storage-contracts",
 ]
 
 [workspace.package]
@@ -204,6 +205,7 @@ phoenix-surreal-engine = { path = "crates/platform/storage/phoenix-surreal-engin
 phoenix-storage-attachments = { path = "crates/platform/storage/phoenix-storage-attachments" }
 phoenix-storage-live = { path = "crates/platform/storage/phoenix-storage-live" }
 phoenix-storage-backup = { path = "crates/platform/storage/phoenix-storage-backup" }
+phoenix-storage-contracts = { path = "crates/platform/storage/phoenix-storage-contracts" }
 phoenix-api-governance = { path = "crates/hosts/phoenix-api-governance" }
 phoenix-api-evolution = { path = "crates/hosts/phoenix-api-evolution" }
 phoenix-goal-engine = { path = "crates/plugins/delegation/phoenix-goal-engine" }

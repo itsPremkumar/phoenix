@@ -10278,6 +10278,7 @@ name = "phoenix-sanitization"
 version = "0.1.0"
 dependencies = [
  "icu_properties",
+ "phoenix-core",
  "regex",
  "serde_json",
  "url",
@@ -10512,6 +10513,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-contracts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-live"
 version = "0.1.0"
 dependencies = [
@@ -10560,6 +10580,7 @@ dependencies = [
  "phoenix-storage-artifacts",
  "phoenix-storage-attachments",
  "phoenix-storage-backup",
+ "phoenix-storage-contracts",
  "phoenix-storage-live",
  "phoenix-storage-records",
  "phoenix-storage-schema",

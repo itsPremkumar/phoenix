@@ -9,7 +9,7 @@ pub use phoenix_storage_artifacts::checkpoint;
 pub mod company_project_recall;
 pub mod continuity;
 use phoenix_storage_schema::execution_schema;
-pub mod memory_substrate;
+pub use phoenix_storage_contracts::memory_substrate;
 pub mod persistence;
 pub mod recall;
 pub use phoenix_storage_records::records;
@@ -97,7 +97,23 @@ pub use runtime::SurrealRepositories;
 pub const ENGINE_VERSION: &str = "4.0.0";
 
 pub mod compat;
-pub mod contracts;
+pub mod contracts_cron_repository;
+
+pub mod contracts {
+    pub use phoenix_storage_contracts::contracts::*;
+    pub use crate::compat::store;
+    pub use self::store::{Repositories, Store};
+    pub use crate::contracts_cron_repository::*;
+    pub use crate::support::audit_recorder;
+    pub use crate::support::audit_recorder::{AuditRecorder, AuditRecorderPlugin};
+    pub use crate::support::export;
+    pub use crate::support::export::{
+        build_export, build_export_from_repositories, export_thread,
+        export_thread_from_repositories, import_thread, import_thread_from_repository,
+        parse_export, render_html, render_markdown, ExportFormat, ExportedMessage,
+        ExportedToolCall, ThreadExport,
+    };
+}
 pub mod delegation_repository;
 pub use delegation_repository::SurrealDelegationRepository;
 pub mod repositories;

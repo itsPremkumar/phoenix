@@ -27,6 +27,7 @@ phoenix-surreal-engine = { workspace = true }
 phoenix-storage-attachments = { workspace = true }
 phoenix-storage-live = { workspace = true }
 phoenix-storage-backup = { workspace = true }
+phoenix-storage-contracts = { workspace = true }
 chrono.workspace = true
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 futures-util.workspace = true

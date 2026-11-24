@@ -1,4 +1,4 @@
-pub mod common;
+pub use phoenix_storage_contracts::repositories::common;
 pub mod agent_message_repository;
 pub mod approval_repository;
 pub mod artifacts;
