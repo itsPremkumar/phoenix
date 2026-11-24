@@ -8,7 +8,7 @@ use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub static FIXED_PROVIDERS: Dir =
-    include_dir!("$CARGO_MANIFEST_DIR/src/providers/declarative/definitions");
+    include_dir!("$CARGO_MANIFEST_DIR/../../../../config/catalogs/providers");
 
 pub(crate) mod declarative_providers {
     use super::*;

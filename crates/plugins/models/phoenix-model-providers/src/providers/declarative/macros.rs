@@ -11,7 +11,7 @@ macro_rules! expose_declarative_provider {
 
             pub const JSON: &str = include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/src/providers/declarative/definitions/",
+                "/../../../../config/catalogs/providers/",
                 $definition,
                 ".json"
             ));

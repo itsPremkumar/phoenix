@@ -43,10 +43,11 @@ $allow = @(
   '^scripts/check-endpoint-drift\.ps1$',
   '^docs/',
 
-  # Provider/model catalogs are product data, not topology (plan Non-goals).
-  '^crates/plugins/models/',
-  '^crates/kernel/phoenix-config/catalog/',
-  '^crates/kernel/phoenix-config/profiles/',
+  # Catalog copies now live under config/catalogs/ (see entries below).
+  # Provider defaults and URL-normalization test fixtures, not Phoenix topology.
+  '^crates/plugins/models/phoenix-model-providers/src/providers/',
+  # Ollama URL inside a test fixture helper, not a runtime endpoint.
+  '^crates/plugins/models/phoenix-models/src/adapters\.rs$',
   '^crates/kernel/phoenix-config/src/profile\.rs$',
   '^crates/contracts/phoenix-provider-types/',
   # LM Studio's catalog API URL is published product data, not Phoenix topology.

@@ -69,7 +69,8 @@ pub mod serde_optional_secret {
     }
 }
 
-const BUILTIN_MODEL_CATALOG: &str = include_str!("../catalog/model_catalog.yaml");
+const BUILTIN_MODEL_CATALOG: &str =
+    include_str!("../../../../config/catalogs/models.yaml");
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {

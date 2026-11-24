@@ -176,52 +176,37 @@ fn load_from_dir(dir: &Path) -> Vec<DeclarativeProviderConfig> {
 mod tests {
     use super::*;
 
-    fn repo_catalog_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(4)
-            .expect("provider crate should live four levels below the repository root")
-            .join(CATALOG_RELATIVE_PATH)
-    }
-
     #[test]
-    fn copied_catalog_definitions_match_embedded_originals() {
-        let dir = repo_catalog_dir();
-        let mut embedded_count = 0;
-
-        for file in crate::providers::declarative::FIXED_PROVIDERS.files() {
-            if file.path().extension().and_then(OsStr::to_str) != Some("json") {
-                continue;
-            }
-            let name = file
-                .path()
-                .file_name()
-                .expect("embedded definition should have a file name");
-            let copied = std::fs::read(dir.join(name)).unwrap_or_else(|error| {
-                panic!(
-                    "missing copied catalog file {}: {error}",
-                    name.to_string_lossy()
-                )
-            });
-            assert_eq!(
-                copied.as_slice(),
-                file.contents(),
-                "copied catalog file {} differs from the embedded definition",
-                name.to_string_lossy()
-            );
-            embedded_count += 1;
-        }
-
-        let copied_count = std::fs::read_dir(&dir)
-            .expect("catalog directory should be readable")
-            .filter_map(Result::ok)
-            .filter(|entry| entry.path().extension().and_then(OsStr::to_str) == Some("json"))
-            .count();
+    fn embedded_catalog_has_expected_provider_count_and_names() {
+        // The on-disk catalog in config/catalogs/providers is now the single
+        // physical copy embedded via include_dir!, so there is nothing left to
+        // compare against. Pin the catalogue's size and a few stable names so a
+        // missing/reordered file still fails loudly.
+        let mut names: Vec<String> = crate::providers::declarative::FIXED_PROVIDERS
+            .files()
+            .filter(|file| file.path().extension().and_then(OsStr::to_str) == Some("json"))
+            .map(|file| {
+                file.path()
+                    .file_name()
+                    .expect("embedded definition should have a file name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
         assert_eq!(
-            copied_count, embedded_count,
-            "copied catalog file count differs from the embedded definition count"
+            names.len(),
+            50,
+            "embedded provider catalog should contain 50 definitions"
         );
-        assert!(embedded_count > 0, "no embedded provider definitions found");
+        for expected in ["groq.json", "lmstudio.json", "zhipu.json"] {
+            assert!(
+                names.iter().any(|name| name == expected),
+                "missing provider definition: {expected}"
+            );
+        }
+        let unique: std::collections::BTreeSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "duplicate provider definition names");
     }
 
     #[test]
