@@ -17,6 +17,7 @@ phoenix-api-parity-ext = { path = "../phoenix-api-parity-ext" }
 phoenix-api-parity-peer-ext = { path = "../phoenix-api-parity-peer-ext" }
 phoenix-api-integrations = { path = "../phoenix-api-integrations" }
 phoenix-api-company-workforce = { path = "../phoenix-api-company-workforce" }
+phoenix-api-parity-rest = { path = "../phoenix-api-parity-rest" }
 phoenix-api-governance.workspace = true
 phoenix-api-evolution.workspace = true
 phoenix-api-core = { path = "../phoenix-api-core" }

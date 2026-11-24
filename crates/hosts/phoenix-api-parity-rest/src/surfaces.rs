@@ -1390,7 +1390,7 @@ fn mask_provider_secret(secret: &str) -> String {
     format!("****{suffix}")
 }
 
-pub(crate) fn validate_provider_headers(
+pub fn validate_provider_headers(
     value: &Value,
 ) -> Result<std::collections::HashMap<String, String>, String> {
     let object = value
@@ -1831,7 +1831,7 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
     Ok(value.to_owned())
 }
 
-pub(crate) async fn resolve_provider_runtime_addresses(
+pub async fn resolve_provider_runtime_addresses(
     value: &str,
     allow_local: bool,
 ) -> Result<(String, Vec<std::net::SocketAddr>), String> {
@@ -1893,7 +1893,7 @@ async fn credentials_storage(State(state): State<AppState>, principal: Principal
     }))
 }
 
-pub(super) async fn free_probe(
+pub async fn free_probe(
     State(state): State<AppState>,
     principal: Principal,
     body: Option<Json<Value>>,

@@ -197,7 +197,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-pub(crate) async fn custom_agent_catalog(
+pub async fn custom_agent_catalog(
     state: &AppState,
     principal: &Principal,
 ) -> Result<Vec<Value>, PhoenixError> {

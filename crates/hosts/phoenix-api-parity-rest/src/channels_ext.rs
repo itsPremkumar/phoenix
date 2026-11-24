@@ -1141,7 +1141,7 @@ pub(crate) async fn resolve_bot_by_id_or_name(
         .find(|bot| bot.name == bot_id)
 }
 
-pub(crate) fn channel_webhook_secret(channel: &str) -> Option<String> {
+pub fn channel_webhook_secret(channel: &str) -> Option<String> {
     let key = format!(
         "PHOENIX_WEBHOOK_SECRET_{}",
         channel.to_uppercase().replace('-', "_")
@@ -1153,7 +1153,7 @@ pub(crate) fn channel_webhook_secret(channel: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
-pub(crate) struct ChannelBotBinding {
+pub struct ChannelBotBinding {
     pub channel: String,
     #[serde(default)]
     pub bot_id: Option<String>,
@@ -1173,7 +1173,7 @@ pub(crate) struct ChannelBotBinding {
     pub updated_at: String,
 }
 
-pub(crate) fn default_user_allowed_commands() -> Vec<String> {
+pub fn default_user_allowed_commands() -> Vec<String> {
     vec![
         "help".into(),
         "bots".into(),
@@ -1185,7 +1185,7 @@ pub(crate) fn default_user_allowed_commands() -> Vec<String> {
     ]
 }
 
-pub(crate) fn command_matches_allow_list(allowed: &[String], canonical_command: &str) -> bool {
+pub fn command_matches_allow_list(allowed: &[String], canonical_command: &str) -> bool {
     let canonical = canonical_command.trim().to_ascii_lowercase();
     let family = canonical
         .split(':')

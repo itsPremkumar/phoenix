@@ -1583,7 +1583,7 @@ struct ImageGenerationRequest {
     size: Option<String>,
 }
 
-pub(crate) async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {
+pub async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
     let requests = ledger.list(MULTIMODAL, Some("queued"), 200).await;
     match requests {

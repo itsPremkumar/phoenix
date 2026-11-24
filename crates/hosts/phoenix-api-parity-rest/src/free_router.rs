@@ -686,7 +686,7 @@ async fn free_router_view(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-pub(super) async fn router_projection(
+pub async fn router_projection(
     state: &AppState,
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
 ) -> Result<Value, Response> {
