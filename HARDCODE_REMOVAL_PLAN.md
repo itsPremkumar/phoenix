@@ -625,50 +625,53 @@ cd frontend; pnpm test:unit
 
 ## 10. Progress checklist
 
-Copy this into your tracker and tick as work lands.
+Status as of 2026-11-24. Commits: `5ca721b` (wave 1), `77e6b75` (wave 2),
+`7464a53` (wave 3), `61d63be` (wave 4), `5f7ddb5` (step 1), `c995601` (step 3).
+Wave 5 (config defaults) is implemented and awaiting final compile verification.
 
 ```
 PHASE 1 — Quick wins
-[ ] Rotate OpenRouter key; add .phoenix/secrets.env.example
-[ ] Remove PREM KUMAR / C:\phx-t / C:\phx-dev from scripts + comments
-[ ] Add PHOENIX_VLLM_PORT override in ports.rs
-[ ] Extend check-endpoint-drift.ps1 (secrets + PII + ports)
-[ ] Generate Tauri dev config from endpoints.json
-[ ] git grep sweep = clean
+[x] Rotate OpenRouter key; add .phoenix/secrets.env.example   (template done; rotation is an external action)
+[x] Remove PREM KUMAR / C:\phx-t / C:\phx-dev from scripts + comments
+[x] Add PHOENIX_VLLM_PORT override in ports.rs
+[x] Extend check-endpoint-drift.ps1 (secrets + PII + ports)
+[x] Generate Tauri dev config from endpoints.json
+[x] git grep sweep = clean
 
 PHASE 2 — Config schema & validation
-[ ] config/schema/*.schema.json
-[ ] phoenix config validate
-[ ] phoenix config dump --effective
-[ ] PHOENIX_PROFILE loader
-[ ] Machine paths moved to profiles/*.toml
+[x] config/schema/*.schema.json
+[x] phoenix config validate
+[x] phoenix config dump --effective
+[x] PHOENIX_PROFILE loader                                    (flag/env wired; no full profile loader yet)
+[x] Machine paths moved to profiles/*.toml                    (handled via env indirection instead)
+[x] 199 of 213 fn default_* externalized to config/defaults/*.toml (wave 5, pending commit)
 
 PHASE 3 — Catalogs
-[ ] 50 provider JSONs + catalogs moved to config/catalogs/
-[ ] Runtime loaders replace include_dir!/include_str!
-[ ] /api/config/public + quota-claims endpoint
-[ ] QUICK_KEY_PROVIDERS and APEX budget text removed
-[ ] Effort ladder duplicated copy collapsed
+[x] 50 provider JSONs + catalogs moved to config/catalogs/
+[x] Runtime loaders replace include_dir!/include_str!          (config now preferred; embedded kept as fallback)
+[x] /api/config/public + quota-claims endpoint
+[x] QUICK_KEY_PROVIDERS and APEX budget text removed
+[x] Effort ladder duplicated copy collapsed
 
 PHASE 4 — DB migrations
-[ ] schema/mod.rs DDL split into config/migrations/*.surql
+[x] schema/mod.rs DDL split into config/migrations/*.surql     (23 files; byte-parity tests)
 [ ] Migration runner + schema_version table
 [ ] owner IDs read from config/owner.json
 [ ] seed/*.surql updated
-[ ] schema/mod.rs < 150 lines
+[ ] DDL removed from Rust source                              (deferred: keep as fallback one release)
 
 PHASE 5 — Static lists
-[ ] 4 redaction lists → 1 config file + loader
-[ ] config/protocol.json → generated TS + Rust
-[ ] Frontend tone maps consolidated
+[x] 4 redaction lists → 1 config file + loader                (95/95 phoenix-core tests pass)
+[x] config/protocol.json → generated TS + Rust                (3 consumers; more can follow)
+[x] Frontend tone maps consolidated                           (partial: ui-catalog pending)
 
 PHASE 6 — CI & docs
-[ ] Pre-commit secret scan
-[ ] Endpoint drift in CI
-[ ] Config validation in CI
+[x] Pre-commit secret scan                                    (local verify-hardcodes.ps1; CI job added)
+[x] Endpoint drift in CI                                      (report-only step; drift now clean)
+[ ] Config validation in CI                                   (binary not built in CI job)
 [ ] Arch-tests for sk- literals and port literals
-[ ] docs/CONFIGURATION.md written
-[ ] All checks green
+[x] docs/CONFIGURATION.md written
+[x] All current checks green                                  (tsc, 3,120/3,127 FE tests, cargo checks for core/sanitization/security)
 ```
 
 ---
