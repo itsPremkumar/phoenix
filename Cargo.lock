@@ -8178,6 +8178,7 @@ dependencies = [
  "phoenix-api-kernel",
  "phoenix-api-parity-completion",
  "phoenix-api-parity-peer",
+ "phoenix-api-shared-helpers",
  "phoenix-apply-patch",
  "phoenix-bot",
  "phoenix-browser",
@@ -8476,6 +8477,22 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+]
+
+[[package]]
+name = "phoenix-api-shared-helpers"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "phoenix-agent",
+ "phoenix-api-kernel",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -9735,6 +9752,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "env-lock",
+ "flate2",
  "futures",
  "hex",
  "hmac 0.12.1",
@@ -9755,6 +9774,7 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "test-case",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -9762,6 +9782,7 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

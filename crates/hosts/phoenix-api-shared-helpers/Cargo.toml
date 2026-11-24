@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-api-shared-helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-surrealdb = { workspace = true }
+phoenix-agent.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true

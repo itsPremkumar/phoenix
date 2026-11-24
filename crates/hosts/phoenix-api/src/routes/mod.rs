@@ -52,15 +52,4 @@ pub(crate) use phoenix_api_kernel::require_ledger;
 /// for the main API — merging the two would change observable JSON.
 pub(crate) use phoenix_api_kernel::api_error_json;
 
-/// Shared read-only permission check used by the enterprise/parity route modules.
-pub fn require_workflows_read(
-    state: &crate::AppState,
-    principal: &phoenix_security::identity::Principal,
-) -> Result<(), axum::response::Response> {
-    crate::routes::browser::require_permission(
-        state,
-        principal,
-        phoenix_security::identity::Resource::Workflows,
-        phoenix_security::identity::Action::Read,
-    )
-}
+pub use phoenix_api_shared_helpers::require_workflows_read;

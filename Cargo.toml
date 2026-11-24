@@ -15,6 +15,7 @@ default-members = [
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-api",
     "crates/hosts/phoenix-api-kernel",
+"crates/hosts/phoenix-api-shared-helpers",
 ]
 members = [
     "crates/kernel/phoenix-core",
@@ -544,3 +545,4 @@ panic = "abort"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
