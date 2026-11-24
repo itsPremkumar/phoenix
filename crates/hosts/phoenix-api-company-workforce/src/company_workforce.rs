@@ -2819,7 +2819,7 @@ async fn newest_swarm_consensus(state: &AppState, owner: &str, swarm_id: &str) -
     Some(record.body)
 }
 
-pub(crate) async fn newest_swarm_consensus_body(
+pub async fn newest_swarm_consensus_body(
     state: &AppState,
     owner: &str,
     swarm_id: &str,

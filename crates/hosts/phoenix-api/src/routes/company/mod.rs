@@ -5,7 +5,7 @@ pub use phoenix_api_company_core::company_blueprints;
 pub use phoenix_api_company_enterprise::enterprise_pipeline;
 pub use phoenix_api_company_enterprise::enterprise_releases;
 pub use phoenix_api_company_enterprise::war_rooms;
-pub mod workforce;
+pub use phoenix_api_company_workforce::company_workforce as workforce;
 pub use phoenix_api_company_workforce::workforce_restart_recovery;
 
 use crate::AppState;

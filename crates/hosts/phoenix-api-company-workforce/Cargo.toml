@@ -10,6 +10,8 @@ phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-api-shared-helpers = { path = "../phoenix-api-shared-helpers" }
 phoenix-api-parity-ext = { path = "../phoenix-api-parity-ext" }
 phoenix-api-collaboration = { path = "../phoenix-api-collaboration" }
+phoenix-api-parity-rest = { path = "../phoenix-api-parity-rest" }
+phoenix-api-integrations = { path = "../phoenix-api-integrations" }
 phoenix-api-company-core = { path = "../phoenix-api-company-core" }
 phoenix-core.workspace = true
 phoenix-security.workspace = true
