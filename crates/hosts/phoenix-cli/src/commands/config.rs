@@ -160,6 +160,74 @@ fn validate(args: ConfigValidateArgs) -> Result<i32> {
     };
     record(&profile_file.display().to_string(), result, &mut counts);
 
+    let defaults_dir = root.join("defaults");
+    if !defaults_dir.is_dir() {
+        record(
+            &defaults_dir.display().to_string(),
+            Check::Skip("directory not present (optional)".into()),
+            &mut counts,
+        );
+    } else {
+        match files_with_extension(&defaults_dir, "toml") {
+            Ok(paths) if paths.is_empty() => record(
+                &defaults_dir.display().to_string(),
+                Check::Skip("no *.toml files found".into()),
+                &mut counts,
+            ),
+            Ok(paths) => {
+                for path in paths {
+                    let result = match fs::read_to_string(&path) {
+                        Ok(raw) => match validate_defaults_toml(&raw) {
+                            Ok(detail) => Check::Pass(detail),
+                            Err(error) => Check::Fail(error),
+                        },
+                        Err(error) => Check::Fail(format!("cannot read file: {error}")),
+                    };
+                    record(&path.display().to_string(), result, &mut counts);
+                }
+            }
+            Err(error) => record(
+                &defaults_dir.display().to_string(),
+                Check::Fail(error),
+                &mut counts,
+            ),
+        }
+    }
+
+    let providers_dir = root.join("catalogs").join("providers");
+    if !providers_dir.is_dir() {
+        record(
+            &providers_dir.display().to_string(),
+            Check::Skip("directory not present (optional)".into()),
+            &mut counts,
+        );
+    } else {
+        match files_with_extension(&providers_dir, "json") {
+            Ok(paths) if paths.is_empty() => record(
+                &providers_dir.display().to_string(),
+                Check::Skip("no *.json files found".into()),
+                &mut counts,
+            ),
+            Ok(paths) => {
+                for path in paths {
+                    let result = match fs::read_to_string(&path) {
+                        Ok(raw) => match validate_provider_json(&raw) {
+                            Ok(detail) => Check::Pass(detail),
+                            Err(error) => Check::Fail(error),
+                        },
+                        Err(error) => Check::Fail(format!("cannot read file: {error}")),
+                    };
+                    record(&path.display().to_string(), result, &mut counts);
+                }
+            }
+            Err(error) => record(
+                &providers_dir.display().to_string(),
+                Check::Fail(error),
+                &mut counts,
+            ),
+        }
+    }
+
     println!(
         "Summary: {} passed, {} failed, {} skipped",
         counts.0, counts.1, counts.2
@@ -219,6 +287,81 @@ fn validate_quota_claims_json(raw: &str) -> Result<String, String> {
         }
     }
     Ok(format!("{} provider claim(s) validated", providers.len()))
+}
+
+/// Sorted, file-only listing of `dir` entries with the given extension.
+/// Sorting keeps the PASS/FAIL lines stable across runs.
+fn files_with_extension(dir: &Path, extension: &str) -> Result<Vec<PathBuf>, String> {
+    let entries = fs::read_dir(dir).map_err(|error| format!("cannot list directory: {error}"))?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("cannot read directory entry: {error}"))?;
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some(extension) {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Generated TOML defaults are tables with a `[defaults]` section holding the
+/// externalized `fn default_*` values. The Rust fallbacks remain the last
+/// resort, so only the table and the presence of values are required here.
+fn validate_defaults_toml(raw: &str) -> Result<String, String> {
+    let parsed: toml::Value =
+        toml::from_str(raw).map_err(|error| format!("invalid TOML: {error}"))?;
+    let root = parsed
+        .as_table()
+        .ok_or_else(|| "defaults config must be a TOML table".to_string())?;
+    let defaults = root
+        .get("defaults")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| "missing required table `[defaults]`".to_string())?;
+    if defaults.is_empty() {
+        return Err("`[defaults]` has no values".to_string());
+    }
+    Ok(format!("{} default value(s) validated", defaults.len()))
+}
+
+/// Provider catalog files declare an OpenAI/Anthropic-compatible engine and a
+/// (possibly empty) static model list; URLs may contain `${ENV_VAR}` tokens.
+fn validate_provider_json(raw: &str) -> Result<String, String> {
+    let parsed: Value = serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
+    let object = parsed
+        .as_object()
+        .ok_or_else(|| "provider catalog must be a JSON object".to_string())?;
+    for key in ["name", "engine", "display_name", "base_url"] {
+        let value = object
+            .get(key)
+            .ok_or_else(|| format!("missing required key `{key}`"))?;
+        if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+            return Err(format!("`{key}` must be a non-empty string"));
+        }
+    }
+    if !object
+        .get("supports_streaming")
+        .is_some_and(Value::is_boolean)
+    {
+        return Err("`supports_streaming` must be a boolean".to_string());
+    }
+    let models = object
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "`models` must be an array".to_string())?;
+    for (index, model) in models.iter().enumerate() {
+        let entry = model
+            .as_object()
+            .ok_or_else(|| format!("models[{index}] must be an object"))?;
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("models[{index}].name must be a string"))?;
+        if name.trim().is_empty() {
+            return Err(format!("models[{index}].name must not be empty"));
+        }
+    }
+    Ok(format!("{} provider model(s) validated", models.len()))
 }
 
 // ---------------------------------------------------------------------------
