@@ -54,6 +54,11 @@ $allow = @(
   # Provider catalog defaults/descriptions/placeholders are product data, not topology.
   '^config/catalogs/providers/lmstudio\.json$',
   '^config/catalogs/providers/omlx\.json$',
+  # Runtime copies of the embedded model catalog and provider profiles: the
+  # Ollama/LM Studio/vLLM URLs are published product data, not Phoenix topology.
+  # The 8000 match in profiles.toml is a vLLM endpoint, not SurrealDB.
+  '^config/catalogs/models\.yaml$',
+  '^config/catalogs/profiles\.toml$',
   '^crates/plugins/agents/phoenix-agent-ai/src/providers/bedrock/',
   # Bedrock test uses an arbitrary explicit endpoint, not a Phoenix port.
   '^crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/mod\.rs$',
