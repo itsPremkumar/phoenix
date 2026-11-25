@@ -42,7 +42,7 @@ foreach ($e in $writes) {
 }
 $bugs = @($results | Where-Object { $_.bug })
 $outObj = [ordered]@{ generated=(Get-Date).ToUniversalTime().ToString('o'); total=$results.Count; bugs=$bugs.Count; results=@($results) }
-[System.IO.File]::WriteAllText($Out, ($outObj | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false), [System.Text.Encoding]::UTF8)
+[System.IO.File]::WriteAllText($Out, ($outObj | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
 "=== status distribution ==="
 $results | Group-Object status | ForEach-Object { "  $($_.Name) = $($_.Count)" } | Sort-Object
 "=== BUGS (5xx / timeout): $($bugs.Count) ==="
