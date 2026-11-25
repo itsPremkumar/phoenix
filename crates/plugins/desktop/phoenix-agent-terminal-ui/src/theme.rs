@@ -876,15 +876,17 @@ fn bg_name_lookup(name: &str) -> Option<&'static str> {
     })
 }
 
-pub const PRIME_JSON: &str = phoenix_agent_types::themes::PRIME_THEME_JSON;
+pub const PHOENIX_JSON: &str = phoenix_agent_types::themes::PHOENIX_THEME_JSON;
+/// Deprecated alias kept for callers using the old theme constant.
+pub const PRIME_JSON: &str = PHOENIX_JSON;
 pub const DARK_JSON: &str = phoenix_agent_types::themes::DARK_THEME_JSON;
 pub const LIGHT_JSON: &str = phoenix_agent_types::themes::LIGHT_THEME_JSON;
 
 #[must_use]
 pub fn builtin_theme_json(name: &str) -> ThemeJson {
-    let raw = phoenix_agent_types::themes::builtin_theme_json(name).unwrap_or(PRIME_JSON);
+    let raw = phoenix_agent_types::themes::builtin_theme_json(name).unwrap_or(PHOENIX_JSON);
     serde_json::from_str(raw)
-        .unwrap_or_else(|_| serde_json::from_str(PRIME_JSON).expect("prime.json is valid"))
+        .unwrap_or_else(|_| serde_json::from_str(PHOENIX_JSON).expect("theme catalog is valid"))
 }
 
 pub fn load_theme_from_path(path: &std::path::Path, mode: ColorMode) -> Result<Theme> {

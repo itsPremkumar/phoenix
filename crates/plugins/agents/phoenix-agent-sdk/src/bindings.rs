@@ -495,7 +495,7 @@ impl From<ModelInfo> for ProviderModelInfo {
 }
 
 impl ProviderModelConfig {
-    fn to_goose_model_config(&self, provider_name: &str) -> Result<ModelConfig, GooseError> {
+    fn to_model_config(&self, provider_name: &str) -> Result<ModelConfig, GooseError> {
         let mut config = ModelConfig::new(&self.model_name)
             .with_canonical_vision_support(provider_name)
             .with_temperature(self.temperature)
@@ -766,7 +766,7 @@ impl ProviderHandle {
         tools: Vec<ProviderTool>,
     ) -> Result<Arc<ProviderStream>, GooseError> {
         let timeout_ms = model.timeout_ms;
-        let model = model.to_goose_model_config(self.provider.get_name())?;
+        let model = model.to_model_config(self.provider.get_name())?;
         let messages = convert_messages(messages)?;
         let tools = convert_tools(tools)?;
         let observer = Arc::new(RequestObserver::start(RequestDescriptor {
@@ -809,7 +809,7 @@ impl ProviderHandle {
         tools: Vec<ProviderTool>,
     ) -> Result<ProviderCompletion, GooseError> {
         let timeout_ms = model.timeout_ms;
-        let model = model.to_goose_model_config(self.provider.get_name())?;
+        let model = model.to_model_config(self.provider.get_name())?;
         let messages = convert_messages(messages)?;
         let tools = convert_tools(tools)?;
         let observer = RequestObserver::start(RequestDescriptor {
@@ -1697,7 +1697,7 @@ mod tests {
             ..base_model_config()
         };
 
-        assert!(config.to_goose_model_config("openai").is_err());
+        assert!(config.to_model_config("openai").is_err());
     }
 
     #[test]

@@ -3,12 +3,23 @@ use agent_client_protocol::{JsonRpcMessage, JsonRpcNotification};
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+/// Deprecated Goose-named wire notification; use [`PhoenixSessionNotification`].
+#[deprecated(note = "use PhoenixSessionNotification")]
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_goose/unstable/session/update")]
 #[serde(rename_all = "camelCase")]
 pub struct GooseSessionNotification {
     pub session_id: String,
-    pub update: GooseSessionUpdate,
+    pub update: PhoenixSessionUpdate,
+}
+
+/// Phoenix-named session update notification (`_phoenix/unstable/session/update`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
+#[notification(method = "_phoenix/unstable/session/update")]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixSessionNotification {
+    pub session_id: String,
+    pub update: PhoenixSessionUpdate,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -22,7 +33,7 @@ pub struct GooseSessionNotification {
         "live_voice_interaction_ended": "#/$defs/LiveVoiceInteractionEndedUpdate"
     }
 }))]
-pub enum GooseSessionUpdate {
+pub enum PhoenixSessionUpdate {
     UsageUpdate(SessionUsageUpdate),
     StatusMessage(StatusMessageUpdate),
     MessageUsage(MessageUsageUpdate),
@@ -43,6 +54,8 @@ pub enum LiveVoiceInteractionOutcome {
     Failed,
 }
 
+/// Deprecated Goose-named device-code notification; use [`PhoenixProviderDeviceCodeNotification`].
+#[deprecated(note = "use PhoenixProviderDeviceCodeNotification")]
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_goose/unstable/providers/authentication/device-code")]
 #[serde(rename_all = "camelCase")]
@@ -53,9 +66,24 @@ pub struct ProviderDeviceCodeNotification {
     pub expires_in: u64,
 }
 
-impl Default for GooseSessionUpdate {
+/// Phoenix-named device-code notification (`_phoenix/unstable/providers/authentication/device-code`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
+#[notification(method = "_phoenix/unstable/providers/authentication/device-code")]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixProviderDeviceCodeNotification {
+    pub provider_id: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+}
+
+/// Backwards-compatible alias for the former Goose name.
+#[deprecated(note = "use PhoenixSessionUpdate")]
+pub type GooseSessionUpdate = PhoenixSessionUpdate;
+
+impl Default for PhoenixSessionUpdate {
     fn default() -> Self {
-        GooseSessionUpdate::UsageUpdate(SessionUsageUpdate::default())
+        PhoenixSessionUpdate::UsageUpdate(SessionUsageUpdate::default())
     }
 }
 
@@ -144,14 +172,19 @@ where
     }
 }
 
+#[allow(deprecated)]
 pub fn custom_notification_schemas(generator: &mut SchemaGenerator) -> Vec<CustomMethodSchema> {
     vec![
+        // Old Goose wire methods are kept for compatibility.
         notification_schema::<GooseSessionNotification>(generator),
         notification_schema::<ProviderDeviceCodeNotification>(generator),
+        notification_schema::<PhoenixSessionNotification>(generator),
+        notification_schema::<PhoenixProviderDeviceCodeNotification>(generator),
     ]
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -254,6 +287,20 @@ mod tests {
                     }
                 }
             })
+        );
+    }
+
+    #[test]
+    fn phoenix_notifications_use_phoenix_method_strings() {
+        use agent_client_protocol::JsonRpcMessage;
+
+        assert_eq!(
+            PhoenixSessionNotification::default().method(),
+            "_phoenix/unstable/session/update"
+        );
+        assert_eq!(
+            PhoenixProviderDeviceCodeNotification::default().method(),
+            "_phoenix/unstable/providers/authentication/device-code"
         );
     }
 }

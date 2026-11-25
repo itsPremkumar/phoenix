@@ -43,7 +43,7 @@ fn worker_start_line(ts: &str, socket_path: &str, pid: i64) -> IncidentLogEntry 
         ("pid", serde_json::json!(pid)),
         (
             "msg",
-            serde_json::json!(format!("Prime Agent daemon listening on {socket_path}")),
+            serde_json::json!(format!("Phoenix daemon listening on {socket_path}")),
         ),
     ])
 }

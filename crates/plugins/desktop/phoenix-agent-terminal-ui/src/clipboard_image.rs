@@ -9,6 +9,9 @@ const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_POWERSHELL_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_MAX_BUFFER_BYTES: usize = 50 * 1024 * 1024;
 
+pub const TEST_CLIPBOARD_IMAGE_ENV: &str = "PHOENIX_TEST_CLIPBOARD_IMAGE";
+pub const LEGACY_TEST_CLIPBOARD_IMAGE_ENV: &str = "PRIME_AGENT_TEST_CLIPBOARD_IMAGE";
+
 pub type ClipboardImage = LoadedImage;
 
 fn base_mime_type(mime_type: &str) -> String {
@@ -135,7 +138,7 @@ fn clipboard_image_from_bytes(bytes: Vec<u8>) -> Option<ClipboardImage> {
 async fn read_via_powershell() -> Option<ClipboardImage> {
     let temp_dir = std::env::temp_dir();
     std::fs::create_dir_all(&temp_dir).ok()?;
-    let temp_path = temp_dir.join(format!("prime-agent-clip-{}.png", unique_suffix()));
+    let temp_path = temp_dir.join(format!("phoenix-agent-clip-{}.png", unique_suffix()));
     let windows_path = String::from_utf8_lossy(
         &run_command(
             "wslpath",
@@ -190,7 +193,7 @@ fn unique_suffix() -> String {
 async fn read_via_osascript() -> Option<ClipboardImage> {
     let temp_dir = std::env::temp_dir();
     std::fs::create_dir_all(&temp_dir).ok()?;
-    let temp_path = temp_dir.join(format!("prime-agent-clip-{}.png", unique_suffix()));
+    let temp_path = temp_dir.join(format!("phoenix-agent-clip-{}.png", unique_suffix()));
     let path_str = temp_path.to_str()?.to_string();
     let script = format!(
         r"ObjC.import('Cocoa');
@@ -221,8 +224,14 @@ if (!types.containsObject($.NSPasteboardTypePNG)) {{
     image
 }
 
+fn clipboard_image_override_path(
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    lookup(TEST_CLIPBOARD_IMAGE_ENV).or_else(|| lookup(LEGACY_TEST_CLIPBOARD_IMAGE_ENV))
+}
+
 pub async fn read_clipboard_image() -> Option<ClipboardImage> {
-    if let Some(path) = std::env::var_os("PRIME_AGENT_TEST_CLIPBOARD_IMAGE") {
+    if let Some(path) = clipboard_image_override_path(|name| std::env::var_os(name)) {
         return std::fs::read(path)
             .ok()
             .and_then(clipboard_image_from_bytes);
@@ -301,5 +310,27 @@ mod tests {
         let a = unique_suffix();
         let b = unique_suffix();
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn override_path_prefers_new_env_and_falls_back_to_legacy() {
+        let path = |new: Option<&str>, legacy: Option<&str>| {
+            let new = new.map(str::to_owned);
+            let legacy = legacy.map(str::to_owned);
+            move |name: &str| match name {
+                TEST_CLIPBOARD_IMAGE_ENV => new.as_deref().map(std::ffi::OsString::from),
+                LEGACY_TEST_CLIPBOARD_IMAGE_ENV => legacy.as_deref().map(std::ffi::OsString::from),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            clipboard_image_override_path(path(Some("/new.png"), Some("/legacy.png"))),
+            Some(std::ffi::OsString::from("/new.png"))
+        );
+        assert_eq!(
+            clipboard_image_override_path(path(None, Some("/legacy.png"))),
+            Some(std::ffi::OsString::from("/legacy.png"))
+        );
+        assert_eq!(clipboard_image_override_path(path(None, None)), None);
     }
 }

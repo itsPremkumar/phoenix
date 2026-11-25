@@ -19,7 +19,7 @@ use phoenix_agent_terminal_ui::view::AgentView;
 #[derive(Parser, Debug)]
 #[command(
     name = "phoenix-tui-replay",
-    about = "Replay a prime-agent session in the TUI"
+    about = "Replay a phoenix-agent session in the TUI"
 )]
 struct Args {
     session: Option<String>,

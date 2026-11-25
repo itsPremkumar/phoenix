@@ -159,7 +159,7 @@ mod tests {
     const ROSTER_JSON: &str = r#"{
         "format_version": 1,
         "update_id": "018f1234-abcd-7abc-8def-0123456789ab",
-        "socket_path": "/tmp/prime-agent-1000/daemon.sock",
+        "socket_path": "/tmp/phoenix-agent-1000/daemon.sock",
         "created_at": "2026-10-01T12:00:00Z",
         "supervisor": {"pid": 4242, "process_start_id": "4242/170000", "generation": "gen-7"},
         "binary": {"from_version": "0.9.5", "to_version": "0.9.6"},
@@ -171,7 +171,7 @@ mod tests {
                 "name": "worker-1",
                 "kind": "top-level",
                 "rlm_depth": 0,
-                "cwd": "/home/ubuntu/prime-agent-rs",
+                "cwd": "/home/ubuntu/phoenix",
                 "runtime_config": {"model": "glm-5.3"},
                 "queue": {"next_turn": [], "actions": {"pending": []}},
                 "in_flight": {
@@ -187,7 +187,7 @@ mod tests {
                 "kind": "subagent",
                 "parent_session_id": "01a0b4f6-0000-7000-8000-000000000001",
                 "rlm_depth": 1,
-                "cwd": "/home/ubuntu/prime-agent-rs",
+                "cwd": "/home/ubuntu/phoenix",
                 "runtime_config": {},
                 "queue": {"next_turn": [], "actions": {}},
                 "in_flight": {
@@ -202,7 +202,7 @@ mod tests {
                 "worker_id": "w-1",
                 "worker_instance_id": "w-1-abc",
                 "sessions": ["01a0b4f6-0000-7000-8000-000000000001"],
-                "launch_env": {"PRIME_AGENT_SESSION_DIR": "/tmp/sess"}
+                "launch_env": {"PHOENIX_SESSION_DIR": "/tmp/sess"}
             }
         ],
         "subagents": [
@@ -241,6 +241,22 @@ mod tests {
     #[test]
     fn roster_roundtrip_spec_shape() {
         rt::<UpdateRoster>(ROSTER_JSON);
+    }
+
+    #[test]
+    fn legacy_socket_path_and_session_dir_still_deserialize() {
+        // Rosters written by older builds carry the deprecated names; they
+        // are plain data, so reading them must remain lossless.
+        let legacy = ROSTER_JSON
+            .replace("/tmp/phoenix-agent-1000/daemon.sock", "/tmp/prime-agent-1000/daemon.sock")
+            .replace("PHOENIX_SESSION_DIR", "PRIME_AGENT_SESSION_DIR");
+        rt::<UpdateRoster>(&legacy);
+        let roster: UpdateRoster = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(roster.socket_path, "/tmp/prime-agent-1000/daemon.sock");
+        assert_eq!(
+            roster.workers[0].launch_env.get("PRIME_AGENT_SESSION_DIR"),
+            Some(&"/tmp/sess".to_string())
+        );
     }
 
     #[test]

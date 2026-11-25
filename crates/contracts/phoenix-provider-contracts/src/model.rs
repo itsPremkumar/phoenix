@@ -10,6 +10,21 @@ use std::collections::HashMap;
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 128_000;
 
+const PHOENIX_CONTEXT_LIMIT_ENV: &str = "PHOENIX_CONTEXT_LIMIT";
+/// Deprecated name retained for backward compatibility.
+const GOOSE_CONTEXT_LIMIT_ENV: &str = "GOOSE_CONTEXT_LIMIT";
+
+/// Reads the configured context limit override from the environment.
+///
+/// `PHOENIX_CONTEXT_LIMIT` is checked first; the deprecated `GOOSE_CONTEXT_LIMIT`
+/// is read only as a fallback for existing deployments.
+pub fn context_limit_from_env() -> Option<usize> {
+    std::env::var(PHOENIX_CONTEXT_LIMIT_ENV)
+        .or_else(|_| std::env::var(GOOSE_CONTEXT_LIMIT_ENV))
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+}
+
 const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "thinking_effort",
     "thinking_budget",
@@ -19,7 +34,7 @@ const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "preserve_unsigned_thinking",
 ];
 
-pub fn is_goose_internal_request_param(key: &str) -> bool {
+pub fn is_internal_request_param(key: &str) -> bool {
     matches!(
         key,
         "thinking_effort"
@@ -440,6 +455,28 @@ impl ModelConfig {
 mod tests {
     use super::*;
 
+    mod context_limit_env {
+        use super::*;
+
+        #[test]
+        fn prefers_phoenix_over_deprecated_goose() {
+            let _guard = env_lock::lock_env([
+                ("PHOENIX_CONTEXT_LIMIT", Some("64000")),
+                ("GOOSE_CONTEXT_LIMIT", Some("32000")),
+            ]);
+            assert_eq!(context_limit_from_env(), Some(64_000));
+        }
+
+        #[test]
+        fn falls_back_to_deprecated_goose() {
+            let _guard = env_lock::lock_env([
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", Some("32000")),
+            ]);
+            assert_eq!(context_limit_from_env(), Some(32_000));
+        }
+    }
+
     #[test]
     fn cache_ttl_round_trips_through_request_params() {
         let config = ModelConfig::new("claude-sonnet-4-5").with_cache_ttl("1h");
@@ -651,7 +688,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", None::<&str>),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -666,7 +704,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", Some("high")),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -681,7 +720,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", Some("low")),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -696,7 +736,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", None::<&str>),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -715,7 +756,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", None::<&str>),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -729,7 +771,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", None::<&str>),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -743,7 +786,8 @@ mod tests {
                 ("GOOSE_THINKING_EFFORT", None::<&str>),
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_TEMPERATURE", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
                 ("GOOSE_TOOLSHIM", None::<&str>),
                 ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None::<&str>),
             ]);
@@ -813,7 +857,8 @@ mod tests {
         fn sets_limits_from_canonical_model() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("gpt-4o").with_canonical_limits("openai");
             assert_eq!(config.max_tokens, Some(16_384));
@@ -824,7 +869,8 @@ mod tests {
         fn does_not_override_existing_max_tokens() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let mut config = ModelConfig::new("gpt-4o");
             config.max_tokens = Some(1_000);
@@ -837,7 +883,8 @@ mod tests {
         fn skips_canonical_output_limit_when_it_equals_context_limit() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("moonshotai/kimi-k2.6").with_canonical_limits("nvidia");
             assert_eq!(config.max_tokens, None);
@@ -848,7 +895,8 @@ mod tests {
         fn resolves_claude_sonnet_5_on_aws_bedrock() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("global.anthropic.claude-sonnet-5")
                 .with_canonical_limits("aws_bedrock");
@@ -860,7 +908,8 @@ mod tests {
         fn unknown_model_leaves_fields_none() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("totally-unknown-model").with_canonical_limits("openai");
 
@@ -873,7 +922,8 @@ mod tests {
         fn resolves_after_stripping_reasoning_effort_suffix() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
 
             let config = ModelConfig::new("gpt-5.6-sol-xhigh").with_canonical_limits("openai");
@@ -892,7 +942,8 @@ mod tests {
         fn resolves_gpt_6_astra_limits_for_databricks_model_service() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("data_workflow_tools.goose.goose-gpt-6-astra")
                 .with_canonical_limits("databricks_v2");
@@ -913,7 +964,8 @@ mod tests {
         fn fills_supports_vision_from_canonical_model() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("gpt-4o").with_canonical_limits("openai");
             assert_eq!(config.supports_vision, Some(true));
@@ -923,7 +975,8 @@ mod tests {
         fn does_not_override_existing_supports_vision() {
             let _guard = env_lock::lock_env([
                 ("GOOSE_MAX_TOKENS", None::<&str>),
-                ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+                ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
+                ("GOOSE_CONTEXT_LIMIT", None::<&str>), // deprecated fallback
             ]);
             let config = ModelConfig::new("gpt-4o")
                 .with_vision_support(false)
@@ -935,10 +988,11 @@ mod tests {
     mod is_openai_reasoning_model {
         use super::*;
 
-        const ENV_LOCK_KEYS: [(&str, Option<&str>); 5] = [
+        const ENV_LOCK_KEYS: [(&str, Option<&str>); 6] = [
             ("GOOSE_MAX_TOKENS", None),
             ("GOOSE_TEMPERATURE", None),
-            ("GOOSE_CONTEXT_LIMIT", None),
+            ("PHOENIX_CONTEXT_LIMIT", None),
+            ("GOOSE_CONTEXT_LIMIT", None), // deprecated fallback
             ("GOOSE_TOOLSHIM", None),
             ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None),
         ];
@@ -970,10 +1024,11 @@ mod tests {
     mod is_reasoning_model {
         use super::*;
 
-        const ENV_LOCK_KEYS: [(&str, Option<&str>); 5] = [
+        const ENV_LOCK_KEYS: [(&str, Option<&str>); 6] = [
             ("GOOSE_MAX_TOKENS", None),
             ("GOOSE_TEMPERATURE", None),
-            ("GOOSE_CONTEXT_LIMIT", None),
+            ("PHOENIX_CONTEXT_LIMIT", None),
+            ("GOOSE_CONTEXT_LIMIT", None), // deprecated fallback
             ("GOOSE_TOOLSHIM", None),
             ("GOOSE_TOOLSHIM_OLLAMA_MODEL", None),
         ];

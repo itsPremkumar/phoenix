@@ -1,4 +1,5 @@
-pub const UPDATE_ENV_PREFIX: &str = "PRIME_AGENT_UPDATE_";
+pub const UPDATE_ENV_PREFIX: &str = "PHOENIX_UPDATE_";
+pub const LEGACY_UPDATE_ENV_PREFIX: &str = "PRIME_AGENT_UPDATE_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpdateTimeoutBudget {
@@ -44,12 +45,18 @@ impl UpdateTimeoutBudget {
     pub fn from_overrides(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let mut budget = Self::default();
         let full = |name: &str| format!("{UPDATE_ENV_PREFIX}{name}");
+        let lookup_with_legacy = |name: &str| {
+            lookup(name).or_else(|| {
+                let legacy = name.replacen(UPDATE_ENV_PREFIX, LEGACY_UPDATE_ENV_PREFIX, 1);
+                lookup(&legacy)
+            })
+        };
         let set = |name: &str, slot: &mut u64| {
-            *slot = override_value(&lookup, &full(name), *slot);
+            *slot = override_value(&lookup_with_legacy, &full(name), *slot);
         };
         set("DOWNLOAD_MS", &mut budget.download_ms);
         budget.download_attempts = override_value(
-            &lookup,
+            &lookup_with_legacy,
             &full("DOWNLOAD_ATTEMPTS"),
             budget.download_attempts,
         );
@@ -106,10 +113,10 @@ mod tests {
     #[test]
     fn env_overrides_apply_and_unrelated_vars_are_ignored() {
         let mut vars: HashMap<String, String> = HashMap::new();
-        vars.insert("PRIME_AGENT_UPDATE_DOWNLOAD_MS".into(), "2000".into());
-        vars.insert("PRIME_AGENT_UPDATE_PREPARE_MS".into(), "150".into());
-        vars.insert("PRIME_AGENT_UPDATE_BOOT_MS".into(), "25".into());
-        vars.insert("PRIME_AGENT_UPDATE_DOWNLOAD_ATTEMPTS".into(), "1".into());
+        vars.insert("PHOENIX_UPDATE_DOWNLOAD_MS".into(), "2000".into());
+        vars.insert("PHOENIX_UPDATE_PREPARE_MS".into(), "150".into());
+        vars.insert("PHOENIX_UPDATE_BOOT_MS".into(), "25".into());
+        vars.insert("PHOENIX_UPDATE_DOWNLOAD_ATTEMPTS".into(), "1".into());
         vars.insert("PRIME_AGENT_UNRELATED_MS".into(), "99999".into());
         let lookup = |key: &str| vars.get(key).cloned();
         let b = UpdateTimeoutBudget::from_overrides(lookup);
@@ -124,10 +131,10 @@ mod tests {
     #[test]
     fn garbage_overrides_fall_back_to_defaults() {
         let vars: HashMap<String, String> = [
-            ("PRIME_AGENT_UPDATE_PREPARE_MS", "soon"),
-            ("PRIME_AGENT_UPDATE_DOWNLOAD_ATTEMPTS", "many"),
-            ("PRIME_AGENT_UPDATE_PREPARED_EXPIRY_MS", "-5"),
-            ("PRIME_AGENT_UPDATE_ACTIVATE_MS", ""),
+            ("PHOENIX_UPDATE_PREPARE_MS", "soon"),
+            ("PHOENIX_UPDATE_DOWNLOAD_ATTEMPTS", "many"),
+            ("PHOENIX_UPDATE_PREPARED_EXPIRY_MS", "-5"),
+            ("PHOENIX_UPDATE_ACTIVATE_MS", ""),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -139,5 +146,34 @@ mod tests {
         assert_eq!(b.download_attempts, d.download_attempts);
         assert_eq!(b.prepared_expiry_ms, d.prepared_expiry_ms);
         assert_eq!(b.activate_ms, d.activate_ms);
+    }
+
+    #[test]
+    fn legacy_env_names_are_still_honoured() {
+        let vars: HashMap<String, String> = [
+            ("PRIME_AGENT_UPDATE_DOWNLOAD_MS", "1111"),
+            ("PRIME_AGENT_UPDATE_BOOT_MS", "33"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let lookup = |key: &str| vars.get(key).cloned();
+        let b = UpdateTimeoutBudget::from_overrides(lookup);
+        assert_eq!(b.download_ms, 1111);
+        assert_eq!(b.boot_ms, 33);
+    }
+
+    #[test]
+    fn new_env_names_take_precedence_over_legacy_names() {
+        let vars: HashMap<String, String> = [
+            ("PHOENIX_UPDATE_DOWNLOAD_MS", "2000"),
+            ("PRIME_AGENT_UPDATE_DOWNLOAD_MS", "9999"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let lookup = |key: &str| vars.get(key).cloned();
+        let b = UpdateTimeoutBudget::from_overrides(lookup);
+        assert_eq!(b.download_ms, 2000);
     }
 }

@@ -87,6 +87,7 @@ pub struct RecipeSettings {
     pub provider: Option<String>,
     #[serde(
         default,
+        alias = "phoenix_model",
         alias = "goose_model",
         skip_serializing_if = "Option::is_none"
     )]
@@ -432,6 +433,21 @@ settings:
         )
         .expect("parses");
         assert_eq!(recipe.provider(), Some("anthropic"));
+        assert_eq!(recipe.model(), Some("claude-sonnet-4"));
+    }
+
+    #[test]
+    fn the_phoenix_model_alias_is_accepted() {
+        let recipe = Recipe::from_content(
+            r#"
+title: T
+description: D
+prompt: P
+settings:
+  phoenix_model: claude-sonnet-4
+"#,
+        )
+        .expect("parses");
         assert_eq!(recipe.model(), Some("claude-sonnet-4"));
     }
 

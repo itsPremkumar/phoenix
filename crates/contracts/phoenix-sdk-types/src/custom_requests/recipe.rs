@@ -72,8 +72,12 @@ pub struct RecipeAuthorDto {
 pub struct RecipeSettingsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goose_provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goose_model: Option<String>,
+    #[serde(
+        default,
+        alias = "goose_model",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub phoenix_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

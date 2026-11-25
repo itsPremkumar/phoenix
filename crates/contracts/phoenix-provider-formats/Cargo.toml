@@ -23,3 +23,9 @@ thiserror = "2"
 anyhow = "1"
 base64 = "0.22"
 tokio = { version = "1", features = ["sync", "time"] }
+
+[dev-dependencies]
+env-lock = "1"
+test-case = "3"
+tempfile = "3"
+tokio-stream = "0.1"

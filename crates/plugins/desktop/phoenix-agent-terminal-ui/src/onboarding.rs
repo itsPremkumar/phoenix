@@ -30,7 +30,7 @@ pub(crate) fn trace_question_config() -> OnboardingChoiceOptions {
     }
 }
 
-pub const TEAM_QUESTION_PROMPT: &str = "Which account should Prime Agent use?";
+pub const TEAM_QUESTION_PROMPT: &str = "Which account should Phoenix use?";
 pub const PERSONAL_ACCOUNT_LABEL: &str = "Personal account";
 
 pub(crate) fn team_question_options(

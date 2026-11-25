@@ -19,7 +19,7 @@ impl SessionUi {
         if name.starts_with("skill:") && args.trim().is_empty() {
             view.editor.set_text(&format!("{text} "));
             self.note(
-                "add your request after the skill, e.g. /skill:prime-agent-release make a release of PR #2731",
+                "add your request after the skill, e.g. /skill:phoenix-agent-release make a release of PR #2731",
                 view,
             );
             return Ok(());
@@ -439,8 +439,8 @@ impl SessionUi {
                 }
                 view.editor.set_text("");
                 view.confirm = Some(crate::confirm::ConfirmPanel::yes_no(
-                    "Update Prime Agent",
-                    "Update uninstalls the TypeScript version and installs the latest Rust build;\nyour sessions and configuration (~/.prime/agent) are never touched.\n\nThe update runs in the background — restart prime-agent after it\nfinishes to run the new build.",
+                    "Update Phoenix",
+                    "Update uninstalls the TypeScript version and installs the latest Rust build;\nyour sessions and configuration (~/.prime/agent) are never touched.\n\nThe update runs in the background — restart phoenix-agent after it\nfinishes to run the new build.",
                 ));
                 self.pending_confirm = Some(PendingConfirm::Update);
                 self.dirty = true;

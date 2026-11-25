@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use phoenix_agent_types::daemon::{
-    is_session_plane_daemon_command, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
-    DaemonProtocolInfo, DaemonResponse, DAEMON_PROTOCOL_NAME, DAEMON_PROTOCOL_VERSION,
+    is_daemon_protocol_name, is_session_plane_daemon_command, DaemonCommand, DaemonCommandEnvelope,
+    DaemonCommandFrameType, DaemonProtocolInfo, DaemonResponse, DAEMON_PROTOCOL_NAME,
+    DAEMON_PROTOCOL_VERSION,
 };
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -285,13 +286,13 @@ impl DaemonClient {
         .await
         .map_err(|_| {
             anyhow!(
-                "Timed out after {CONNECT_TIMEOUT_MS}ms connecting to the Prime Agent daemon. Socket: {}.",
+                "Timed out after {CONNECT_TIMEOUT_MS}ms connecting to the Phoenix daemon. Socket: {}.",
                 socket_path.display()
             )
         })?
         .with_context(|| {
             format!(
-                "Failed to connect to the Prime Agent daemon. Socket: {}.",
+                "Failed to connect to the Phoenix daemon. Socket: {}.",
                 socket_path.display()
             )
         })?;
@@ -363,7 +364,7 @@ impl DaemonClient {
             .map_err(|_| {
                 reader_task.abort();
                 anyhow!(
-                    "Timed out after {HELLO_TIMEOUT_MS}ms waiting for the Prime Agent daemon handshake. Socket: {}.",
+                    "Timed out after {HELLO_TIMEOUT_MS}ms waiting for the Phoenix daemon handshake. Socket: {}.",
                     socket_path.display()
                 )
             })?
@@ -379,7 +380,9 @@ impl DaemonClient {
                 name: DAEMON_PROTOCOL_NAME.to_string(),
                 version: DAEMON_PROTOCOL_VERSION,
             });
-        if protocol.name != DAEMON_PROTOCOL_NAME {
+        // Accept the legacy protocol name from older daemons on reads; frames we
+        // generate below always use the new name.
+        if !is_daemon_protocol_name(&protocol.name) {
             reader_task.abort();
             return Err(anyhow!(
                 "the daemon on {} speaks an unknown protocol \"{}\"",
@@ -549,13 +552,13 @@ impl DaemonClient {
         match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(anyhow!(
-                "Connection to the Prime Agent daemon closed. Socket: {}.",
+                "Connection to the Phoenix daemon closed. Socket: {}.",
                 self.socket_path.display()
             )),
             Err(_) => {
                 self.shared.pending.lock().unwrap().remove(&id);
                 Err(anyhow!(
-                    "Timed out after {timeout_ms}ms waiting for the Prime Agent daemon response. Socket: {}.",
+                    "Timed out after {timeout_ms}ms waiting for the Phoenix daemon response. Socket: {}.",
                     self.socket_path.display()
                 ))
             }

@@ -16,6 +16,9 @@ const CPU_NO_AVX2: &str = "no_avx2";
 const CPU_AVX2_ASSUMED: &str = "avx2_assumed";
 const CPU_NOT_APPLICABLE: &str = "not_applicable";
 
+pub const TELEMETRY_ORIGIN_ENV: &str = "PHOENIX_TELEMETRY_ORIGIN";
+pub const LEGACY_TELEMETRY_ORIGIN_ENV: &str = "PRIME_AGENT_TELEMETRY_ORIGIN";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlatformFidelity {
     libc: &'static str,
@@ -83,8 +86,15 @@ fn build_channel() -> &'static str {
 }
 
 fn workload_origin(execution_mode: &str) -> &'static str {
-    match std::env::var("PRIME_AGENT_TELEMETRY_ORIGIN")
-        .ok()
+    workload_origin_from(execution_mode, |name| std::env::var(name).ok())
+}
+
+fn workload_origin_from(
+    execution_mode: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> &'static str {
+    match lookup(TELEMETRY_ORIGIN_ENV)
+        .or_else(|| lookup(LEGACY_TELEMETRY_ORIGIN_ENV))
         .as_deref()
         .map(str::trim)
     {
@@ -338,5 +348,27 @@ mod tests {
         assert_eq!(sanitize_version("   "), UNKNOWN);
         let long = "a".repeat(MAX_VERSION_LENGTH + 10);
         assert_eq!(sanitize_version(&long).len(), MAX_VERSION_LENGTH);
+    }
+
+    #[test]
+    fn workload_origin_prefers_new_env_and_falls_back_to_legacy() {
+        let origin = |new: Option<&str>, legacy: Option<&str>| {
+            let new = new.map(ToString::to_string);
+            let legacy = legacy.map(ToString::to_string);
+            move |name: &str| match name {
+                TELEMETRY_ORIGIN_ENV => new.clone(),
+                LEGACY_TELEMETRY_ORIGIN_ENV => legacy.clone(),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            workload_origin_from("interactive", origin(Some(" internal "), Some("test"))),
+            "internal"
+        );
+        assert_eq!(
+            workload_origin_from("interactive", origin(None, Some("test"))),
+            "test"
+        );
+        assert_eq!(workload_origin_from("print", origin(None, None)), "automated");
     }
 }

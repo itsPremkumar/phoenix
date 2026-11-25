@@ -19,7 +19,7 @@ use strum::{Display, EnumMessage, EnumString, IntoStaticStr, VariantNames};
 )]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
-pub enum GooseMode {
+pub enum PhoenixMode {
     #[default]
     #[strum(message = "Automatically approve tool calls")]
     Auto,
@@ -30,3 +30,7 @@ pub enum GooseMode {
     #[strum(message = "Chat only, no tool calls")]
     Chat,
 }
+
+/// Backwards-compatible alias for the former Goose name.
+#[deprecated(note = "use PhoenixMode")]
+pub type GooseMode = PhoenixMode;

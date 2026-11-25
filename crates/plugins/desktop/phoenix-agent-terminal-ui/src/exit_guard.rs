@@ -169,7 +169,7 @@ fn spawn_watchdog(state: &Arc<GuardState>) {
 
 fn force_quit() -> ! {
     crate::exit_restore::restore_terminal();
-    eprintln!("Prime Agent: shutdown stalled; forced exit.");
+    eprintln!("Phoenix: shutdown stalled; forced exit.");
     std::process::exit(0)
 }
 

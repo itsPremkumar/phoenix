@@ -10,7 +10,7 @@ use crate::formats::openai::{
 };
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
-use crate::model::{is_goose_internal_request_param, ModelConfig};
+use crate::model::{is_internal_request_param, ModelConfig};
 use crate::utils::{sanitize_unicode_tags, strip_unicode_tags};
 use anyhow::{anyhow, Error};
 use async_stream::try_stream;
@@ -797,7 +797,7 @@ pub fn create_responses_request_for_model(
         }
         let object = payload.as_object_mut().unwrap();
         for (key, value) in params {
-            if is_goose_internal_request_param(key) {
+            if is_internal_request_param(key) {
                 continue;
             }
             if matches!(

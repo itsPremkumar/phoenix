@@ -14,8 +14,9 @@ pub mod decision;
 pub mod google;
 pub use phoenix_provider_types::{
     base, cache_semantics, canonical, context_limit, conversation, documents, errors, formats,
-    goose_mode, images, json, model, permission, request_log, retry, thinking, utils,
+    goose_mode, images, json, model, permission, phoenix_mode, request_log, retry, thinking, utils,
 };
+pub use phoenix_provider_types::goose_mode::PhoenixMode;
 pub mod browser_live_transport;
 pub mod declarative;
 pub mod http_status;

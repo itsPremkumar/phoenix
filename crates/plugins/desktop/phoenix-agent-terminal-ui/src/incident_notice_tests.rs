@@ -1,6 +1,6 @@
 use super::*;
 
-const DAEMON_SOCKET: &str = "/tmp/prime-agent-501/daemon.sock";
+const DAEMON_SOCKET: &str = "/tmp/phoenix-agent-501/daemon.sock";
 
 fn log_line(fields: &[(&str, serde_json::Value)]) -> IncidentLogEntry {
     let mut record = serde_json::Map::new();
@@ -42,7 +42,7 @@ fn supervisor_start_line(base_ms: i64, minutes_ago: i64, generation: &str) -> In
         (
             "msg",
             serde_json::json!(format!(
-                "Prime Agent daemon supervisor {generation} listening on {DAEMON_SOCKET}"
+                "Phoenix daemon supervisor {generation} listening on {DAEMON_SOCKET}"
             )),
         ),
         ("socketPath", serde_json::json!(DAEMON_SOCKET)),
@@ -86,8 +86,8 @@ const BASE_MS: i64 = 1_789_597_800_000;
 
 #[test]
 fn anchors_each_subjects_timeout_burst_at_its_own_clusters_latest_timeout() {
-    let other_socket = "/tmp/prime-agent-501/daemon-other.sock";
-    let spaced_socket = "/tmp/prime-agent-501/daemon-spaced.sock";
+    let other_socket = "/tmp/phoenix-agent-501/daemon-other.sock";
+    let spaced_socket = "/tmp/phoenix-agent-501/daemon-spaced.sock";
     let mut entries = Vec::new();
     for minutes in [200, 190, 180, 30, 29] {
         entries.push(command_timeout_line(BASE_MS, minutes, spaced_socket));
@@ -276,7 +276,7 @@ fn skips_the_old_bridge_when_a_rotation_makes_it_the_live_logs_own_generation() 
     let start = serde_json::json!({
         "ts": ts_ago(BASE_MS, 600 * 60_000),
         "component": "coding-agent.daemon-supervisor",
-        "msg": format!("Prime Agent daemon supervisor e14de15c listening on {DAEMON_SOCKET}"),
+        "msg": format!("Phoenix daemon supervisor e14de15c listening on {DAEMON_SOCKET}"),
         "socketPath": DAEMON_SOCKET,
         "pid": 15026,
     })
@@ -372,4 +372,33 @@ fn the_initial_read_drops_a_torn_leading_line_but_keeps_a_boundary_line() {
         Some(payload.len() as u64),
         "the offset stops at the last complete record"
     );
+}
+
+#[test]
+fn legacy_prime_agent_supervisor_line_is_still_classified() {
+    // Older logs say "Prime Agent daemon supervisor ..."; the status regex
+    // must keep recognizing them after the Phoenix rebrand.
+    let legacy_socket = "/tmp/prime-agent-501/daemon.sock";
+    let line = |minutes_ago: i64, generation: &str| {
+        log_line(&[
+            ("ts", serde_json::json!(ts_ago(BASE_MS, minutes_ago * 60_000))),
+            (
+                "component",
+                serde_json::json!("coding-agent.daemon-supervisor"),
+            ),
+            (
+                "msg",
+                serde_json::json!(format!(
+                    "Prime Agent daemon supervisor {generation} listening on {legacy_socket}"
+                )),
+            ),
+            ("socketPath", serde_json::json!(legacy_socket)),
+            ("pid", serde_json::json!(15026)),
+        ])
+    };
+    let entries = vec![line(120, "e14de15c"), line(60, "e14de15c")];
+    let restarts = derive_incident_notices(&entries, BASE_MS);
+    assert_eq!(restarts.len(), 1, "{restarts:?}");
+    assert_eq!(restarts[0].kind, IncidentNoticeKind::UpdateRestart);
+    assert_eq!(restarts[0].subject, legacy_socket);
 }

@@ -804,9 +804,9 @@ mod tests {
 
     fn at_editor() -> (tempfile::TempDir, Editor) {
         let base = tempfile::TempDir::new().expect("temp dir");
-        std::fs::create_dir_all(base.path().join("prime-agent")).expect("mkdir");
-        std::fs::write(base.path().join("prime-agent/a.rs"), "x").expect("write");
-        std::fs::write(base.path().join("prime-agent/b.rs"), "x").expect("write");
+        std::fs::create_dir_all(base.path().join("phoenix-agent")).expect("mkdir");
+        std::fs::write(base.path().join("phoenix-agent/a.rs"), "x").expect("write");
+        std::fs::write(base.path().join("phoenix-agent/b.rs"), "x").expect("write");
         std::fs::write(base.path().join("other.md"), "x").expect("write");
         let mut e = Editor::new();
         e.set_autocomplete_provider(Box::new(
@@ -826,8 +826,8 @@ mod tests {
     #[test]
     fn applying_a_directory_completion_lists_its_children() {
         let children = Some(vec![
-            "@prime-agent/a.rs".to_string(),
-            "@prime-agent/b.rs".to_string(),
+            "@phoenix-agent/a.rs".to_string(),
+            "@phoenix-agent/b.rs".to_string(),
         ]);
         let (_base, mut e) = at_editor();
         for ch in "@prime-ag".chars() {
@@ -835,10 +835,10 @@ mod tests {
         }
         assert_eq!(
             settled_menu(&mut e),
-            Some(vec!["@prime-agent/".to_string()])
+            Some(vec!["@phoenix-agent/".to_string()])
         );
         e.handle_input("tab");
-        assert_eq!(e.get_text(), "@prime-agent/");
+        assert_eq!(e.get_text(), "@phoenix-agent/");
         assert_eq!(settled_menu(&mut e), children);
         let (_base, mut e) = at_editor();
         for ch in "@prime-ag".chars() {
@@ -846,7 +846,7 @@ mod tests {
         }
         e.handle_input("tab");
         assert_eq!(settled_menu(&mut e), children);
-        assert_eq!(e.get_text(), "@prime-agent/");
+        assert_eq!(e.get_text(), "@phoenix-agent/");
     }
 
     #[test]
@@ -914,7 +914,7 @@ mod tests {
     #[test]
     fn a_slash_typed_while_the_search_runs_lists_the_children() {
         let (_base, mut e) = at_editor();
-        for ch in "@prime-agent".chars() {
+        for ch in "@phoenix-agent".chars() {
             e.handle_input(&ch.to_string());
         }
         e.materialize_autocomplete();
@@ -926,8 +926,8 @@ mod tests {
         assert_eq!(
             settled_menu(&mut e),
             Some(vec![
-                "@prime-agent/a.rs".to_string(),
-                "@prime-agent/b.rs".to_string(),
+                "@phoenix-agent/a.rs".to_string(),
+                "@phoenix-agent/b.rs".to_string(),
             ])
         );
     }

@@ -11,6 +11,12 @@ pub use recipe::*;
 mod schedule;
 pub use schedule::*;
 
+// Every `_goose/unstable/*` method below is a deprecated wire name kept for
+// compatibility with existing clients. Phoenix-named `_phoenix/unstable/*`
+// counterparts (e.g. PhoenixGetToolsRequest, PhoenixToolCallRequest,
+// PhoenixListProvidersRequest, PhoenixAddSessionExtensionRequest) are defined
+// alongside them for new integrations.
+
 #[derive(Debug, Serialize)]
 pub struct CustomMethodSchema {
     pub method: String,
@@ -25,7 +31,16 @@ pub struct CustomMethodSchema {
 #[serde(rename_all = "camelCase")]
 pub struct AddSessionExtensionRequest {
     pub session_id: String,
-    pub extension: GooseExtension,
+    pub extension: PhoenixExtension,
+}
+
+/// Phoenix-named session extension add request (`_phoenix/unstable/session/extensions/add`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_phoenix/unstable/session/extensions/add", response = EmptyResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixAddSessionExtensionRequest {
+    pub session_id: String,
+    pub extension: PhoenixExtension,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
@@ -62,6 +77,16 @@ pub struct GetToolsResponse {
     pub tools: Vec<ToolListItem>,
 }
 
+/// Phoenix-named tools list request (`_phoenix/unstable/tools/list`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_phoenix/unstable/tools/list", response = GetToolsResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixGetToolsRequest {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_name: Option<String>,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/resources/read", response = ReadResourceResponse)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +102,10 @@ pub struct ReadResourceResponse {
     pub result: serde_json::Value,
 }
 
+/// Deprecated Goose-named wire request (`_goose/unstable/tools/call`).
+/// Use [`PhoenixToolCallRequest`] for the Phoenix-named method.
+#[deprecated(note = "use PhoenixToolCallRequest")]
+#[allow(deprecated)]
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/tools/call", response = GooseToolCallResponse)]
 #[serde(rename_all = "camelCase")]
@@ -88,9 +117,21 @@ pub struct GooseToolCallRequest {
     pub arguments: serde_json::Value,
 }
 
+/// Phoenix-named tool call request (`_phoenix/unstable/tools/call`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_phoenix/unstable/tools/call", response = PhoenixToolCallResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixToolCallRequest {
+    pub session_id: String,
+    pub extension_name: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
 #[serde(rename_all = "camelCase")]
-pub struct GooseToolCallResponse {
+pub struct PhoenixToolCallResponse {
     #[serde(default)]
     pub content: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +141,10 @@ pub struct GooseToolCallResponse {
     #[serde(rename = "_meta")]
     pub meta: Option<serde_json::Value>,
 }
+
+/// Backwards-compatible alias for the former Goose response name.
+#[deprecated(note = "use PhoenixToolCallResponse")]
+pub type GooseToolCallResponse = PhoenixToolCallResponse;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_goose/unstable/apps/list", response = AppsListResponse)]
@@ -347,7 +392,7 @@ pub struct PromptOperationResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum GooseExtension {
+pub enum PhoenixExtension {
     Builtin {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -399,7 +444,7 @@ pub enum GooseExtension {
     },
 }
 
-impl Default for GooseExtension {
+impl Default for PhoenixExtension {
     fn default() -> Self {
         Self::Builtin {
             name: String::new(),
@@ -412,10 +457,14 @@ impl Default for GooseExtension {
     }
 }
 
+/// Backwards-compatible alias for the former Goose extension type.
+#[deprecated(note = "use PhoenixExtension")]
+pub type GooseExtension = PhoenixExtension;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GooseExtensionEntry {
-    pub extension: GooseExtension,
+    pub extension: PhoenixExtension,
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_key: Option<String>,
@@ -424,7 +473,7 @@ pub struct GooseExtensionEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionExtensionEntry {
-    pub extension: GooseExtension,
+    pub extension: PhoenixExtension,
     pub extension_key: String,
 }
 
@@ -449,7 +498,7 @@ pub type GetExtensionsResponse = GetConfigExtensionsResponse;
 #[request(method = "_goose/unstable/config/extensions/add", response = EmptyResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AddConfigExtensionRequest {
-    pub extension: GooseExtension,
+    pub extension: PhoenixExtension,
     #[serde(default)]
     pub enabled: bool,
 }
@@ -1529,6 +1578,15 @@ pub struct DictationConfigResponse {
 #[request(method = "_goose/unstable/providers/list", response = ListProvidersResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListProvidersRequest {
+    #[serde(default)]
+    pub provider_ids: Vec<String>,
+}
+
+/// Phoenix-named providers list request (`_phoenix/unstable/providers/list`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(method = "_phoenix/unstable/providers/list", response = ListProvidersResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoenixListProvidersRequest {
     #[serde(default)]
     pub provider_ids: Vec<String>,
 }

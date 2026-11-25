@@ -17,7 +17,7 @@ use crate::{
         token_usage::{ProviderUsage, Usage},
     },
     errors::ProviderError,
-    goose_mode::GooseMode,
+    goose_mode::PhoenixMode,
     maybe_send::{MaybeSend, MaybeSync},
     model::ModelConfig,
     permission::PermissionConfirmation,
@@ -626,7 +626,7 @@ pub trait Provider: MaybeSend + MaybeSync {
         ))
     }
 
-    async fn update_mode(&self, _session_id: &str, _mode: GooseMode) -> Result<(), ProviderError> {
+    async fn update_mode(&self, _session_id: &str, _mode: PhoenixMode) -> Result<(), ProviderError> {
         Ok(())
     }
 

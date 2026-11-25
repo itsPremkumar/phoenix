@@ -4,7 +4,7 @@ use crate::formats::anthropic::{
     adaptive_output_effort, model_supports_temperature, requires_explicit_thinking_disable,
     thinking_block_is_stale, thinking_budget_tokens, thinking_type_for_provider, ThinkingType,
 };
-use crate::model::{is_goose_internal_request_param, ModelConfig};
+use crate::model::{is_internal_request_param, ModelConfig};
 
 use crate::documents::{
     convert_document, document_media_type_is_supported, unsupported_document_text, DocumentFormat,
@@ -599,7 +599,7 @@ pub fn create_request_for_provider(
     if let Some(params) = &model_config.request_params {
         if let Some(obj) = payload.as_object_mut() {
             for (key, value) in params {
-                if is_goose_internal_request_param(key) {
+                if is_internal_request_param(key) {
                     continue;
                 }
                 obj.insert(key.clone(), value.clone());
