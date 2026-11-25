@@ -8640,8 +8640,10 @@ dependencies = [
  "crossbeam-channel",
  "ignore",
  "nucleo",
+ "pretty_assertions",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

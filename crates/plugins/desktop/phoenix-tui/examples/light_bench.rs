@@ -1,4 +1,4 @@
-use phoenix_tui::palette::{parse_hex, to_hex, Palette, Role, ALL_ROLES};
+use phoenix_tui::style::palette::{parse_hex, to_hex, Palette, Role, ALL_ROLES};
 use phoenix_tui::style::{analyze_harmony, HarmonyReport, Oklab};
 
 const LIGHT_BG: (u8, u8, u8) = (255, 255, 255);

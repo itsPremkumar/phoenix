@@ -261,7 +261,7 @@ mod tests {
     }
 
 async fn request(port: u16, target: &str) -> String {
-    super::super::oauth::http_util::http_test_util::request(port, target).await
+    super::super::http_util::http_test_util::request(port, target).await
 }
 
     #[tokio::test]
