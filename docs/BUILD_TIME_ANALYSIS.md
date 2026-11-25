@@ -172,7 +172,6 @@ Four `build.rs` scripts in `crates/`:
 - `phoenix-agent-types/themes.rs` — 3 JSON themes
 - `phoenix-provider-types/canonical.rs` — 137 KB mapping report
 - `phoenix-provider-types/canonical/registry.rs` — includes the zstd-compressed catalog from `OUT_DIR`
-- the **experimental** `phoenix-brain-agent` includes many markdown/JSON docs (excluded from the workspace build)
 
 These embed data into the binary but add little compile time (they are lexed as string
 literals, not type-checked as Rust code).

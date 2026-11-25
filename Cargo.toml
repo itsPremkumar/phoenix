@@ -2,8 +2,6 @@
 resolver = "2"
 exclude = [
     "frontend/src-tauri",
-    "crates/experimental/phoenix-brain-agent",
-    "crates/compat",
     "tests/fixtures/extract_cfg_tests",
     # phoenix-api-parity is an in-progress duplicate of the phoenix-api route
     # surface. It does not compile yet and is not wired into the CLI, so keep

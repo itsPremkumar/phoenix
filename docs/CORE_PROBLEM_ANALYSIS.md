@@ -68,7 +68,7 @@ That is a real, meaningful win — but only with a feature gate, not config.
 | `phoenix-voice` / `phoenix-multimodal` / `phoenix-computer` | **No (hard-wired)** | `phoenix-tools/src/lib.rs` has unconditional `pub use phoenix_multimodal::*`, `pub use phoenix_computer::*`; the UI has voice/vision sections |
 | `phoenix-evals`, `phoenix-harness`, `phoenix-company`, `phoenix-workforce`, `phoenix-groupchat` | **No** | `phoenix-cli/Cargo.toml` lists them unconditionally; they register plugins and API routes |
 | `phoenix-diagnostics` | **YES — orphaned** | No other crate's Cargo.toml references it. It is a workspace member that nothing depends on. Removing it from `members` has **zero effect on the binary** but speeds up `--workspace` commands |
-| `phoenix-brain-agent` | already excluded | nothing to do |
+| ~~`phoenix-brain-agent`~~ | removed | deleted from the tree; it was already excluded from the workspace |
 
 **Conclusion:** only one crate is truly orphaned, and it doesn't affect this build.
 

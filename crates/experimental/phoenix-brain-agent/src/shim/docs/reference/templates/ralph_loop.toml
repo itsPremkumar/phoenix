@@ -1,3 +1,0 @@
-# ralph_loop — autonomous loop parameters
-max_turns = 20
-pause_on_gate = true

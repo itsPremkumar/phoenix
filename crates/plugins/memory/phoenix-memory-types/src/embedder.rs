@@ -1,3 +1,5 @@
+use async_trait::async_trait;
+use phoenix_core::Result;
 use phoenix_models::embeddings::Embedder;
 
 #[derive(Debug, Clone)]

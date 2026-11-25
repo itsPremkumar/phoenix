@@ -132,15 +132,6 @@ owner = "phoenix-durable-storage"
 
 
 [[crates]]
-name = "phoenix-brain-agent"
-path = "crates/experimental/phoenix-brain-agent"
-role = "zone"
-status = "planned"
-concern = "phoenix-brain-agent"
-owner = "phoenix-brain-agent"
-
-
-[[crates]]
 name = "phoenix-api"
 path = "crates/hosts/phoenix-api"
 role = "surface"

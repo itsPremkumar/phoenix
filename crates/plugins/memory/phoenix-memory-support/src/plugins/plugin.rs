@@ -9,7 +9,7 @@ use phoenix_plugins::{
 };
 
 use crate::{
-    ConsolidationService, ContextAssembler, FailureRecoveryService, HybridRetriever, MemoryService,
+    ConsolidationService, ContextAssembler, FailureRecoveryService, HybridRetriever, MemoryService, MemoryServiceBinding,
     PreferenceService, Reranker, TrustReranker,
 };
 
@@ -312,21 +312,9 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
     }
 }
 
-pub trait MemoryServiceBinding: Clone + Send + Sync + 'static {
-    fn bind_memory(&self, service: MemoryService) -> Self;
-}
 
-impl MemoryServiceBinding for MemoryService {
-    fn bind_memory(&self, service: MemoryService) -> Self {
-        service
-    }
-}
 
-impl MemoryServiceBinding for FailureRecoveryService {
-    fn bind_memory(&self, service: MemoryService) -> Self {
-        FailureRecoveryService::bind_memory(self, service)
-    }
-}
+
 
 pub struct MemoryPlugin {
     manifest: PluginManifest,
@@ -857,3 +845,4 @@ mod tests {
         ));
     }
 }
+

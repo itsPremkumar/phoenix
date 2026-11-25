@@ -39,8 +39,6 @@
     "phoenix-session-projection",
     "phoenix-session-query",
     "phoenix-settings",
-    "phoenix-spill",
-    "phoenix-subagent-control",
     "phoenix-tcp-tunnel",
     "phoenix-todo",
     "phoenix-workflow",
