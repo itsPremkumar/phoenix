@@ -209,6 +209,7 @@ static MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 20, name: "0020_surrealdb4_agentic", content: include_str!("../../../../../config/migrations/0020_surrealdb4_agentic.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 21, name: "0021_unification", content: include_str!("../../../../../config/migrations/0021_unification.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 22, name: "0022_delegation", content: include_str!("../../../../../config/migrations/0022_delegation.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../../../../../config/migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -488,7 +489,7 @@ mod tests {
     /// file deletions or duplicate separators.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 213);
+        assert_eq!(migration_statements().len(), 218);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
     }
@@ -547,7 +548,7 @@ mod tests {
         let first = migrations(OwnerConfig::defaults());
         let second = migrations(OwnerConfig::defaults());
         let versions: Vec<u32> = first.iter().map(|migration| migration.version).collect();
-        assert_eq!(versions, (1..=22).chain(std::iter::once(99)).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=23).chain(std::iter::once(99)).collect::<Vec<_>>());
         for (left, right) in first.iter().zip(second.iter()) {
             assert_eq!(left.name, right.name);
             assert_eq!(left.statements, right.statements);
