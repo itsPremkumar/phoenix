@@ -120,9 +120,9 @@ function classification(name, workspace, path) {
   if (path.includes("/vendor/")) return "vendored library";
   if (!workspace) return "outside workspace: review required";
   if (name === "phoenix-storage-surrealdb") return "primary persistence";
-  if (["phoenix-plugin-sdk", "phoenix-plugins", "phoenix-core-plugin-common"].includes(name)) return "plugin contracts/host";
+  if (["phoenix-plugin-sdk", "phoenix-plugins"].includes(name)) return "plugin contracts/host";
   if (["phoenix-core", "phoenix-identity", "phoenix-trust", "phoenix-security", "phoenix-secrets", "phoenix-contracts"].includes(name)) return "foundations/mandatory guards";
-  if (["phoenix-config", "phoenix-cli", "phoenix-api", "phoenix-gateway"].includes(name)) return "configuration/composition/transport";
+  if (["phoenix-config", "phoenix-cli", "phoenix-api"].includes(name)) return "configuration/composition/transport";
   if (/^phoenix-(?:agent|brain|model|provider|context|message|sdk|rig)/.test(name)) return "agent/model capability or support";
   if (/^phoenix-(?:memory|cognition|letta|graphrag|codegraph|rag|epistemic|decisions)/.test(name)) return "memory/knowledge capability or support";
   if (/^phoenix-(?:swarm|subagent|orchestrator|scheduler|cron|workflow|recipe|automation|durable|harness|evolution|learning|research|eval|checkpoint)/.test(name)) return "execution/orchestration capability or support";

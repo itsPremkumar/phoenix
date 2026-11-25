@@ -10,12 +10,9 @@
     "phoenix-agent-ai": [
       "phoenix-agent-types"
     ],
-    "phoenix-agent-engine": [],
     "phoenix-agent-eye": [
       "phoenix-core"
     ],
-    "phoenix-agent-runtime": [],
-    "phoenix-agent-sdk": [],
     "phoenix-agent-terminal-ui": [],
     "phoenix-agent-types": [],
     "phoenix-ai-oauth": [],
@@ -80,11 +77,7 @@
     ],
     "phoenix-config": [],
     "phoenix-context-management": [],
-    "phoenix-core-plugin-common": [],
-    "phoenix-credentials": [],
     "phoenix-decisions": [],
-    "phoenix-deliverables": [],
-    "phoenix-direct-tool-timing": [],
     "phoenix-documents": [],
     "phoenix-environments": [
       "phoenix-core"
@@ -96,14 +89,10 @@
       "phoenix-core"
     ],
     "phoenix-evolution": [],
-    "phoenix-extensions": [],
     "phoenix-filesystem": [],
     "phoenix-fleet": [
       "phoenix-core",
       "phoenix-storage-surrealdb"
-    ],
-    "phoenix-gateway": [
-      "phoenix-core"
     ],
     "phoenix-goal-engine": [],
     "phoenix-goals-core": [],
@@ -114,22 +103,17 @@
       "phoenix-unified-exec"
     ],
     "phoenix-groupchat": [],
-    "phoenix-guard": [],
     "phoenix-harness": [
       "phoenix-skills"
     ],
     "phoenix-host-composition": [],
-    "phoenix-http-client": [],
-    "phoenix-jobs": [],
     "phoenix-journal": [],
     "phoenix-kanban": [],
-    "phoenix-lane": [],
     "phoenix-learning": [
       "phoenix-config",
       "phoenix-core"
     ],
     "phoenix-link": [],
-    "phoenix-lsp": [],
     "phoenix-mcp": [],
     "phoenix-mcp-tasks": [],
     "phoenix-memory": [
@@ -185,7 +169,6 @@
       "phoenix-provider-types"
     ],
     "phoenix-multimodal": [],
-    "phoenix-notify": [],
     "phoenix-observability": [],
     "phoenix-office": [
       "phoenix-core"
@@ -208,12 +191,10 @@
     "phoenix-python": [
       "phoenix-core"
     ],
-    "phoenix-questions": [],
     "phoenix-recipes": [
       "phoenix-core"
     ],
     "phoenix-research": [],
-    "phoenix-rig-agent": [],
     "phoenix-runtime": [
       "phoenix-config",
       "phoenix-core",
@@ -231,11 +212,6 @@
     "phoenix-scheduler-cron": [],
     "phoenix-security": [],
     "phoenix-session-format": [],
-    "phoenix-session-insight": [],
-    "phoenix-session-policy": [],
-    "phoenix-session-projection": [],
-    "phoenix-session-query": [],
-    "phoenix-settings": [],
     "phoenix-skills": [
       "phoenix-core"
     ],
@@ -332,7 +308,6 @@
       "phoenix-security"
     ],
     "phoenix-ticket-worker": [],
-    "phoenix-todo": [],
     "phoenix-tools": [
       "phoenix-config",
       "phoenix-python"

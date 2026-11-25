@@ -4,9 +4,6 @@
       "phoenix-acp": [
         "src/protocol.rs"
       ],
-      "phoenix-agent-runtime": [
-        "src/types.rs"
-      ],
       "phoenix-agent-types": [
         "src/ai/mod.rs"
       ],
@@ -76,9 +73,6 @@
       ]
     },
     "provider wire formats": {
-      "phoenix-agent-sdk": [
-        "src/bindings.rs"
-      ],
       "phoenix-ai-providers": [
         "src/providers/anthropic/convert.rs",
         "src/providers/bedrock/convert.rs",

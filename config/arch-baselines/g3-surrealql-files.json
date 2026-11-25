@@ -19,9 +19,6 @@
     "phoenix-api-parity-rest": [
       "src/surfaces.rs"
     ],
-    "phoenix-arch-tests": [
-      "src/gates.rs"
-    ],
     "phoenix-bot": [
       "src/storage/mod.rs"
     ],
@@ -57,15 +54,8 @@
       "src/temporal.rs",
       "src/tools.rs"
     ],
-    "phoenix-http-client": [
-      "src/request_builder.rs",
-      "src/route_aware_client_pool_tests.rs"
-    ],
     "phoenix-kanban": [
       "src/storage/mod.rs"
-    ],
-    "phoenix-lsp": [
-      "src/lib.rs"
     ],
     "phoenix-memory-cognition-engine": [
       "src/cognition_engine/agent_state/metamemory.rs",
@@ -97,11 +87,6 @@
     ],
     "phoenix-projects": [
       "src/storage/mod.rs"
-    ],
-    "phoenix-rig-agent": [
-      "src/lib.rs",
-      "src/session_log.rs",
-      "src/vector_store.rs"
     ],
     "phoenix-sanitization": [
       "src/sanitize.rs"
@@ -233,9 +218,6 @@
       "src/swarms/store/surrealdb.rs",
       "src/swarms/structures/agent_registry.rs",
       "src/types.rs"
-    ],
-    "phoenix-tcp-tunnel": [
-      "src/lib.rs"
     ],
     "phoenix-voice": [
       "src/routes.rs"

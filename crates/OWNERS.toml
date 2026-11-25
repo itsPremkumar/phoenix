@@ -18,17 +18,7 @@ role = "contract"
 status = "live"
 concern = "agent wire vocabulary"
 owner = "phoenix-agent-types"
-shadows = ["phoenix-acp", "phoenix-agent-runtime", "phoenix-provider-types"]
-
-
-[[crates]]
-name = "phoenix-message-types"
-path = "crates/contracts/phoenix-message-types"
-role = "contract"
-status = "parked"
-concern = "phoenix-message-types"
-owner = "phoenix-message-types"
-reason = "The message wrapper types; deliberately unmounted as phoenix-agent-types owns message vocabulary."
+shadows = ["phoenix-acp", "phoenix-provider-types"]
 
 
 [[crates]]
@@ -38,7 +28,7 @@ role = "contract"
 status = "live"
 concern = "provider wire formats"
 owner = "phoenix-provider-types"
-shadows = ["phoenix-agent-ai", "phoenix-agent-sdk"]
+shadows = ["phoenix-agent-ai"]
 
 
 [[crates]]
@@ -177,15 +167,6 @@ owner = "phoenix-web"
 
 
 [[crates]]
-name = "phoenix-arch-tests"
-path = "crates/kernel/phoenix-arch-tests"
-role = "toolkit"
-status = "live"
-concern = "phoenix-arch-tests"
-owner = "phoenix-arch-tests"
-
-
-[[crates]]
 name = "phoenix-config"
 path = "crates/kernel/phoenix-config"
 role = "contract"
@@ -241,52 +222,12 @@ owner = "phoenix-plugin-sdk"
 
 
 [[crates]]
-name = "phoenix-http-client"
-path = "crates/platform/network/phoenix-http-client"
-role = "toolkit"
-status = "wired-pending"
-concern = "phoenix-http-client"
-owner = "phoenix-http-client"
-reason = "A capable HTTP stack with proxy, custom CA and route-aware pools; awaiting wiring callers to replace custom HTTP clients."
-
-
-[[crates]]
-name = "phoenix-tcp-tunnel"
-path = "crates/platform/network/phoenix-tcp-tunnel"
-role = "toolkit"
-status = "planned"
-concern = "phoenix-tcp-tunnel"
-owner = "phoenix-tcp-tunnel"
-reason = "Planned for future remote agent TCP tunneling."
-
-
-[[crates]]
 name = "phoenix-observability"
 path = "crates/platform/observability/phoenix-observability"
 role = "engine"
 status = "live"
 concern = "phoenix-observability"
 owner = "phoenix-observability"
-
-
-[[crates]]
-name = "phoenix-otel-trace-websocket"
-path = "crates/platform/observability/phoenix-otel-trace-websocket"
-role = "engine"
-status = "planned"
-concern = "phoenix-otel-trace-websocket"
-owner = "phoenix-otel-trace-websocket"
-reason = "Planned for future live OpenTelemetry WebSocket streaming."
-
-
-[[crates]]
-name = "phoenix-download-manager"
-path = "crates/platform/runtime/phoenix-download-manager"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-download-manager"
-owner = "phoenix-download-manager"
-reason = "The download manager behind the updater; awaiting wiring updater commands to this service."
 
 
 [[crates]]
@@ -346,36 +287,6 @@ shadows = ["phoenix-graph-engine", "phoenix-memory"]
 
 
 [[crates]]
-name = "phoenix-collaboration-mode-templates"
-path = "crates/platform/utilities/phoenix-collaboration-mode-templates"
-role = "toolkit"
-status = "parked"
-concern = "phoenix-collaboration-mode-templates"
-owner = "phoenix-collaboration-mode-templates"
-reason = "The collaboration mode templates; deliberately unmounted pending template registry unification."
-
-
-[[crates]]
-name = "phoenix-core-plugin-common"
-path = "crates/platform/utilities/phoenix-core-plugin-common"
-role = "toolkit"
-status = "parked"
-concern = "phoenix-core-plugin-common"
-owner = "phoenix-core-plugin-common"
-reason = "The shared plugin helpers; deliberately unmounted as phoenix-plugin-host owns lifecycle."
-
-
-[[crates]]
-name = "phoenix-experimental-api-macros"
-path = "crates/platform/utilities/phoenix-experimental-api-macros"
-role = "toolkit"
-status = "planned"
-concern = "phoenix-experimental-api-macros"
-owner = "phoenix-experimental-api-macros"
-reason = "Planned for future experimental API surface attributes."
-
-
-[[crates]]
 name = "phoenix-agent"
 path = "crates/plugins/agents/phoenix-agent"
 role = "engine"
@@ -395,54 +306,12 @@ shadows = ["phoenix-agent-sdk"]
 
 
 [[crates]]
-name = "phoenix-agent-engine"
-path = "crates/plugins/agents/phoenix-agent-engine"
-role = "engine"
-status = "parked"
-concern = "phoenix-agent-engine"
-owner = "phoenix-agent-engine"
-reason = "A second agent loop over a different message universe; deliberately unmounted and kept for comparative evaluation."
-
-
-[[crates]]
 name = "phoenix-agent-eye"
 path = "crates/plugins/agents/phoenix-agent-eye"
 role = "engine"
 status = "live"
 concern = "phoenix-agent-eye"
 owner = "phoenix-agent-eye"
-
-
-[[crates]]
-name = "phoenix-agent-runtime"
-path = "crates/plugins/agents/phoenix-agent-runtime"
-role = "engine"
-status = "parked"
-concern = "agent wire vocabulary"
-owner = "phoenix-agent-types"
-shadows = ["phoenix-acp", "phoenix-agent-types", "phoenix-provider-types"]
-reason = "Agent runtime bundle whose vocabulary delegates to canonical phoenix-agent-types."
-
-
-[[crates]]
-name = "phoenix-agent-sdk"
-path = "crates/plugins/agents/phoenix-agent-sdk"
-role = "engine"
-status = "planned"
-concern = "provider wire formats"
-owner = "phoenix-provider-types"
-shadows = ["phoenix-agent-ai"]
-reason = "Planned for future mobile SDK UniFFI bindings."
-
-
-[[crates]]
-name = "phoenix-agent-telemetry"
-path = "crates/plugins/agents/phoenix-agent-telemetry"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-agent-telemetry"
-owner = "phoenix-agent-telemetry"
-reason = "Product telemetry; awaiting wiring of an active telemetry sink into the agent loop."
 
 
 [[crates]]
@@ -453,26 +322,6 @@ status = "parked"
 concern = "phoenix-context-management"
 owner = "phoenix-context-management"
 reason = "Conversation compaction algorithm; deliberately unmounted as phoenix-agent owns compaction over its own message type."
-
-
-[[crates]]
-name = "phoenix-json-repair"
-path = "crates/plugins/agents/phoenix-json-repair"
-role = "engine"
-status = "parked"
-concern = "phoenix-json-repair"
-owner = "phoenix-json-repair"
-reason = "JSON repair and schema coercion; deliberately unmounted as standalone utility while agent uses inline parser."
-
-
-[[crates]]
-name = "phoenix-rig-agent"
-path = "crates/plugins/agents/phoenix-rig-agent"
-role = "engine"
-status = "parked"
-concern = "phoenix-rig-agent"
-owner = "phoenix-rig-agent"
-reason = "An adapter for third-party Rig agent framework; deliberately unmounted and kept for external framework interop."
 
 
 [[crates]]
@@ -542,16 +391,6 @@ reason = "Terminal UI mapped to phoenix-tui semantic roles; awaiting CLI interac
 
 
 [[crates]]
-name = "phoenix-localization"
-path = "crates/plugins/desktop/phoenix-localization"
-role = "engine"
-status = "parked"
-concern = "phoenix-localization"
-owner = "phoenix-localization"
-reason = "The translation catalogue; deliberately unmounted while localization assets reside in phoenix-core."
-
-
-[[crates]]
 name = "phoenix-tui"
 path = "crates/plugins/desktop/phoenix-tui"
 role = "engine"
@@ -559,26 +398,6 @@ status = "live"
 concern = "terminal theme"
 owner = "phoenix-tui"
 shadows = ["phoenix-agent-terminal-ui"]
-
-
-[[crates]]
-name = "phoenix-diagnostics"
-path = "crates/plugins/diagnostics/phoenix-diagnostics"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-diagnostics"
-owner = "phoenix-diagnostics"
-reason = "Process gauges and diagnostic snapshots; awaiting wiring into diagnostic command surface."
-
-
-[[crates]]
-name = "phoenix-notify"
-path = "crates/plugins/diagnostics/phoenix-notify"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-notify"
-owner = "phoenix-notify"
-reason = "Operator notifications; awaiting wiring of notification dispatchers to desktop/webhook sinks."
 
 
 [[crates]]
@@ -597,16 +416,6 @@ role = "engine"
 status = "live"
 concern = "phoenix-goals-core"
 owner = "phoenix-goals-core"
-
-
-[[crates]]
-name = "phoenix-credentials"
-path = "crates/plugins/governance/phoenix-credentials"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-credentials"
-owner = "phoenix-credentials"
-reason = "Credential management surface over secret store; awaiting CLI authentication command wiring."
 
 
 [[crates]]
@@ -637,52 +446,12 @@ owner = "phoenix-governance"
 
 
 [[crates]]
-name = "phoenix-guard"
-path = "crates/plugins/governance/phoenix-guard"
-role = "engine"
-status = "planned"
-concern = "phoenix-guard"
-owner = "phoenix-guard"
-reason = "Planned for future policy guard enforcement from design document."
-
-
-[[crates]]
 name = "phoenix-hooks"
 path = "crates/plugins/governance/phoenix-hooks"
 role = "engine"
 status = "live"
 concern = "phoenix-hooks"
 owner = "phoenix-hooks"
-
-
-[[crates]]
-name = "phoenix-questions"
-path = "crates/plugins/governance/phoenix-questions"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-questions"
-owner = "phoenix-questions"
-reason = "Asking the operator a question mid-turn; awaiting wiring into interactive prompt turn handling."
-
-
-[[crates]]
-name = "phoenix-session-policy"
-path = "crates/plugins/governance/phoenix-session-policy"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-session-policy"
-owner = "phoenix-session-policy"
-reason = "Session policy surface; awaiting wiring of session boundary governance checks."
-
-
-[[crates]]
-name = "phoenix-settings"
-path = "crates/plugins/governance/phoenix-settings"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-settings"
-owner = "phoenix-settings"
-reason = "Schema-driven settings surface; awaiting wiring to settings API and configuration loaders."
 
 
 [[crates]]
@@ -750,52 +519,12 @@ owner = "phoenix-memory"
 
 
 [[crates]]
-name = "phoenix-message-history"
-path = "crates/plugins/memory/phoenix-message-history"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-message-history"
-owner = "phoenix-message-history"
-reason = "Durable message history; awaiting wiring to session persistence store."
-
-
-[[crates]]
 name = "phoenix-session-format"
 path = "crates/plugins/memory/phoenix-session-format"
 role = "engine"
 status = "live"
 concern = "phoenix-session-format"
 owner = "phoenix-session-format"
-
-
-[[crates]]
-name = "phoenix-session-insight"
-path = "crates/plugins/memory/phoenix-session-insight"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-session-insight"
-owner = "phoenix-session-insight"
-reason = "Session insight and token metering; awaiting wiring into host session lifecycle."
-
-
-[[crates]]
-name = "phoenix-session-projection"
-path = "crates/plugins/memory/phoenix-session-projection"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-session-projection"
-owner = "phoenix-session-projection"
-reason = "Projection registry turning events into views; awaiting event bus subscriber wiring."
-
-
-[[crates]]
-name = "phoenix-session-query"
-path = "crates/plugins/memory/phoenix-session-query"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-session-query"
-owner = "phoenix-session-query"
-reason = "Session search over the message store; awaiting wiring into session search API endpoints."
 
 
 [[crates]]
@@ -841,17 +570,7 @@ role = "engine"
 status = "live"
 concern = "agent wire vocabulary"
 owner = "phoenix-agent-types"
-shadows = ["phoenix-agent-runtime", "phoenix-agent-types", "phoenix-provider-types"]
-
-
-[[crates]]
-name = "phoenix-acp-macros"
-path = "crates/plugins/protocols/phoenix-acp-macros"
-role = "engine"
-status = "planned"
-concern = "phoenix-acp-macros"
-owner = "phoenix-acp-macros"
-reason = "Planned for future Agent Client Protocol macro derivations."
+shadows = ["phoenix-agent-types", "phoenix-provider-types"]
 
 
 [[crates]]
@@ -861,46 +580,6 @@ role = "engine"
 status = "live"
 concern = "phoenix-channels"
 owner = "phoenix-channels"
-
-
-[[crates]]
-name = "phoenix-extensions"
-path = "crates/plugins/protocols/phoenix-extensions"
-role = "engine"
-status = "planned"
-concern = "phoenix-extensions"
-owner = "phoenix-extensions"
-reason = "Planned for future dynamic extension point registry."
-
-
-[[crates]]
-name = "phoenix-gateway"
-path = "crates/plugins/protocols/phoenix-gateway"
-role = "engine"
-status = "planned"
-concern = "phoenix-gateway"
-owner = "phoenix-gateway"
-reason = "Planned for future multi-protocol gateway service."
-
-
-[[crates]]
-name = "phoenix-jobs"
-path = "crates/plugins/scheduling/phoenix-jobs"
-role = "engine"
-status = "planned"
-concern = "phoenix-jobs"
-owner = "phoenix-jobs"
-reason = "Planned for future background job board plugin from design document."
-
-
-[[crates]]
-name = "phoenix-lane"
-path = "crates/plugins/scheduling/phoenix-lane"
-role = "engine"
-status = "planned"
-concern = "phoenix-lane"
-owner = "phoenix-lane"
-reason = "Planned for future multi-agent parallel execution lane scheduler."
 
 
 [[crates]]
@@ -941,16 +620,6 @@ reason = "Planned for future declarative workflow execution engine."
 
 
 [[crates]]
-name = "phoenix-workflow-js"
-path = "crates/plugins/scheduling/phoenix-workflow-js"
-role = "engine"
-status = "planned"
-concern = "phoenix-workflow-js"
-owner = "phoenix-workflow-js"
-reason = "Planned for future JavaScript sandbox workflow runner."
-
-
-[[crates]]
 name = "phoenix-apply-patch"
 path = "crates/plugins/tools/phoenix-apply-patch"
 role = "bundle"
@@ -987,32 +656,12 @@ owner = "phoenix-code-mode"
 
 
 [[crates]]
-name = "phoenix-command-analysis"
-path = "crates/plugins/tools/phoenix-command-analysis"
-role = "bundle"
-status = "parked"
-concern = "phoenix-command-analysis"
-owner = "phoenix-command-analysis"
-reason = "Shell scanner duplicate of experimental crate; deliberately unmounted pending experimental zone consolidation."
-
-
-[[crates]]
 name = "phoenix-computer"
 path = "crates/plugins/tools/phoenix-computer"
 role = "bundle"
 status = "live"
 concern = "phoenix-computer"
 owner = "phoenix-computer"
-
-
-[[crates]]
-name = "phoenix-direct-tool-timing"
-path = "crates/plugins/tools/phoenix-direct-tool-timing"
-role = "bundle"
-status = "wired-pending"
-concern = "phoenix-direct-tool-timing"
-owner = "phoenix-direct-tool-timing"
-reason = "Direct tool call latency instrumentation; awaiting wiring into tool dispatcher."
 
 
 [[crates]]
@@ -1049,26 +698,6 @@ role = "bundle"
 status = "live"
 concern = "phoenix-filesystem"
 owner = "phoenix-filesystem"
-
-
-[[crates]]
-name = "phoenix-file-watcher"
-path = "crates/plugins/tools/phoenix-file-watcher"
-role = "bundle"
-status = "wired-pending"
-concern = "phoenix-file-watcher"
-owner = "phoenix-file-watcher"
-reason = "Workspace file change monitoring; awaiting wiring into workspace listener."
-
-
-[[crates]]
-name = "phoenix-lsp"
-path = "crates/plugins/tools/phoenix-lsp"
-role = "bundle"
-status = "planned"
-concern = "phoenix-lsp"
-owner = "phoenix-lsp"
-reason = "Planned for future LSP language-server client support."
 
 
 [[crates]]
@@ -1127,16 +756,6 @@ reason = "Spilling large context to disk; awaiting wiring into context overflow 
 
 
 [[crates]]
-name = "phoenix-todo"
-path = "crates/plugins/tools/phoenix-todo"
-role = "bundle"
-status = "wired-pending"
-concern = "phoenix-todo"
-owner = "phoenix-todo"
-reason = "Todo list tool; awaiting registration into standard agent tool catalog."
-
-
-[[crates]]
 name = "phoenix-tools"
 path = "crates/plugins/tools/phoenix-tools"
 role = "bundle"
@@ -1188,16 +807,6 @@ role = "engine"
 status = "live"
 concern = "phoenix-company-workspace"
 owner = "phoenix-company-workspace"
-
-
-[[crates]]
-name = "phoenix-deliverables"
-path = "crates/plugins/work/phoenix-deliverables"
-role = "engine"
-status = "wired-pending"
-concern = "phoenix-deliverables"
-owner = "phoenix-deliverables"
-reason = "Presenting produced files to operator; awaiting wiring into turn finish artifact collector."
 
 
 [[crates]]
