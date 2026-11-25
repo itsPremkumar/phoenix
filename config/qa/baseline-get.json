@@ -1,0 +1,2904 @@
+{
+    "generated":  "2026-11-25T03:22:27.7015950Z",
+    "total":  322,
+    "results":  [
+                    {
+                        "method":  "GET",
+                        "path":  "/.well-known/agent.json",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  200,
+                        "len":  1054,
+                        "hash":  "2C50605EE538",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/.well-known/agent-card.json",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  200,
+                        "len":  1054,
+                        "hash":  "FC16FC2F7A60",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/action-ledger/intents",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "77B9EF4B60AB",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/action-ledger/receipts",
+                        "crate":  "phoenix-api-governance",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/agents",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  1771,
+                        "hash":  "8D76679D7281",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/agents/check",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/apex/approvals",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  98,
+                        "hash":  "433E52166206",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/apex/invariants",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  867,
+                        "hash":  "D8B4E1535B16",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/apex/mode",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  307,
+                        "hash":  "2BB71126452B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/apex/policy",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  1240,
+                        "hash":  "5D38575C7B21",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/apex/status",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  703,
+                        "hash":  "34C87AB36ACF",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/approvals",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/approvals/review",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/arena/runs",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "88FB5147E373",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/artifacts",
+                        "crate":  "phoenix-api-execution",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/audit",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  52,
+                        "hash":  "89D25270F393",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/automations",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/automations/runs",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/sentinel/analytics",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  108,
+                        "hash":  "57D4F2F4E604",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/sentinel/escalations",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  28,
+                        "hash":  "3398EE5107F1",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/sentinel/kinds",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  551,
+                        "hash":  "2A13411BAB69",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/sentinel/reports",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "C8E0EB67F4A1",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/sentinel/signals",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "7EFD78789B57",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autonomy/status",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  96,
+                        "hash":  "1669ED3E8BAB",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/autopilot/status",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  114,
+                        "hash":  "2C8308E59953",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/benchmarks/results",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/benchmarks/suites",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  94,
+                        "hash":  "A8EEA6E25FAE",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/departments",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/doctor",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  84,
+                        "hash":  "AE1A1796BBBF",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/events",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  33,
+                        "hash":  "B6E13BE02789",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/health/overview",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  254,
+                        "hash":  "B6DCB09DA8C2",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/organization-chart",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  57,
+                        "hash":  "946A0719E9E7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/roster",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "3771718570D4",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/templates",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  1902,
+                        "hash":  "AFD704A076D0",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/bots/working",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  280,
+                        "hash":  "E193E6A46F8B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/brain/files",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  500,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/calibration",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/capability",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/drift",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/independence",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/memory",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/policy",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  26,
+                        "hash":  "EFA983C82900",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/profiles",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/capability-mesh/shadow",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/captures",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  130,
+                        "hash":  "28246B93A074",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/captures/coverage",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  772,
+                        "hash":  "F05ACC7939DA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "AFED3A130A20",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels/",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "AFED3A130A20",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels/bindings",
+                        "crate":  "phoenix-api",
+                        "status":  500,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels/connections",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  28,
+                        "hash":  "D333C5E1ABD1",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels/messages",
+                        "crate":  "phoenix-api",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/channels/providers",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  5180,
+                        "hash":  "6F91895656A0",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/commands",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  24187,
+                        "hash":  "B59CD11B8E01",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/commands/categories",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  96,
+                        "hash":  "1726EF7BFF7C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/commands/lifecycle-rules",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  2867,
+                        "hash":  "7421396F71C2",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/commands/search",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/companies",
+                        "crate":  "phoenix-api-company-core",
+                        "status":  200,
+                        "len":  36,
+                        "hash":  "0F457D55C915",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/companies/archetypes",
+                        "crate":  "phoenix-api-company-core",
+                        "status":  200,
+                        "len":  17,
+                        "hash":  "4EADA3E7144B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/archetypes",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  344,
+                        "hash":  "0197CE400829",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/attendance/roll-call",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  98,
+                        "hash":  "B4EE62DE2870",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/attendance/status",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  39,
+                        "hash":  "1446C93C61F3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/evolution-journal",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "7A13EB2E9061",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/executive-digest",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  258,
+                        "hash":  "B8283CEE4E1B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/groups",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "9A17DACA6F1D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/kanban/events",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "C058A385438E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/kpis",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  81,
+                        "hash":  "15ED8114C10F",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/status",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  175,
+                        "hash":  "242E2C9548B9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/company/swarm/bots",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  68,
+                        "hash":  "A72B2A8FF7C7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/completion/checks",
+                        "crate":  "phoenix-api-parity-completion",
+                        "status":  200,
+                        "len":  1356,
+                        "hash":  "F29D90571B9C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/completion/health",
+                        "crate":  "phoenix-api-parity-completion",
+                        "status":  200,
+                        "len":  503,
+                        "hash":  "509D921D9159",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/computer/policy",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  206,
+                        "hash":  "6779E81CE842",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/console/insights",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  49,
+                        "hash":  "8D4873905823",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/console/runs",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/console/stats",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  129,
+                        "hash":  "AC4508EFD6D8",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/console/usage",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  59,
+                        "hash":  "F71556520C73",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/contracts/jobs",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/council/cases",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  22,
+                        "hash":  "096EA2EEFCBB",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/cron/jobs",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "6444ADD72854",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/cron/preview",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/cron/status",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  169,
+                        "hash":  "83938C77DD1B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/decisions",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  54,
+                        "hash":  "8E64399AF948",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/delegation/routing",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  226,
+                        "hash":  "FCCB3740F46F",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/diagnostics/evals",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  6428,
+                        "hash":  "1A59BFBB8E5C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/council/releases",
+                        "crate":  "phoenix-api-company-enterprise",
+                        "status":  200,
+                        "len":  2,
+                        "hash":  "4F53CDA18C2B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/csuite",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "E6868D32D5A7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/discovery",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  26,
+                        "hash":  "8146DF26378C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/hierarchy",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  316,
+                        "hash":  "9C5116D76452",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/missions/pipeline",
+                        "crate":  "phoenix-api-company-enterprise",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "16A6AACC84B3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/telemetry",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  1015,
+                        "hash":  "DDA2D33E5163",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/enterprise/treasury",
+                        "crate":  "phoenix-api-company-apex",
+                        "status":  200,
+                        "len":  1894,
+                        "hash":  "7FE6B66B371A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/epistemic/beliefs",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "8DF43170BB09",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/epistemic/contradictions",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  31,
+                        "hash":  "96EEBB728F0B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/estop",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  13,
+                        "hash":  "BA5F3EA40E95",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/estops",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evidence/candidates",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  27,
+                        "hash":  "DD9B9876A99D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evidence/records",
+                        "crate":  "phoenix-api-governance",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/config",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  413,
+                        "hash":  "87F96356860A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/identity",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  313,
+                        "hash":  "5F1CFCAF8EA7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/ledger",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "7A13EB2E9061",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/targets",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/update-state",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  85,
+                        "hash":  "D18AA2D6A0BD",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/evolution/versions",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/experts",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  614,
+                        "hash":  "8094694D3BB9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/failures/taxonomy",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  2425,
+                        "hash":  "6BF61BCD9DDA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/features",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  719,
+                        "hash":  "0D420E59029D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/feedback",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/feedback/opportunities",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/feedback/stats",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  136,
+                        "hash":  "922DFA22379A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/file-write-intents",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/goals",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/goals/contracts",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  2,
+                        "hash":  "4F53CDA18C2B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/groups",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  44,
+                        "hash":  "98EC620A02EF",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/groups/templates",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  904,
+                        "hash":  "92993EDAF11A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/groups/tree",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/budgets",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  176,
+                        "hash":  "59F150D80B1B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/config",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  660,
+                        "hash":  "1ADC59EA8963",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/experiences",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  94,
+                        "hash":  "DE25DAA2C58B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/lessons",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  46,
+                        "hash":  "18CF65A58F61",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/promotions",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  54,
+                        "hash":  "793DD1450893",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/runs",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "6F23BB10DA82",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/harness/status",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  143,
+                        "hash":  "BCAED0D937C4",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/health",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  33,
+                        "hash":  "6E3447373E09",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/integrations/lark/status",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  60,
+                        "hash":  "2804BB44E8C3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/calibration",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  81,
+                        "hash":  "258692E30982",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/capabilities",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  2481,
+                        "hash":  "CB3771EBC9D6",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/difficulty",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  107,
+                        "hash":  "32F60EE69DEA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/experts",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/experts/graph",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  307,
+                        "hash":  "660D8A4B965C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/experts/weak",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  522,
+                        "hash":  "8DB7798EB37C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/forecast",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  97,
+                        "hash":  "D860DF69678E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/health",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/inventory",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  1012,
+                        "hash":  "89E4ACECB91B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/inventory/status",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  513,
+                        "hash":  "1E0F21287540",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/investigations",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  87,
+                        "hash":  "E7E74D012163",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/journal",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  486,
+                        "hash":  "F43EC5809E89",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/learning",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  119,
+                        "hash":  "3A74C1A8D65B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/mode",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  74,
+                        "hash":  "3876A7A8C4A9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/paging",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  22,
+                        "hash":  "9E886A63D9F2",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/regressions",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The request was aborted: The request was canceled."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/replay",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/snapshots",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  636,
+                        "hash":  "92C348162346",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/intelligence/state",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/invariants",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  233,
+                        "hash":  "6141D624149D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/jobs",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  2,
+                        "hash":  "4F53CDA18C2B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/learning/graph",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  175,
+                        "hash":  "0477B37372B1",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/blocks",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/commands",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  36,
+                        "hash":  "0FE78E8F1D8E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/dreams",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/dreams/proposals",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/memfs",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/memfs/commits",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/mods",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  58,
+                        "hash":  "395E62309F2C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/search",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/status",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/letta/subagents",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/live",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  15,
+                        "hash":  "A29EE2B15C49",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/live-sources",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mcp/config",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mcp/spend",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/beliefs",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  31,
+                        "hash":  "34FF81F192CF",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/cognitive/conflicts",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  31,
+                        "hash":  "34FF81F192CF",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/cognitive/overview",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/config",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/conflicts",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/decay",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/export",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/extraction/health",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/facts",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/failures",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/health",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/overview",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/procedures",
+                        "crate":  "phoenix-api-execution",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/prospective",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/records",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/status",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  266,
+                        "hash":  "21ECA271E0BC",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/substrate",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  45,
+                        "hash":  "6FC9325D415D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/substrate/export",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/summaries",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/memory/types",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  5154,
+                        "hash":  "B33B6CFBF768",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/missions",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  12767,
+                        "hash":  "9FD6411BD10C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/discovery",
+                        "crate":  "phoenix-api-core",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/free/catalog",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  1423,
+                        "hash":  "06556D44FA19",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/free/router",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/local/health",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/moa",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  800,
+                        "hash":  "59463230766D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/providers",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  15369,
+                        "hash":  "DC742E95A7EA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/models/providers/quota-claims",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  1917,
+                        "hash":  "CF5A9A5C0D87",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  43,
+                        "hash":  "F2D90E12883A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/audit",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/audit/export",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  81,
+                        "hash":  "C6A6C8B303F7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/chain",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  134,
+                        "hash":  "B67CE92C4212",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/commands",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "6D54916E7A0C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/holds",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/state",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  200,
+                        "len":  60,
+                        "hash":  "ACAB74E60DD6",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/mods/ui-cards",
+                        "crate":  "phoenix-api-parity-ext",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/multimodal/capabilities",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  2760,
+                        "hash":  "25AB8B8A4D88",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/multimodal/requests",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "59910E415C83",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/multimodal/voice",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  62,
+                        "hash":  "47DA0F2B7003",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/notifications/unread-count",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  29,
+                        "hash":  "51245A24024C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/advice",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/context-windows",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  558,
+                        "hash":  "49BBC729DBCC",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/event-loop",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "5D5A1716AFDC",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/execution-modes",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  555,
+                        "hash":  "5BD0D48EC6D4",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/integration-health",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/metrics",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  65,
+                        "hash":  "3D3161D5604B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/network",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  961,
+                        "hash":  "1F08F779AFDA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/readiness",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  257,
+                        "hash":  "E4B61AFC991F",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/reliability",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  68,
+                        "hash":  "0D7435FFA63C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/resources",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  62,
+                        "hash":  "FB7E82380D39",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/runtime",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  54,
+                        "hash":  "4CDF0622022F",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/status",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  49,
+                        "hash":  "0089CD819672",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ops/version",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  48,
+                        "hash":  "EB6953DC512A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/card",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/events",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/invite",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  503,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (503) Server Unavailable."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/peers",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  200,
+                        "len":  22,
+                        "hash":  "E2B1B7ADA540",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/status",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  200,
+                        "len":  2175,
+                        "hash":  "C414A7F72049",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/transcripts",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  200,
+                        "len":  28,
+                        "hash":  "7F9EDC26CFE4",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peer-network/ws",
+                        "crate":  "phoenix-api-parity-peer-ext",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peers",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  389,
+                        "hash":  "612B61931094",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/peers/receipts",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/phoenix-link/contacts",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "B3BA51F63597",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/phoenix-link/identity",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  319,
+                        "hash":  "F2F2D4B6CD3F",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/phoenix-link/messages",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  200,
+                        "len":  103,
+                        "hash":  "B9C82DF7F5CE",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/plugins",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  53612,
+                        "hash":  "6EBFF09D3BFA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/policy/policies",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  15,
+                        "hash":  "CD59036F92DE",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/preferences",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  553,
+                        "hash":  "16175C0F9BB9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/presets",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  1009,
+                        "hash":  "CE18F75B8663",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/proactive/candidates",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/proactive/metrics",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  474,
+                        "hash":  "12C08C1035C6",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/projects",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  35,
+                        "hash":  "5A12DACA29F5",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/providers/diagnostics",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  4130,
+                        "hash":  "B6D926626534",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/ready",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  36,
+                        "hash":  "AB1894F721A3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/recipes",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/recipes/runs",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  500,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/recipes/search",
+                        "crate":  "phoenix-api-core",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/repair/attempts",
+                        "crate":  "phoenix-api-governance",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/repair/handoffs",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/repo-map",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  115,
+                        "hash":  "AB2A3EB93589",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/routing/decisions",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/rsi/predictive/status",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  84,
+                        "hash":  "5EE072EF1866",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/runs",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/runs/recovery",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/scheduled-jobs",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/scheduled-tasks",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  22,
+                        "hash":  "512F72947B1A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/scheduled-tasks/queue-health",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  111,
+                        "hash":  "DB1B0C6036FA",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/self/capabilities",
+                        "crate":  "phoenix-api-cognitive",
+                        "status":  200,
+                        "len":  2938,
+                        "hash":  "18FA3DBDE566",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/self/status",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  325,
+                        "hash":  "CC4EC0ECF11E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/sessions/messages",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  15,
+                        "hash":  "5E4CE7B36BA3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/sessions/modes",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  563,
+                        "hash":  "46057A78C2DC",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/sessions/peers",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  12,
+                        "hash":  "F4D849192EE9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/sessions/search",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  258,
+                        "hash":  "110D895CC8F4",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/side-effects",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/side-effects/summary",
+                        "crate":  "phoenix-api-governance",
+                        "status":  200,
+                        "len":  80,
+                        "hash":  "C3D6425B122C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/curator",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  24,
+                        "hash":  "75D2B212CA76",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/custom",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/docs",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "45B93CCEFD22",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/graph",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/retrieve",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/search",
+                        "crate":  "phoenix-api-core",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/tiers",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/tiers/quarantine",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/skills/usage",
+                        "crate":  "phoenix-api-evolution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/subagents",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/subagents/control",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  36,
+                        "hash":  "A5D656A82AC5",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/subagents/extensions",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  3529,
+                        "hash":  "897B4FF7D220",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/subagents/scenarios",
+                        "crate":  "phoenix-api-parity-rest",
+                        "status":  200,
+                        "len":  26,
+                        "hash":  "CD38AD7E365B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/suggestions/config",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  47,
+                        "hash":  "AEF21D6551BD",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/supervision/anomalies",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  2,
+                        "hash":  "4F53CDA18C2B",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/supervision/fleet",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  130,
+                        "hash":  "56C2EA89D732",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/supervision/observation",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  348,
+                        "hash":  "DFD93C48D725",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/swarms",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/swarms/governor/status",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/swarms/recovery",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  195,
+                        "hash":  "A1C471F463B3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/swarms/restart-recovery",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  276,
+                        "hash":  "9B1AFFBD343A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/alerts",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/capabilities",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  7827,
+                        "hash":  "B6095064112C",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/history",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/network/interfaces",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  438,
+                        "hash":  "AAB33C59DC91",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/processes",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/system/vitals",
+                        "crate":  "phoenix-api-execution",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/tasks",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/teams/roster",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  39,
+                        "hash":  "0D157C02F96D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/threads",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  203,
+                        "hash":  "D51E0B5CFA5A",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/tools",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  72254,
+                        "hash":  "D12700CB9C4E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/tools/permissions",
+                        "crate":  "phoenix-api-integrations",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/tools/visible",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  8965,
+                        "hash":  "5A2F8C031894",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/toolsets",
+                        "crate":  "phoenix-api",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/unification/audit",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "45B93CCEFD22",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/usage",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  123,
+                        "hash":  "FC4AB39184B9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/usage/dashboard",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  251,
+                        "hash":  "85A581CF7FDC",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/user-profile",
+                        "crate":  "phoenix-api-core",
+                        "status":  0,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The operation has timed out."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/me",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  162,
+                        "hash":  "3DE181167A13",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/pats",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/providers",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  89,
+                        "hash":  "B94BC2B1D506",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/roles",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  6821,
+                        "hash":  "25CE79A756D7",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/setup-status",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  163,
+                        "hash":  "20258ADB048D",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/v1/auth/users",
+                        "crate":  "phoenix-api-core",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/vitals",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  1495,
+                        "hash":  "EBD1AE85837E",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/war-rooms",
+                        "crate":  "phoenix-api-company-enterprise",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/war-rooms/analytics",
+                        "crate":  "phoenix-api-company-enterprise",
+                        "status":  200,
+                        "len":  443,
+                        "hash":  "64DDA50318C9",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/war-rooms/trigger-policy",
+                        "crate":  "phoenix-api-company-enterprise",
+                        "status":  200,
+                        "len":  394,
+                        "hash":  "2DAF58D9CE30",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workers",
+                        "crate":  "phoenix-api-company-workforce",
+                        "status":  200,
+                        "len":  220,
+                        "hash":  "D6592DD59512",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/quarantine",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/runs",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/system/durability",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  60,
+                        "hash":  "18A7EAA4F133",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/system/executors",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/system/registries",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  37,
+                        "hash":  "5E0177D39F25",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workflows/triggers/due",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workspace/fs/list",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  114,
+                        "hash":  "C6B8A4ECF6DE",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/workspace/fs/read",
+                        "crate":  "phoenix-api-execution",
+                        "status":  400,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (400) Bad Request."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/api/world",
+                        "crate":  "phoenix-api-execution",
+                        "status":  200,
+                        "len":  336,
+                        "hash":  "0FBEE6C4E3A0",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/health",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  33,
+                        "hash":  "6E3447373E09",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/health/ready",
+                        "crate":  "phoenix-api",
+                        "status":  200,
+                        "len":  36,
+                        "hash":  "AB1894F721A3",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/v1/threads",
+                        "crate":  "phoenix-api-collaboration",
+                        "status":  200,
+                        "len":  27,
+                        "hash":  "4016C2B75E41",
+                        "error":  ""
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/voice",
+                        "crate":  "phoenix-api",
+                        "status":  404,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (404) Not Found."
+                    },
+                    {
+                        "method":  "GET",
+                        "path":  "/work",
+                        "crate":  "phoenix-api",
+                        "status":  404,
+                        "len":  0,
+                        "hash":  "",
+                        "error":  "The remote server returned an error: (404) Not Found."
+                    }
+                ]
+}

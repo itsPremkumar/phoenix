@@ -1,141 +1,130 @@
-# Phoenix — Production Readiness Plan
+# Phoenix AI Agent — Production Readiness & Full Bug-Fix Plan
 
-Status date: 2026-11-20 (updated 2026-11-21). This is an honest, evidence-based plan. It distinguishes
-what is DONE and verified from what is real remaining debt. "Fully working" is
-treated as: every user-facing feature either works against real storage/logic,
-or reports an honest error — never a fake success or fabricated value.
-
-## Progress log (2026-11-21 — production-readiness program)
-
-- **[DONE] Phoenix Link landed complete** (commits `e44456f`, `3f7bd15`, `be20391`):
-  secret-ref resolution (`env:`/`file:`/`phoenix-auth:` — a raw reference used to
-  fail `Keys::parse` → permanent 500s), `POST /api/phoenix-link/identity/init`
-  (owner/admin RBAC, key written to disk, never returned, CONFLICT on silent
-  replace), `GET /api/phoenix-link/contacts` (ledger-derived, `self` excluded),
-  successful sends persisted (`direction: "out"` + addressed form so replies stay
-  in the transcript), startup auto-announce, frontend conversation GROUPING (one
-  conv per remote), transcript rendering (was empty), unread batch mark-read,
-  contact picker, identity-init button, untrusted-data notices. Gates: cargo
-  check 0 errors (28m28s), tsc clean, 3117 unit tests + 12 new contract tests.
-- **[DONE] Cron scheduler is live** (`phoenix serve`): `phoenix-orchestrator`
-  `scheduler.rs` (a complete `CronScheduler` with due-job claiming, concurrency,
-  timeouts, catch-up policy, run recording) was DEAD CODE — `mod scheduler;` was
-  never declared in `lib.rs`, so `/api/cron/jobs` rows were written by nothing
-  that ever read them. Module declared + `spawn_cron_scheduler` wired in serve.rs
-  under `spawn_supervised("cron-scheduler", …)` and joined at shutdown. `/run`'s
-  note ("the scheduler runs the job on its next tick") is now TRUE.
-- **[DONE] Supervisor coverage**: the four long-lived loops that ran on bare
-  `tokio::spawn` (a panic killed them silently until the next restart) are now
-  supervised with backoff: `task-lease-recovery`, `memory-graph-changefeed`,
-  `surreal-collab-watcher`, `local-subagent-worker`, `memory-sentinel`.
-- **[DONE] Soak-safety**: proactive `seen_signatures` HashSet was unbounded
-  (grew forever over months) — now capped at 20k with half-dropped on hit.
-- **[VERIFIED LIVE] Proactive engine** is a real autonomous path: signals →
-  gate policy → cards → `KanbanCardDispatcher` (autonomous Kanban actions) +
-  auxiliary-model calls. Not a notification-only shell.
-- **[PENDING GATE]** serve.rs Phase-1 edits await the phoenix-cli cargo check
-  (machine RAM pressure repeatedly killed the run; orchestrator alone verified
-  0 errors in 35m48s).
-
-
-
-## Legend
-- [DONE] fixed + verified this session (11 rounds, ~100 bugs, all committed)
-- [PARTIAL] wiring exists but has a known gap
-- [DEBT] architectural work still required
-- [BLOCKED] needs a decision or external dependency
+**Prepared:** 2026-11-25
+**Status:** Proposed
+**Scope:** find and fix all bugs; verify every feature, full CRUD, and end-to-end agent workflows.
 
 ---
 
-## PHASE 0 — Build, install, run (IN PROGRESS)
-Goal: a binary with all current fixes, installed and running.
+## 1. Measured baseline
 
-- [DONE] `cargo check --workspace -j 1` → CHECK_EXIT 0, 0 errors (full workspace).
-- [DONE] `npx tsc --noEmit` clean; 3107/3107 frontend unit tests pass.
-- [IN PROGRESS] Build final binary. Release build is ~4h under 1 GB RAM; using
-  debug build (reuses check cache) to get a runnable artifact sooner.
-- [TODO] Install to `%APPDATA%\phoenix\bin\phoenix.exe`.
-- [TODO] Start `phoenix serve` / service; verify doctor, health, API, DB, UI.
-- [TODO] Live AI agent chat turn through the browser relay (streaming was
-  confirmed working earlier: text deltas, tool calls, final answer).
-
-Acceptance: `phoenix doctor` healthy, `/api/health` 200, external SurrealDB
-reachable with demo data, a chat prompt returns a streamed answer.
-
-## PHASE 1 — Correctness & honesty (mostly DONE)
-- [DONE] Storage errors surface as 5xx instead of fake empty data (~15 handlers).
-- [DONE] No fabricated metrics on the surfaces audited (KPIs, receipts, peers,
-  lifecycle counts, recall confidence, memory consolidation idempotent).
-- [DONE] API envelope normalization for A2A, goals/missions, proactive, input
-  polish, scheduled deliveries, tool verdicts.
-- [DONE] Security P0s: workspace root, secrets deny-list, CLI expiry, snake_case
-  redaction, path-jail in hashline/grounding/code_exec, read_only enforcement.
-- [DEBT] Remaining fabricated surfaces identified but not yet fixed:
-  harness/status, workflows report/executors/durability, side-effects,
-  goal-integrity, parity capability flags. Each needs a contract decision
-  (see Phase 3).
-
-## PHASE 2 — Feature completeness (PARTIAL)
-- [DONE] Chat/AI agent: real-time SSE via browser relay (verified).
-- [DONE] Bots, projects, company, kanban, messages, settings: contracts aligned,
-  demo data seeded, deep links fixed.
-- [DEBT] **Workflow engine has no executor wired.** `/api/workflows/*` is a
-  durable CRUD + event ledger over SurrealDB. No handler dispatches a node to a
-  tool/subagent/script; runs never reach a terminal state. Real engines exist
-  in the workspace (`phoenix-workflow-js` VM, `phoenix-lane` runner,
-  `phoenix-workflow` mock) but no crate depends on them from `phoenix-api`.
-  - Implement: a `WorkflowDriver` trait + production impl in an engine adapter
-    owned by `AppState`; wire `create_workflow_run` and `step_run` to it; add a
-    terminal-state transition (`completed`/`failed` + `ended_at`) when the VM
-    finishes; make compensate/replay/replan/approve call engine operations.
-  - Effort: large (multi-crate). This is the single biggest "not fully working"
-    gap.
-- [DEBT] **~163 compat-store `unavailable()` stubs.** ~10 are on live API paths
-  (tool permissions, channels, brain files/proposals, project instructions,
-  execution engines, recipe runs). No typed repos exist for some
-  (tool-permissions, brain), so these need new repositories + schema + facade
-  delegation. Audit report is in `BUG_HUNT_LOG.md` round 7.
-- [DEBT] Disjoint card stores: Company-OS Work items, workspace Board, Kanban
-  plugin, legacy `company_board` are not reconciled. Needs a canonical-board
-  migration (5-step plan in round-5 agent report).
-- [DEBT] Cron jobs via `/api/cron/jobs` are inert: `CronScheduler` is defined
-  but never constructed in `serve.rs`; `/run` only re-arms a timestamp.
-- [DEBT] Notification master/sound prefs stored in `ops_notification_preference`
-  but delivery reads `proactive_notification_preference` — the switches only
-  mute the local bell.
-- [DEBT] Harness Lab is a control-plane ledger shell with no executor; its
-  client reads a status contract the Rust route never emits.
-
-## PHASE 3 — Contract consolidation (PARTIAL)
-Decision required for each: either (a) implement the backend to emit the rich
-contract the UI expects, or (b) simplify the UI to the real backend contract.
-Candidates: `getRunReport`, `listWorkflowExecutors`, `getDurabilityStatus`,
-`simulateWorkflow`, harness/status, side-effects, goal-integrity, benchmarks.
-Recommendation: simplify UI + return honest "not reported" where no real data
-source exists; do not fabricate.
-
-## PHASE 4 — Hardening & verification (PARTIAL)
-- [DONE] Security audits: auth/RBAC, secrets, path traversal, panics, SSE.
-- [DEBT] CSRF: frontend sends `X-CSRF-Token` but no server validation exists;
-  only the Origin check (gated on cookie presence) defends. Add double-submit
-  validation for all mutating `/api/*` routes.
-- [DEBT] PAT lifetime unbounded and survives password change; add clamp +
-  revoke on password change.
-- [DEBT] Internal error strings echoed verbatim on 5xx (info leak). Add a
-  central 500 redaction with correlation IDs.
-- [TODO] End-to-end smoke suite covering each feature surface once Phase 2
-  debt is resolved.
+| Item | Value |
+|---|---:|
+| API host crates | 19 (`phoenix-api*`) |
+| Registered API endpoints | ~818 (`.route("...")` across crates) |
+| Largest route families | execution 116, parity-rest 113, cognitive 83, collaboration 81, company-workforce 80 |
+| Frontend unit tests | 192 |
+| Frontend E2E specs | 5 (`five-systems`, `runtime`, + setup) |
+| Rust tests | present across crates (not yet run as a suite) |
+| Existing guards | `scripts/check-endpoint-drift.ps1`, `check-parity-drift.ps1` |
+| Live state | `phoenix serve` PID 7800, health 200, doctor 8 ok / 0 failed |
+| Known warnings | ollama unreachable, auth disabled, service registered but not running |
 
 ---
 
-## Recommended execution order (highest leverage first)
-1. Finish Phase 0: build → install → run → verify AI agent live. (This alone
-   makes the current 100+ fixes actually take effect in the running product.)
-2. Wire the workflow executor (Phase 2 biggest gap) — unlocks all workflow UIs.
-3. Implement the ~10 live compat stubs via new typed repos (Phase 2).
-4. Contract consolidation for the fabricated surfaces (Phase 3).
-5. Card-store canonical migration + cron wiring + notification prefs (Phase 2).
-6. CSRF + error redaction + PAT hardening (Phase 4).
+## 2. Principles
 
-Non-negotiables for "production ready": no fake successes, no fabricated data,
-every feature either real or honestly reporting unavailable.
+1. **Every bug fix ships with a regression test** — no silent fixes.
+2. **Measure before fixing** — snapshot behavior first, then diff.
+3. **Test the running binary**, not just `cargo check` — compile success ≠ correct behavior.
+4. **All CRUD on all resources**, including negative paths (400/404/409/422) and auth modes.
+5. **No destructive changes** to user data; tests use an ephemeral/dedicated namespace (`:memory:` or `qa_*`).
+6. **Commit only green** — full check + test suite before each commit.
+
+---
+
+## 3. Phase 0 — Baseline & inventory (no fixes)
+
+- Generate an **endpoint manifest**: method + path + handler crate + auth requirement + expected status.
+  - Use `scripts/check-endpoint-drift.ps1` style scanning, extended to dump a machine-readable `config/qa/endpoint-manifest.json`.
+- Snapshot current live behavior: for every safe GET, record status and JSON shape into `config/qa/baseline/`.
+- Run and archive: `cargo test --workspace --no-fail-fast`, frontend unit (192), E2E, both drift scripts.
+- **Gate:** baseline archive committed; zero "unknown" endpoints.
+
+## 4. Phase 1 — Static & structural audit
+
+- Re-export integrity: every `pub use phoenix_*::...` resolves (reuse the static verifier scripts from the split work).
+- Dependency graph: no cycles (`cargo metadata --format-version 1`).
+- Hardcoded values/PII/credentials: run `check-endpoint-drift.ps1` (currently `ReportOnly`) and clean all findings.
+- Clippy with `-D warnings` on touched crates; fix or justify each.
+- Check for `todo!()`, `unimplemented!()`, `panic!()` in request paths.
+- **Gate:** zero findings in static audits.
+
+## 5. Phase 2 — Unit & integration tests
+
+- `cargo test --workspace --no-fail-fast` — fix every failing test, not just the binary path.
+- Run the 192 frontend unit tests; fix failures.
+- Add focused Rust integration tests for the shared crates changed in the splits (memory, storage, api helpers).
+- **Gate:** all Rust + frontend unit tests pass.
+
+## 6. Phase 3 — Live API contract & CRUD matrix (core of "everything works")
+
+Drive the running `phoenix serve` (port 8181) against an ephemeral SurrealDB namespace.
+
+For **every resource family** (threads, runs, goals, tasks, projects, memory, models, agents, approvals, automations, workflows, integrations, parity surfaces, company/enterprise, governance, collaboration, execution):
+
+| Operation | Test |
+|---|---|
+| CREATE | POST valid → 200/201, correct schema, ID returned |
+| READ | GET by ID → 200, fields match create |
+| LIST | GET collection → 200, created item present |
+| UPDATE | PATCH/PUT → 200, field changed |
+| DELETE | DELETE → 200/204, subsequent GET → 404 |
+| INVALID | malformed JSON → 400/422; unknown ID → 404; duplicate → 409 |
+| AUTH | with auth off (current) and with auth on (token required, wrong token → 401) |
+
+- Auto-generate the matrix from `endpoint-manifest.json`; record status/body per case.
+- Flag any endpoint that returns 500, hangs, or violates its documented contract.
+- **Gate:** 818 endpoints × CRUD/negative cases executed; zero 500s; all CRUD round-trips pass.
+
+## 7. Phase 4 — End-to-end agent workflows
+
+Exercise real multi-step flows, not isolated endpoints:
+1. Create thread → create run → stream/await model response (openrouter key present) → verify message persisted.
+2. Tool use: shell/file/web/browse tool invocation → verify result + audit record.
+3. Memory: write memory → recall → verify retrieval.
+4. Goal engine: create goal → decompose → task spawned → complete → verify state.
+5. Approvals/governance: action requiring approval → ledger recorded → approve/deny → verify outcome.
+6. Automation: create job → scheduler tick → run executed.
+7. Parity/compat surface: representative endpoints from every parity family.
+8. Company/enterprise: company create → member → project → war room flow.
+- **Gate:** each workflow completes with expected final state; no orphaned records.
+
+## 8. Phase 5 — Failure & chaos tests
+
+- SurrealDB killed mid-request → clean error, no panic, recovers on restart.
+- Provider down (ollama unreachable is already a live case) → routes around it.
+- Malformed/oversized payloads, invalid UTF-8, boundary limits.
+- Concurrent create/delete races on the same resource.
+- Restart persistence: create data → restart `phoenix serve` → data still present (use persistent namespace for this case).
+- **Gate:** no panics, no data corruption, graceful degradation.
+
+## 9. Phase 6 — Frontend E2E & production build
+
+- Run the 5 Playwright specs (`five-systems`, `runtime`, etc.) against the live backend.
+- `cargo build --release -p phoenix-cli --bin phoenix` — verify release binary starts and health passes.
+- `scripts/package-production.test.mjs`, `production-build.test.mjs`, `production-inventory.test.mjs`, `verification-binary.test.mjs`.
+- **Gate:** E2E green, release binary healthy.
+
+## 10. Phase 7 — Fix loop & regression guard
+
+- Triage each defect: severity, reproducible request, root cause, owning crate.
+- Fix → add regression test (Rust unit/integration or QA script case) → re-run the exact failing phase → full CLI check → commit.
+- Maintain `docs/QA_FINDINGS.md`: open/fixed defects with test IDs.
+- Re-run the entire plan after each batch of fixes; diff against baseline.
+
+## 11. Deliverables
+
+- `config/qa/endpoint-manifest.json`, `config/qa/baseline/*`
+- `scripts/qa-full-crud.ps1`, `scripts/qa-workflows.ps1`, `scripts/qa-chaos.ps1`
+- `docs/QA_FINDINGS.md` (defect ledger)
+- Green: full check, all tests, 818-endpoint CRUD matrix, E2E, release binary health
+
+## 12. Execution note
+
+This machine has ~1 GB free RAM and a cold cache costs hours; therefore:
+- Use one persistent target dir with `-j 1` and `debuginfo=0`.
+- Run QA scripts against the already-running binary (no rebuild per test).
+- Only rebuild when source changes, once per batch.
+
+**Start order:** Phase 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7, fixing as discovered, committing green batches only.
