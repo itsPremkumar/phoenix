@@ -1168,13 +1168,13 @@ mod tests {
             }
         });
 
-        super::test_support::assert_response_to_message_text(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_text(&response, &response_to_message)
     }
 
     #[test]
     fn test_response_to_message_valid_toolrequest() -> anyhow::Result<()> {
         let response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        super::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
     }
 
     #[test]

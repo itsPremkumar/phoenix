@@ -1287,7 +1287,6 @@ version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9221b0a090572b4a118b46c5874c0781fe4bc9546b85f0a615b8bfb609ca4ed7"
 dependencies = [
- "arbitrary",
  "bitflags 2.13.2",
  "boa_interner",
  "boa_macros",
@@ -1368,7 +1367,6 @@ version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "317c631e791f5cb7d0017e43c0a758b0eaffd40c34c4c360e2a6be7752b78cd1"
 dependencies = [
- "arbitrary",
  "boa_gc",
  "boa_macros",
  "hashbrown 0.17.1",
@@ -6939,7 +6937,6 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
- "arbitrary",
  "num-integer",
  "num-traits",
  "serde",
@@ -9118,7 +9115,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -10523,6 +10522,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strum",
+ "tempfile",
  "test-case",
  "thiserror 2.0.21",
  "tokio",
@@ -10925,7 +10925,9 @@ dependencies = [
  "async-trait",
  "phoenix-plugin-sdk",
  "serde",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
