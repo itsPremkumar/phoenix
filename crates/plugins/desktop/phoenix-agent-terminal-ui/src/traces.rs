@@ -5,7 +5,6 @@ use std::sync::Arc;
 pub type TracesFuture<T> = Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 
 pub const TRACES_BASE_URL_ENV: &str = "PHOENIX_TRACES_BASE_URL";
-pub const LEGACY_TRACES_BASE_URL_ENV: &str = "PRIME_AGENT_TRACES_BASE_URL";
 
 fn normalize_base_url(value: &str) -> String {
     let trimmed = value.trim();
@@ -23,7 +22,7 @@ pub fn traces_base_url() -> String {
 }
 
 fn traces_base_url_from(lookup: impl Fn(&str) -> Option<String>) -> String {
-    match lookup(TRACES_BASE_URL_ENV).or_else(|| lookup(LEGACY_TRACES_BASE_URL_ENV)) {
+    match lookup(TRACES_BASE_URL_ENV) {
         Some(value) => normalize_base_url(&value),
         None => "https://api.primeintellect.ai".to_string(),
     }
@@ -444,23 +443,6 @@ mod tests {
             traces_base_url_from(|_| None),
             "https://api.primeintellect.ai"
         );
-    }
-
-    #[test]
-    fn the_base_url_falls_back_to_the_legacy_env_name() {
-        let legacy_only = |name: &str| {
-            (name == LEGACY_TRACES_BASE_URL_ENV).then(|| "https://legacy.example.com//".to_string())
-        };
-        assert_eq!(
-            traces_base_url_from(legacy_only),
-            "https://legacy.example.com"
-        );
-        let both = |name: &str| match name {
-            TRACES_BASE_URL_ENV => Some("https://new.example.com".to_string()),
-            LEGACY_TRACES_BASE_URL_ENV => Some("https://legacy.example.com".to_string()),
-            _ => None,
-        };
-        assert_eq!(traces_base_url_from(both), "https://new.example.com");
     }
 
     #[test]

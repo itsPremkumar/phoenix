@@ -4,7 +4,6 @@ use super::{
 };
 
 pub(crate) const TUI_EXIT_FLUSH_ENV: &str = "PHOENIX_TUI_EXIT_FLUSH";
-pub(crate) const LEGACY_TUI_EXIT_FLUSH_ENV: &str = "PRIME_AGENT_TUI_EXIT_FLUSH";
 
 fn typed_keys(text: &str) -> Vec<KeyEvent> {
     text.chars()
@@ -429,9 +428,7 @@ fn exit_flush_enabled() -> bool {
 }
 
 fn exit_flush_enabled_from(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
-    lookup(TUI_EXIT_FLUSH_ENV)
-        .or_else(|| lookup(LEGACY_TUI_EXIT_FLUSH_ENV))
-        .is_none_or(|value| value != "0")
+    lookup(TUI_EXIT_FLUSH_ENV).is_none_or(|value| value != "0")
 }
 
 #[cfg(test)]
@@ -439,20 +436,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exit_flush_honours_new_and_legacy_names() {
-        let lookup = |new: Option<&str>, legacy: Option<&str>| {
-            let new = new.map(str::to_owned);
-            let legacy = legacy.map(str::to_owned);
-            move |name: &str| match name {
-                TUI_EXIT_FLUSH_ENV => new.as_deref().map(std::ffi::OsString::from),
-                LEGACY_TUI_EXIT_FLUSH_ENV => legacy.as_deref().map(std::ffi::OsString::from),
-                _ => None,
+    fn exit_flush_honours_the_phoenix_env() {
+        let lookup = |value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            move |name: &str| {
+                (name == TUI_EXIT_FLUSH_ENV)
+                    .then(|| value.as_deref().map(std::ffi::OsString::from))
+                    .flatten()
             }
         };
-        assert!(exit_flush_enabled_from(lookup(None, None)));
-        assert!(!exit_flush_enabled_from(lookup(Some("0"), Some("1"))));
-        assert!(!exit_flush_enabled_from(lookup(None, Some("0"))));
-        assert!(exit_flush_enabled_from(lookup(None, Some("1"))));
-        assert!(exit_flush_enabled_from(lookup(Some("1"), Some("0"))));
+        assert!(exit_flush_enabled_from(lookup(None)));
+        assert!(!exit_flush_enabled_from(lookup(Some("0"))));
+        assert!(exit_flush_enabled_from(lookup(Some("1"))));
     }
 }

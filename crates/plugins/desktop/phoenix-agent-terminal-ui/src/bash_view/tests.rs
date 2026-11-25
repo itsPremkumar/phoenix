@@ -8,7 +8,7 @@ fn kb() -> KeybindingsManager {
 }
 
 fn theme() -> Theme {
-    Theme::builtin("prime", ColorMode::TrueColor)
+    Theme::builtin("phoenix", ColorMode::TrueColor)
 }
 
 fn open(view: &mut BashView, id: &str) -> BashViewAction {

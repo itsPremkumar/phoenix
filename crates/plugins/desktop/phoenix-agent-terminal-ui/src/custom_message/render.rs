@@ -192,7 +192,7 @@ mod tests {
     use crate::Span;
 
     fn theme() -> Theme {
-        Theme::builtin("prime", ColorMode::TrueColor)
+        Theme::builtin("phoenix", ColorMode::TrueColor)
     }
 
     fn flat(row: &Line) -> String {

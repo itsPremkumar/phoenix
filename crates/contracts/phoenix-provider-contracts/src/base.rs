@@ -17,7 +17,7 @@ use crate::{
         token_usage::{ProviderUsage, Usage},
     },
     errors::ProviderError,
-    goose_mode::PhoenixMode,
+    phoenix_mode::PhoenixMode,
     maybe_send::{MaybeSend, MaybeSync},
     model::ModelConfig,
     permission::PermissionConfirmation,

@@ -2,7 +2,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 pub(super) static WORKER_SOCKET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:phoenix-agent-|prime-agent-)?worker-[0-9a-f]+-([0-9a-f]{12})(?:\.sock)?$")
+    Regex::new(r"^(?:phoenix-agent-)?worker-[0-9a-f]+-([0-9a-f]{12})(?:\.sock)?$")
         .expect("valid worker socket pattern")
 });
 
@@ -12,12 +12,12 @@ pub(super) static STDERR_FORWARD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(super) static SUPERVISOR_LISTENING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:Phoenix|Prime Agent) daemon supervisor \S+ listening on \S+$")
+    Regex::new(r"^Phoenix daemon supervisor \S+ listening on \S+$")
         .expect("valid supervisor listening pattern")
 });
 
 pub(super) static WORKER_LISTENING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:Phoenix|Prime Agent) daemon listening on \S+$")
+    Regex::new(r"^Phoenix daemon listening on \S+$")
         .expect("valid worker listening pattern")
 });
 
@@ -143,18 +143,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_and_current_daemon_status_lines_are_both_matched() {
+    fn daemon_status_lines_are_matched() {
         assert!(SUPERVISOR_LISTENING.is_match("Phoenix daemon supervisor gen-1 listening on /s"));
-        assert!(SUPERVISOR_LISTENING.is_match("Prime Agent daemon supervisor gen-1 listening on /s"));
         assert!(WORKER_LISTENING.is_match("Phoenix daemon listening on /s"));
-        assert!(WORKER_LISTENING.is_match("Prime Agent daemon listening on /s"));
     }
 
     #[test]
-    fn legacy_and_current_worker_socket_names_are_both_matched() {
+    fn worker_socket_names_are_matched() {
         for name in [
             "phoenix-agent-worker-1-0123456789ab.sock",
-            "prime-agent-worker-1-0123456789ab.sock",
             "worker-1-0123456789ab",
         ] {
             assert!(WORKER_SOCKET.is_match(name), "{name} should be recognized");

@@ -260,7 +260,7 @@ fn should_trigger_file_completion_skips_slash_names() {
 }
 
 fn theme() -> crate::theme::Theme {
-    crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor)
+    crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
 }
 
 #[test]

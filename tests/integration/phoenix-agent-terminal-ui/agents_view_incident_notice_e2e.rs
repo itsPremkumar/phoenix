@@ -52,7 +52,7 @@ impl MockSupervisor {
                 &mut writer,
                 &json!({
                     "type": "daemon_hello",
-                    "protocol": { "name": "prime-agent.daemon", "version": 7 },
+                    "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
                     "serverCapabilities": [],
                 }),
             );
@@ -187,8 +187,8 @@ fn supervisor_start_line() -> String {
         "ts": iso_ago(600_000),
         "level": "warn",
         "component": "coding-agent.daemon-supervisor",
-        "msg": "Prime Agent daemon supervisor e14de15c listening on /tmp/prime-agent-501/daemon.sock",
-        "socketPath": "/tmp/prime-agent-501/daemon.sock",
+        "msg": "Phoenix daemon supervisor e14de15c listening on /tmp/phoenix-agent-501/daemon.sock",
+        "socketPath": "/tmp/phoenix-agent-501/daemon.sock",
         "pid": 15026,
     })
     .to_string()
@@ -209,7 +209,7 @@ fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
         socket_path: socket.to_path_buf(),
         cwd: PathBuf::from("/tmp"),
         session_dir: Some(PathBuf::from("/tmp/sessions")),
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: None,
@@ -241,8 +241,8 @@ async fn renders_the_collapsed_worker_crash_notice_line() {
         format!("{}\n{}\n", supervisor_start_line(), worker_crash_line()),
     )
     .expect("write fixture log");
-    let previous = std::env::var_os("PRIME_AGENT_CODING_AGENT_DIR");
-    std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", agent_dir.path());
+    let previous = std::env::var_os("PHOENIX_CODING_AGENT_DIR");
+    std::env::set_var("PHOENIX_CODING_AGENT_DIR", agent_dir.path());
 
     let plan = AgentsHeadlessPlan {
         steps: vec![AgentsStep::WaitSettle { timeout_ms: 2_500 }],
@@ -259,8 +259,8 @@ async fn renders_the_collapsed_worker_crash_notice_line() {
     .outcome;
 
     match previous {
-        Some(previous) => std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", previous),
-        None => std::env::remove_var("PRIME_AGENT_CODING_AGENT_DIR"),
+        Some(previous) => std::env::set_var("PHOENIX_CODING_AGENT_DIR", previous),
+        None => std::env::remove_var("PHOENIX_CODING_AGENT_DIR"),
     }
 
     let frames_text = outcome.frames.join("\n");
@@ -269,7 +269,7 @@ async fn renders_the_collapsed_worker_crash_notice_line() {
         "{frames_text}"
     );
     assert!(
-        frames_text.contains("run prime-agent incident for the timeline"),
+        frames_text.contains("run phoenix-agent incident for the timeline"),
         "{frames_text}"
     );
     assert!(frames_text.contains("⚠"), "{frames_text}");
@@ -300,8 +300,8 @@ async fn dismisses_with_esc_and_the_dismissal_survives_reentry() {
         format!("{}\n{}\n", supervisor_start_line(), worker_crash_line()),
     )
     .expect("write fixture log");
-    let previous = std::env::var_os("PRIME_AGENT_CODING_AGENT_DIR");
-    std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", agent_dir.path());
+    let previous = std::env::var_os("PHOENIX_CODING_AGENT_DIR");
+    std::env::set_var("PHOENIX_CODING_AGENT_DIR", agent_dir.path());
 
     let plan = AgentsHeadlessPlan {
         steps: vec![
@@ -326,12 +326,12 @@ async fn dismisses_with_esc_and_the_dismissal_survives_reentry() {
         "{last_frame}"
     );
     assert!(
-        !last_frame.contains("prime-agent incident for the timeline"),
+        !last_frame.contains("phoenix-agent incident for the timeline"),
         "{last_frame}"
     );
     assert!(outcome.frames.iter().any(|frame| {
         frame.contains("worker 5b1d3aeb91ee crashed at")
-            && frame.contains("prime-agent incident for the timeline")
+            && frame.contains("phoenix-agent incident for the timeline")
     }));
 
     let mut options = view_options(&socket);
@@ -351,13 +351,13 @@ async fn dismisses_with_esc_and_the_dismissal_survives_reentry() {
     .outcome;
 
     match previous {
-        Some(previous) => std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", previous),
-        None => std::env::remove_var("PRIME_AGENT_CODING_AGENT_DIR"),
+        Some(previous) => std::env::set_var("PHOENIX_CODING_AGENT_DIR", previous),
+        None => std::env::remove_var("PHOENIX_CODING_AGENT_DIR"),
     }
 
     let frames_text = second.frames.join("\n");
     assert!(
-        !frames_text.contains("prime-agent incident for the timeline"),
+        !frames_text.contains("phoenix-agent incident for the timeline"),
         "{frames_text}"
     );
     assert!(
@@ -383,8 +383,8 @@ async fn esc_cancels_an_armed_delete_confirmation_and_keeps_the_notice() {
         format!("{}\n{}\n", supervisor_start_line(), worker_crash_line()),
     )
     .expect("write fixture log");
-    let previous = std::env::var_os("PRIME_AGENT_CODING_AGENT_DIR");
-    std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", agent_dir.path());
+    let previous = std::env::var_os("PHOENIX_CODING_AGENT_DIR");
+    std::env::set_var("PHOENIX_CODING_AGENT_DIR", agent_dir.path());
 
     let plan = AgentsHeadlessPlan {
         steps: vec![
@@ -405,8 +405,8 @@ async fn esc_cancels_an_armed_delete_confirmation_and_keeps_the_notice() {
     .outcome;
 
     match previous {
-        Some(previous) => std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", previous),
-        None => std::env::remove_var("PRIME_AGENT_CODING_AGENT_DIR"),
+        Some(previous) => std::env::set_var("PHOENIX_CODING_AGENT_DIR", previous),
+        None => std::env::remove_var("PHOENIX_CODING_AGENT_DIR"),
     }
 
     assert_eq!(outcome.selection, None);

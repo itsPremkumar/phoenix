@@ -16,7 +16,7 @@
     const ROSTER_JSON: &str = r#"{
         "format_version": 1,
         "update_id": "018f1234-abcd-7abc-8def-0123456789ab",
-        "socket_path": "/tmp/prime-agent-1000/daemon.sock",
+        "socket_path": "/tmp/phoenix-agent-1000/daemon.sock",
         "created_at": "2026-10-01T12:00:00Z",
         "supervisor": {"pid": 4242, "process_start_id": "4242/170000", "generation": "gen-7"},
         "binary": {"from_version": "0.9.5", "to_version": "0.9.6"},
@@ -24,11 +24,11 @@
             {
                 "session_id": "01a0b4f6-0000-7000-8000-000000000001",
                 "active_session_id": "a-1",
-                "session_file": "~/.prime/agent/sessions/01a0b4f6-0000-7000-8000-000000000001.jsonl",
+                "session_file": "~/.phoenix/agent/sessions/01a0b4f6-0000-7000-8000-000000000001.jsonl",
                 "name": "worker-1",
                 "kind": "top-level",
                 "rlm_depth": 0,
-                "cwd": "/home/ubuntu/prime-agent-rs",
+                "cwd": "/home/ubuntu/phoenix-agent-rs",
                 "runtime_config": {"model": "glm-5.3"},
                 "queue": {"next_turn": [], "actions": {"pending": []}},
                 "in_flight": {

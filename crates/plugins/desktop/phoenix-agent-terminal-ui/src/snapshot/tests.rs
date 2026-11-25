@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn test_view() -> crate::view::AgentView {
     crate::view::AgentView::new(crate::theme::Theme::builtin(
-        "prime",
+        "phoenix",
         crate::theme::ColorMode::TrueColor,
     ))
 }
@@ -2080,7 +2080,7 @@ fn elided_image_tool_results_render_their_marker_metadata() {
         card,
         0,
         crate::chat::Detail::All,
-        &crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor),
+        &crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor),
         100,
         true,
     );

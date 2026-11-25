@@ -35,23 +35,6 @@ isGlobal: true
     }
 
     #[test]
-    fn the_goose_provider_alias_is_accepted() {
-        let recipe = Recipe::from_content(
-            r#"
-title: T
-description: D
-prompt: P
-settings:
-  goose_provider: anthropic
-  goose_model: claude-sonnet-4
-"#,
-        )
-        .expect("parses");
-        assert_eq!(recipe.provider(), Some("anthropic"));
-        assert_eq!(recipe.model(), Some("claude-sonnet-4"));
-    }
-
-    #[test]
     fn a_json_recipe_parses() {
         let recipe = Recipe::from_content(
             r#"{"title":"T","description":"D","prompt":"P","parameters":[{"key":"k","input_type":"string","requirement":"required","description":"d"}]}"#,

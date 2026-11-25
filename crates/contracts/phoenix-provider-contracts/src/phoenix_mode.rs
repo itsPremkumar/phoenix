@@ -30,7 +30,3 @@ pub enum PhoenixMode {
     #[strum(message = "Chat only, no tool calls")]
     Chat,
 }
-
-/// Backwards-compatible alias for the former Goose name.
-#[deprecated(note = "use PhoenixMode")]
-pub type GooseMode = PhoenixMode;

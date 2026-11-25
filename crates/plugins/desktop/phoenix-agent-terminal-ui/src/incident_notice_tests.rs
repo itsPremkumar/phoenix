@@ -373,32 +373,3 @@ fn the_initial_read_drops_a_torn_leading_line_but_keeps_a_boundary_line() {
         "the offset stops at the last complete record"
     );
 }
-
-#[test]
-fn legacy_prime_agent_supervisor_line_is_still_classified() {
-    // Older logs say "Prime Agent daemon supervisor ..."; the status regex
-    // must keep recognizing them after the Phoenix rebrand.
-    let legacy_socket = "/tmp/prime-agent-501/daemon.sock";
-    let line = |minutes_ago: i64, generation: &str| {
-        log_line(&[
-            ("ts", serde_json::json!(ts_ago(BASE_MS, minutes_ago * 60_000))),
-            (
-                "component",
-                serde_json::json!("coding-agent.daemon-supervisor"),
-            ),
-            (
-                "msg",
-                serde_json::json!(format!(
-                    "Prime Agent daemon supervisor {generation} listening on {legacy_socket}"
-                )),
-            ),
-            ("socketPath", serde_json::json!(legacy_socket)),
-            ("pid", serde_json::json!(15026)),
-        ])
-    };
-    let entries = vec![line(120, "e14de15c"), line(60, "e14de15c")];
-    let restarts = derive_incident_notices(&entries, BASE_MS);
-    assert_eq!(restarts.len(), 1, "{restarts:?}");
-    assert_eq!(restarts[0].kind, IncidentNoticeKind::UpdateRestart);
-    assert_eq!(restarts[0].subject, legacy_socket);
-}

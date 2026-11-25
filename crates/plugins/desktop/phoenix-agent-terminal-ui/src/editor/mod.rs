@@ -830,7 +830,7 @@ mod tests {
             "@phoenix-agent/b.rs".to_string(),
         ]);
         let (_base, mut e) = at_editor();
-        for ch in "@prime-ag".chars() {
+        for ch in "@phoenix-ag".chars() {
             e.handle_input(&ch.to_string());
         }
         assert_eq!(
@@ -841,7 +841,7 @@ mod tests {
         assert_eq!(e.get_text(), "@phoenix-agent/");
         assert_eq!(settled_menu(&mut e), children);
         let (_base, mut e) = at_editor();
-        for ch in "@prime-ag".chars() {
+        for ch in "@phoenix-ag".chars() {
             e.handle_input(&ch.to_string());
         }
         e.handle_input("tab");

@@ -1,23 +1,14 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::session::AgentMessage;
 use crate::JsonMap;
 
+pub use serde_json::Value;
+
 pub const DAEMON_PROTOCOL_NAME: &str = "phoenix-agent.daemon";
-/// Legacy protocol name still emitted by older daemons; accepted on reads.
-pub const LEGACY_DAEMON_PROTOCOL_NAME: &str = "prime-agent.daemon";
 pub const DAEMON_PROTOCOL_VERSION: u64 = 7;
 pub const DAEMON_SCHEMA_REVISION: u64 = 30;
 pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-30-8e4b17c2a9f5";
-
-/// True for both the current and the deprecated protocol name. Use this when
-/// validating a protocol name received from a peer; generated frames should
-/// always write [`DAEMON_PROTOCOL_NAME`].
-#[must_use]
-pub fn is_daemon_protocol_name(name: &str) -> bool {
-    name == DAEMON_PROTOCOL_NAME || name == LEGACY_DAEMON_PROTOCOL_NAME
-}
 
 pub type DaemonClientId = String;
 pub type DaemonCommandId = String;
@@ -118,8 +109,8 @@ pub use plane::{
     is_update_drain_command, DaemonCommandPlane,
 };
 pub use update_flow::{
-    legacy_update_restart_status, legacy_update_restarts_dir, prepared_marker_expiry,
-    socket_update_dir, update_intent_path, update_marker_path, update_prepared_dir,
+    prepared_marker_expiry, socket_update_dir, update_intent_path, update_marker_path,
+    update_prepared_dir,
     update_restarts_dir, update_roster_path, update_status_path, update_transition_allowed,
     PreparedMarkerExpiry, UpdateHeartbeatDeliveryMode, UpdateHeartbeatStatus, UpdateId,
     UpdateIntent, UpdatePreparedMarker, UpdateProcessIdentity, UpdateRoster, UpdateRosterBinary,
@@ -174,17 +165,5 @@ mod tests {
         assert_eq!(DAEMON_SCHEMA_REVISION, 30);
         assert_eq!(DAEMON_SCHEMA_ID, "protocol-7-schema-30-8e4b17c2a9f5");
         assert_eq!(DAEMON_UPDATE_RESTART_FORMAT_VERSION, 1);
-    }
-
-    #[test]
-    fn legacy_daemon_protocol_name_is_accepted_on_reads() {
-        assert!(is_daemon_protocol_name(DAEMON_PROTOCOL_NAME));
-        assert!(is_daemon_protocol_name(LEGACY_DAEMON_PROTOCOL_NAME));
-        assert!(!is_daemon_protocol_name("other.daemon"));
-
-        // A hello frame from an older daemon still round-trips unchanged.
-        rt::<DaemonEventMeta>(
-            r#"{"id":"e","protocol":{"name":"prime-agent.daemon","version":7},"emittedAt":"t"}"#,
-        );
     }
 }

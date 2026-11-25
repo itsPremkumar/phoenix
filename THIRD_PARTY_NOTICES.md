@@ -3,19 +3,7 @@
 This file records third-party material present in the Phoenix source tree.
 License texts: [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
 
-## 1. Goose (Block)
-
-- **License:** Apache-2.0
-- **Origin:** `https://github.com/block/goose`
-- **Material in this tree:** deprecated wire-protocol method names (`_goose/unstable/*`),
-  and deprecated type aliases (`GooseMode`, `GooseExtension`, `GooseToolCall*`,
-  `GooseSessionNotification`) retained for one release as backward-compatible aliases.
-  New Phoenix-named equivalents (`_phoenix/unstable/*`, `PhoenixMode`,
-  `PhoenixExtension`, `PhoenixToolCall*`) are the canonical API.
-- **Notice:** Copyright (c) Block, Inc. Licensed under the Apache License, Version 2.0.
-  See LICENSE-APACHE for the full license text.
-
-## 2. Swiftide (bosun-ai)
+## 1. Swiftide (bosun-ai)
 
 - **License:** MIT
 - **Version:** 0.33.0
@@ -26,7 +14,7 @@ License texts: [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
 - **Notice:** Copyright (c) Swiftide contributors. See the LICENSE files inside
   each vendor directory and `vendor/VENDOR.md`.
 
-## 3. nucleo (helix-editor)
+## 2. nucleo (helix-editor)
 
 - **Origin:** `https://github.com/helix-editor/nucleo`
 - **Pinned revision:** `4253de9faabb4e5c6d81d946a5e35a90f87347ee`
@@ -34,16 +22,9 @@ License texts: [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
   (fuzzy matching engine). No source is vendored.
 - **License:** verify against the pinned upstream revision before redistribution.
 
-## 4. Prime Agent (prime-agent-rs)
-
-- **Origin:** `prime-agent-rs` (third-party AI agent project)
-- **Material in this tree:** residual backward-compatibility string constants
-  (`PRIME_AGENT_*` env-var fallbacks, legacy daemon socket regexes, deprecated theme
-  key aliases). No source code from that project remains after cleanup.
-- **License:** **UNVERIFIED** — must be confirmed before any attribution or
-  redistribution claim is made.
-
 ## Removed third-party material
+
+Earlier versions of Phoenix contained Goose-derived code; that material is no longer present.
 
 The following were removed in earlier cleanup commits and are no longer present:
 - `phoenix-brain-agent` experimental crate (copied Codex/Copilot/Claude provider code)

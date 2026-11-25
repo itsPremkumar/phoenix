@@ -22,17 +22,12 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 pub const ENV_AGENT_DIR: &str = "PHOENIX_CODING_AGENT_DIR";
-pub const LEGACY_ENV_AGENT_DIR: &str = "PRIME_AGENT_CODING_AGENT_DIR";
 
-pub const CONFIG_DIR_NAME: &str = ".prime/agent";
+pub const CONFIG_DIR_NAME: &str = ".phoenix/agent";
 
 #[must_use]
 pub fn agent_dir() -> Option<PathBuf> {
-    let override_dir = std::env::var_os(ENV_AGENT_DIR)
-        .filter(|dir| !dir.is_empty())
-        .or_else(|| {
-            std::env::var_os(LEGACY_ENV_AGENT_DIR).filter(|dir| !dir.is_empty())
-        });
+    let override_dir = std::env::var_os(ENV_AGENT_DIR).filter(|dir| !dir.is_empty());
     if let Some(dir) = override_dir {
         return Some(expand_tilde(&dir.to_string_lossy()));
     }
@@ -182,7 +177,6 @@ mod tests {
             &[
                 ("HOME", Some("/home/tester")),
                 ("PHOENIX_CODING_AGENT_DIR", Some("~/state")),
-                (LEGACY_ENV_AGENT_DIR, None),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from("/home/tester/state")));
@@ -197,40 +191,9 @@ mod tests {
             &[
                 ("HOME", None),
                 ("PHOENIX_CODING_AGENT_DIR", Some("/opt/state")),
-                (LEGACY_ENV_AGENT_DIR, None),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from("/opt/state")));
-            },
-        );
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn agent_dir_falls_back_to_the_legacy_env_name() {
-        with_env(
-            &[
-                ("HOME", None),
-                ("PHOENIX_CODING_AGENT_DIR", None),
-                (LEGACY_ENV_AGENT_DIR, Some("/opt/legacy-state")),
-            ],
-            || {
-                assert_eq!(agent_dir(), Some(PathBuf::from("/opt/legacy-state")));
-            },
-        );
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn agent_dir_new_env_name_takes_precedence_over_legacy() {
-        with_env(
-            &[
-                ("HOME", None),
-                ("PHOENIX_CODING_AGENT_DIR", Some("/opt/new-state")),
-                (LEGACY_ENV_AGENT_DIR, Some("/opt/legacy-state")),
-            ],
-            || {
-                assert_eq!(agent_dir(), Some(PathBuf::from("/opt/new-state")));
             },
         );
     }
@@ -242,12 +205,11 @@ mod tests {
             &[
                 ("HOME", Some("/home/tester")),
                 ("PHOENIX_CODING_AGENT_DIR", None),
-                (LEGACY_ENV_AGENT_DIR, None),
             ],
             || {
                 assert_eq!(
                     agent_dir(),
-                    Some(PathBuf::from("/home/tester/.prime/agent"))
+                    Some(PathBuf::from("/home/tester/.phoenix/agent"))
                 );
             },
         );
@@ -260,7 +222,6 @@ mod tests {
             &[
                 ("HOME", None),
                 ("PHOENIX_CODING_AGENT_DIR", None),
-                (LEGACY_ENV_AGENT_DIR, None),
             ],
             || {
                 assert_eq!(agent_dir(), None);
@@ -300,7 +261,6 @@ mod tests {
                 ("HOME", None),
                 ("USERPROFILE", Some(r"C:\Users\tester")),
                 ("PHOENIX_CODING_AGENT_DIR", Some(r"~\state")),
-                (LEGACY_ENV_AGENT_DIR, None),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from(r"C:\Users\tester\state")));

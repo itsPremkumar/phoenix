@@ -23,7 +23,7 @@ use phoenix_agent_terminal_ui::view::AgentView;
 )]
 struct Args {
     session: Option<String>,
-    #[arg(long, default_value = "prime")]
+    #[arg(long, default_value = "phoenix")]
     theme: String,
     #[arg(long)]
     frame: Option<String>,
@@ -38,7 +38,7 @@ struct Args {
 fn newest_session() -> Result<std::path::PathBuf> {
     let dir = phoenix_agent_types::platform::home_dir()
         .context("home directory not found (HOME, or USERPROFILE on Windows)")?
-        .join(".prime/agent/sessions");
+        .join(".phoenix/agent/sessions");
     let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
     for entry in std::fs::read_dir(&dir)? {
         let entry = entry?;
@@ -52,7 +52,7 @@ fn newest_session() -> Result<std::path::PathBuf> {
         }
     }
     best.map(|(_, p)| p)
-        .context("no session files found in ~/.prime/agent/sessions")
+        .context("no session files found in ~/.phoenix/agent/sessions")
 }
 
 fn main() -> Result<()> {

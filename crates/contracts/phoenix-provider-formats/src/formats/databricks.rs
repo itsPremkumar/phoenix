@@ -1485,7 +1485,7 @@ mod tests {
 
     #[test]
     fn test_create_request_adaptive_thinking_for_new_anthropic_models() -> anyhow::Result<()> {
-        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
+        let _guard = env_lock::lock_env([("PHOENIX_THINKING_EFFORT", None::<&str>)]);
 
         for name in [
             "databricks-claude-opus-4-7",
@@ -1513,7 +1513,7 @@ mod tests {
     #[test]
     fn test_create_request_always_on_adaptive_off_effort_falls_back_to_high() -> anyhow::Result<()>
     {
-        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
+        let _guard = env_lock::lock_env([("PHOENIX_THINKING_EFFORT", None::<&str>)]);
         let mut model_config = ModelConfig::new("databricks-claude-fable-5");
         model_config.max_tokens = Some(4096);
         let mut params = std::collections::HashMap::new();
@@ -1530,7 +1530,7 @@ mod tests {
 
     #[test]
     fn test_create_request_disabled_thinking_omits_display() -> anyhow::Result<()> {
-        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
+        let _guard = env_lock::lock_env([("PHOENIX_THINKING_EFFORT", None::<&str>)]);
         let mut params = std::collections::HashMap::new();
         params.insert("thinking_effort".to_string(), serde_json::json!("off"));
 

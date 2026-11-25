@@ -55,7 +55,6 @@ pub struct UpdateIntent {
 }
 
 pub const UPDATE_ROSTER_ENV: &str = "PHOENIX_UPDATE_ROSTER";
-pub const LEGACY_UPDATE_ROSTER_ENV: &str = "PRIME_AGENT_UPDATE_ROSTER";
 
 pub const UPDATE_STATUS_FORMAT_VERSION: u64 = 1;
 
@@ -146,16 +145,6 @@ pub fn update_marker_path(prepared_dir: &Path) -> PathBuf {
     prepared_dir.join("marker.json")
 }
 
-#[must_use]
-pub fn legacy_update_restarts_dir(agent_dir: &Path) -> PathBuf {
-    agent_dir.join("daemon-update-restarts")
-}
-
-#[must_use]
-pub fn legacy_update_restart_status(agent_dir: &Path) -> PathBuf {
-    agent_dir.join("daemon-update-restart.json")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,14 +210,6 @@ mod tests {
         );
         assert_eq!(update_roster_path(&prepared), prepared.join("roster.json"));
         assert_eq!(update_marker_path(&prepared), prepared.join("marker.json"));
-        assert_eq!(
-            legacy_update_restarts_dir(agent_dir),
-            Path::new("/ad/daemon-update-restarts")
-        );
-        assert_eq!(
-            legacy_update_restart_status(agent_dir),
-            Path::new("/ad/daemon-update-restart.json")
-        );
     }
 
     #[test]

@@ -10,7 +10,6 @@ const DEFAULT_POWERSHELL_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_MAX_BUFFER_BYTES: usize = 50 * 1024 * 1024;
 
 pub const TEST_CLIPBOARD_IMAGE_ENV: &str = "PHOENIX_TEST_CLIPBOARD_IMAGE";
-pub const LEGACY_TEST_CLIPBOARD_IMAGE_ENV: &str = "PRIME_AGENT_TEST_CLIPBOARD_IMAGE";
 
 pub type ClipboardImage = LoadedImage;
 
@@ -227,7 +226,7 @@ if (!types.containsObject($.NSPasteboardTypePNG)) {{
 fn clipboard_image_override_path(
     lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Option<std::ffi::OsString> {
-    lookup(TEST_CLIPBOARD_IMAGE_ENV).or_else(|| lookup(LEGACY_TEST_CLIPBOARD_IMAGE_ENV))
+    lookup(TEST_CLIPBOARD_IMAGE_ENV)
 }
 
 pub async fn read_clipboard_image() -> Option<ClipboardImage> {
@@ -313,24 +312,19 @@ mod tests {
     }
 
     #[test]
-    fn override_path_prefers_new_env_and_falls_back_to_legacy() {
-        let path = |new: Option<&str>, legacy: Option<&str>| {
-            let new = new.map(str::to_owned);
-            let legacy = legacy.map(str::to_owned);
-            move |name: &str| match name {
-                TEST_CLIPBOARD_IMAGE_ENV => new.as_deref().map(std::ffi::OsString::from),
-                LEGACY_TEST_CLIPBOARD_IMAGE_ENV => legacy.as_deref().map(std::ffi::OsString::from),
-                _ => None,
+    fn override_path_uses_the_phoenix_env() {
+        let path = |value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            move |name: &str| {
+                (name == TEST_CLIPBOARD_IMAGE_ENV)
+                    .then(|| value.as_deref().map(std::ffi::OsString::from))
+                    .flatten()
             }
         };
         assert_eq!(
-            clipboard_image_override_path(path(Some("/new.png"), Some("/legacy.png"))),
-            Some(std::ffi::OsString::from("/new.png"))
+            clipboard_image_override_path(path(Some("/image.png"))),
+            Some(std::ffi::OsString::from("/image.png"))
         );
-        assert_eq!(
-            clipboard_image_override_path(path(None, Some("/legacy.png"))),
-            Some(std::ffi::OsString::from("/legacy.png"))
-        );
-        assert_eq!(clipboard_image_override_path(path(None, None)), None);
+        assert_eq!(clipboard_image_override_path(path(None)), None);
     }
 }

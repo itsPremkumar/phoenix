@@ -210,7 +210,7 @@ impl SessionUi {
             values.quiet_startup = settings.quiet_startup();
             values.tree_filter_mode = settings.tree_filter_mode();
             values.warnings_anthropic_extra_usage = settings.warnings_anthropic_extra_usage();
-            values.theme = settings.theme().unwrap_or_else(|| "prime".to_string());
+            values.theme = settings.theme().unwrap_or_else(|| "phoenix".to_string());
             values.default_service_tier = settings.default_service_tier();
         } else {
             values.show_images = true;
@@ -222,7 +222,7 @@ impl SessionUi {
             values.mermaid = "streaming".to_string();
             values.tree_filter_mode = "user-only".to_string();
             values.warnings_anthropic_extra_usage = true;
-            values.theme = "prime".to_string();
+            values.theme = "phoenix".to_string();
             values.default_service_tier = "default".to_string();
         }
         values.available_themes = phoenix_agent_types::themes::BUILTIN_THEME_NAMES

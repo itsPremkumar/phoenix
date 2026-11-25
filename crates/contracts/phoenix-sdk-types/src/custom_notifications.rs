@@ -3,16 +3,6 @@ use agent_client_protocol::{JsonRpcMessage, JsonRpcNotification};
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
-/// Deprecated Goose-named wire notification; use [`PhoenixSessionNotification`].
-#[deprecated(note = "use PhoenixSessionNotification")]
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
-#[notification(method = "_goose/unstable/session/update")]
-#[serde(rename_all = "camelCase")]
-pub struct GooseSessionNotification {
-    pub session_id: String,
-    pub update: PhoenixSessionUpdate,
-}
-
 /// Phoenix-named session update notification (`_phoenix/unstable/session/update`).
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_phoenix/unstable/session/update")]
@@ -54,18 +44,6 @@ pub enum LiveVoiceInteractionOutcome {
     Failed,
 }
 
-/// Deprecated Goose-named device-code notification; use [`PhoenixProviderDeviceCodeNotification`].
-#[deprecated(note = "use PhoenixProviderDeviceCodeNotification")]
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
-#[notification(method = "_goose/unstable/providers/authentication/device-code")]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderDeviceCodeNotification {
-    pub provider_id: String,
-    pub user_code: String,
-    pub verification_uri: String,
-    pub expires_in: u64,
-}
-
 /// Phoenix-named device-code notification (`_phoenix/unstable/providers/authentication/device-code`).
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_phoenix/unstable/providers/authentication/device-code")]
@@ -76,10 +54,6 @@ pub struct PhoenixProviderDeviceCodeNotification {
     pub verification_uri: String,
     pub expires_in: u64,
 }
-
-/// Backwards-compatible alias for the former Goose name.
-#[deprecated(note = "use PhoenixSessionUpdate")]
-pub type GooseSessionUpdate = PhoenixSessionUpdate;
 
 impl Default for PhoenixSessionUpdate {
     fn default() -> Self {
@@ -172,28 +146,23 @@ where
     }
 }
 
-#[allow(deprecated)]
 pub fn custom_notification_schemas(generator: &mut SchemaGenerator) -> Vec<CustomMethodSchema> {
     vec![
-        // Old Goose wire methods are kept for compatibility.
-        notification_schema::<GooseSessionNotification>(generator),
-        notification_schema::<ProviderDeviceCodeNotification>(generator),
         notification_schema::<PhoenixSessionNotification>(generator),
         notification_schema::<PhoenixProviderDeviceCodeNotification>(generator),
     ]
 }
 
 #[cfg(test)]
-#[allow(deprecated)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
     fn status_message_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::StatusMessage(StatusMessageUpdate {
+            update: PhoenixSessionUpdate::StatusMessage(StatusMessageUpdate {
                 status: StatusMessage::Notice {
                     message: "Compaction complete".to_string(),
                 },
@@ -219,9 +188,9 @@ mod tests {
 
     #[test]
     fn live_voice_interaction_ended_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::LiveVoiceInteractionEnded(
+            update: PhoenixSessionUpdate::LiveVoiceInteractionEnded(
                 LiveVoiceInteractionEndedUpdate {
                     interaction_id: "live_opaque".to_string(),
                     outcome: LiveVoiceInteractionOutcome::Failed,
@@ -246,9 +215,9 @@ mod tests {
 
     #[test]
     fn message_usage_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::MessageUsage(MessageUsageUpdate {
+            update: PhoenixSessionUpdate::MessageUsage(MessageUsageUpdate {
                 message_id: Some("m1".to_string()),
                 usage: MessageUsageData {
                     input_tokens: Some(1200),

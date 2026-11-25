@@ -3,7 +3,7 @@ use crate::chat::{ChatEntry, StatusKind, WorkingState};
 use crate::theme::{ColorMode, Theme};
 
 fn view() -> AgentView {
-    AgentView::new(Theme::builtin("prime", ColorMode::TrueColor))
+    AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor))
 }
 
 fn filled(turns: usize) -> AgentView {

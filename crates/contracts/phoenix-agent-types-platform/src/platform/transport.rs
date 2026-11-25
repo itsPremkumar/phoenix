@@ -204,7 +204,7 @@ fn pipe_name(path: &Path) -> Result<String> {
         .with_context(|| format!("pipe name is not UTF-8: {}", absolute.display()))?
         .to_ascii_lowercase();
     Ok(format!(
-        r"\\.\pipe\prime-agent-explicit-{:016x}",
+        r"\\.\pipe\phoenix-agent-explicit-{:016x}",
         fnv1a64(&normalized)
     ))
 }
@@ -389,12 +389,12 @@ mod pipe_name_tests {
 
     #[test]
     fn pipe_namespace_names_pass_through_unchanged() {
-        let fixed = Path::new(r"\\.\pipe\prime-agent-daemon");
-        assert_eq!(pipe_name(fixed).unwrap(), r"\\.\pipe\prime-agent-daemon");
-        let worker = Path::new(r"\\.\pipe\prime-agent-worker-abc123-0123456789ab");
+        let fixed = Path::new(r"\\.\pipe\phoenix-agent-daemon");
+        assert_eq!(pipe_name(fixed).unwrap(), r"\\.\pipe\phoenix-agent-daemon");
+        let worker = Path::new(r"\\.\pipe\phoenix-agent-worker-abc123-0123456789ab");
         assert_eq!(
             pipe_name(worker).unwrap(),
-            r"\\.\pipe\prime-agent-worker-abc123-0123456789ab"
+            r"\\.\pipe\phoenix-agent-worker-abc123-0123456789ab"
         );
     }
 
@@ -404,7 +404,7 @@ mod pipe_name_tests {
         let a = pipe_name(socket).expect("derives");
         let b = pipe_name(socket).expect("derives again");
         assert_eq!(a, b, "the derivation is deterministic");
-        assert!(a.starts_with(r"\\.\pipe\prime-agent-explicit-"), "{a}");
+        assert!(a.starts_with(r"\\.\pipe\phoenix-agent-explicit-"), "{a}");
     }
 
     #[test]
@@ -421,10 +421,10 @@ mod pipe_name_tests {
 
     #[test]
     fn pipe_paths_match_case_insensitively_and_remote_forms_pass_through() {
-        let upper = Path::new(r"\\.\PIPE\prime-agent-daemon");
-        assert_eq!(pipe_name(upper).unwrap(), r"\\.\PIPE\prime-agent-daemon");
-        let remote = Path::new(r"\\fileserver\pipe\prime-agent");
-        assert_eq!(pipe_name(remote).unwrap(), r"\\fileserver\pipe\prime-agent");
+        let upper = Path::new(r"\\.\PIPE\phoenix-agent-daemon");
+        assert_eq!(pipe_name(upper).unwrap(), r"\\.\PIPE\phoenix-agent-daemon");
+        let remote = Path::new(r"\\fileserver\pipe\phoenix-agent");
+        assert_eq!(pipe_name(remote).unwrap(), r"\\fileserver\pipe\phoenix-agent");
     }
 
     #[test]
@@ -453,7 +453,7 @@ mod pipe_name_tests {
             "the same relative name derives per working directory"
         );
         assert!(
-            here.starts_with(r"\\.\pipe\prime-agent-explicit-"),
+            here.starts_with(r"\\.\pipe\phoenix-agent-explicit-"),
             "{here}"
         );
     }

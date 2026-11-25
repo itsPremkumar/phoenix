@@ -23,7 +23,7 @@ const TABLE_SESSION: &str = concat!(
 fn frame_text(session: &str, width: u16, height: u16) -> Vec<String> {
     let entries = parse_jsonl(session).expect("session parses");
     let mut stream = JsonlSessionStream::from_entries(entries);
-    let mut view = AgentView::new(Theme::builtin("prime", ColorMode::TrueColor));
+    let mut view = AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor));
     while let phoenix_agent_terminal_ui::session::SessionEvent::Item(item) =
         stream.poll().expect("poll")
     {

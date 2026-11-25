@@ -8,11 +8,8 @@ pub use phoenix_provider_contracts::context_limit;
 pub use phoenix_provider_contracts::conversation;
 pub use phoenix_provider_contracts::documents;
 pub use phoenix_provider_contracts::errors;
-// Deprecated Goose-named module path, kept as a compatibility alias.
-pub use phoenix_provider_contracts::goose_mode;
-// Phoenix-named module path for new code.
-pub use phoenix_provider_contracts::goose_mode as phoenix_mode;
-pub use phoenix_provider_contracts::goose_mode::PhoenixMode;
+pub use phoenix_provider_contracts::phoenix_mode;
+pub use phoenix_provider_contracts::phoenix_mode::PhoenixMode;
 pub use phoenix_provider_contracts::images;
 pub use phoenix_provider_contracts::json;
 pub use phoenix_provider_contracts::maybe_send;

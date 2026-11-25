@@ -101,7 +101,7 @@ mod tests {
     use serde_json::json;
 
     fn theme() -> Theme {
-        Theme::builtin("prime", ColorMode::TrueColor)
+        Theme::builtin("phoenix", ColorMode::TrueColor)
     }
 
     fn text_of(line: &Line) -> String {

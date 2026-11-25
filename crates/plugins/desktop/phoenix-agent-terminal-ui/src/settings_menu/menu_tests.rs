@@ -11,8 +11,8 @@ fn menu() -> SettingsMenu {
         steering_mode: "all".to_string(),
         available_thinking_levels: vec!["low".to_string(), "high".to_string()],
         thinking_level: Some("low".to_string()),
-        available_themes: vec!["prime".to_string(), "dark".to_string()],
-        theme: "prime".to_string(),
+        available_themes: vec!["phoenix".to_string(), "dark".to_string()],
+        theme: "phoenix".to_string(),
         idle_eviction_minutes: "90".to_string(),
         ..Default::default()
     };
@@ -20,7 +20,7 @@ fn menu() -> SettingsMenu {
 }
 
 fn render_text(menu: &SettingsMenu) -> Vec<String> {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::Color256);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::Color256);
     menu.render(&theme, 100, &KeybindingsManager::new())
         .iter()
         .map(|line| line.iter().map(|span| span.content.as_str()).collect())
@@ -164,7 +164,7 @@ fn theme_submenu_previews_and_esc_restores() {
     assert_eq!(
         menu.handle_key("esc", &kb()),
         SettingsMenuAction::RestoreTheme {
-            name: "prime".to_string()
+            name: "phoenix".to_string()
         }
     );
     let text = render_text(&menu);
@@ -434,7 +434,7 @@ fn switching_tabs_keeps_each_tabs_search_and_selection() {
 
 #[test]
 fn the_strip_lists_the_tabs_and_marks_the_active_one() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::Color256);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::Color256);
     let lines = menu().render(&theme, 100, &KeybindingsManager::new());
     let strip_blank_above: String = lines[3].iter().map(|span| span.content.as_str()).collect();
     assert_eq!(strip_blank_above, "");

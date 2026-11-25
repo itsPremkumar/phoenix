@@ -477,7 +477,7 @@ mod tests {
     }
 
     fn theme() -> Theme {
-        crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor)
+        crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
     }
 
     fn anthropic() -> ProviderRow {

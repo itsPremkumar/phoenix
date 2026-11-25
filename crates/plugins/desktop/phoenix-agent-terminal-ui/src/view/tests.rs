@@ -9,7 +9,7 @@ use crate::Line;
 use ratatui::style::Modifier;
 
 fn view() -> AgentView {
-    AgentView::new(Theme::builtin("prime", ColorMode::TrueColor))
+    AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor))
 }
 
 #[test]
@@ -749,7 +749,7 @@ fn dock_pads_window_between_splash_and_editor() {
 
 fn view_with(entries: Vec<ChatEntry>) -> AgentView {
     let mut view = AgentView::new(crate::theme::Theme::builtin(
-        "prime",
+        "phoenix",
         crate::theme::ColorMode::Color256,
     ));
     for entry in entries {

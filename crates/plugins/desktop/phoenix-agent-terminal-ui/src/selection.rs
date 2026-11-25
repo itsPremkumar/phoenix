@@ -577,7 +577,7 @@ mod tests {
     use crate::Span;
 
     fn view() -> AgentView {
-        AgentView::new(Theme::builtin("prime", ColorMode::TrueColor))
+        AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor))
     }
 
     fn rendered_row(frame: &[Line], row: usize) -> String {

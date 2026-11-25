@@ -308,7 +308,7 @@ impl ProviderSetupMetadata {
 
 fn field_label(key: &str) -> String {
     let label = key
-        .strip_prefix("GOOSE_")
+        .strip_prefix("PHOENIX_")
         .unwrap_or(key)
         .replace('_', " ")
         .to_lowercase();

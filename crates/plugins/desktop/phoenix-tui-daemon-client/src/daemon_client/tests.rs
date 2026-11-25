@@ -6,11 +6,9 @@ async fn spawn_mock_daemon(listener: UnixListener) {
     let (stream, _) = listener.accept().await.expect("accept");
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
-    // Legacy-fallback fixture: older daemons still announce the deprecated
-    // protocol name, and connect() must accept it while writing the new one.
     let hello = json!({
         "type": "daemon_hello",
-        "protocol": { "name": "prime-agent.daemon", "version": 7 },
+        "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
         "clientId": "srv",
         "serverCapabilities": [],
     });

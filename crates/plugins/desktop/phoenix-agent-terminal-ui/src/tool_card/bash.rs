@@ -220,7 +220,7 @@ mod tests {
     use serde_json::json;
 
     fn theme() -> Theme {
-        Theme::builtin("prime", ColorMode::TrueColor)
+        Theme::builtin("phoenix", ColorMode::TrueColor)
     }
 
     fn done_card(command: &str, output: &str) -> ToolCallCard {

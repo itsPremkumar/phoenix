@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 pub const INTERNAL_ENV_PREFIX: &str = "PHOENIX_INTERNAL_";
-pub const LEGACY_INTERNAL_ENV_PREFIX: &str = "PRIME_AGENT_INTERNAL_";
 
 #[must_use]
 pub fn collect_launch_env(
@@ -9,10 +8,7 @@ pub fn collect_launch_env(
 ) -> BTreeMap<String, String> {
     source
         .into_iter()
-        .filter(|(key, _)| {
-            !key.starts_with(INTERNAL_ENV_PREFIX)
-                && !key.starts_with(LEGACY_INTERNAL_ENV_PREFIX)
-        })
+        .filter(|(key, _)| !key.starts_with(INTERNAL_ENV_PREFIX))
         .collect()
 }
 
@@ -45,14 +41,6 @@ mod tests {
             (
                 "PHOENIX_INTERNAL_".to_string(),
                 "bare-prefix".to_string(),
-            ),
-            (
-                "PRIME_AGENT_INTERNAL_DAEMON_WORKER".to_string(),
-                "legacy-1".to_string(),
-            ),
-            (
-                "PRIME_AGENT_INTERNAL_".to_string(),
-                "legacy-bare-prefix".to_string(),
             ),
         ]);
         assert_eq!(

@@ -10,7 +10,7 @@ fn sink() -> crate::clipboard::OscSink {
 }
 
 fn theme() -> Theme {
-    Theme::builtin("prime", crate::theme::ColorMode::TrueColor)
+    Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
 }
 
 fn acme() -> PrimeTeamOption {

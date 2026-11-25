@@ -649,7 +649,7 @@ fn code_block_indented_no_borders() {
 
 #[test]
 fn python_fence_renders_the_ts_token_colors() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let style = MarkdownStyle::from_theme(&theme);
     let keyword = theme.fg_style(crate::theme::ThemeColor::SyntaxKeyword);
     let number = theme.fg_style(crate::theme::ThemeColor::SyntaxNumber);
@@ -710,7 +710,7 @@ fn streaming_frames_cache_only_settled_blocks() {
 
 #[test]
 fn block_cache_key_covers_every_render_input() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let style = MarkdownStyle::from_theme(&theme);
     let mut cache = MarkdownBlockCache::default();
     for doc in [
@@ -732,7 +732,7 @@ fn block_cache_key_covers_every_render_input() {
 
 #[test]
 fn python_fence_multiline_string_carries_across_rows() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let style = MarkdownStyle::from_theme(&theme);
     let string = theme.fg_style(crate::theme::ThemeColor::SyntaxString);
     let lines = render_markdown("```python\ns = '''a\nb'''\n```", 40, &style);

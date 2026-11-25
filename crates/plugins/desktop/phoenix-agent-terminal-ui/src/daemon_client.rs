@@ -6,9 +6,8 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use phoenix_agent_types::daemon::{
-    is_daemon_protocol_name, is_session_plane_daemon_command, DaemonCommand, DaemonCommandEnvelope,
-    DaemonCommandFrameType, DaemonProtocolInfo, DaemonResponse, DAEMON_PROTOCOL_NAME,
-    DAEMON_PROTOCOL_VERSION,
+    is_session_plane_daemon_command, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
+    DaemonProtocolInfo, DaemonResponse, DAEMON_PROTOCOL_NAME, DAEMON_PROTOCOL_VERSION,
 };
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -380,9 +379,7 @@ impl DaemonClient {
                 name: DAEMON_PROTOCOL_NAME.to_string(),
                 version: DAEMON_PROTOCOL_VERSION,
             });
-        // Accept the legacy protocol name from older daemons on reads; frames we
-        // generate below always use the new name.
-        if !is_daemon_protocol_name(&protocol.name) {
+        if protocol.name != DAEMON_PROTOCOL_NAME {
             reader_task.abort();
             return Err(anyhow!(
                 "the daemon on {} speaks an unknown protocol \"{}\"",

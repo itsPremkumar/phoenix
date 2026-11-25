@@ -31,8 +31,7 @@ impl Default for AppOptions {
 #[must_use]
 pub fn load_theme(name: &str) -> Theme {
     let mode = crate::theme::detect_color_mode();
-    // "prime" is retained as a deprecated alias for saved configs.
-    let known = ["phoenix", "prime", "dark", "light"];
+    let known = ["phoenix", "dark", "light"];
     let name = if known.contains(&name) { name } else { "phoenix" };
     Theme::builtin(name, mode)
 }

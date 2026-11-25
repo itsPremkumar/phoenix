@@ -722,7 +722,7 @@ mod backfill_tests {
             let socket = dir.path().join("panel.sock");
             let (mut session, server) = mock_session(&socket, mpsc::unbounded_channel().0).await;
             let mut view = AgentView::new(crate::theme::Theme::builtin(
-                "prime",
+                "phoenix",
                 crate::theme::ColorMode::TrueColor,
             ));
             session.open_agents_view_panel(
@@ -761,7 +761,7 @@ mod backfill_tests {
             ]});
             for preloaded in [true, false] {
                 let theme =
-                    || crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+                    || crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
                 let mut view = AgentView::new(theme());
                 session.bash_activities = if preloaded {
                     shells.clone()
@@ -877,7 +877,7 @@ mod backfill_tests {
         .await
         .unwrap();
         let mut view = AgentView::new(crate::theme::Theme::builtin(
-            "prime",
+            "phoenix",
             crate::theme::ColorMode::TrueColor,
         ));
         session.rebuild_view(&mut view, &RebuildKind::Rebind);

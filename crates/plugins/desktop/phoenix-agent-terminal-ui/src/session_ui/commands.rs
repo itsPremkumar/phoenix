@@ -440,7 +440,7 @@ impl SessionUi {
                 view.editor.set_text("");
                 view.confirm = Some(crate::confirm::ConfirmPanel::yes_no(
                     "Update Phoenix",
-                    "Update uninstalls the TypeScript version and installs the latest Rust build;\nyour sessions and configuration (~/.prime/agent) are never touched.\n\nThe update runs in the background — restart phoenix-agent after it\nfinishes to run the new build.",
+                    "Update uninstalls the TypeScript version and installs the latest Rust build;\nyour sessions and configuration (~/.phoenix/agent) are never touched.\n\nThe update runs in the background — restart phoenix-agent after it\nfinishes to run the new build.",
                 ));
                 self.pending_confirm = Some(PendingConfirm::Update);
                 self.dirty = true;
