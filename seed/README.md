@@ -63,9 +63,8 @@ leave them untouched.
 - `import.ps1`, `scripts/seed-completion-demo.ps1` — operator scripts
 - `mcp-tutorials/*.md` — documentation only
 - `brain-templates/runtime/*.md` — reference copies, no consumer
-- `brain-templates/shim/*`, `brain-templates/skills/*` — read only by the
-  experimental `phoenix-brain-agent` crate, which is in the workspace `exclude`
-  list and never compiled
+- `brain-templates/shim/*`, `brain-templates/skills/*` — formerly read only by the
+  experimental `phoenix-brain-agent` crate (removed from the tree); no current consumer
 
 The remaining files in this folder (bundled skills, collaboration/context
 templates, blueprints, archetype catalogs, frontend demo data and catalogs)

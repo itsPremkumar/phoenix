@@ -1,3 +1,0 @@
-# brain_verify — post-change verification checklist
-steps = ["build", "targeted-tests", "doctor"]
-timeout_secs = 600

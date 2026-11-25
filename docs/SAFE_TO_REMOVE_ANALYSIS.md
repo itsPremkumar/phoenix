@@ -18,9 +18,8 @@ important fact in this document.
 
 ## Tier 0 — already excluded (removing saves ZERO build time)
 
-- `crates/experimental/phoenix-brain-agent` — already in `Cargo.toml` `exclude = [...]`.
-  It is **not compiled at all**, including its 51 vendored `swiftide-indexing` files
-  and its 302 KB `tool_loop.rs`. Nothing to gain.
+- ~~`crates/experimental/phoenix-brain-agent`~~ — **removed** in the third-party cleanup.
+  It was already in `Cargo.toml` `exclude = [...]` and was never compiled.
 
 ---
 

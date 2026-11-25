@@ -72,7 +72,7 @@ spawn → `AssistantMessage` init → `run_stream` → match Done/Err → `recor
 - **`validate_settings` ×22**: different logic + distinct error strings.
 - **HTTP client setup** (65 `reqwest::Client::builder()` sites): different timeouts/TLS/CA; canonical helper exists at `platform/network/phoenix-http-client/src/client_builder.rs:318`; TLS consolidation **explicitly rejected** in the ledger (fallback architecture) — skip.
 - **Owner/scope extraction**: 9 `scope_for`/`owner_from` over different types; canonical `memory_owner_for_principal` at `phoenix-api/src/lib.rs:470`.
-- **Excluded `experimental/phoenix-brain-agent`**: `calculate_cost` ×6, `with_context_window` ×6, `write_target` ×4, tool-trait `capabilities`/`hints`/`requires_approval` — zero compile impact.
+- ~~**Excluded `experimental/phoenix-brain-agent`**~~ — removed from the tree in the third-party cleanup; it had zero compile impact.
 - **Type-bound boilerplate**: per-type `new` ×68, `health_check` ×37, `input_schema`/`capabilities` — prior classification holds.
 - **`phoenix-lane/src/registry.rs:91` `now_rfc3339`** uses Secs precision — different contract.
 

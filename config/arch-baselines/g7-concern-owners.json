@@ -10,10 +10,7 @@
       "phoenix-agent-types": [
         "src/ai/mod.rs"
       ],
-      "phoenix-brain-agent": [
-        "src/provider/types.rs"
-      ],
-      "phoenix-provider-types": [
+      "phoenix-provider-formats": [
         "src/formats/google.rs"
       ]
     },
@@ -32,9 +29,6 @@
       ]
     },
     "browser control": {
-      "phoenix-brain-agent": [
-        "src/shim/config/types.rs"
-      ],
       "phoenix-browser": [
         "src/browser.rs",
         "src/lib.rs"
@@ -49,10 +43,10 @@
       "phoenix-graph-engine": [
         "src/embed.rs"
       ],
-      "phoenix-memory": [
-        "src/retrieval/retrieval.rs"
+      "phoenix-memory-types": [
+        "src/embedder.rs"
       ],
-      "phoenix-storage-surrealdb": [
+      "phoenix-storage-contracts": [
         "src/support/hashing_embedding.rs"
       ]
     },
@@ -82,16 +76,16 @@
       ]
     },
     "provider wire formats": {
-      "phoenix-agent-ai": [
+      "phoenix-agent-sdk": [
+        "src/bindings.rs"
+      ],
+      "phoenix-ai-providers": [
         "src/providers/anthropic/convert.rs",
         "src/providers/bedrock/convert.rs",
         "src/providers/google_shared.rs",
         "src/providers/openai_completions/convert.rs"
       ],
-      "phoenix-agent-sdk": [
-        "src/bindings.rs"
-      ],
-      "phoenix-provider-types": [
+      "phoenix-provider-formats": [
         "src/formats/anthropic.rs",
         "src/formats/databricks.rs",
         "src/formats/google.rs",
@@ -104,11 +98,13 @@
         "src/hybrid_rag.rs",
         "src/search.rs"
       ],
-      "phoenix-memory": [
-        "src/letta/search.rs",
-        "src/retrieval/retrieval.rs"
+      "phoenix-memory-letta": [
+        "src/letta/search.rs"
       ],
-      "phoenix-storage-surrealdb": [
+      "phoenix-memory-service": [
+        "src/retrieval.rs"
+      ],
+      "phoenix-storage-records": [
         "src/records/memory_search.rs"
       ]
     },
@@ -117,9 +113,11 @@
         "src/theme.rs"
       ],
       "phoenix-tui": [
-        "src/palette/ids.rs",
-        "src/palette/themes.rs",
         "src/style/theme_mode.rs"
+      ],
+      "phoenix-tui-palette": [
+        "src/palette/ids.rs",
+        "src/palette/themes.rs"
       ]
     },
     "web search": {

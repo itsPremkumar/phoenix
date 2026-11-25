@@ -33,12 +33,12 @@ crates = ["phoenix-a2a", "phoenix-acp"]
 [[names]]
 name = "AgentConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config", "phoenix-durable-core", "phoenix-swarm"]
+crates = ["phoenix-config", "phoenix-durable-core", "phoenix-swarm"]
 
 [[names]]
 name = "AgentContext"
 decision = "boundary"
-crates = ["phoenix-agent-runtime", "phoenix-brain-agent"]
+crates = ["phoenix-agent-runtime"]
 
 [[names]]
 name = "AgentEvent"
@@ -68,7 +68,7 @@ crates = ["phoenix-agent-terminal-ui", "phoenix-evals", "phoenix-orchestrator", 
 [[names]]
 name = "AnthropicProvider"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-models"]
+crates = ["phoenix-models"]
 
 [[names]]
 name = "ApplyReport"
@@ -135,7 +135,7 @@ crates = ["phoenix-agent-terminal-ui", "phoenix-config"]
 [[names]]
 name = "Belief"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-memory", "phoenix-research"]
+crates = ["phoenix-memory", "phoenix-research"]
 
 [[names]]
 name = "BeliefStatus"
@@ -175,12 +175,12 @@ crates = ["phoenix-bot", "phoenix-core"]
 [[names]]
 name = "BrainConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config"]
+crates = ["phoenix-config"]
 
 [[names]]
 name = "BrowserConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-browser"]
+crates = ["phoenix-browser"]
 
 [[names]]
 name = "Budget"
@@ -195,12 +195,12 @@ crates = ["phoenix-core", "phoenix-workflow-js"]
 [[names]]
 name = "CallEdge"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine"]
+crates = ["phoenix-graph-engine"]
 
 [[names]]
 name = "ChannelManager"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-channels"]
+crates = ["phoenix-channels"]
 
 [[names]]
 name = "Candidate"
@@ -250,12 +250,12 @@ crates = ["phoenix-groupchat", "phoenix-messages"]
 [[names]]
 name = "Chunk"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine", "phoenix-storage-surrealdb"]
+crates = ["phoenix-graph-engine", "phoenix-storage-surrealdb"]
 
 [[names]]
 name = "ChunkHit"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine"]
+crates = ["phoenix-graph-engine"]
 
 [[names]]
 name = "CircuitBreaker"
@@ -295,12 +295,12 @@ crates = ["phoenix-research", "phoenix-workflow"]
 [[names]]
 name = "Confidence"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-memory"]
+crates = ["phoenix-memory"]
 
 [[names]]
 name = "Config"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config", "phoenix-graph-engine"]
+crates = ["phoenix-config", "phoenix-graph-engine"]
 
 [[names]]
 name = "Consequence"
@@ -310,7 +310,7 @@ crates = ["phoenix-memory", "phoenix-security"]
 [[names]]
 name = "ContentBlock"
 decision = "boundary"
-crates = ["phoenix-a2a", "phoenix-acp", "phoenix-brain-agent"]
+crates = ["phoenix-a2a", "phoenix-acp"]
 
 [[names]]
 name = "ContextArgs"
@@ -325,7 +325,7 @@ crates = ["phoenix-memory", "phoenix-storage-surrealdb"]
 [[names]]
 name = "ContradictionResult"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-memory"]
+crates = ["phoenix-memory"]
 
 [[names]]
 name = "Conversation"
@@ -360,7 +360,7 @@ crates = ["phoenix-models", "phoenix-swarm"]
 [[names]]
 name = "CronJob"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-swarm"]
+crates = ["phoenix-swarm"]
 
 [[names]]
 name = "CronSchedule"
@@ -370,7 +370,7 @@ crates = ["phoenix-scheduler", "phoenix-superagent"]
 [[names]]
 name = "DatabaseConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config"]
+crates = ["phoenix-config"]
 
 [[names]]
 name = "Db"
@@ -390,7 +390,7 @@ crates = ["phoenix-agent-sdk", "phoenix-models", "phoenix-orchestrator"]
 [[names]]
 name = "DecisionMode"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-decisions"]
+crates = ["phoenix-decisions"]
 
 [[names]]
 name = "DecisionProvider"
@@ -410,7 +410,7 @@ crates = ["phoenix-evolution", "phoenix-orchestrator", "phoenix-superagent"]
 [[names]]
 name = "DecisionStats"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-decisions"]
+crates = ["phoenix-decisions"]
 
 [[names]]
 name = "DecisionRequest"
@@ -425,12 +425,12 @@ crates = ["phoenix-agent-sdk", "phoenix-models"]
 [[names]]
 name = "Delivery"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-deliverables", "phoenix-storage-surrealdb"]
+crates = ["phoenix-deliverables", "phoenix-storage-surrealdb"]
 
 [[names]]
 name = "DeliveryMode"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-scheduler"]
+crates = ["phoenix-scheduler"]
 
 [[names]]
 name = "DeliveryOutcome"
@@ -440,7 +440,7 @@ crates = ["phoenix-api", "phoenix-notify"]
 [[names]]
 name = "Detach"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-command-analysis"]
+crates = ["phoenix-command-analysis"]
 
 [[names]]
 name = "Dimension"
@@ -470,7 +470,7 @@ crates = ["phoenix-download-manager", "phoenix-runtime"]
 [[names]]
 name = "DynamicTool"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-cli"]
+crates = ["phoenix-cli"]
 
 [[names]]
 name = "Edge"
@@ -515,7 +515,7 @@ crates = ["phoenix-acp", "phoenix-superagent"]
 [[names]]
 name = "EpistemicStore"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-memory"]
+crates = ["phoenix-memory"]
 
 [[names]]
 name = "Error"
@@ -600,7 +600,7 @@ crates = ["phoenix-contracts", "phoenix-storage-surrealdb"]
 [[names]]
 name = "FetchError"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-models"]
+crates = ["phoenix-models"]
 
 [[names]]
 name = "FileEntry"
@@ -620,7 +620,7 @@ crates = ["phoenix-filesystem", "phoenix-tools"]
 [[names]]
 name = "GateDecision"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-proactive"]
+crates = ["phoenix-proactive"]
 
 [[names]]
 name = "GateError"
@@ -680,7 +680,7 @@ crates = ["phoenix-graph-engine", "phoenix-memory"]
 [[names]]
 name = "HealthState"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-supervisor"]
+crates = ["phoenix-supervisor"]
 
 [[names]]
 name = "HeartbeatRequest"
@@ -720,7 +720,7 @@ crates = ["phoenix-agent-runtime", "phoenix-agent-types"]
 [[names]]
 name = "ImageSource"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-models"]
+crates = ["phoenix-models"]
 
 [[names]]
 name = "Import"
@@ -740,17 +740,17 @@ crates = ["phoenix-acp", "phoenix-api"]
 [[names]]
 name = "InputTokensDetails"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-provider-types"]
+crates = ["phoenix-provider-types"]
 
 [[names]]
 name = "InstallMethod"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-runtime"]
+crates = ["phoenix-runtime"]
 
 [[names]]
 name = "InstanceLock"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-supervisor"]
+crates = ["phoenix-supervisor"]
 
 [[names]]
 name = "Interaction"
@@ -800,12 +800,12 @@ crates = ["phoenix-security", "phoenix-swarm"]
 [[names]]
 name = "Ledger"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-harness"]
+crates = ["phoenix-harness"]
 
 [[names]]
 name = "LedgerEntry"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-learning"]
+crates = ["phoenix-learning"]
 
 [[names]]
 name = "ListQuery"
@@ -815,12 +815,12 @@ crates = ["phoenix-api", "phoenix-graph-engine"]
 [[names]]
 name = "LLMRequest"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-swarm"]
+crates = ["phoenix-swarm"]
 
 [[names]]
 name = "LLMResponse"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-swarm"]
+crates = ["phoenix-swarm"]
 
 [[names]]
 name = "Locale"
@@ -855,7 +855,7 @@ crates = ["phoenix-arch-tests", "phoenix-company-workspace"]
 [[names]]
 name = "MemoryConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config", "phoenix-memory"]
+crates = ["phoenix-config", "phoenix-memory"]
 
 [[names]]
 name = "MemoryHit"
@@ -870,7 +870,7 @@ crates = ["phoenix-memory", "phoenix-storage-surrealdb", "phoenix-swarm"]
 [[names]]
 name = "Message"
 decision = "boundary"
-crates = ["phoenix-agent-runtime", "phoenix-agent-types", "phoenix-brain-agent", "phoenix-core", "phoenix-provider-types"]
+crates = ["phoenix-agent-runtime", "phoenix-agent-types", "phoenix-core", "phoenix-provider-types"]
 
 [[names]]
 name = "MessageContent"
@@ -890,7 +890,7 @@ crates = ["phoenix-api", "phoenix-swarm"]
 [[names]]
 name = "MessageUsage"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-provider-types"]
+crates = ["phoenix-provider-types"]
 
 [[names]]
 name = "MetaPlan"
@@ -910,7 +910,7 @@ crates = ["phoenix-company-workspace", "phoenix-superagent"]
 [[names]]
 name = "Model"
 decision = "boundary"
-crates = ["phoenix-agent-runtime", "phoenix-agent-types", "phoenix-brain-agent"]
+crates = ["phoenix-agent-runtime", "phoenix-agent-types"]
 
 [[names]]
 name = "ModelCapabilities"
@@ -960,7 +960,7 @@ crates = ["phoenix-computer", "phoenix-evolution"]
 [[names]]
 name = "OpenAIProvider"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-models"]
+crates = ["phoenix-models"]
 
 [[names]]
 name = "Origin"
@@ -980,7 +980,7 @@ crates = ["phoenix-channels", "phoenix-gateway"]
 [[names]]
 name = "Outcome"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-proactive", "phoenix-superagent"]
+crates = ["phoenix-proactive", "phoenix-superagent"]
 
 [[names]]
 name = "Ownership"
@@ -1025,7 +1025,7 @@ crates = ["phoenix-orchestrator", "phoenix-recipes", "phoenix-swarm"]
 [[names]]
 name = "PlanTask"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-orchestrator", "phoenix-swarm"]
+crates = ["phoenix-orchestrator", "phoenix-swarm"]
 
 [[names]]
 name = "Policy"
@@ -1045,7 +1045,7 @@ crates = ["phoenix-core", "phoenix-provider-types"]
 [[names]]
 name = "ProgressEvent"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-mcp", "phoenix-workflow-js"]
+crates = ["phoenix-mcp", "phoenix-workflow-js"]
 
 [[names]]
 name = "Project"
@@ -1060,12 +1060,12 @@ crates = ["phoenix-projects", "phoenix-storage-surrealdb"]
 [[names]]
 name = "ProjectRepository"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+crates = ["phoenix-storage-surrealdb"]
 
 [[names]]
 name = "ProjectService"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-projects"]
+crates = ["phoenix-projects"]
 
 [[names]]
 name = "ProjectStatus"
@@ -1090,7 +1090,7 @@ crates = ["phoenix-evolution", "phoenix-orchestrator", "phoenix-storage-surreald
 [[names]]
 name = "ProposalKind"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+crates = ["phoenix-storage-surrealdb"]
 
 [[names]]
 name = "Provenance"
@@ -1100,17 +1100,17 @@ crates = ["phoenix-evals", "phoenix-memory"]
 [[names]]
 name = "Provider"
 decision = "boundary"
-crates = ["phoenix-agent-ai", "phoenix-agent-sdk", "phoenix-agent-types", "phoenix-brain-agent", "phoenix-plugins", "phoenix-provider-types"]
+crates = ["phoenix-agent-ai", "phoenix-agent-sdk", "phoenix-agent-types", "phoenix-plugins", "phoenix-provider-types"]
 
 [[names]]
 name = "ProviderConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config"]
+crates = ["phoenix-config"]
 
 [[names]]
 name = "ProviderError"
 decision = "boundary"
-crates = ["phoenix-agent-ai", "phoenix-brain-agent", "phoenix-provider-types"]
+crates = ["phoenix-agent-ai", "phoenix-provider-types"]
 
 [[names]]
 name = "ProviderKind"
@@ -1125,7 +1125,7 @@ crates = ["phoenix-context-management", "phoenix-workflow"]
 [[names]]
 name = "ProviderRegistry"
 decision = "boundary"
-crates = ["phoenix-agent-ai", "phoenix-brain-agent", "phoenix-workflow"]
+crates = ["phoenix-agent-ai", "phoenix-workflow"]
 
 [[names]]
 name = "ProviderResponse"
@@ -1137,7 +1137,7 @@ crates = ["phoenix-agent-runtime", "phoenix-agent-types"]
 [[names]]
 name = "ProviderStream"
 decision = "boundary"
-crates = ["phoenix-agent-sdk", "phoenix-brain-agent"]
+crates = ["phoenix-agent-sdk"]
 
 [[names]]
 name = "ProviderUsage"
@@ -1202,7 +1202,7 @@ crates = ["phoenix-evolution", "phoenix-superagent"]
 [[names]]
 name = "Refusal"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-orchestrator"]
+crates = ["phoenix-orchestrator"]
 
 [[names]]
 name = "Registry"
@@ -1247,12 +1247,12 @@ crates = ["phoenix-acp", "phoenix-security"]
 [[names]]
 name = "RespondTo"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-channels"]
+crates = ["phoenix-channels"]
 
 [[names]]
 name = "Response"
 decision = "boundary"
-crates = ["phoenix-a2a", "phoenix-acp", "phoenix-brain-agent", "phoenix-cli", "phoenix-http-client"]
+crates = ["phoenix-a2a", "phoenix-acp", "phoenix-cli", "phoenix-http-client"]
 
 [[names]]
 name = "RestoreReport"
@@ -1262,7 +1262,7 @@ crates = ["phoenix-memory", "phoenix-storage-surrealdb"]
 [[names]]
 name = "RetryConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-provider-types", "phoenix-recipes"]
+crates = ["phoenix-provider-types", "phoenix-recipes"]
 
 [[names]]
 name = "RetryPolicy"
@@ -1277,7 +1277,7 @@ crates = ["phoenix-core", "phoenix-superagent"]
 [[names]]
 name = "Role"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-company-workspace", "phoenix-core", "phoenix-security", "phoenix-storage-surrealdb", "phoenix-tui"]
+crates = ["phoenix-company-workspace", "phoenix-core", "phoenix-security", "phoenix-storage-surrealdb", "phoenix-tui"]
 
 [[names]]
 name = "Rule"
@@ -1312,7 +1312,7 @@ crates = ["phoenix-agent-engine", "phoenix-scheduler"]
 [[names]]
 name = "RuntimeInfo"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-memory"]
+crates = ["phoenix-memory"]
 
 [[names]]
 name = "SandboxBackend"
@@ -1342,7 +1342,7 @@ crates = ["phoenix-session-policy", "phoenix-tools"]
 [[names]]
 name = "ScanReport"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-security"]
+crates = ["phoenix-security"]
 
 [[names]]
 name = "SchedulerConfig"
@@ -1377,12 +1377,12 @@ crates = ["phoenix-api", "phoenix-memory", "phoenix-storage-surrealdb"]
 [[names]]
 name = "SearchResult"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-superagent", "phoenix-web"]
+crates = ["phoenix-superagent", "phoenix-web"]
 
 [[names]]
 name = "Section"
 decision = "boundary"
-crates = ["phoenix-agent-terminal-ui", "phoenix-brain-agent", "phoenix-documents"]
+crates = ["phoenix-agent-terminal-ui", "phoenix-documents"]
 
 [[names]]
 name = "SendResult"
@@ -1392,7 +1392,7 @@ crates = ["phoenix-gateway", "phoenix-superagent"]
 [[names]]
 name = "ServiceManager"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-supervisor"]
+crates = ["phoenix-supervisor"]
 
 [[names]]
 name = "ServiceTier"
@@ -1424,12 +1424,12 @@ crates = ["phoenix-acp", "phoenix-voice"]
 [[names]]
 name = "SessionRow"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+crates = ["phoenix-storage-surrealdb"]
 
 [[names]]
 name = "SessionSearchTool"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-session-query"]
+crates = ["phoenix-session-query"]
 
 [[names]]
 name = "SessionSnapshot"
@@ -1454,7 +1454,7 @@ crates = ["phoenix-core", "phoenix-proactive"]
 [[names]]
 name = "ShellChar"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-command-analysis"]
+crates = ["phoenix-command-analysis"]
 
 [[names]]
 name = "SideEffect"
@@ -1469,7 +1469,7 @@ crates = ["phoenix-office", "phoenix-proactive"]
 [[names]]
 name = "Skill"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-contracts", "phoenix-skills"]
+crates = ["phoenix-contracts", "phoenix-skills"]
 
 [[names]]
 name = "SkillRoot"
@@ -1479,12 +1479,12 @@ crates = ["phoenix-agent-engine", "phoenix-skills"]
 [[names]]
 name = "SkillRow"
 decision = "different"
-crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+crates = ["phoenix-storage-surrealdb"]
 
 [[names]]
 name = "SkillSource"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-skills"]
+crates = ["phoenix-skills"]
 
 [[names]]
 name = "Snapshot"
@@ -1494,7 +1494,7 @@ crates = ["phoenix-cli", "phoenix-web"]
 [[names]]
 name = "Source"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-evals", "phoenix-memory", "phoenix-research", "phoenix-superagent"]
+crates = ["phoenix-evals", "phoenix-memory", "phoenix-research", "phoenix-superagent"]
 
 [[names]]
 name = "SourceKind"
@@ -1521,7 +1521,7 @@ crates = ["phoenix-agent-runtime", "phoenix-agent-types"]
 [[names]]
 name = "Store"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+crates = ["phoenix-storage-surrealdb"]
 
 [[names]]
 name = "StrategyKind"
@@ -1531,7 +1531,7 @@ crates = ["phoenix-orchestrator", "phoenix-subagents"]
 [[names]]
 name = "StreamEvent"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-durable-core"]
+crates = ["phoenix-durable-core"]
 
 [[names]]
 name = "Strength"
@@ -1551,7 +1551,7 @@ crates = ["phoenix-fleet", "phoenix-storage-surrealdb"]
 [[names]]
 name = "SubAgentState"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-subagents"]
+crates = ["phoenix-subagents"]
 
 [[names]]
 name = "Substrate"
@@ -1586,12 +1586,12 @@ crates = ["phoenix-memory", "phoenix-storage-surrealdb"]
 [[names]]
 name = "Symbol"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine"]
+crates = ["phoenix-graph-engine"]
 
 [[names]]
 name = "SymbolKind"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine"]
+crates = ["phoenix-graph-engine"]
 
 [[names]]
 name = "Table"
@@ -1621,7 +1621,7 @@ crates = ["phoenix-agent", "phoenix-storage-surrealdb"]
 [[names]]
 name = "TaskStatus"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-durable-core", "phoenix-superagent"]
+crates = ["phoenix-durable-core", "phoenix-superagent"]
 
 [[names]]
 name = "TextContent"
@@ -1648,17 +1648,17 @@ crates = ["phoenix-agent-runtime", "phoenix-agent-types"]
 [[names]]
 name = "TokenReport"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-evals"]
+crates = ["phoenix-evals"]
 
 [[names]]
 name = "TokenUsage"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-evals"]
+crates = ["phoenix-evals"]
 
 [[names]]
 name = "Tool"
 decision = "boundary"
-crates = ["phoenix-agent-types", "phoenix-brain-agent"]
+crates = ["phoenix-agent-types"]
 
 [[names]]
 name = "ToolCall"
@@ -1695,12 +1695,12 @@ crates = ["phoenix-acp", "phoenix-plugins"]
 [[names]]
 name = "ToolRegistry"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-swarm", "phoenix-tools"]
+crates = ["phoenix-swarm", "phoenix-tools"]
 
 [[names]]
 name = "ToolResult"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-durable-core"]
+crates = ["phoenix-durable-core"]
 
 [[names]]
 name = "ToolResultMessage"
@@ -1724,7 +1724,7 @@ crates = ["phoenix-company-workspace", "phoenix-memory", "phoenix-superagent"]
 [[names]]
 name = "TuiConfig"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-config"]
+crates = ["phoenix-config"]
 
 [[names]]
 name = "Turn"
@@ -1773,7 +1773,7 @@ crates = ["phoenix-memory", "phoenix-recipes"]
 [[names]]
 name = "Verdict"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-graph-engine", "phoenix-orchestrator", "phoenix-proactive", "phoenix-research", "phoenix-storage-surrealdb", "phoenix-subagents", "phoenix-superagent", "phoenix-swarm"]
+crates = ["phoenix-graph-engine", "phoenix-orchestrator", "phoenix-proactive", "phoenix-research", "phoenix-storage-surrealdb", "phoenix-subagents", "phoenix-superagent", "phoenix-swarm"]
 
 [[names]]
 name = "WorkerLease"
@@ -1793,7 +1793,7 @@ crates = ["phoenix-memory", "phoenix-superagent"]
 [[names]]
 name = "WorkKind"
 decision = "boundary"
-crates = ["phoenix-brain-agent", "phoenix-utils"]
+crates = ["phoenix-utils"]
 
 [[names]]
 name = "MetricsSnapshot"
