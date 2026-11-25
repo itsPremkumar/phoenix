@@ -121,7 +121,10 @@ impl Store {
         plan: &str,
         max_attempts: i64,
     ) -> phoenix_core::Result<()> {
-        unavailable("create_recipe_run")
+        self.repositories
+            .runs
+            .create_recipe_run(id, recipe_name, thread_id, plan, max_attempts)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -129,7 +132,7 @@ impl Store {
         &self,
         id: &str,
     ) -> phoenix_core::Result<Option<crate::recipes::RecipeRunRow>> {
-        unavailable("get_recipe_run")
+        self.repositories.runs.get_recipe_run(id).await
     }
 
     #[allow(unused_variables)]
@@ -142,7 +145,10 @@ impl Store {
         error: Option<&str>,
         ended: bool,
     ) -> phoenix_core::Result<bool> {
-        unavailable("update_recipe_run")
+        self.repositories
+            .runs
+            .update_recipe_run(id, state, steps, output, error, ended)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -151,7 +157,10 @@ impl Store {
         thread_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::recipes::RecipeRunRow>> {
-        unavailable("list_recipe_runs_for_thread")
+        self.repositories
+            .runs
+            .list_recipe_runs_for_thread(thread_id, limit)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -159,7 +168,10 @@ impl Store {
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::recipes::RecipeRunRow>> {
-        unavailable("list_resumable_recipe_runs")
+        self.repositories
+            .runs
+            .list_resumable_recipe_runs(limit)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -1489,6 +1501,55 @@ impl crate::RunRepository for Store {
         self.repositories
             .runs
             .append_agent_heartbeat(id, note)
+            .await
+    }
+    async fn create_recipe_run(
+        &self,
+        id: &str,
+        recipe_name: &str,
+        thread_id: &str,
+        plan: &str,
+        max_attempts: i64,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .runs
+            .create_recipe_run(id, recipe_name, thread_id, plan, max_attempts)
+            .await
+    }
+    async fn get_recipe_run(&self, id: &str) -> phoenix_core::Result<Option<crate::RecipeRunRow>> {
+        self.repositories.runs.get_recipe_run(id).await
+    }
+    async fn update_recipe_run(
+        &self,
+        id: &str,
+        state: Option<&str>,
+        steps: Option<&str>,
+        output: Option<&str>,
+        error: Option<&str>,
+        ended: bool,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .runs
+            .update_recipe_run(id, state, steps, output, error, ended)
+            .await
+    }
+    async fn list_recipe_runs_for_thread(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::RecipeRunRow>> {
+        self.repositories
+            .runs
+            .list_recipe_runs_for_thread(thread_id, limit)
+            .await
+    }
+    async fn list_resumable_recipe_runs(
+        &self,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::RecipeRunRow>> {
+        self.repositories
+            .runs
+            .list_resumable_recipe_runs(limit)
             .await
     }
 }

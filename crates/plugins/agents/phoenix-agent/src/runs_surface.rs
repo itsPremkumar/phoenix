@@ -717,6 +717,23 @@ mod tests {
         async fn append_agent_progress(&self, _: RunId, _: &str) -> phoenix_core::Result<bool> {
             unimplemented!()
         }
+
+        async fn create_recipe_run(
+            &self, _: &str, _: &str, _: &str, _: &str, _: i64,
+        ) -> phoenix_core::Result<()> { unimplemented!() }
+        async fn get_recipe_run(
+            &self, _: &str,
+        ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
+        async fn update_recipe_run(
+            &self, _: &str, _: Option<&str>, _: Option<&str>,
+            _: Option<&str>, _: Option<&str>, _: bool,
+        ) -> phoenix_core::Result<bool> { unimplemented!() }
+        async fn list_recipe_runs_for_thread(
+            &self, _: &str, _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
+        async fn list_resumable_recipe_runs(
+            &self, _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> { unimplemented!() }
     }
 
     #[derive(Default)]

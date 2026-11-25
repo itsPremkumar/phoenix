@@ -65,17 +65,20 @@ impl Store {
         bytes: usize,
         last_backup_path: Option<&str>,
     ) -> phoenix_core::Result<crate::brain::BrainFileRow> {
-        unavailable("upsert_brain_file")
+        self.repositories
+            .artifacts
+            .upsert_brain_file(name, role, owns, digest, bytes, last_backup_path)
+            .await
     }
 
     #[allow(unused_variables)]
     pub async fn list_brain_files(&self) -> phoenix_core::Result<Vec<crate::brain::BrainFileRow>> {
-        unavailable("list_brain_files")
+        self.repositories.artifacts.list_brain_files().await
     }
 
     #[allow(unused_variables)]
     pub async fn delete_brain_file(&self, name: &str) -> phoenix_core::Result<bool> {
-        unavailable("delete_brain_file")
+        self.repositories.artifacts.delete_brain_file(name).await
     }
 
     #[allow(unused_variables)]
@@ -83,7 +86,10 @@ impl Store {
         &self,
         proposal: crate::brain::NewBrainProposal,
     ) -> phoenix_core::Result<crate::brain::BrainProposalRow> {
-        unavailable("create_brain_proposal")
+        self.repositories
+            .artifacts
+            .create_brain_proposal(proposal)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -92,7 +98,10 @@ impl Store {
         status: Option<&str>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::brain::BrainProposalRow>> {
-        unavailable("list_brain_proposals")
+        self.repositories
+            .artifacts
+            .list_brain_proposals(status, limit)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -102,7 +111,10 @@ impl Store {
         decision: &str,
         decided_by: Option<&str>,
     ) -> phoenix_core::Result<crate::brain::BrainProposalRow> {
-        unavailable("decide_brain_proposal")
+        self.repositories
+            .artifacts
+            .decide_brain_proposal(id, decision, decided_by)
+            .await
     }
 
 }
@@ -158,6 +170,56 @@ impl crate::ArtifactRepository for Store {
         self.repositories
             .artifacts
             .list_run_artifacts(run_id, limit)
+            .await
+    }
+    async fn upsert_brain_file(
+        &self,
+        name: &str,
+        role: &str,
+        owns: Option<&str>,
+        digest: &str,
+        bytes: usize,
+        last_backup_path: Option<&str>,
+    ) -> phoenix_core::Result<crate::brain::BrainFileRow> {
+        self.repositories
+            .artifacts
+            .upsert_brain_file(name, role, owns, digest, bytes, last_backup_path)
+            .await
+    }
+    async fn list_brain_files(&self) -> phoenix_core::Result<Vec<crate::brain::BrainFileRow>> {
+        self.repositories.artifacts.list_brain_files().await
+    }
+    async fn delete_brain_file(&self, name: &str) -> phoenix_core::Result<bool> {
+        self.repositories.artifacts.delete_brain_file(name).await
+    }
+    async fn create_brain_proposal(
+        &self,
+        proposal: crate::brain::NewBrainProposal,
+    ) -> phoenix_core::Result<crate::brain::BrainProposalRow> {
+        self.repositories
+            .artifacts
+            .create_brain_proposal(proposal)
+            .await
+    }
+    async fn list_brain_proposals(
+        &self,
+        status: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::brain::BrainProposalRow>> {
+        self.repositories
+            .artifacts
+            .list_brain_proposals(status, limit)
+            .await
+    }
+    async fn decide_brain_proposal(
+        &self,
+        id: &str,
+        decision: &str,
+        decided_by: Option<&str>,
+    ) -> phoenix_core::Result<crate::brain::BrainProposalRow> {
+        self.repositories
+            .artifacts
+            .decide_brain_proposal(id, decision, decided_by)
             .await
     }
 }

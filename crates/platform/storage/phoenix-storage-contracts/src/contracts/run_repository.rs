@@ -1,4 +1,4 @@
-use crate::{ChildRunActivity, EventRow, RunRecoverySummary, RunRow};
+use crate::{ChildRunActivity, EventRow, RecipeRunRow, RunRecoverySummary, RunRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
@@ -69,6 +69,33 @@ pub trait RunRepository: Send + Sync {
     async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
         self.append_agent_progress(id, note).await
     }
+
+    // Durable recipe runs. These share the run repository because a recipe run
+    // is a run-like record and every implementation already owns a store handle.
+    async fn create_recipe_run(
+        &self,
+        id: &str,
+        recipe_name: &str,
+        thread_id: &str,
+        plan: &str,
+        max_attempts: i64,
+    ) -> Result<()>;
+    async fn get_recipe_run(&self, id: &str) -> Result<Option<RecipeRunRow>>;
+    async fn update_recipe_run(
+        &self,
+        id: &str,
+        state: Option<&str>,
+        steps: Option<&str>,
+        output: Option<&str>,
+        error: Option<&str>,
+        ended: bool,
+    ) -> Result<bool>;
+    async fn list_recipe_runs_for_thread(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<RecipeRunRow>>;
+    async fn list_resumable_recipe_runs(&self, limit: usize) -> Result<Vec<RecipeRunRow>>;
 }
 
 async fn count_subtree_tool_calls<R>(repository: &R, root: RunId) -> Result<u64>

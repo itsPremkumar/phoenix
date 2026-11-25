@@ -12,6 +12,26 @@ struct RunOutcomeCount {
     total: i64,
 }
 
+/// Wire shape of a `recipe_runs` record. `RecipeRunRow` deliberately carries no
+/// serde/SurrealValue derives, so it is converted to and from this DTO at the
+/// repository boundary.
+#[derive(Debug, Clone, surrealdb::types::SurrealValue)]
+struct RecipeRunRecord {
+    id: RecordId,
+    owner_id: String,
+    recipe_name: String,
+    thread_id: String,
+    plan: String,
+    steps: String,
+    state: String,
+    output: Option<String>,
+    error: Option<String>,
+    max_attempts: i64,
+    created_at: String,
+    updated_at: Option<String>,
+    ended_at: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct SurrealRunRepository {
     core: SurrealCoreStore,
@@ -98,6 +118,23 @@ impl SurrealRunRepository {
                 .to_string(),
             payload,
             created_at: event.created_at.to_string(),
+        }
+    }
+
+    fn recipe_run_row(record: RecipeRunRecord) -> crate::RecipeRunRow {
+        crate::RecipeRunRow {
+            id: super::common::record_key_from_id(&record.id),
+            recipe_name: record.recipe_name,
+            thread_id: record.thread_id,
+            plan: record.plan,
+            steps: record.steps,
+            state: record.state,
+            output: record.output,
+            error: record.error,
+            max_attempts: record.max_attempts,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+            ended_at: record.ended_at,
         }
     }
 }
@@ -682,5 +719,147 @@ impl RunRepository for SurrealRunRepository {
             })
             .await
             .map_err(Self::storage_error)
+    }
+
+    async fn create_recipe_run(
+        &self,
+        id: &str,
+        recipe_name: &str,
+        thread_id: &str,
+        plan: &str,
+        max_attempts: i64,
+    ) -> Result<()> {
+        self.core
+            .engine()
+            .execute_with(
+                "UPSERT $id SET owner_id = $owner, recipe_name = $recipe_name, \
+                 thread_id = $thread_id, plan = $plan, steps = $steps, \
+                 state = 'created', output = NONE, error = NONE, \
+                 max_attempts = $max_attempts, created_at = $created_at, \
+                 updated_at = NONE, ended_at = NONE;",
+                vec![
+                    ("id", value(RecordId::new("recipe_runs", id))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("recipe_name", value(recipe_name.to_string())),
+                    ("thread_id", value(thread_id.to_string())),
+                    ("plan", value(plan.to_string())),
+                    ("steps", value("{}".to_string())),
+                    ("max_attempts", value(max_attempts)),
+                    ("created_at", value(chrono::Utc::now().to_rfc3339())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn get_recipe_run(&self, id: &str) -> Result<Option<crate::RecipeRunRow>> {
+        let rows: Vec<RecipeRunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", value(RecordId::new("recipe_runs", id))),
+                    ("owner", value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().next().map(Self::recipe_run_row))
+    }
+
+    async fn update_recipe_run(
+        &self,
+        id: &str,
+        state: Option<&str>,
+        steps: Option<&str>,
+        output: Option<&str>,
+        error: Option<&str>,
+        ended: bool,
+    ) -> Result<bool> {
+        // Only the fields the caller supplied are written; `None` means "leave
+        // the persisted value alone" (the old COALESCE semantics).
+        let mut assignments = vec!["updated_at = $updated_at".to_string()];
+        let mut params: Vec<(&'static str, surrealdb::types::Value)> = vec![
+            ("id", value(RecordId::new("recipe_runs", id))),
+            ("owner", value(self.owner_id.clone())),
+            ("updated_at", value(chrono::Utc::now().to_rfc3339())),
+        ];
+        if let Some(state) = state {
+            assignments.push("state = $state".to_string());
+            params.push(("state", value(state.to_string())));
+        }
+        if let Some(steps) = steps {
+            assignments.push("steps = $steps".to_string());
+            params.push(("steps", value(steps.to_string())));
+        }
+        if let Some(output) = output {
+            assignments.push("output = $output".to_string());
+            params.push(("output", value(output.to_string())));
+        }
+        if let Some(error) = error {
+            assignments.push("error = $error".to_string());
+            params.push(("error", value(error.to_string())));
+        }
+        if ended {
+            assignments.push("ended_at = $ended_at".to_string());
+            params.push(("ended_at", value(chrono::Utc::now().to_rfc3339())));
+        }
+        let statement = format!(
+            "UPDATE $id SET {} WHERE owner_id = $owner RETURN AFTER;",
+            assignments.join(", ")
+        );
+        let rows: Vec<RecipeRunRecord> = self
+            .core
+            .engine()
+            .query_with(&statement, params)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn list_recipe_runs_for_thread(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::RecipeRunRow>> {
+        let rows: Vec<RecipeRunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM recipe_runs WHERE thread_id = $thread AND owner_id = $owner \
+                 ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("thread", value(thread_id.to_string())),
+                    ("owner", value(self.owner_id.clone())),
+                    ("limit", value(limit.clamp(1, 10_000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::recipe_run_row).collect())
+    }
+
+    async fn list_resumable_recipe_runs(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::RecipeRunRow>> {
+        // A run left `running` by a stopped process is not finished: it is
+        // resumable. Terminal states are `completed`, `failed`, `cancelled`.
+        let rows: Vec<RecipeRunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM recipe_runs WHERE owner_id = $owner \
+                 AND state IN ['created', 'running'] \
+                 ORDER BY created_at ASC LIMIT $limit;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("limit", value(limit.clamp(1, 10_000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::recipe_run_row).collect())
     }
 }

@@ -2,8 +2,125 @@
 // `super::*` re-exposes the parent's items: Store, parse_key, unavailable,
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
+use sha2::Digest;
 use crate::*;
 use phoenix_core::PhoenixError;
+
+// Channel compatibility rows live in the owner-scoped capability ledger. These
+// names are deliberately different from the parity REST ledger collections
+// (`channel_runtime`, `channel_connection`, `channel_binding_state`), which
+// record provider credentials and binding-code handshakes rather than chat
+// bindings, message history and delivery attempts.
+const CHANNEL_BINDINGS_COLLECTION: &str = "channel_bindings";
+const CHANNEL_MESSAGES_COLLECTION: &str = "channel_messages";
+const CHANNEL_OUTBOX_COLLECTION: &str = "channel_outbox";
+
+// `CapabilityLedger::list` clamps every scan to MAX_LIST_LIMIT (500) rows.
+const CHANNEL_LEDGER_SCAN_LIMIT: usize = 500;
+
+// Ledger record ids must be stable, ASCII-safe and bounded in length. A
+// length-prefixed SHA-256 over the business key gives an injective-enough id
+// for arbitrary channel/chat identifiers without embedding them verbatim.
+fn channel_ledger_id(prefix: &str, parts: &[&str]) -> String {
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    format!("{prefix}-{}", hex::encode(hasher.finalize()))
+}
+
+fn channel_now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+fn channel_body_string(body: &serde_json::Value, key: &str) -> String {
+    body.get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn channel_body_optional_string(body: &serde_json::Value, key: &str) -> Option<String> {
+    body.get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn channel_body_bool(body: &serde_json::Value, key: &str, default: bool) -> bool {
+    body.get(key)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(default)
+}
+
+fn channel_body_i64(body: &serde_json::Value, key: &str) -> i64 {
+    body.get(key)
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn binding_from_body(body: &serde_json::Value) -> crate::channels::ChannelBinding {
+    crate::channels::ChannelBinding {
+        channel: channel_body_string(body, "channel"),
+        chat_id: channel_body_string(body, "chat_id"),
+        thread_id: channel_body_string(body, "thread_id"),
+        principal_id: channel_body_optional_string(body, "principal_id"),
+        owner_id: channel_body_optional_string(body, "owner_id"),
+        label: channel_body_optional_string(body, "label"),
+        active: channel_body_bool(body, "active", true),
+        created_at: channel_body_string(body, "created_at"),
+        updated_at: channel_body_string(body, "updated_at"),
+    }
+}
+
+fn message_from_body(body: &serde_json::Value) -> crate::channels::ChannelMessage {
+    crate::channels::ChannelMessage {
+        id: channel_body_string(body, "id"),
+        channel: channel_body_string(body, "channel"),
+        chat_id: channel_body_string(body, "chat_id"),
+        direction: channel_body_string(body, "direction"),
+        thread_id: channel_body_optional_string(body, "thread_id"),
+        run_id: channel_body_optional_string(body, "run_id"),
+        message_id: channel_body_optional_string(body, "message_id"),
+        body: channel_body_optional_string(body, "body"),
+        media_kind: channel_body_optional_string(body, "media_kind"),
+        media_ref: channel_body_optional_string(body, "media_ref"),
+        status: channel_body_string(body, "status"),
+        error: channel_body_optional_string(body, "error"),
+        idempotency_key: channel_body_optional_string(body, "idempotency_key"),
+        created_at: channel_body_string(body, "created_at"),
+        sent_at: channel_body_optional_string(body, "sent_at"),
+    }
+}
+
+fn outbox_from_body(body: &serde_json::Value) -> crate::channels::OutboxEntry {
+    crate::channels::OutboxEntry {
+        id: channel_body_string(body, "id"),
+        channel: channel_body_string(body, "channel"),
+        chat_id: channel_body_string(body, "chat_id"),
+        payload: channel_body_string(body, "payload"),
+        attempts: channel_body_i64(body, "attempts"),
+        next_attempt_at: channel_body_optional_string(body, "next_attempt_at"),
+        status: channel_body_string(body, "status"),
+        error: channel_body_optional_string(body, "error"),
+        idempotency_key: channel_body_optional_string(body, "idempotency_key"),
+        created_at: channel_body_string(body, "created_at"),
+        updated_at: channel_body_string(body, "updated_at"),
+    }
+}
+
+fn delivery_is_due(entry: &crate::channels::OutboxEntry, now: i64) -> bool {
+    if !matches!(entry.status.as_str(), "pending" | "queued" | "retry") {
+        return false;
+    }
+    match entry.next_attempt_at.as_deref() {
+        None => true,
+        Some(raw) => chrono::DateTime::parse_from_rfc3339(raw)
+            .map(|at| at.timestamp() <= now)
+            .unwrap_or(true),
+    }
+}
 
 impl Store {
 
@@ -152,7 +269,6 @@ impl Store {
         self.repositories.capabilities.get_composition(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn bind_channel(
         &self,
         channel: &str,
@@ -162,31 +278,97 @@ impl Store {
         owner_id: Option<&str>,
         label: Option<&str>,
     ) -> phoenix_core::Result<crate::channels::ChannelBinding> {
-        unavailable("bind_channel")
+        let ledger = &self.repositories.capability_ledger;
+        let id = channel_ledger_id("chanbind", &[channel, chat_id]);
+        let now = channel_now();
+        let existing = ledger.get(CHANNEL_BINDINGS_COLLECTION, &id).await?;
+        if let Some(record) = existing.as_ref() {
+            let prior = binding_from_body(&record.body);
+            if prior.channel != channel || prior.chat_id != chat_id {
+                return Err(PhoenixError::Invalid(format!(
+                    "channel binding key collides for `{channel}` / `{chat_id}`"
+                )));
+            }
+        }
+        let created_at = existing
+            .as_ref()
+            .and_then(|record| channel_body_optional_string(&record.body, "created_at"))
+            .unwrap_or_else(|| now.clone());
+        let owner = owner_id.unwrap_or(&self.owner_id);
+        let body = serde_json::json!({
+            "channel": channel,
+            "chat_id": chat_id,
+            "thread_id": thread_id.to_string(),
+            "principal_id": principal_id,
+            "owner_id": owner,
+            "label": label,
+            "active": true,
+            "created_at": created_at,
+            "updated_at": now,
+        });
+        let version = existing.as_ref().map(|record| record.version);
+        let record = ledger
+            .put(
+                CHANNEL_BINDINGS_COLLECTION,
+                &id,
+                "active",
+                body,
+                version,
+            )
+            .await?;
+        Ok(binding_from_body(&record.body))
     }
 
-    #[allow(unused_variables)]
     pub async fn channel_binding(
         &self,
         channel: &str,
         chat_id: &str,
     ) -> phoenix_core::Result<Option<crate::channels::ChannelBinding>> {
-        unavailable("channel_binding")
+        let id = channel_ledger_id("chanbind", &[channel, chat_id]);
+        let Some(record) = self
+            .repositories
+            .capability_ledger
+            .get(CHANNEL_BINDINGS_COLLECTION, &id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let binding = binding_from_body(&record.body);
+        if binding.channel != channel || binding.chat_id != chat_id {
+            return Ok(None);
+        }
+        Ok(Some(binding))
     }
 
-    #[allow(unused_variables)]
     pub async fn list_channel_bindings(
         &self,
     ) -> phoenix_core::Result<Vec<crate::channels::ChannelBinding>> {
-        unavailable("list_channel_bindings")
+        let records = self
+            .repositories
+            .capability_ledger
+            .list(CHANNEL_BINDINGS_COLLECTION, None, CHANNEL_LEDGER_SCAN_LIMIT)
+            .await?;
+        let mut bindings: Vec<crate::channels::ChannelBinding> = records
+            .into_iter()
+            .map(|record| binding_from_body(&record.body))
+            .collect();
+        bindings.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        Ok(bindings)
     }
 
-    #[allow(unused_variables)]
     pub async fn unbind_channel(&self, channel: &str, chat_id: &str) -> phoenix_core::Result<bool> {
-        unavailable("unbind_channel")
+        let ledger = &self.repositories.capability_ledger;
+        let id = channel_ledger_id("chanbind", &[channel, chat_id]);
+        let Some(record) = ledger.get(CHANNEL_BINDINGS_COLLECTION, &id).await? else {
+            return Ok(false);
+        };
+        let binding = binding_from_body(&record.body);
+        if binding.channel != channel || binding.chat_id != chat_id {
+            return Ok(false);
+        }
+        ledger.delete(CHANNEL_BINDINGS_COLLECTION, &id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_channel_message(
         &self,
         channel: &str,
@@ -200,42 +382,157 @@ impl Store {
         media_ref: Option<&str>,
         idempotency_key: Option<&str>,
     ) -> phoenix_core::Result<crate::channels::ChannelMessage> {
-        unavailable("record_channel_message")
+        let ledger = &self.repositories.capability_ledger;
+        let id = match idempotency_key {
+            Some(key) if !key.trim().is_empty() => {
+                channel_ledger_id("chanmsg", &[channel, chat_id, key])
+            }
+            _ => channel_ledger_id(
+                "chanmsg",
+                &[
+                    channel,
+                    chat_id,
+                    uuid::Uuid::new_v4().to_string().as_str(),
+                ],
+            ),
+        };
+        if let Some(existing) = ledger.get(CHANNEL_MESSAGES_COLLECTION, &id).await? {
+            let row = message_from_body(&existing.body);
+            if row.channel == channel && row.chat_id == chat_id {
+                return Ok(row);
+            }
+        }
+        let now = channel_now();
+        let body = serde_json::json!({
+            "id": id,
+            "channel": channel,
+            "chat_id": chat_id,
+            "direction": direction,
+            "thread_id": thread_id.map(|id| id.to_string()),
+            "run_id": run_id,
+            "message_id": message_id,
+            "body": body,
+            "media_kind": media_kind,
+            "media_ref": media_ref,
+            "status": "recorded",
+            "error": serde_json::Value::Null,
+            "idempotency_key": idempotency_key,
+            "created_at": now,
+            "sent_at": serde_json::Value::Null,
+        });
+        let state = if direction.trim().is_empty() {
+            "recorded"
+        } else {
+            direction
+        };
+        let record = ledger
+            .put(CHANNEL_MESSAGES_COLLECTION, &id, state, body, None)
+            .await?;
+        Ok(message_from_body(&record.body))
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_channel_message_sent(&self, id: &str) -> phoenix_core::Result<bool> {
-        unavailable("mark_channel_message_sent")
+        let ledger = &self.repositories.capability_ledger;
+        let Some(existing) = ledger.get(CHANNEL_MESSAGES_COLLECTION, id).await? else {
+            return Ok(false);
+        };
+        let now = channel_now();
+        let mut body = existing.body;
+        body["status"] = serde_json::json!("sent");
+        body["sent_at"] = serde_json::json!(now);
+        body["error"] = serde_json::Value::Null;
+        body["updated_at"] = serde_json::json!(now);
+        ledger
+            .put(
+                CHANNEL_MESSAGES_COLLECTION,
+                id,
+                "sent",
+                body,
+                Some(existing.version),
+            )
+            .await?;
+        Ok(true)
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_channel_message_failed(
         &self,
         id: &str,
         error: &str,
     ) -> phoenix_core::Result<bool> {
-        unavailable("mark_channel_message_failed")
+        let ledger = &self.repositories.capability_ledger;
+        let Some(existing) = ledger.get(CHANNEL_MESSAGES_COLLECTION, id).await? else {
+            return Ok(false);
+        };
+        let now = channel_now();
+        let mut body = existing.body;
+        body["status"] = serde_json::json!("failed");
+        body["error"] = serde_json::json!(error);
+        body["updated_at"] = serde_json::json!(now);
+        ledger
+            .put(
+                CHANNEL_MESSAGES_COLLECTION,
+                id,
+                "failed",
+                body,
+                Some(existing.version),
+            )
+            .await?;
+        Ok(true)
     }
 
-    #[allow(unused_variables)]
     pub async fn list_channel_messages(
         &self,
         channel: &str,
         chat_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::channels::ChannelMessage>> {
-        unavailable("list_channel_messages")
+        let records = self
+            .repositories
+            .capability_ledger
+            .list(
+                CHANNEL_MESSAGES_COLLECTION,
+                None,
+                CHANNEL_LEDGER_SCAN_LIMIT,
+            )
+            .await?;
+        let mut messages: Vec<crate::channels::ChannelMessage> = records
+            .into_iter()
+            .map(|record| message_from_body(&record.body))
+            .filter(|message| message.channel == channel && message.chat_id == chat_id)
+            .collect();
+        messages.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        messages.truncate(limit);
+        Ok(messages)
     }
 
-    #[allow(unused_variables)]
     pub async fn due_deliveries(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::channels::OutboxEntry>> {
-        unavailable("due_deliveries")
+        let records = self
+            .repositories
+            .capability_ledger
+            .list(
+                CHANNEL_OUTBOX_COLLECTION,
+                None,
+                CHANNEL_LEDGER_SCAN_LIMIT,
+            )
+            .await?;
+        let now = chrono::Utc::now().timestamp();
+        let mut entries: Vec<crate::channels::OutboxEntry> = records
+            .into_iter()
+            .map(|record| outbox_from_body(&record.body))
+            .filter(|entry| delivery_is_due(entry, now))
+            .collect();
+        entries.sort_by(|left, right| {
+            left.next_attempt_at
+                .cmp(&right.next_attempt_at)
+                .then_with(|| left.created_at.cmp(&right.created_at))
+        });
+        entries.truncate(limit);
+        Ok(entries)
     }
 
-    #[allow(unused_variables)]
     pub async fn finish_delivery(
         &self,
         id: &str,
@@ -243,7 +540,49 @@ impl Store {
         error: Option<&str>,
         retry_in_secs: Option<i64>,
     ) -> phoenix_core::Result<()> {
-        unavailable("finish_delivery")
+        let ledger = &self.repositories.capability_ledger;
+        let Some(existing) = ledger.get(CHANNEL_OUTBOX_COLLECTION, id).await? else {
+            return Err(PhoenixError::NotFound {
+                entity: "channel delivery",
+                id: id.to_owned(),
+            });
+        };
+        let now = channel_now();
+        let attempts = channel_body_i64(&existing.body, "attempts").saturating_add(1);
+        let mut body = existing.body;
+        if success {
+            body["status"] = serde_json::json!("sent");
+            body["error"] = serde_json::Value::Null;
+            body["next_attempt_at"] = serde_json::Value::Null;
+            body["sent_at"] = serde_json::json!(now);
+        } else {
+            body["error"] = serde_json::json!(error);
+            match retry_in_secs {
+                Some(secs) if secs > 0 => {
+                    body["status"] = serde_json::json!("retry");
+                    body["next_attempt_at"] = serde_json::json!(
+                        (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()
+                    );
+                }
+                _ => {
+                    body["status"] = serde_json::json!("failed");
+                    body["next_attempt_at"] = serde_json::Value::Null;
+                }
+            }
+        }
+        body["attempts"] = serde_json::json!(attempts);
+        body["updated_at"] = serde_json::json!(now);
+        let state = channel_body_string(&body, "status");
+        ledger
+            .put(
+                CHANNEL_OUTBOX_COLLECTION,
+                id,
+                &state,
+                body,
+                Some(existing.version),
+            )
+            .await?;
+        Ok(())
     }
 
     #[allow(unused_variables)]
