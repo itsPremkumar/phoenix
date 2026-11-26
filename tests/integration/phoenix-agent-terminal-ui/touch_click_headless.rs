@@ -60,7 +60,7 @@ impl MockSupervisor {
 
         let hello = json!({
             "type": "daemon_hello",
-            "protocol": { "name": "prime-agent.daemon", "version": 7 },
+            "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
             "serverCapabilities": [],
             "clientId": "mock",
         });
@@ -287,7 +287,7 @@ fn attach_data(id: &str) -> Value {
         "command": "attach",
         "success": true,
         "data": {
-            "protocol": { "name": "prime-agent.daemon", "version": 7 },
+            "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
             "activeSessionId": "s1",
             "snapshot": {
                 "activeSessionId": "s1",
@@ -315,7 +315,7 @@ fn attach_data(id: &str) -> Value {
 
 fn model(id: &str, name: &str) -> Model {
     serde_json::from_value(serde_json::json!({
-        "id": id, "name": name, "api": "openai-completions", "provider": "prime-inference",
+        "id": id, "name": name, "api": "openai-completions", "provider": "phoenix-inference",
         "baseUrl": "https://example.invalid/v1", "reasoning": false,
         "input": ["text"],
         "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
@@ -341,7 +341,7 @@ fn options(socket: PathBuf, catalog: Vec<Model>) -> InteractiveOptions {
         initial_message: None,
         show_images: true,
         fullscreen_mouse: true,
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),
         branch_summary_skip_prompt: false,

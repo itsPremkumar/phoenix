@@ -418,7 +418,9 @@ impl Theme {
     #[must_use]
     pub fn builtin(name: &str, mode: ColorMode) -> Theme {
         let json = builtin_theme_json(name);
-        Theme::from_json(&json, mode)
+        let mut theme = Theme::from_json(&json, mode);
+        theme.name = name.to_string();
+        theme
     }
 
     #[must_use]
@@ -876,15 +878,15 @@ fn bg_name_lookup(name: &str) -> Option<&'static str> {
     })
 }
 
-pub const PRIME_JSON: &str = phoenix_agent_types::themes::PRIME_THEME_JSON;
+pub const PHOENIX_JSON: &str = phoenix_agent_types::themes::PHOENIX_THEME_JSON;
 pub const DARK_JSON: &str = phoenix_agent_types::themes::DARK_THEME_JSON;
 pub const LIGHT_JSON: &str = phoenix_agent_types::themes::LIGHT_THEME_JSON;
 
 #[must_use]
 pub fn builtin_theme_json(name: &str) -> ThemeJson {
-    let raw = phoenix_agent_types::themes::builtin_theme_json(name).unwrap_or(PRIME_JSON);
+    let raw = phoenix_agent_types::themes::builtin_theme_json(name).unwrap_or(PHOENIX_JSON);
     serde_json::from_str(raw)
-        .unwrap_or_else(|_| serde_json::from_str(PRIME_JSON).expect("prime.json is valid"))
+        .unwrap_or_else(|_| serde_json::from_str(PHOENIX_JSON).expect("theme catalog is valid"))
 }
 
 pub fn load_theme_from_path(path: &std::path::Path, mode: ColorMode) -> Result<Theme> {
@@ -901,9 +903,9 @@ mod tests {
 
     #[test]
     fn ui_theme_mapping_roundtrip() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let ui_theme = theme.to_ui_theme();
-        assert_eq!(ui_theme.name, "prime");
+        assert_eq!(ui_theme.name, "phoenix");
         let projected = Theme::from_ui_theme(&ui_theme, ColorMode::TrueColor);
         assert_eq!(projected.fg_style(ThemeColor::Accent), theme.fg_style(ThemeColor::Accent));
         assert_eq!(projected.fg_style(ThemeColor::Success), theme.fg_style(ThemeColor::Success));
@@ -921,8 +923,8 @@ mod tests {
     }
 
     #[test]
-    fn prime_theme_resolves() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+    fn phoenix_theme_resolves() {
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let accent = theme.fg_style(ThemeColor::Accent);
         match accent.fg {
             Some(Color::Rgb(0x7c, 0x6f, 0xaf)) => {}
@@ -940,7 +942,7 @@ mod tests {
 
     #[test]
     fn var_reference_resolves() {
-        let theme = Theme::builtin("prime", ColorMode::Color256);
+        let theme = Theme::builtin("phoenix", ColorMode::Color256);
         let accent = theme.fg_style(ThemeColor::Accent);
         assert!(matches!(accent.fg, Some(Color::Indexed(_))));
     }
@@ -961,11 +963,11 @@ mod tests {
 
     #[test]
     fn the_selection_style_is_the_hover_color_never_the_accent() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         assert_eq!(
             theme.selection_row_style(),
             theme.hover_row_style(),
-            "prime: the selection paints the hover's own band — the one-color ruling"
+            "phoenix: the selection paints the hover's own band — the one-color ruling"
         );
         assert_ne!(
             theme.selection_row_style().bg,
@@ -1013,7 +1015,7 @@ mod tests {
 
     #[test]
     fn soft_selection_reads_off_the_editor_surface() {
-        for name in ["prime", "dark", "light"] {
+        for name in ["phoenix", "dark", "light"] {
             for mode in [ColorMode::TrueColor, ColorMode::Color256] {
                 let theme = Theme::builtin(name, mode);
                 let wash = theme
@@ -1038,14 +1040,14 @@ mod tests {
 
     #[test]
     fn soft_selection_pins_the_contrast_ladder_values() {
-        let prime = Theme::builtin("prime", ColorMode::TrueColor);
+        let phoenix = Theme::builtin("phoenix", ColorMode::TrueColor);
         assert_eq!(
-            prime.soft_selection_style().bg,
+            phoenix.soft_selection_style().bg,
             Some(Color::Rgb(54, 54, 58))
         );
-        let prime256 = Theme::builtin("prime", ColorMode::Color256);
+        let phoenix256 = Theme::builtin("phoenix", ColorMode::Color256);
         assert_eq!(
-            prime256.soft_selection_style().bg,
+            phoenix256.soft_selection_style().bg,
             Some(Color::Indexed(237))
         );
         let dark = Theme::builtin("dark", ColorMode::TrueColor);
@@ -1097,7 +1099,7 @@ mod tests {
 
     #[test]
     fn the_hover_band_and_the_selection_share_one_color() {
-        for name in ["prime", "dark", "light"] {
+        for name in ["phoenix", "dark", "light"] {
             for mode in [ColorMode::TrueColor, ColorMode::Color256] {
                 let theme = Theme::builtin(name, mode);
                 let hover = theme.hover_row_style();
@@ -1132,7 +1134,7 @@ mod tests {
 
     #[test]
     fn the_hover_band_splits_on_grapheme_clusters() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let combining = "e\u{301}x";
         let wide = "\u{4e2d}y";
         let mut line = vec![crate::Span::raw(combining), crate::Span::raw(wide)];
@@ -1164,7 +1166,7 @@ mod tests {
 
     #[test]
     fn the_hover_band_covers_its_columns_and_never_demotes_the_selection() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let mut line = vec![
             crate::Span::raw("plain "),
             crate::Span::styled("focused".to_string(), theme.selection_row_style()),

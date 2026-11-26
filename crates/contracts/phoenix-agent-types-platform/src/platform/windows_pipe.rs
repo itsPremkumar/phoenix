@@ -171,7 +171,7 @@ mod tests {
 
     fn test_pipe(tag: &str) -> PathBuf {
         PathBuf::from(format!(
-            r"\\.\pipe\prime-agent-pa-types-test-{}-{tag}",
+            r"\\.\pipe\phoenix-agent-pa-types-test-{}-{tag}",
             std::process::id()
         ))
     }

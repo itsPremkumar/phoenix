@@ -26,7 +26,7 @@ impl ToolRequest {
         if let Some(extension_name) = self
             .tool_meta
             .as_ref()
-            .and_then(|meta| meta.get("goose_extension"))
+            .and_then(|meta| meta.get("phoenix_extension"))
             .and_then(serde_json::Value::as_str)
         {
             parts.extension_name = Some(extension_name);
@@ -148,7 +148,7 @@ mod tests {
         #[test]
         fn resolves_unprefixed_extension_from_metadata() {
             let mut request = make_named_tool_request("write");
-            request.tool_meta = Some(serde_json::json!({"goose_extension": "developer"}));
+            request.tool_meta = Some(serde_json::json!({"phoenix_extension": "developer"}));
 
             assert_eq!(
                 request.tool_name_parts(),
@@ -162,7 +162,7 @@ mod tests {
         #[test]
         fn strips_exact_extension_prefix_from_metadata() {
             let mut request = make_named_tool_request("__cli__ent____tool");
-            request.tool_meta = Some(serde_json::json!({"goose_extension": "__cli__ent__"}));
+            request.tool_meta = Some(serde_json::json!({"phoenix_extension": "__cli__ent__"}));
 
             assert_eq!(
                 request.tool_name_parts(),

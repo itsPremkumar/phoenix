@@ -20,7 +20,7 @@ pub struct AppOptions {
 impl Default for AppOptions {
     fn default() -> Self {
         Self {
-            theme: "prime".to_string(),
+            theme: "phoenix".to_string(),
             replay_delay_ms: 0,
             auto_exit_ms: None,
             panic_after_frame: false,
@@ -31,8 +31,8 @@ impl Default for AppOptions {
 #[must_use]
 pub fn load_theme(name: &str) -> Theme {
     let mode = crate::theme::detect_color_mode();
-    let known = ["prime", "dark", "light"];
-    let name = if known.contains(&name) { name } else { "prime" };
+    let known = ["phoenix", "dark", "light"];
+    let name = if known.contains(&name) { name } else { "phoenix" };
     Theme::builtin(name, mode)
 }
 

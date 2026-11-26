@@ -25,7 +25,7 @@ wins over the config file. A CLI flag wins over everything.
 | The local owner ID / session cookie | `config/owner.json`. The seed importer (`seed/import.ps1`) substitutes its values into `seed/*.surql` at import time, so the seeds stay portable. |
 | Provider quota/pricing claims shown in the UI | `config/catalogs/quota-claims.json`. The frontend reads it from `GET /api/models/providers/quota-claims`; no strings are baked into the page code. |
 | A storage key, invite scheme, or SSE payload key | `config/protocol.json`, then regenerate `frontend/src/lib/generated/protocol.ts`. **These are wire/storage contracts — changing a value strands existing data. Prefer adding a new key.** |
-| A schema for a config file | `config/schema/*.schema.json`. |
+| A schema for a config file | `config/schemas/user-theme.schema.json` (the active schema). |
 | A provider/model catalog | `config/catalogs/models.yaml` and `config/catalogs/profiles.toml` (with embedded blobs as fallback), or `config/catalogs/providers/*.json` for individual providers. |
 | A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then `phoenix.toml` / `llm.yaml`; built-in Rust literals are last-resort fallbacks. |
 | A database table definition | `config/migrations/*.surql` — the single source of truth. The runtime runner tracks versions/checksums in `schema_version`. |

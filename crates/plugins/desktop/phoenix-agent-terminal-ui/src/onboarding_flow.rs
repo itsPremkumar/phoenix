@@ -1,4 +1,4 @@
-use crate::auth_panel::PrimeTeamPick;
+use crate::auth_panel::PhoenixTeamPick;
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::search_field_plain_row;
 use crate::onboarding::{highlight_wash, wrap_words, OnboardingDecision};
@@ -13,8 +13,8 @@ pub(crate) const PROVIDERS_PROMPT: &str = "Connect other providers, or continue.
 pub(crate) const PROVIDERS_SEARCH_PLACEHOLDER: &str = "Search providers";
 pub(crate) const PROVIDERS_NOTE: &str = "You can add providers anytime with /login.";
 pub(crate) const CONTINUE_LABEL: &str = "Continue";
-pub(crate) const LOGIN_ACTION_LABEL: &str = "Log in with Prime Intellect";
-pub(crate) const PRIME_LOGIN_HEADING: &str = "Login with Prime Intellect";
+pub(crate) const LOGIN_ACTION_LABEL: &str = "Log in with Phoenix Inference";
+pub(crate) const PHOENIX_LOGIN_HEADING: &str = "Login with Phoenix Inference";
 pub(crate) const API_KEY_PROMPT: &str = "Enter API key:";
 
 const WELCOME_DESCRIPTION_PARAGRAPHS: [&str; 2] = [
@@ -276,8 +276,8 @@ pub enum OnboardingPanel {
     Question(OnboardingChoice),
     TeamQuestion {
         choice: OnboardingChoice,
-        teams: Vec<crate::auth_panel::PrimeTeamOption>,
-        reply: Option<oneshot::Sender<PrimeTeamPick>>,
+        teams: Vec<crate::auth_panel::PhoenixTeamOption>,
+        reply: Option<oneshot::Sender<PhoenixTeamPick>>,
     },
 }
 
@@ -343,7 +343,7 @@ impl OnboardingPanel {
             } => {
                 if kb.matches(key, "tui.select.cancel") {
                     if let Some(reply) = reply.take() {
-                        let _ = reply.send(PrimeTeamPick::Cancelled);
+                        let _ = reply.send(PhoenixTeamPick::Cancelled);
                     }
                     return None;
                 }
@@ -373,14 +373,17 @@ impl OnboardingPanel {
         }
     }
 
-    fn choice_pick(selected: usize, teams: &[crate::auth_panel::PrimeTeamOption]) -> PrimeTeamPick {
+    fn choice_pick(
+        selected: usize,
+        teams: &[crate::auth_panel::PhoenixTeamOption],
+    ) -> PhoenixTeamPick {
         if selected == 0 {
-            return PrimeTeamPick::PersonalAccount;
+            return PhoenixTeamPick::PersonalAccount;
         }
         teams
             .get(selected - 1)
             .cloned()
-            .map_or(PrimeTeamPick::PersonalAccount, PrimeTeamPick::Team)
+            .map_or(PhoenixTeamPick::PersonalAccount, PhoenixTeamPick::Team)
     }
 }
 
@@ -441,7 +444,7 @@ mod tests {
     use crate::theme::{ColorMode, Theme};
 
     fn theme() -> Theme {
-        Theme::builtin("prime", ColorMode::TrueColor)
+        Theme::builtin("phoenix", ColorMode::TrueColor)
     }
 
     fn options(count: usize) -> Vec<ProviderPickerOption> {

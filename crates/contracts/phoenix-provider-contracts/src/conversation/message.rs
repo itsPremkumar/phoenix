@@ -146,13 +146,13 @@ pub struct ToolChainSummary {
     pub count: usize,
 }
 
-pub const TOOL_META_EXTERNAL_DISPATCH_KEY: &str = "goose.external_dispatch";
+pub const TOOL_META_EXTERNAL_DISPATCH_KEY: &str = "phoenix.external_dispatch";
 
-pub const TOOL_META_TITLE_KEY: &str = "goose.toolSummary.title";
+pub const TOOL_META_TITLE_KEY: &str = "phoenix.toolSummary.title";
 
-pub const TOOL_META_PROVIDER_INDEX_KEY: &str = "goose.toolCall.providerIndex";
+pub const TOOL_META_PROVIDER_INDEX_KEY: &str = "phoenix.toolCall.providerIndex";
 
-pub const TOOL_META_CHAIN_SUMMARY_KEY: &str = "goose.toolChain.summary";
+pub const TOOL_META_CHAIN_SUMMARY_KEY: &str = "phoenix.toolChain.summary";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1823,7 +1823,7 @@ mod tests {
         let action_required: ActionRequiredData = serde_json::from_value(serde_json::json!({
             "actionType": "elicitationResponse",
             "id": "request-123",
-            "user_data": { "name": "goose" }
+            "user_data": { "name": "phoenix" }
         }))
         .unwrap();
 
@@ -1837,7 +1837,7 @@ mod tests {
         };
 
         assert_eq!(id, "request-123");
-        assert_eq!(user_data, serde_json::json!({ "name": "goose" }));
+        assert_eq!(user_data, serde_json::json!({ "name": "phoenix" }));
         assert_eq!(action, ElicitationAction::Accept);
     }
 

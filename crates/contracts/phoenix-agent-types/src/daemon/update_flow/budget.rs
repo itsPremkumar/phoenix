@@ -1,4 +1,4 @@
-pub const UPDATE_ENV_PREFIX: &str = "PRIME_AGENT_UPDATE_";
+pub const UPDATE_ENV_PREFIX: &str = "PHOENIX_UPDATE_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpdateTimeoutBudget {
@@ -106,11 +106,11 @@ mod tests {
     #[test]
     fn env_overrides_apply_and_unrelated_vars_are_ignored() {
         let mut vars: HashMap<String, String> = HashMap::new();
-        vars.insert("PRIME_AGENT_UPDATE_DOWNLOAD_MS".into(), "2000".into());
-        vars.insert("PRIME_AGENT_UPDATE_PREPARE_MS".into(), "150".into());
-        vars.insert("PRIME_AGENT_UPDATE_BOOT_MS".into(), "25".into());
-        vars.insert("PRIME_AGENT_UPDATE_DOWNLOAD_ATTEMPTS".into(), "1".into());
-        vars.insert("PRIME_AGENT_UNRELATED_MS".into(), "99999".into());
+        vars.insert("PHOENIX_UPDATE_DOWNLOAD_MS".into(), "2000".into());
+        vars.insert("PHOENIX_UPDATE_PREPARE_MS".into(), "150".into());
+        vars.insert("PHOENIX_UPDATE_BOOT_MS".into(), "25".into());
+        vars.insert("PHOENIX_UPDATE_DOWNLOAD_ATTEMPTS".into(), "1".into());
+        vars.insert("PHOENIX_UNRELATED_MS".into(), "99999".into());
         let lookup = |key: &str| vars.get(key).cloned();
         let b = UpdateTimeoutBudget::from_overrides(lookup);
         assert_eq!(b.download_ms, 2000);
@@ -124,10 +124,10 @@ mod tests {
     #[test]
     fn garbage_overrides_fall_back_to_defaults() {
         let vars: HashMap<String, String> = [
-            ("PRIME_AGENT_UPDATE_PREPARE_MS", "soon"),
-            ("PRIME_AGENT_UPDATE_DOWNLOAD_ATTEMPTS", "many"),
-            ("PRIME_AGENT_UPDATE_PREPARED_EXPIRY_MS", "-5"),
-            ("PRIME_AGENT_UPDATE_ACTIVATE_MS", ""),
+            ("PHOENIX_UPDATE_PREPARE_MS", "soon"),
+            ("PHOENIX_UPDATE_DOWNLOAD_ATTEMPTS", "many"),
+            ("PHOENIX_UPDATE_PREPARED_EXPIRY_MS", "-5"),
+            ("PHOENIX_UPDATE_ACTIVATE_MS", ""),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

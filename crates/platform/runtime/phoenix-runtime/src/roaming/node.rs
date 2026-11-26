@@ -18,7 +18,7 @@ use crate::roaming::identity::RoamingIdentity;
 use crate::roaming::relay::RelaySettings;
 use crate::roaming::trust::TrustBook;
 
-pub const ROAMING_ACP_ALPN: &[u8] = b"goose-acp/1";
+pub const ROAMING_ACP_ALPN: &[u8] = b"phoenix-acp/1";
 
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 

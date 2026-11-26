@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use crate::roaming::error::RoamingError;
 
 const CARD_VERSION: u32 = 1;
-const CARD_SCHEME: &str = "goose+roam://";
+const CARD_SCHEME: &str = "phoenix+roam://";
 
 const MAX_CARD_TEXT_BYTES: usize = 8 * 1024;
 const MAX_RELAY_URLS: usize = 16;

@@ -22,7 +22,7 @@ pub fn compiled_transport_tuples() -> Vec<(&'static str, &'static str, &'static 
     let mut tuples: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
     let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
     for model in compiled_models() {
-        if model.provider == "prime-inference" {
+        if model.provider == "phoenix-inference" {
             continue;
         }
         if seen.insert((
@@ -41,12 +41,12 @@ pub fn compiled_transport_tuples() -> Vec<(&'static str, &'static str, &'static 
 }
 
 #[must_use]
-pub fn prime_inference_offline_entries() -> Vec<Model> {
+pub fn phoenix_inference_offline_entries() -> Vec<Model> {
     compiled_models()
         .iter()
         .filter(|model| {
-            model.provider == "prime-inference"
-                && !crate::model_catalog::prime_inference::is_private_prime_inference_model_id(
+            model.provider == "phoenix-inference"
+                && !crate::model_catalog::phoenix_inference::is_private_phoenix_inference_model_id(
                     &model.id,
                 )
         })

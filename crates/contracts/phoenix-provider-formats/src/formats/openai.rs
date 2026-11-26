@@ -10,7 +10,7 @@ use crate::images::{convert_image, detect_image_path, load_image_file, ImageForm
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
-use crate::model::{is_goose_internal_request_param, ModelConfig};
+use crate::model::{is_internal_request_param, ModelConfig};
 use crate::thinking::{
     split_think_blocks, ThinkFilter, ThinkingEffort, GEMINI_THOUGHT_SIGNATURE_KEY,
 };
@@ -1711,7 +1711,7 @@ pub fn create_request_for_model_with_options(
     if let Some(params) = &model_config.request_params {
         if let Some(obj) = payload.as_object_mut() {
             for (key, value) in params {
-                if !is_goose_internal_request_param(key) && !is_reserved_request_param_key(key) {
+                if !is_internal_request_param(key) && !is_reserved_request_param_key(key) {
                     obj.insert(key.clone(), value.clone());
                 }
             }
@@ -2645,7 +2645,7 @@ mod tests {
             }
         });
 
-        super::test_support::assert_response_to_message_text(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_text(&response, &response_to_message)
     }
 
     #[test]
@@ -2741,7 +2741,7 @@ mod tests {
     #[test]
     fn test_response_to_message_valid_toolrequest() -> anyhow::Result<()> {
         let response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        super::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
+        crate::formats::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
     }
 
     #[test]
@@ -3292,23 +3292,23 @@ mod tests {
     fn test_openai_reasoning_effort_gpt6_does_not_support_none() {
         for model in [
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
             "openrouter/openai/gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6.1-sol-high",
-            "data_workflow_tools.goose.goose-gpt-6.1-sol",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6.1-sol",
             "gpt-6.1-sol@eu",
             "openai/gpt-6.1-sol-fast",
             "openai/gpt-6.1-sol-fast-high",
             "gpt-6-1-sol",
             "gpt-6-1-sol-high",
-            "goose-gpt-6-1-sol",
-            "catalog.schema.goose-gpt-6-1-sol",
+            "phoenix-gpt-6-1-sol",
+            "catalog.schema.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6-1-sol",
             "gpt-6-1-sol@eu",
             "openai/gpt-6-1-sol-fast-high",
-            "GOOSE-GPT-6-1-SOL",
+            "PHOENIX-GPT-6-1-SOL",
         ] {
             assert_eq!(
                 openai_reasoning_effort_for_thinking(model, ThinkingEffort::Off),
@@ -5302,10 +5302,10 @@ data: [DONE]"#;
             "gpt-5-4",
             "gpt-5-2-pro",
             "databricks-gpt-5.4",
-            "goose-gpt-5.4-high",
+            "phoenix-gpt-5.4-high",
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
-            "headless-goose-o3-mini",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
+            "headless-phoenix-o3-mini",
         ] {
             assert!(is_openai_responses_model(model), "{model} should match");
         }
@@ -5454,7 +5454,7 @@ data: [DONE]"#;
                 Some("high"),
             ),
             ("databricks-o3-low", "databricks-o3", Some("low")),
-            ("goose-gpt-5-high", "goose-gpt-5", Some("high")),
+            ("phoenix-gpt-5-high", "phoenix-gpt-5", Some("high")),
             ("gpt-4o", "gpt-4o", None),
         ] {
             let (name, effort) = extract_reasoning_effort(model);
@@ -5649,7 +5649,7 @@ data: [DONE]"#;
             format!(
                 "<turn-context>\n\
                  <current-time>{time}</current-time>\n\
-                 <working-directory>/Users/me/code/goose</working-directory>\n\
+                 <working-directory>/Users/me/code/phoenix</working-directory>\n\
                  <turn-budget>{turn_budget}</turn-budget>\n\
                  </turn-context>"
             )

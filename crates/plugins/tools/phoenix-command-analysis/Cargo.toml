@@ -1,9 +1,0 @@
-[package]
-name = "phoenix-command-analysis"
-version.workspace = true
-edition = "2021"
-license = "MIT"
-publish = false
-description = "Database-free shell text analysis helpers for Phoenix"
-
-[dependencies]

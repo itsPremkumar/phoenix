@@ -53,7 +53,7 @@ impl MockSupervisor {
         let mut reader = BufReader::new(stream);
         let hello = json!({
             "type": "daemon_hello",
-            "protocol": { "name": "prime-agent.daemon", "version": 7 },
+            "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
             "serverCapabilities": [],
         });
         write_line(&mut writer, &hello);
@@ -229,7 +229,7 @@ fn view_options(socket: &std::path::Path, anchor: Option<&str>) -> AgentsViewOpt
         socket_path: socket.to_path_buf(),
         cwd: PathBuf::from("/tmp"),
         session_dir: Some(PathBuf::from("/tmp/sessions")),
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         version: "0.0.0".to_string(),
         anchor_session_id: anchor.map(str::to_string),
         scope: None,

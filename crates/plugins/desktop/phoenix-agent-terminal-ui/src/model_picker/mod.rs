@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use phoenix_agent_types::ai::{
     clamp_thinking_level, get_supported_thinking_levels, Model, ModelThinkingLevel,
-    PRIME_INFERENCE_PROVIDER_ID,
+    PHOENIX_INFERENCE_PROVIDER_ID,
 };
 
 use crate::keybindings::KeybindingsManager;
@@ -359,7 +359,7 @@ impl ModelPicker {
             _ => {}
         }
         let pinned =
-            |model: &Model| model.provider == PRIME_INFERENCE_PROVIDER_ID && configured(model);
+            |model: &Model| model.provider == PHOENIX_INFERENCE_PROVIDER_ID && configured(model);
         match (pinned(b), pinned(a)) {
             (true, false) => return Ordering::Greater,
             (false, true) => return Ordering::Less,
@@ -408,7 +408,7 @@ impl ModelPicker {
                 .collect();
             let configured = |model: &Model| self.configured_providers.contains(&model.provider);
             let pinned =
-                |model: &Model| model.provider == PRIME_INFERENCE_PROVIDER_ID && configured(model);
+                |model: &Model| model.provider == PHOENIX_INFERENCE_PROVIDER_ID && configured(model);
             matches.sort_by(|(a_index, a_match), (b_index, b_match)| {
                 use std::cmp::Ordering;
                 let a = &self.all_models[*a_index];

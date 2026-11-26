@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 pub type TracesFuture<T> = Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 
+pub const TRACES_BASE_URL_ENV: &str = "PHOENIX_TRACES_BASE_URL";
+
 fn normalize_base_url(value: &str) -> String {
     let trimmed = value.trim();
     let stripped = trimmed.trim_end_matches('/');
@@ -16,9 +18,13 @@ fn normalize_base_url(value: &str) -> String {
 
 #[must_use]
 pub fn traces_base_url() -> String {
-    match std::env::var("PRIME_AGENT_TRACES_BASE_URL") {
-        Ok(value) => normalize_base_url(&value),
-        Err(_) => "https://api.primeintellect.ai".to_string(),
+    traces_base_url_from(|name| std::env::var(name).ok())
+}
+
+fn traces_base_url_from(lookup: impl Fn(&str) -> Option<String>) -> String {
+    match lookup(TRACES_BASE_URL_ENV) {
+        Some(value) => normalize_base_url(&value),
+        None => "https://api.primeintellect.ai".to_string(),
     }
 }
 
@@ -246,7 +252,7 @@ pub fn format_upload_outcome(outcome: &TraceUploadOutcome, log_path: &str) -> St
             "Trace is already uploaded; no new content since the last upload.".to_string()
         }
         TraceUploadOutcome::MissingCredentials => {
-            "Trace sharing needs a Prime API key. Run /traces login.".to_string()
+            "Trace sharing needs a Phoenix API key. Run /traces login.".to_string()
         }
         TraceUploadOutcome::NoSessionFile => {
             "Current session has no persisted trace yet.".to_string()
@@ -265,7 +271,7 @@ pub fn format_upload_outcome(outcome: &TraceUploadOutcome, log_path: &str) -> St
             message,
         } => {
             if *status_code == Some(404) {
-                return "Trace upload endpoint was not found. The platform API may not be deployed yet, or PRIME_AGENT_TRACES_BASE_URL points at the wrong API.".to_string();
+                return "Trace upload endpoint was not found. The platform API may not be deployed yet, or PHOENIX_TRACES_BASE_URL points at the wrong API.".to_string();
             }
             let status = status_code
                 .map(|status| format!("HTTP {status}: "))
@@ -371,7 +377,7 @@ mod tests {
     fn the_status_block_matches_the_ts_layout() {
         let block = status_block(
             true,
-            Some("Prime Inference credential"),
+            Some("Phoenix Inference credential"),
             Some("/s/a.jsonl"),
             "https://api.primeintellect.ai",
         );
@@ -389,7 +395,7 @@ mod tests {
                 "Trace Sharing".to_string(),
                 String::new(),
                 "Automatic uploads: Enabled".to_string(),
-                "Credential: Prime Inference credential".to_string(),
+                "Credential: Phoenix Inference credential".to_string(),
                 "Endpoint: https://api.primeintellect.ai".to_string(),
                 "Session file: /s/a.jsonl".to_string(),
                 String::new(),
@@ -421,15 +427,22 @@ mod tests {
 
     #[test]
     fn the_base_url_normalizes_like_ts() {
-        std::env::set_var("PRIME_AGENT_TRACES_BASE_URL", "https://api.example.com///");
-        assert_eq!(traces_base_url(), "https://api.example.com");
-        std::env::set_var(
-            "PRIME_AGENT_TRACES_BASE_URL",
-            "https://api.example.com/api/v1/",
+        let lookup = |value: &str| {
+            let value = value.to_string();
+            move |name: &str| (name == TRACES_BASE_URL_ENV).then(|| value.clone())
+        };
+        assert_eq!(
+            traces_base_url_from(lookup("https://api.example.com///")),
+            "https://api.example.com"
         );
-        assert_eq!(traces_base_url(), "https://api.example.com");
-        std::env::remove_var("PRIME_AGENT_TRACES_BASE_URL");
-        assert_eq!(traces_base_url(), "https://api.primeintellect.ai");
+        assert_eq!(
+            traces_base_url_from(lookup("https://api.example.com/api/v1/")),
+            "https://api.example.com"
+        );
+        assert_eq!(
+            traces_base_url_from(|_| None),
+            "https://api.primeintellect.ai"
+        );
     }
 
     #[test]
@@ -457,7 +470,7 @@ mod tests {
         );
         assert_eq!(
             format_upload_outcome(&TraceUploadOutcome::MissingCredentials, log),
-            "Trace sharing needs a Prime API key. Run /traces login."
+            "Trace sharing needs a Phoenix API key. Run /traces login."
         );
         assert_eq!(
             format_upload_outcome(&TraceUploadOutcome::NoSessionFile, log),
@@ -514,7 +527,7 @@ mod tests {
                 },
                 log
             ),
-            "Trace upload endpoint was not found. The platform API may not be deployed yet, or PRIME_AGENT_TRACES_BASE_URL points at the wrong API."
+            "Trace upload endpoint was not found. The platform API may not be deployed yet, or PHOENIX_TRACES_BASE_URL points at the wrong API."
         );
         let report = TraceUploadReport::new(&TraceUploadOutcome::NoSessionFile, log);
         assert_eq!(

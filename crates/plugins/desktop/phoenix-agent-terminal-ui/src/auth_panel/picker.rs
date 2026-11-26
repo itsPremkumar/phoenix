@@ -1,10 +1,10 @@
 use super::{
-    fuzzy_filter, scrub_controls, Line, PrimeTeamOption, PrimeTeamPick, SearchInput, Span,
+    fuzzy_filter, scrub_controls, Line, PhoenixTeamOption, PhoenixTeamPick, SearchInput, Span,
 };
 
 #[derive(Debug)]
-pub(super) struct PrimeTeamPicker {
-    pub(super) teams: Vec<PrimeTeamOption>,
+pub(super) struct PhoenixTeamPicker {
+    pub(super) teams: Vec<PhoenixTeamOption>,
     pub(super) current: Option<String>,
     pub(super) search: SearchInput,
     pub(super) filtered: Vec<usize>,
@@ -16,7 +16,7 @@ pub(super) enum PickerSegment {
     Current,
 }
 
-impl PrimeTeamPicker {
+impl PhoenixTeamPicker {
     pub(super) fn refilter(&mut self) {
         let query = self.search.value().to_string();
         let rows = self.teams.len() + 1;
@@ -73,13 +73,13 @@ impl PrimeTeamPicker {
         (vec![Span::raw(name)], trailing)
     }
 
-    pub(super) fn pick(&self) -> Option<PrimeTeamPick> {
+    pub(super) fn pick(&self) -> Option<PhoenixTeamPick> {
         let row = *self.filtered.get(self.selected)?;
         Some(if row == 0 {
-            PrimeTeamPick::PersonalAccount
+            PhoenixTeamPick::PersonalAccount
         } else {
             let team = self.teams.get(row - 1)?;
-            PrimeTeamPick::Team(team.clone())
+            PhoenixTeamPick::Team(team.clone())
         })
     }
 }

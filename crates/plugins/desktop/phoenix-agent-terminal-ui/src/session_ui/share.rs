@@ -49,7 +49,7 @@ impl SessionUi {
         match outcome {
             Ok(version) => {
                 self.note(
-                    &format!("updated to {version} — restart prime-agent to run it"),
+                    &format!("updated to {version} — restart phoenix-agent to run it"),
                     view,
                 );
             }
@@ -137,7 +137,7 @@ impl SessionUi {
                 let credential = traces.0.credential().await;
                 if credential.is_none() {
                     self.error_row(
-                        "Trace sharing needs a Prime API key. Run /traces login.",
+                        "Trace sharing needs a Phoenix API key. Run /traces login.",
                         view,
                     );
                     return Ok(());
@@ -153,7 +153,7 @@ impl SessionUi {
                 let credential = traces.0.credential().await;
                 if credential.is_none() {
                     self.error_row(
-                        "Trace sharing needs a Prime API key. Run /traces login.",
+                        "Trace sharing needs a Phoenix API key. Run /traces login.",
                         view,
                     );
                     return Ok(());
@@ -232,7 +232,7 @@ impl SessionUi {
         self.traces_login_gen += 1;
         let gen = self.traces_login_gen;
         let panel = crate::auth_panel::AuthPanelHandle::new(self.auth_panel_notes.clone());
-        let mut traces_dialog = crate::auth_panel::AuthPanel::new("Login to Prime Agent Traces");
+        let mut traces_dialog = crate::auth_panel::AuthPanel::new("Login to Phoenix Traces");
         traces_dialog.set_cancel_signal(panel.cancel_signal());
         view.auth_panel = Some(traces_dialog);
         tokio::spawn(async move {
@@ -256,7 +256,7 @@ impl SessionUi {
                 if matches!(intent, Some(TracesLoginIntent::Enable)) {
                     let credential = traces.0.credential().await;
                     if credential.is_none() {
-                        self.error_row("Trace sharing needs a Prime API key.", view);
+                        self.error_row("Trace sharing needs a Phoenix API key.", view);
                     } else {
                         let state = self.connection_state(view).await;
                         let session_file = state

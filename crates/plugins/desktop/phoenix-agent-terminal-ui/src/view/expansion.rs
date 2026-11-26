@@ -71,7 +71,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_detail_cycle_resets_a_toggled_card() {
-        let mut view = AgentView::new(Theme::builtin("prime", ColorMode::TrueColor));
+        let mut view = AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor));
         view.push_entry(finished_tool_card("c0", "alpha"));
         view.push_entry(finished_tool_card("c1", "beta"));
         assert_eq!(view.detail, Detail::Overview);

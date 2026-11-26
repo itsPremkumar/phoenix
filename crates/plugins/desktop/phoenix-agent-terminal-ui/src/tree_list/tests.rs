@@ -282,7 +282,7 @@ fn the_space_key_id_types_a_space() {
 
 #[test]
 fn user_only_filter_keeps_hidden_intermediates_out_of_the_visible_tree() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let flat = vec![
         message_node("u1", None, "2024-01-01T00:00:01.000Z", "first"),
         assistant_text_node("a1", Some("u1"), "2024-01-01T00:00:02.000Z", "answer"),
@@ -333,7 +333,7 @@ fn fold_or_up_moves_to_branch_segment() {
 
 #[test]
 fn render_marks_active_path_and_connectors() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let flat = vec![
         message_node("u1", None, "2024-01-01T00:00:01.000Z", "first"),
         assistant_text_node("a1", Some("u1"), "2024-01-01T00:00:02.000Z", "answer"),
@@ -401,7 +401,7 @@ fn deep_chain_walks_and_renders() {
     let tree = list(flat, Some(&leaf));
     assert_eq!(tree.selected_id().as_deref(), Some(leaf.as_str()));
     assert_eq!(tree.active_path.len(), depth);
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let rows = tree.render(&theme, 80);
     assert_eq!(rows.len(), 41, "max_visible rows plus the counter");
     let text: Vec<String> = rows
@@ -414,7 +414,7 @@ fn deep_chain_walks_and_renders() {
 
 #[test]
 fn zero_and_tiny_widths_render_wide_glyphs() {
-    let theme = crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor);
+    let theme = crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor);
     let flat = vec![
         message_node("u1", None, "2024-01-01T00:00:01.000Z", "wide 漢字 text"),
         message_node("u2", Some("u1"), "2024-01-01T00:00:02.000Z", "second"),

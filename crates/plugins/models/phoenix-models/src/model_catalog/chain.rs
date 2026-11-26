@@ -5,9 +5,9 @@ use crate::model_catalog::bundled::{load_bundled_models, BundledAssets};
 use crate::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use crate::model_catalog::fetch::{CatalogFetcher, MODEL_CATALOG_URL};
 use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
-use crate::model_catalog::prime_inference::{
-    merge_prime_inference_models, PrimeInferenceCatalog, PrimeInferenceCredentials,
-    PRIME_INFERENCE_BASE_URL,
+use crate::model_catalog::phoenix_inference::{
+    merge_phoenix_inference_models, PhoenixInferenceCatalog, PhoenixInferenceCredentials,
+    PHOENIX_INFERENCE_BASE_URL,
 };
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -30,14 +30,14 @@ impl RefreshTrigger {
 }
 
 #[derive(Debug, Clone)]
-pub struct PrimeCredentials {
+pub struct PhoenixCredentials {
     pub api_key: String,
     pub team_id: Option<String>,
 }
 
-impl PrimeCredentials {
-    fn as_inference(&self) -> PrimeInferenceCredentials {
-        PrimeInferenceCredentials {
+impl PhoenixCredentials {
+    fn as_inference(&self) -> PhoenixInferenceCredentials {
+        PhoenixInferenceCredentials {
             api_key: self.api_key.clone(),
             team_id: self.team_id.clone(),
         }
@@ -46,14 +46,14 @@ impl PrimeCredentials {
 
 pub struct ModelCatalog {
     provider_cache: CatalogCache<Vec<Model>>,
-    prime_inference: PrimeInferenceCatalog,
+    phoenix_inference: PhoenixInferenceCatalog,
     bundled: BundledAssets,
     templates: PinnedTemplates,
     compiled: Arc<Vec<Model>>,
-    pi_base_url: Arc<str>,
+    phoenix_base_url: Arc<str>,
     hourly_loop: OnceLock<()>,
     #[allow(clippy::option_option)]
-    pi_scope_seen: Mutex<Option<Option<String>>>,
+    phoenix_scope_seen: Mutex<Option<Option<String>>>,
 }
 
 impl ModelCatalog {
@@ -63,7 +63,7 @@ impl ModelCatalog {
             models_dir,
             None,
             MODEL_CATALOG_URL,
-            PRIME_INFERENCE_BASE_URL,
+            PHOENIX_INFERENCE_BASE_URL,
         )
     }
 
@@ -73,7 +73,7 @@ impl ModelCatalog {
             models_dir,
             bundled_dir,
             MODEL_CATALOG_URL,
-            PRIME_INFERENCE_BASE_URL,
+            PHOENIX_INFERENCE_BASE_URL,
         )
     }
 
@@ -81,7 +81,7 @@ impl ModelCatalog {
         models_dir: Option<PathBuf>,
         bundled_dir: Option<PathBuf>,
         model_catalog_url: &str,
-        pi_base_url: &str,
+        phoenix_base_url: &str,
     ) -> Self {
         let templates = PinnedTemplates::from_compiled();
         let compiled = Arc::new(transports::compiled_models().to_vec());
@@ -98,37 +98,37 @@ impl ModelCatalog {
                 Arc::new(CatalogFetcher::new()),
                 parse,
             ),
-            prime_inference: PrimeInferenceCatalog::with_base_url(models_dir, pi_base_url),
+            phoenix_inference: PhoenixInferenceCatalog::with_base_url(models_dir, phoenix_base_url),
             bundled: bundled_dir
                 .map_or_else(BundledAssets::at_package_root, BundledAssets::from_dir),
             templates,
             compiled,
-            pi_base_url: Arc::from(pi_base_url),
+            phoenix_base_url: Arc::from(phoenix_base_url),
             hourly_loop: OnceLock::new(),
-            pi_scope_seen: Mutex::new(None),
+            phoenix_scope_seen: Mutex::new(None),
         }
     }
 
-    pub fn prime_inference_base_url(&self) -> &str {
-        &self.pi_base_url
+    pub fn phoenix_inference_base_url(&self) -> &str {
+        &self.phoenix_base_url
     }
 
-    pub fn credentials_changed(&self, credentials: Option<&PrimeCredentials>) -> bool {
+    pub fn credentials_changed(&self, credentials: Option<&PhoenixCredentials>) -> bool {
         let current = credentials
-            .map(|credentials| self.prime_inference.scope_for(&credentials.as_inference()));
-        let mut seen = self.pi_scope_seen.lock().expect("scope observation lock");
+            .map(|credentials| self.phoenix_inference.scope_for(&credentials.as_inference()));
+        let mut seen = self.phoenix_scope_seen.lock().expect("scope observation lock");
         let last = seen
             .clone()
-            .unwrap_or_else(|| self.prime_inference.stored_scope());
+            .unwrap_or_else(|| self.phoenix_inference.stored_scope());
         *seen = Some(current.clone());
         last != current
     }
 
-    pub fn resolve(&self, credentials: Option<&PrimeCredentials>) -> Vec<Model> {
+    pub fn resolve(&self, credentials: Option<&PhoenixCredentials>) -> Vec<Model> {
         let base = match self.provider_cache.get(PUBLIC_SCOPE) {
             Some(remote) => {
                 let mut models = remote;
-                for model in transports::prime_inference_offline_entries() {
+                for model in transports::phoenix_inference_offline_entries() {
                     models.push(model);
                 }
                 models
@@ -143,9 +143,9 @@ impl ModelCatalog {
             },
         };
         let live = credentials
-            .and_then(|credentials| self.prime_inference.get(&credentials.as_inference()));
+            .and_then(|credentials| self.phoenix_inference.get(&credentials.as_inference()));
         match live {
-            Some(live) => merge_prime_inference_models(&base, Some(&live)),
+            Some(live) => merge_phoenix_inference_models(&base, Some(&live)),
             None => base,
         }
     }
@@ -157,7 +157,7 @@ impl ModelCatalog {
     pub fn trigger_refresh_with_credentials(
         self: &Arc<Self>,
         trigger: RefreshTrigger,
-        credentials: Option<PrimeCredentials>,
+        credentials: Option<PhoenixCredentials>,
     ) {
         let catalog = Arc::clone(self);
         tokio::spawn(async move {
@@ -175,7 +175,7 @@ impl ModelCatalog {
                 .await;
             if let Some(credentials) = credentials {
                 let inference = credentials.as_inference();
-                catalog.prime_inference.refresh(&inference, force).await;
+                catalog.phoenix_inference.refresh(&inference, force).await;
             }
             tracing::debug!(
                 trigger = ?trigger,
@@ -187,7 +187,7 @@ impl ModelCatalog {
 
     pub fn spawn_hourly_refresh(
         self: &Arc<Self>,
-        credentials: impl Fn() -> Option<PrimeCredentials> + Send + Sync + 'static,
+        credentials: impl Fn() -> Option<PhoenixCredentials> + Send + Sync + 'static,
     ) {
         if self.hourly_loop.set(()).is_err() {
             return;
@@ -221,7 +221,7 @@ impl ModelCatalog {
     pub async fn refresh_with_credentials(
         &self,
         force: bool,
-        credentials: Option<&PrimeCredentials>,
+        credentials: Option<&PhoenixCredentials>,
     ) {
         self.provider_cache
             .refresh(
@@ -235,7 +235,7 @@ impl ModelCatalog {
             .await;
         if let Some(credentials) = credentials {
             let inference = credentials.as_inference();
-            self.prime_inference.refresh(&inference, force).await;
+            self.phoenix_inference.refresh(&inference, force).await;
         }
     }
 }
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(
             models.len(),
             111,
-            "1 pinned bundled entry + 110 offline prime-inference entries"
+            "1 pinned bundled entry + 110 offline phoenix-inference entries"
         );
         assert!(models.iter().any(|m| m.id == "bundled-a"));
     }
@@ -389,8 +389,8 @@ mod tests {
         assert!(!RefreshTrigger::PickerOpen.forced());
     }
 
-    fn pi_snapshot_payload() -> serde_json::Value {
-        let data: Vec<serde_json::Value> = transports::prime_inference_offline_entries()
+    fn phoenix_snapshot_payload() -> serde_json::Value {
+        let data: Vec<serde_json::Value> = transports::phoenix_inference_offline_entries()
             .iter()
             .map(|model| {
                 json!({
@@ -412,8 +412,8 @@ mod tests {
         json!({ "data": data })
     }
 
-    fn write_pi_snapshot(dir: &std::path::Path, credentials: &PrimeCredentials) {
-        let scope = crate::model_catalog::prime_inference::scope_key(
+    fn write_phoenix_snapshot(dir: &std::path::Path, credentials: &PhoenixCredentials) {
+        let scope = crate::model_catalog::phoenix_inference::scope_key(
             &credentials.api_key,
             credentials.team_id.as_deref().unwrap_or_default(),
         );
@@ -421,17 +421,17 @@ mod tests {
             "url": "http://catalog.test/api/v1/models",
             "scope": scope,
             "fetchedAt": 1,
-            "payload": pi_snapshot_payload(),
+            "payload": phoenix_snapshot_payload(),
         });
         std::fs::write(
-            dir.join("prime-inference-models-cache.json"),
+            dir.join("phoenix-inference-models-cache.json"),
             serde_json::to_string(&snapshot).unwrap(),
         )
         .unwrap();
     }
 
-    fn account(api_key: &str, team_id: &str) -> PrimeCredentials {
-        PrimeCredentials {
+    fn account(api_key: &str, team_id: &str) -> PhoenixCredentials {
+        PhoenixCredentials {
             api_key: api_key.to_string(),
             team_id: Some(team_id.to_string()),
         }
@@ -450,7 +450,7 @@ mod tests {
     fn first_observation_after_a_restart_compares_against_the_stored_scope() {
         let dir = tempfile::tempdir().unwrap();
         let account_a = account("sk-a", "team-a");
-        write_pi_snapshot(dir.path(), &account_a);
+        write_phoenix_snapshot(dir.path(), &account_a);
 
         let catalog = hermetic_catalog(dir.path());
         assert!(!catalog.credentials_changed(Some(&account_a)));

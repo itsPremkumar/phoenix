@@ -14,7 +14,7 @@ const model = {
 	id: "z-ai/glm-5.3-flash",
 	name: "GLM 5.3 Flash",
 	api: "openai-completions",
-	provider: "prime-inference",
+	provider: "phoenix-inference",
 	baseUrl: replayBaseUrl,
 	reasoning: true,
 	input: ["text", "image"],

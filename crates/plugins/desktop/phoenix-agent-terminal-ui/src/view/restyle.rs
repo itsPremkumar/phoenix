@@ -93,7 +93,7 @@ mod tests {
 
     fn view() -> AgentView {
         let mut view = AgentView::new(crate::theme::Theme::builtin(
-            "prime",
+            "phoenix",
             crate::theme::ColorMode::TrueColor,
         ));
         view.push_entry(ChatEntry::User {

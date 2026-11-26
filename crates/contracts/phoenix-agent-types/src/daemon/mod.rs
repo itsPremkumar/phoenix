@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::session::AgentMessage;
 use crate::JsonMap;
 
-pub const DAEMON_PROTOCOL_NAME: &str = "prime-agent.daemon";
+pub use serde_json::Value;
+
+pub const DAEMON_PROTOCOL_NAME: &str = "phoenix-agent.daemon";
 pub const DAEMON_PROTOCOL_VERSION: u64 = 7;
 pub const DAEMON_SCHEMA_REVISION: u64 = 30;
 pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-30-8e4b17c2a9f5";
@@ -108,8 +109,8 @@ pub use plane::{
     is_update_drain_command, DaemonCommandPlane,
 };
 pub use update_flow::{
-    legacy_update_restart_status, legacy_update_restarts_dir, prepared_marker_expiry,
-    socket_update_dir, update_intent_path, update_marker_path, update_prepared_dir,
+    prepared_marker_expiry, socket_update_dir, update_intent_path, update_marker_path,
+    update_prepared_dir,
     update_restarts_dir, update_roster_path, update_status_path, update_transition_allowed,
     PreparedMarkerExpiry, UpdateHeartbeatDeliveryMode, UpdateHeartbeatStatus, UpdateId,
     UpdateIntent, UpdatePreparedMarker, UpdateProcessIdentity, UpdateRoster, UpdateRosterBinary,
@@ -144,7 +145,7 @@ mod tests {
     fn command_wire_bare_and_envelope() {
         rt::<DaemonCommandWire>(r#"{"type":"list","id":"c1","cwd":"/w","future":1}"#);
         rt::<DaemonCommandWire>(
-            r#"{"type":"command","id":"e1","protocol":{"name":"prime-agent.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}"#,
+            r#"{"type":"command","id":"e1","protocol":{"name":"phoenix-agent.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}"#,
         );
     }
 
@@ -159,7 +160,7 @@ mod tests {
 
     #[test]
     fn protocol_constants_match_ts() {
-        assert_eq!(DAEMON_PROTOCOL_NAME, "prime-agent.daemon");
+        assert_eq!(DAEMON_PROTOCOL_NAME, "phoenix-agent.daemon");
         assert_eq!(DAEMON_PROTOCOL_VERSION, 7);
         assert_eq!(DAEMON_SCHEMA_REVISION, 30);
         assert_eq!(DAEMON_SCHEMA_ID, "protocol-7-schema-30-8e4b17c2a9f5");

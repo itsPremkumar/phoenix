@@ -21,13 +21,14 @@ pub fn home_dir() -> Option<PathBuf> {
     None
 }
 
-pub const ENV_AGENT_DIR: &str = "PRIME_AGENT_CODING_AGENT_DIR";
+pub const ENV_AGENT_DIR: &str = "PHOENIX_CODING_AGENT_DIR";
 
-pub const CONFIG_DIR_NAME: &str = ".prime/agent";
+pub const CONFIG_DIR_NAME: &str = ".phoenix/agent";
 
 #[must_use]
 pub fn agent_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os(ENV_AGENT_DIR).filter(|dir| !dir.is_empty()) {
+    let override_dir = std::env::var_os(ENV_AGENT_DIR).filter(|dir| !dir.is_empty());
+    if let Some(dir) = override_dir {
         return Some(expand_tilde(&dir.to_string_lossy()));
     }
     home_dir().map(|home| home.join(CONFIG_DIR_NAME))
@@ -175,7 +176,7 @@ mod tests {
         with_env(
             &[
                 ("HOME", Some("/home/tester")),
-                ("PRIME_AGENT_CODING_AGENT_DIR", Some("~/state")),
+                ("PHOENIX_CODING_AGENT_DIR", Some("~/state")),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from("/home/tester/state")));
@@ -189,7 +190,7 @@ mod tests {
         with_env(
             &[
                 ("HOME", None),
-                ("PRIME_AGENT_CODING_AGENT_DIR", Some("/opt/state")),
+                ("PHOENIX_CODING_AGENT_DIR", Some("/opt/state")),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from("/opt/state")));
@@ -203,12 +204,12 @@ mod tests {
         with_env(
             &[
                 ("HOME", Some("/home/tester")),
-                ("PRIME_AGENT_CODING_AGENT_DIR", None),
+                ("PHOENIX_CODING_AGENT_DIR", None),
             ],
             || {
                 assert_eq!(
                     agent_dir(),
-                    Some(PathBuf::from("/home/tester/.prime/agent"))
+                    Some(PathBuf::from("/home/tester/.phoenix/agent"))
                 );
             },
         );
@@ -218,7 +219,10 @@ mod tests {
     #[cfg(unix)]
     fn agent_dir_without_home_is_none() {
         with_env(
-            &[("HOME", None), ("PRIME_AGENT_CODING_AGENT_DIR", None)],
+            &[
+                ("HOME", None),
+                ("PHOENIX_CODING_AGENT_DIR", None),
+            ],
             || {
                 assert_eq!(agent_dir(), None);
             },
@@ -256,7 +260,7 @@ mod tests {
             &[
                 ("HOME", None),
                 ("USERPROFILE", Some(r"C:\Users\tester")),
-                ("PRIME_AGENT_CODING_AGENT_DIR", Some(r"~\state")),
+                ("PHOENIX_CODING_AGENT_DIR", Some(r"~\state")),
             ],
             || {
                 assert_eq!(agent_dir(), Some(PathBuf::from(r"C:\Users\tester\state")));

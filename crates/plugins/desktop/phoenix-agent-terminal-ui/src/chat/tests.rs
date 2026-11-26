@@ -3,7 +3,7 @@ use crate::osc133::RowMarkers;
 use crate::theme::{ColorMode, Theme, ThemeColor};
 
 fn theme() -> Theme {
-    Theme::builtin("prime", ColorMode::TrueColor)
+    Theme::builtin("phoenix", ColorMode::TrueColor)
 }
 
 #[test]
@@ -513,12 +513,12 @@ fn login_recovery_merges_the_exact_daemon_error_wording() {
         has_tool_calls: false,
         streaming: false,
         error: Some(
-            "Authentication failed for \"prime-inference\". Credentials may have expired or network is unavailable.\n\nRun /login to update credentials."
+            "Authentication failed for \"phoenix-inference\". Credentials may have expired or network is unavailable.\n\nRun /login to update credentials."
                 .into(),
         ),
         aborted: false,
     };
-    let merged = "Authentication failed for \"prime-inference\". Credentials may have expired or network is unavailable. · Run /login to update credentials.";
+    let merged = "Authentication failed for \"phoenix-inference\". Credentials may have expired or network is unavailable. · Run /login to update credentials.";
     let rows = render_assistant(
         &message,
         Detail::Overview,
@@ -565,7 +565,7 @@ fn login_recovery_merges_the_exact_daemon_error_wording() {
         flat[1..],
         vec![
             format!(
-                " Authentication failed for \"prime-inference\". Credentials{}",
+                " Authentication failed for \"phoenix-inference\". Credentials{}",
                 " ".repeat(3)
             ),
             " may have expired or network is unavailable. · Run /login to".to_string(),

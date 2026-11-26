@@ -260,7 +260,7 @@ fn should_trigger_file_completion_skips_slash_names() {
 }
 
 fn theme() -> crate::theme::Theme {
-    crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor)
+    crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
 }
 
 #[test]
@@ -570,25 +570,25 @@ fn at_item_values(provider: &CombinedAutocompleteProvider, text: &str) -> Vec<St
 #[test]
 fn at_directory_scope_lists_its_children() {
     let base = tempfile::TempDir::new().expect("temp dir");
-    std::fs::create_dir_all(base.path().join("prime-agent/src")).expect("mkdir");
+    std::fs::create_dir_all(base.path().join("phoenix-agent/src")).expect("mkdir");
     for file in [
-        "prime-agent/src/lib.rs",
-        "prime-agent/README.md",
-        "prime-agent/Cargo.toml",
-        "prime-agent/.env",
+        "phoenix-agent/src/lib.rs",
+        "phoenix-agent/README.md",
+        "phoenix-agent/Cargo.toml",
+        "phoenix-agent/.env",
         "other.md",
     ] {
         std::fs::write(base.path().join(file), "x").expect("write");
     }
     let provider = provider(base.path().to_str().expect("utf8"));
     assert_eq!(
-        at_item_values(&provider, "@prime-agent/"),
+        at_item_values(&provider, "@phoenix-agent/"),
         [
-            "@prime-agent/src/",
-            "@prime-agent/README.md",
-            "@prime-agent/Cargo.toml",
-            "@prime-agent/src/lib.rs",
-            "@prime-agent/.env",
+            "@phoenix-agent/src/",
+            "@phoenix-agent/README.md",
+            "@phoenix-agent/Cargo.toml",
+            "@phoenix-agent/src/lib.rs",
+            "@phoenix-agent/.env",
         ]
     );
 }

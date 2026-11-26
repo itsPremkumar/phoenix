@@ -3,12 +3,13 @@ use agent_client_protocol::{JsonRpcMessage, JsonRpcNotification};
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+/// Phoenix-named session update notification (`_phoenix/unstable/session/update`).
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
-#[notification(method = "_goose/unstable/session/update")]
+#[notification(method = "_phoenix/unstable/session/update")]
 #[serde(rename_all = "camelCase")]
-pub struct GooseSessionNotification {
+pub struct PhoenixSessionNotification {
     pub session_id: String,
-    pub update: GooseSessionUpdate,
+    pub update: PhoenixSessionUpdate,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -22,7 +23,7 @@ pub struct GooseSessionNotification {
         "live_voice_interaction_ended": "#/$defs/LiveVoiceInteractionEndedUpdate"
     }
 }))]
-pub enum GooseSessionUpdate {
+pub enum PhoenixSessionUpdate {
     UsageUpdate(SessionUsageUpdate),
     StatusMessage(StatusMessageUpdate),
     MessageUsage(MessageUsageUpdate),
@@ -43,19 +44,20 @@ pub enum LiveVoiceInteractionOutcome {
     Failed,
 }
 
+/// Phoenix-named device-code notification (`_phoenix/unstable/providers/authentication/device-code`).
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
-#[notification(method = "_goose/unstable/providers/authentication/device-code")]
+#[notification(method = "_phoenix/unstable/providers/authentication/device-code")]
 #[serde(rename_all = "camelCase")]
-pub struct ProviderDeviceCodeNotification {
+pub struct PhoenixProviderDeviceCodeNotification {
     pub provider_id: String,
     pub user_code: String,
     pub verification_uri: String,
     pub expires_in: u64,
 }
 
-impl Default for GooseSessionUpdate {
+impl Default for PhoenixSessionUpdate {
     fn default() -> Self {
-        GooseSessionUpdate::UsageUpdate(SessionUsageUpdate::default())
+        PhoenixSessionUpdate::UsageUpdate(SessionUsageUpdate::default())
     }
 }
 
@@ -146,8 +148,8 @@ where
 
 pub fn custom_notification_schemas(generator: &mut SchemaGenerator) -> Vec<CustomMethodSchema> {
     vec![
-        notification_schema::<GooseSessionNotification>(generator),
-        notification_schema::<ProviderDeviceCodeNotification>(generator),
+        notification_schema::<PhoenixSessionNotification>(generator),
+        notification_schema::<PhoenixProviderDeviceCodeNotification>(generator),
     ]
 }
 
@@ -158,9 +160,9 @@ mod tests {
 
     #[test]
     fn status_message_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::StatusMessage(StatusMessageUpdate {
+            update: PhoenixSessionUpdate::StatusMessage(StatusMessageUpdate {
                 status: StatusMessage::Notice {
                     message: "Compaction complete".to_string(),
                 },
@@ -186,9 +188,9 @@ mod tests {
 
     #[test]
     fn live_voice_interaction_ended_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::LiveVoiceInteractionEnded(
+            update: PhoenixSessionUpdate::LiveVoiceInteractionEnded(
                 LiveVoiceInteractionEndedUpdate {
                     interaction_id: "live_opaque".to_string(),
                     outcome: LiveVoiceInteractionOutcome::Failed,
@@ -213,9 +215,9 @@ mod tests {
 
     #[test]
     fn message_usage_serializes_to_expected_wire_shape() {
-        let notification = GooseSessionNotification {
+        let notification = PhoenixSessionNotification {
             session_id: "s1".to_string(),
-            update: GooseSessionUpdate::MessageUsage(MessageUsageUpdate {
+            update: PhoenixSessionUpdate::MessageUsage(MessageUsageUpdate {
                 message_id: Some("m1".to_string()),
                 usage: MessageUsageData {
                     input_tokens: Some(1200),
@@ -254,6 +256,20 @@ mod tests {
                     }
                 }
             })
+        );
+    }
+
+    #[test]
+    fn phoenix_notifications_use_phoenix_method_strings() {
+        use agent_client_protocol::JsonRpcMessage;
+
+        assert_eq!(
+            PhoenixSessionNotification::default().method(),
+            "_phoenix/unstable/session/update"
+        );
+        assert_eq!(
+            PhoenixProviderDeviceCodeNotification::default().method(),
+            "_phoenix/unstable/providers/authentication/device-code"
         );
     }
 }

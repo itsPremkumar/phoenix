@@ -754,7 +754,7 @@ compat: Some(RawCompat {
         compat: None,
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-fable-5",
         name: "Claude Fable 5",
         api: "openai-completions",
@@ -788,7 +788,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-fable-5.1",
         name: "Claude Fable 5.1",
         api: "openai-completions",
@@ -822,7 +822,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-haiku-4.5",
         name: "Claude Haiku 4.5",
         api: "openai-completions",
@@ -855,7 +855,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-4.1",
         name: "Claude Opus 4.1",
         api: "openai-completions",
@@ -888,7 +888,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-4.5",
         name: "Claude Opus 4.5",
         api: "openai-completions",
@@ -921,7 +921,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-4.6",
         name: "Claude Opus 4.6",
         api: "openai-completions",
@@ -954,7 +954,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-4.7",
         name: "Claude Opus 4.7",
         api: "openai-completions",
@@ -987,7 +987,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-4.8",
         name: "Claude Opus 4.8",
         api: "openai-completions",
@@ -1020,7 +1020,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-opus-5",
         name: "Claude Opus 5",
         api: "openai-completions",
@@ -1053,7 +1053,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-sonnet-4",
         name: "Claude Sonnet 4",
         api: "openai-completions",
@@ -1086,7 +1086,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-sonnet-4.5",
         name: "Claude Sonnet 4.5",
         api: "openai-completions",
@@ -1119,7 +1119,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-sonnet-4.6",
         name: "Claude Sonnet 4.6",
         api: "openai-completions",
@@ -1152,7 +1152,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "anthropic/claude-sonnet-5",
         name: "Claude Sonnet 5",
         api: "openai-completions",
@@ -1185,7 +1185,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-chat",
         name: "Deepseek Chat",
         api: "openai-completions",
@@ -1211,7 +1211,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-chat-v3-0324",
         name: "Deepseek Chat V3 0324",
         api: "openai-completions",
@@ -1237,7 +1237,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-chat-v3.1",
         name: "Deepseek Chat V3.1",
         api: "openai-completions",
@@ -1270,7 +1270,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v3.1-terminus",
         name: "Deepseek V3.1 Terminus",
         api: "openai-completions",
@@ -1303,7 +1303,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v3.2",
         name: "Deepseek V3.2",
         api: "openai-completions",
@@ -1336,7 +1336,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v3.2-exp",
         name: "Deepseek V3.2 EXP",
         api: "openai-completions",
@@ -1369,7 +1369,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v4-flash",
         name: "Deepseek V4 Flash",
         api: "openai-completions",
@@ -1402,7 +1402,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v4-flash-0731",
         name: "Deepseek V4 Flash 0731",
         api: "openai-completions",
@@ -1435,7 +1435,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "deepseek/deepseek-v4-pro",
         name: "Deepseek V4 PRO",
         api: "openai-completions",
@@ -1468,7 +1468,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-2.5-flash",
         name: "Gemini 2.5 Flash",
         api: "openai-completions",
@@ -1501,7 +1501,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-2.5-flash-lite",
         name: "Gemini 2.5 Flash Lite",
         api: "openai-completions",
@@ -1534,7 +1534,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-2.5-pro",
         name: "Gemini 2.5 PRO",
         api: "openai-completions",
@@ -1568,7 +1568,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3-flash-preview",
         name: "Gemini 3 Flash Preview",
         api: "openai-completions",
@@ -1601,7 +1601,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3.1-pro-preview",
         name: "Gemini 3.1 PRO Preview",
         api: "openai-completions",
@@ -1635,7 +1635,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3.5-flash",
         name: "Gemini 3.5 Flash",
         api: "openai-completions",
@@ -1669,7 +1669,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3.6-flash",
         name: "Gemini 3.6 Flash",
         api: "openai-completions",
@@ -1703,7 +1703,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3.7-flash",
         name: "Gemini 3.7 Flash",
         api: "openai-completions",
@@ -1737,7 +1737,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemini-3.8-flash",
         name: "Gemini 3.8 Flash",
         api: "openai-completions",
@@ -1771,7 +1771,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "google/gemma-3-27b-it",
         name: "Gemma 3 27B IT",
         api: "openai-completions",
@@ -1797,7 +1797,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "meta-llama/Llama-3.2-1B-Instruct",
         name: "Llama 3.2 1B Instruct",
         api: "openai-completions",
@@ -1823,7 +1823,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "meta-llama/Llama-3.2-3B-Instruct",
         name: "Llama 3.2 3B Instruct",
         api: "openai-completions",
@@ -1849,7 +1849,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "meta-llama/llama-3.3-70b-instruct",
         name: "Llama 3.3 70B Instruct",
         api: "openai-completions",
@@ -1875,7 +1875,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "meta-llama/llama-4-maverick",
         name: "Llama 4 Maverick",
         api: "openai-completions",
@@ -1901,7 +1901,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "minimax/minimax-m2.5",
         name: "Minimax M2.5",
         api: "openai-completions",
@@ -1935,7 +1935,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "minimax/minimax-m2.7",
         name: "Minimax M2.7",
         api: "openai-completions",
@@ -1969,7 +1969,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "minimax/minimax-m3",
         name: "Minimax M3",
         api: "openai-completions",
@@ -2002,7 +2002,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "mistralai/mistral-large-2512",
         name: "Mistral Large 2512",
         api: "openai-completions",
@@ -2028,7 +2028,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "mistralai/mistral-nemo",
         name: "Mistral Nemo",
         api: "openai-completions",
@@ -2054,7 +2054,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "mistralai/mistral-small-2603",
         name: "Mistral Small 2603",
         api: "openai-completions",
@@ -2087,7 +2087,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "mistralai/mixtral-8x22b-instruct",
         name: "Mixtral 8X22B Instruct",
         api: "openai-completions",
@@ -2113,7 +2113,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "moonshotai/kimi-k2-0905",
         name: "Kimi K2 0905",
         api: "openai-completions",
@@ -2139,7 +2139,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "moonshotai/kimi-k2.5",
         name: "Kimi K2.5",
         api: "openai-completions",
@@ -2172,7 +2172,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "moonshotai/kimi-k2.6",
         name: "Kimi K2.6",
         api: "openai-completions",
@@ -2205,7 +2205,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "moonshotai/kimi-k2.7-code",
         name: "Kimi K2.7 Code",
         api: "openai-completions",
@@ -2239,7 +2239,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "moonshotai/kimi-k3",
         name: "Kimi K3",
         api: "openai-completions",
@@ -2272,7 +2272,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "nvidia/nemotron-3-nano-30b-a3b",
         name: "Nemotron 3 Nano 30B A3B",
         api: "openai-completions",
@@ -2305,7 +2305,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "nvidia/nemotron-3-super-120b-a12b",
         name: "Nemotron 3 Super 120B A12B",
         api: "openai-completions",
@@ -2338,7 +2338,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-4.1",
         name: "GPT 4.1",
         api: "openai-completions",
@@ -2364,7 +2364,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-4.1-mini",
         name: "GPT 4.1 Mini",
         api: "openai-completions",
@@ -2390,7 +2390,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-4.1-nano",
         name: "GPT 4.1 Nano",
         api: "openai-completions",
@@ -2416,7 +2416,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-4o",
         name: "GPT 4O",
         api: "openai-completions",
@@ -2442,7 +2442,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-4o-mini",
         name: "GPT 4O Mini",
         api: "openai-completions",
@@ -2468,7 +2468,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5",
         name: "GPT 5",
         api: "openai-completions",
@@ -2502,7 +2502,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5-mini",
         name: "GPT 5 Mini",
         api: "openai-completions",
@@ -2536,7 +2536,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5-nano",
         name: "GPT 5 Nano",
         api: "openai-completions",
@@ -2570,7 +2570,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.1",
         name: "GPT 5.1",
         api: "openai-completions",
@@ -2603,7 +2603,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.2",
         name: "GPT 5.2",
         api: "openai-completions",
@@ -2636,7 +2636,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.2-pro",
         name: "GPT 5.2 PRO",
         api: "openai-completions",
@@ -2670,7 +2670,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.3-codex",
         name: "GPT 5.3 Codex",
         api: "openai-completions",
@@ -2703,7 +2703,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.4",
         name: "GPT 5.4",
         api: "openai-completions",
@@ -2736,7 +2736,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.4-mini",
         name: "GPT 5.4 Mini",
         api: "openai-completions",
@@ -2769,7 +2769,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.4-nano",
         name: "GPT 5.4 Nano",
         api: "openai-completions",
@@ -2802,7 +2802,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.4-pro",
         name: "GPT 5.4 PRO",
         api: "openai-completions",
@@ -2836,7 +2836,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.5",
         name: "GPT 5.5",
         api: "openai-completions",
@@ -2869,7 +2869,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6",
         name: "GPT 5.6",
         api: "openai-completions",
@@ -2899,7 +2899,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-luna",
         name: "GPT 5.6 Luna",
         api: "openai-completions",
@@ -2932,7 +2932,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-luna-pro",
         name: "GPT 5.6 Luna PRO",
         api: "openai-completions",
@@ -2965,7 +2965,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-sol",
         name: "GPT 5.6 SOL",
         api: "openai-completions",
@@ -2998,7 +2998,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-sol-pro",
         name: "GPT 5.6 SOL PRO",
         api: "openai-completions",
@@ -3031,7 +3031,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-terra",
         name: "GPT 5.6 Terra",
         api: "openai-completions",
@@ -3064,7 +3064,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-5.6-terra-pro",
         name: "GPT 5.6 Terra PRO",
         api: "openai-completions",
@@ -3097,7 +3097,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-6-astra",
         name: "GPT 6 Astra",
         api: "openai-completions",
@@ -3131,7 +3131,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-oss-120b",
         name: "GPT OSS 120B",
         api: "openai-completions",
@@ -3165,7 +3165,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "openai/gpt-oss-20b",
         name: "GPT OSS 20B",
         api: "openai-completions",
@@ -3199,7 +3199,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "poolside/laguna-s-2.1",
         name: "Laguna S 2.1",
         api: "openai-completions",
@@ -3232,7 +3232,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "poolside/laguna-xs-2.1",
         name: "Laguna XS 2.1",
         api: "openai-completions",
@@ -3265,7 +3265,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-235b-a22b-2507",
         name: "QWEN3 235B A22B 2507",
         api: "openai-completions",
@@ -3291,7 +3291,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-30b-a3b-instruct-2507",
         name: "QWEN3 30B A3B Instruct 2507",
         api: "openai-completions",
@@ -3317,7 +3317,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-8b",
         name: "QWEN3 8B",
         api: "openai-completions",
@@ -3350,7 +3350,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-coder",
         name: "QWEN3 Coder",
         api: "openai-completions",
@@ -3376,7 +3376,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-coder-next",
         name: "QWEN3 Coder Next",
         api: "openai-completions",
@@ -3402,7 +3402,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-max",
         name: "QWEN3 MAX",
         api: "openai-completions",
@@ -3428,7 +3428,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-vl-235b-a22b-instruct",
         name: "QWEN3 VL 235B A22B Instruct",
         api: "openai-completions",
@@ -3454,7 +3454,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-vl-235b-a22b-thinking",
         name: "QWEN3 VL 235B A22B Thinking",
         api: "openai-completions",
@@ -3488,7 +3488,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-vl-30b-a3b-instruct",
         name: "QWEN3 VL 30B A3B Instruct",
         api: "openai-completions",
@@ -3514,7 +3514,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3-vl-8b-instruct",
         name: "QWEN3 VL 8B Instruct",
         api: "openai-completions",
@@ -3540,7 +3540,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.5-35b-a3b",
         name: "QWEN3.5 35B A3B",
         api: "openai-completions",
@@ -3573,7 +3573,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.5-397b-a17b",
         name: "QWEN3.5 397B A17B",
         api: "openai-completions",
@@ -3606,7 +3606,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.6-27b",
         name: "QWEN3.6 27B",
         api: "openai-completions",
@@ -3639,7 +3639,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.6-35b-a3b",
         name: "QWEN3.6 35B A3B",
         api: "openai-completions",
@@ -3672,7 +3672,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.7-flash",
         name: "QWEN3.7 Flash",
         api: "openai-completions",
@@ -3705,7 +3705,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "qwen/qwen3.8-max",
         name: "QWEN3.8 MAX",
         api: "openai-completions",
@@ -3739,7 +3739,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "x-ai/grok-4.20",
         name: "Grok 4.20",
         api: "openai-completions",
@@ -3772,7 +3772,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "x-ai/grok-4.20-multi-agent",
         name: "Grok 4.20 Multi Agent",
         api: "openai-completions",
@@ -3806,7 +3806,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "x-ai/grok-4.6",
         name: "Grok 4.6",
         api: "openai-completions",
@@ -3840,7 +3840,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "xiaomi/mimo-v2.5",
         name: "Mimo V2.5",
         api: "openai-completions",
@@ -3873,7 +3873,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "xiaomi/mimo-v2.5-pro",
         name: "Mimo V2.5 PRO",
         api: "openai-completions",
@@ -3906,7 +3906,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-4.5",
         name: "GLM 4.5",
         api: "openai-completions",
@@ -3939,7 +3939,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-4.5-air",
         name: "GLM 4.5 AIR",
         api: "openai-completions",
@@ -3972,7 +3972,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-4.6",
         name: "GLM 4.6",
         api: "openai-completions",
@@ -4005,7 +4005,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-4.7",
         name: "GLM 4.7",
         api: "openai-completions",
@@ -4038,7 +4038,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-4.7-flash",
         name: "GLM 4.7 Flash",
         api: "openai-completions",
@@ -4071,7 +4071,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-5",
         name: "GLM 5",
         api: "openai-completions",
@@ -4104,7 +4104,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-5.1",
         name: "GLM 5.1",
         api: "openai-completions",
@@ -4137,7 +4137,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-5.2",
         name: "GLM 5.2",
         api: "openai-completions",
@@ -4170,7 +4170,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-5.3",
         name: "GLM 5.3",
         api: "openai-completions",
@@ -4204,7 +4204,7 @@ compat: Some(RawCompat {
         }),
     },
     RawModel {
-        provider: "prime-inference",
+        provider: "phoenix-inference",
         id: "z-ai/glm-5.3-flash",
         name: "GLM 5.3 Flash",
         api: "openai-completions",
@@ -4468,7 +4468,7 @@ mod tests {
             .sum();
         assert_eq!(total, 152, "the TS fallback model list");
         assert_eq!(
-            get_models("prime-inference").len(),
+            get_models("phoenix-inference").len(),
             110,
             "offline Prime Inference onboarding entries"
         );
@@ -4508,8 +4508,8 @@ mod tests {
     }
 
     #[test]
-    fn prime_inference_fallback_declares_no_reasoning_controls() {
-        let glm_53 = get_model("prime-inference", "z-ai/glm-5.3").expect("compiled");
+    fn phoenix_inference_fallback_declares_no_reasoning_controls() {
+        let glm_53 = get_model("phoenix-inference", "z-ai/glm-5.3").expect("compiled");
         let Some(crate::types::CompatKind::OpenAiCompletions(compat)) = glm_53.compat_kind() else {
             panic!("glm-5.3 carries a compat object");
         };
@@ -4523,15 +4523,15 @@ mod tests {
             Some(&Some("high".to_string()))
         );
 
-        for model in get_models("prime-inference") {
+        for model in get_models("phoenix-inference") {
             let Some(crate::types::CompatKind::OpenAiCompletions(compat)) = model.compat_kind()
             else {
-                panic!("prime-inference model {} carries a compat object", model.id);
+                panic!("phoenix-inference model {} carries a compat object", model.id);
             };
             assert_ne!(
                 compat.thinking_format,
                 Some(crate::types::ThinkingFormat::Zai),
-                "prime-inference model {} must not carry the zai thinking format",
+                "phoenix-inference model {} must not carry the zai thinking format",
                 model.id
             );
         }

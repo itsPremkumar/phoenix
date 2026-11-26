@@ -44,7 +44,7 @@ impl MockBoot {
         let mut reader = BufReader::new(stream);
         let hello = json!({
             "type": "daemon_hello",
-            "protocol": {"name": "prime-agent.daemon", "version": 7},
+            "protocol": {"name": "phoenix-agent.daemon", "version": 7},
             "serverCapabilities": [],
             "clientId": "mock"
         });
@@ -82,7 +82,7 @@ impl MockBoot {
                                 json!({
                                     "type": "response", "id": value["id"], "command": "attach",
                                     "success": true,
-                                    "data": {"protocol": {"name": "prime-agent.daemon", "version": 7},
+                                    "data": {"protocol": {"name": "phoenix-agent.daemon", "version": 7},
                                              "activeSessionId": "s1",
                                              "snapshot": {"activeSessionId": "s1",
                                                           "summary": {"id": "s1", "cwd": "/tmp"},
@@ -151,7 +151,7 @@ fn options(socket: PathBuf) -> InteractiveOptions {
         initial_message: None,
         show_images: false,
         fullscreen_mouse: false,
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),
         branch_summary_skip_prompt: false,

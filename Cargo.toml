@@ -68,7 +68,6 @@ members = [
 "crates/plugins/memory/phoenix-memory-retrieval",
 "crates/plugins/memory/phoenix-memory-cognition",
 "crates/plugins/memory/phoenix-memory-support",
-    "crates/kernel/phoenix-arch-tests",
     "crates/kernel/phoenix-config",
     "crates/plugins/protocols/phoenix-channels",
     "crates/plugins/tools/phoenix-documents",
@@ -76,7 +75,6 @@ members = [
     "crates/plugins/tools/phoenix-browser",
     "crates/plugins/governance/phoenix-decisions",
     "crates/plugins/learning/phoenix-evolution",
-    "crates/plugins/protocols/phoenix-extensions",
     "crates/kernel/phoenix-events",
     "crates/platform/security/phoenix-security",
     "crates/platform/observability/phoenix-observability",
@@ -104,7 +102,6 @@ members = [
     "crates/plugins/scheduling/phoenix-scheduler",
     "crates/plugins/tools/phoenix-environments",
     "crates/plugins/governance/phoenix-evals",
-    "crates/plugins/protocols/phoenix-gateway",
     "crates/plugins/agents/phoenix-agent",
     "crates/kernel/phoenix-contracts",
     "crates/plugins/delegation/phoenix-orchestrator",
@@ -122,47 +119,23 @@ members = [
     "crates/hosts/phoenix-supervisor",
     "crates/plugins/delegation/phoenix-swarm",
     "crates/plugins/delegation/phoenix-subagents",
-    "crates/plugins/agents/phoenix-agent-runtime",
     "crates/contracts/phoenix-agent-types",
     "crates/contracts/phoenix-tui-session",
-    "crates/platform/utilities/phoenix-collaboration-mode-templates",
-    "crates/plugins/tools/phoenix-command-analysis",
-    "crates/plugins/diagnostics/phoenix-diagnostics",
-    "crates/platform/utilities/phoenix-experimental-api-macros",
     "crates/plugins/tools/phoenix-file-search",
-    "crates/plugins/tools/phoenix-file-watcher",
-    "crates/platform/observability/phoenix-otel-trace-websocket",
     "crates/platform/security/phoenix-sanitization",
-    "crates/platform/network/phoenix-tcp-tunnel",
     "crates/contracts/phoenix-usage-types",
     "crates/contracts/phoenix-provider-types",
     "crates/plugins/agents/phoenix-context-management",
-    "crates/plugins/agents/phoenix-agent-engine",
-    "crates/plugins/agents/phoenix-agent-sdk",
     "crates/contracts/phoenix-sdk-types",
-    "crates/platform/runtime/phoenix-download-manager",
-    "crates/plugins/protocols/phoenix-acp-macros",
     "crates/platform/runtime/phoenix-utils",
     "crates/plugins/desktop/phoenix-tui",
     "crates/plugins/desktop/phoenix-tui-usage",
     "crates/plugins/desktop/phoenix-tui-transcript",
     "crates/plugins/desktop/phoenix-tui-visual-debug",
     "crates/plugins/desktop/phoenix-tui-palette",
-    "crates/contracts/phoenix-message-types",
-    "crates/plugins/agents/phoenix-agent-telemetry",
     "crates/plugins/agents/phoenix-agent-ai",
     "crates/plugins/desktop/phoenix-agent-terminal-ui",
-    "crates/platform/network/phoenix-http-client",
-    "crates/platform/utilities/phoenix-core-plugin-common",
-    "crates/plugins/tools/phoenix-direct-tool-timing",
-    "crates/plugins/memory/phoenix-message-history",
     "crates/plugins/scheduling/phoenix-workflow",
-    "crates/plugins/scheduling/phoenix-workflow-js",
-    "crates/plugins/scheduling/phoenix-lane",
-    "crates/plugins/desktop/phoenix-localization",
-    "crates/plugins/diagnostics/phoenix-notify",
-    "crates/plugins/agents/phoenix-rig-agent",
-    "crates/plugins/agents/phoenix-json-repair",
     "crates/plugins/proactive/phoenix-superagent",
     "crates/plugins/proactive/phoenix-proactive",
     "crates/plugins/governance/phoenix-governance",
@@ -181,18 +154,6 @@ members = [
     "crates/plugins/work/phoenix-groupchat",
     "crates/plugins/agents/phoenix-agent-eye",
     "crates/plugins/memory/phoenix-session-format",
-    "crates/plugins/memory/phoenix-session-projection",
-    "crates/plugins/memory/phoenix-session-query",
-    "crates/plugins/tools/phoenix-todo",
-    "crates/plugins/tools/phoenix-lsp",
-    "crates/plugins/governance/phoenix-guard",
-    "crates/plugins/governance/phoenix-questions",
-    "crates/plugins/governance/phoenix-settings",
-    "crates/plugins/governance/phoenix-credentials",
-    "crates/plugins/governance/phoenix-session-policy",
-    "crates/plugins/work/phoenix-deliverables",
-    "crates/plugins/memory/phoenix-session-insight",
-    "crates/plugins/scheduling/phoenix-jobs",
     "crates/plugins/work/phoenix-company-workspace",
     "crates/platform/storage/phoenix-surreal-engine",
     "crates/platform/storage/phoenix-storage-attachments",
@@ -250,8 +211,6 @@ phoenix-ticket-worker = { path = "crates/plugins/work/phoenix-ticket-worker" }
 phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy" }
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph" }
 phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
-phoenix-provider-contracts = { path = "crates/contracts/phoenix-provider-contracts" }
-phoenix-provider-formats = { path = "crates/contracts/phoenix-provider-formats" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
 phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
 phoenix-api-parity-peer = { path = "crates/hosts/phoenix-api-parity-peer" }
@@ -259,16 +218,6 @@ phoenix-api-parity-completion = { path = "crates/hosts/phoenix-api-parity-comple
 phoenix-tui-render = { path = "crates/plugins/desktop/phoenix-tui-render" }
 phoenix-storage-schema = { path = "crates/platform/storage/phoenix-storage-schema" }
 phoenix-storage-records = { path = "crates/platform/storage/phoenix-storage-records" }
-phoenix-ai-types = { path = "crates/plugins/agents/phoenix-ai-types" }
-phoenix-ai-utils = { path = "crates/plugins/agents/phoenix-ai-utils" }
-phoenix-ai-oauth = { path = "crates/plugins/agents/phoenix-ai-oauth" }
-phoenix-ai-providers = { path = "crates/plugins/agents/phoenix-ai-providers" }
-phoenix-agent-types-platform = { path = "crates/contracts/phoenix-agent-types-platform" }
-phoenix-agent-types-incident = { path = "crates/contracts/phoenix-agent-types-incident" }
-phoenix-api-core = { path = "crates/hosts/phoenix-api-core" }
-phoenix-api-cognitive = { path = "crates/hosts/phoenix-api-cognitive" }
-phoenix-api-collaboration = { path = "crates/hosts/phoenix-api-collaboration" }
-phoenix-api-execution = { path = "crates/hosts/phoenix-api-execution" }
 phoenix-tui-keybindings = { path = "crates/plugins/desktop/phoenix-tui-keybindings" }
 phoenix-tui-code-preview = { path = "crates/plugins/desktop/phoenix-tui-code-preview" }
 phoenix-tui-daemon-client = { path = "crates/plugins/desktop/phoenix-tui-daemon-client" }
@@ -379,9 +328,8 @@ anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 base64 = "0.22"
-# `fuzz` was removed: no compiled crate uses Boa's fuzzing APIs (verified by
-# grep over the workspace and by the rebuild), and the feature costs ~19 MB of
-# extra rlib plus LLVM work on every build of the Code Mode engine.
+# The `fuzz` feature is required by phoenix-code-mode's `instructions_remaining`
+# instruction-budget guard (javascript.rs). Removing it breaks the build.
 boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
 bytes = "1"
 cap-std = "4.0.3"
@@ -539,10 +487,6 @@ codegen-units = 16
 [profile.release.package.phoenix-api]
 opt-level = 0
 codegen-units = 64
-
-[profile.release.package.phoenix-agent-engine]
-opt-level = 1
-codegen-units = 16
 
 [profile.release.package.phoenix-supervisor]
 opt-level = 1

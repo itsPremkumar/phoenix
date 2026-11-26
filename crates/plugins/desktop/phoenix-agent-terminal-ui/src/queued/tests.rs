@@ -2,7 +2,7 @@ use super::*;
 use crate::theme::ColorMode;
 
 fn theme() -> Theme {
-    Theme::builtin("prime", ColorMode::TrueColor)
+    Theme::builtin("phoenix", ColorMode::TrueColor)
 }
 
 fn queue() -> QueuedMessages {

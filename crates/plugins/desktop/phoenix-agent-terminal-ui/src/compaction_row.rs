@@ -312,7 +312,7 @@ mod tests {
     use crate::theme::{ColorMode, Theme};
 
     fn theme() -> Theme {
-        Theme::builtin("prime", ColorMode::TrueColor)
+        Theme::builtin("phoenix", ColorMode::TrueColor)
     }
 
     fn plain(rows: &[Line]) -> Vec<String> {

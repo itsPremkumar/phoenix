@@ -15,7 +15,7 @@
     }
   ],
   "catalog_provider_id": "zai",
-  "model_doc_link": "https://docs.z.ai/devpack/tool/goose",
+  "model_doc_link": "https://docs.z.ai/devpack/tool/phoenix",
   "preserves_thinking": true,
   "emit_clear_thinking": true,
   "models": [
@@ -38,7 +38,7 @@
     "category": "model",
     "setup_method": "single_api_key",
     "group": "additional",
-    "docs_url": "https://docs.z.ai/devpack/tool/goose",
+    "docs_url": "https://docs.z.ai/devpack/tool/phoenix",
     "aliases": ["z.ai", "zhipu"]
   }
 }

@@ -214,7 +214,7 @@ fn accept(listener: &UnixListener, what: &str) -> UnixStream {
 fn daemon_hello(app_version: Option<&str>) -> Value {
     let mut hello = json!({
         "type": "daemon_hello",
-        "protocol": { "name": "prime-agent.daemon", "version": 7 },
+        "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
         "serverCapabilities": [],
         "clientId": "mock",
     });
@@ -259,7 +259,7 @@ fn attach_data(id: &str) -> Value {
         "command": "attach",
         "success": true,
         "data": {
-            "protocol": { "name": "prime-agent.daemon", "version": 7 },
+            "protocol": { "name": "phoenix-agent.daemon", "version": 7 },
             "activeSessionId": "s1",
             "snapshot": {
                 "activeSessionId": "s1",
@@ -306,7 +306,7 @@ fn options_with_session(socket: PathBuf, session: SessionSelection) -> Interacti
         initial_message: None,
         show_images: true,
         fullscreen_mouse: false,
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),
         branch_summary_skip_prompt: false,
@@ -367,7 +367,7 @@ fn an_announced_shutdown_reconnects_when_the_daemon_comes_back() {
     let all = outcome.frames.join("\n");
 
     assert!(
-        all.contains("the Prime Agent daemon shut down; waiting for it to come back"),
+        all.contains("the Phoenix daemon shut down; waiting for it to come back"),
         "the shutdown recovery armed at the notice:\n{all}"
     );
     let equal_banner = format!(
@@ -395,7 +395,7 @@ fn an_announced_shutdown_reconnects_when_the_daemon_comes_back() {
         "the reattach reached the successor by durable id: {requests:?}"
     );
     assert!(
-        !all.contains("The Prime Agent daemon shut down while this window was attached"),
+        !all.contains("The Phoenix daemon shut down while this window was attached"),
         "the expiry row must not appear when the daemon came back:\n{all}"
     );
 }

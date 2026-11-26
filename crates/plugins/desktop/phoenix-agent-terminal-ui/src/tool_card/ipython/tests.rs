@@ -3,7 +3,7 @@ use crate::theme::{ColorMode, Theme};
 use serde_json::json;
 
 fn theme() -> Theme {
-    Theme::builtin("prime", ColorMode::TrueColor)
+    Theme::builtin("phoenix", ColorMode::TrueColor)
 }
 
 fn cell_card(code: &str, details: Value, is_error: bool, partial: bool) -> ToolCallCard {

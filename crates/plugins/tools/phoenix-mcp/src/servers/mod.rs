@@ -12,7 +12,7 @@ use std::collections::HashMap;
 pub static APP_STRATEGY: Lazy<AppStrategyArgs> = Lazy::new(|| AppStrategyArgs {
     top_level_domain: "Block".to_string(),
     author: "Block".to_string(),
-    app_name: "goose".to_string(),
+    app_name: "phoenix".to_string(),
 });
 
 #[cfg(feature = "autovisualiser")]

@@ -14,7 +14,7 @@ pub(crate) async fn edit(command: &str, text: &str) -> Result<Option<String>> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis())
         .unwrap_or_default();
-    let path = std::env::temp_dir().join(format!("prime-agent-editor-{millis}.md"));
+    let path = std::env::temp_dir().join(format!("phoenix-agent-editor-{millis}.md"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

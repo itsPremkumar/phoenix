@@ -89,8 +89,8 @@ impl std::fmt::Debug for ProviderAuthCommandsHandle {
     }
 }
 
-pub const PRIME_INFERENCE_PROVIDER_ID: &str = "prime-inference";
-pub const PRIME_INFERENCE_DEFAULT_MODEL_ID: &str = "z-ai/glm-5.3";
+pub const PHOENIX_INFERENCE_PROVIDER_ID: &str = "phoenix-inference";
+pub const PHOENIX_INFERENCE_DEFAULT_MODEL_ID: &str = "z-ai/glm-5.3";
 
 pub const OPENAI_CODEX_PROVIDER_ID: &str = "openai-codex";
 
@@ -477,7 +477,7 @@ mod tests {
     }
 
     fn theme() -> Theme {
-        crate::theme::Theme::builtin("prime", crate::theme::ColorMode::TrueColor)
+        crate::theme::Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
     }
 
     fn anthropic() -> ProviderRow {

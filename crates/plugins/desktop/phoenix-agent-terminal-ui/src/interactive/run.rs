@@ -1190,21 +1190,21 @@ async fn run_interactive_surface(
                     match kind {
                         RecoveryKind::Shutdown => {
                             session.note(
-                                "The Prime Agent daemon shut down while this window was attached. The session transcript remains saved; restart Prime Agent and reopen it from Agents View.",
+                                "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
                                 &mut view,
                             );
                             session.exit_reason = "daemon_closed";
                         }
                         RecoveryKind::Lost => {
                             session.note(
-                                "could not reconnect to the daemon within 10 minutes — run `prime-agent attach` to resume.",
+                                "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
                                 &mut view,
                             );
                             session.exit_reason = "daemon_reconnect_failed";
                         }
                         RecoveryKind::Update => {
                             session.note(
-                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `prime-agent attach` to resume.",
+                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
                                 &mut view,
                             );
                             session.exit_reason = "update_reconnect_failed";
@@ -1249,21 +1249,21 @@ async fn run_interactive_surface(
                     match kind {
                         RecoveryKind::Shutdown => {
                             session.note(
-                                "The Prime Agent daemon shut down while this window was attached. The session transcript remains saved; restart Prime Agent and reopen it from Agents View.",
+                                "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
                                 &mut view,
                             );
                             session.exit_reason = "daemon_closed";
                         }
                         RecoveryKind::Lost => {
                             session.note(
-                                "could not reconnect to the daemon within 10 minutes — run `prime-agent attach` to resume.",
+                                "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
                                 &mut view,
                             );
                             session.exit_reason = "daemon_reconnect_failed";
                         }
                         RecoveryKind::Update => {
                             session.note(
-                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `prime-agent attach` to resume.",
+                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
                                 &mut view,
                             );
                             session.exit_reason = "update_reconnect_failed";
@@ -1311,7 +1311,7 @@ async fn run_interactive_surface(
                                     }
                                 } else {
                                     session.note(
-                                        &format!("reattach after the update failed: {error:#} — run `prime-agent attach` to resume"),
+                                        &format!("reattach after the update failed: {error:#} — run `phoenix-agent attach` to resume"),
                                         &mut view,
                                     );
                                     session.exit_reason = "update_reattach_failed";

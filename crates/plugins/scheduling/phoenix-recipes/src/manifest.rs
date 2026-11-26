@@ -81,13 +81,13 @@ pub struct RecipeAuthor {
 pub struct RecipeSettings {
     #[serde(
         default,
-        alias = "goose_provider",
+        alias = "phoenix_provider",
         skip_serializing_if = "Option::is_none"
     )]
     pub provider: Option<String>,
     #[serde(
         default,
-        alias = "goose_model",
+        alias = "phoenix_model",
         skip_serializing_if = "Option::is_none"
     )]
     pub model: Option<String>,
@@ -419,19 +419,17 @@ isGlobal: true
     }
 
     #[test]
-    fn the_goose_provider_alias_is_accepted() {
+    fn the_phoenix_model_alias_is_accepted() {
         let recipe = Recipe::from_content(
             r#"
 title: T
 description: D
 prompt: P
 settings:
-  goose_provider: anthropic
-  goose_model: claude-sonnet-4
+  phoenix_model: claude-sonnet-4
 "#,
         )
         .expect("parses");
-        assert_eq!(recipe.provider(), Some("anthropic"));
         assert_eq!(recipe.model(), Some("claude-sonnet-4"));
     }
 

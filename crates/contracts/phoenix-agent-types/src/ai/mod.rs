@@ -27,7 +27,7 @@ pub enum KnownApi {
 
 pub type Api = String;
 
-pub const PRIME_INFERENCE_PROVIDER_ID: &str = "prime-inference";
+pub const PHOENIX_INFERENCE_PROVIDER_ID: &str = "phoenix-inference";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -43,8 +43,8 @@ pub enum KnownProvider {
     AzureOpenaiResponses,
     #[serde(rename = "openai-codex")]
     OpenaiCodex,
-    #[serde(rename = "prime-inference")]
-    PrimeInference,
+    #[serde(rename = "phoenix-inference")]
+    PhoenixInference,
     Deepseek,
     #[serde(rename = "github-copilot")]
     GithubCopilot,

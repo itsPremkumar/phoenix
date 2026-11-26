@@ -3,6 +3,8 @@ use super::{
     Result, SessionUi, Terminal, UiInput, UiMode,
 };
 
+pub(crate) const TUI_EXIT_FLUSH_ENV: &str = "PHOENIX_TUI_EXIT_FLUSH";
+
 fn typed_keys(text: &str) -> Vec<KeyEvent> {
     text.chars()
         .map(|c| match c {
@@ -422,5 +424,29 @@ pub(crate) fn write_flush_rows(buffer: &mut String, rows: &[crate::Line]) {
 }
 
 fn exit_flush_enabled() -> bool {
-    std::env::var_os("PRIME_AGENT_TUI_EXIT_FLUSH").is_none_or(|value| value != "0")
+    exit_flush_enabled_from(|name| std::env::var_os(name))
+}
+
+fn exit_flush_enabled_from(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    lookup(TUI_EXIT_FLUSH_ENV).is_none_or(|value| value != "0")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_flush_honours_the_phoenix_env() {
+        let lookup = |value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            move |name: &str| {
+                (name == TUI_EXIT_FLUSH_ENV)
+                    .then(|| value.as_deref().map(std::ffi::OsString::from))
+                    .flatten()
+            }
+        };
+        assert!(exit_flush_enabled_from(lookup(None)));
+        assert!(!exit_flush_enabled_from(lookup(Some("0"))));
+        assert!(exit_flush_enabled_from(lookup(Some("1"))));
+    }
 }

@@ -99,7 +99,7 @@ const UI_REQUEST_TIMEOUT_MS: u64 = 10_000;
 const EXIT_DETACH_TIMEOUT_MS: u64 = 600;
 const EXIT_STATS_TIMEOUT_MS: u64 = 500;
 
-const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str = "Anthropic subscription auth is active. Usage draws from your plan limits, but Prime Agent identifies as Claude Code and this may violate Anthropic's terms — your account can be restricted or banned. An Anthropic API key avoids the risk. Manage usage at https://claude.ai/settings/usage.";
+const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str = "Anthropic subscription auth is active. Usage draws from your plan limits, but Phoenix identifies as Claude Code and this may violate Anthropic's terms — your account can be restricted or banned. An Anthropic API key avoids the risk. Manage usage at https://claude.ai/settings/usage.";
 
 pub(crate) struct CommandCatalogUpdate {
     pub epoch: u64,
@@ -366,7 +366,7 @@ impl SessionUi {
             .await
             .map_err(|_| {
                 anyhow!(
-                    "timed out after {}ms waiting for the Prime Agent daemon response",
+                    "timed out after {}ms waiting for the Phoenix daemon response",
                     timeout.as_millis()
                 )
             })?

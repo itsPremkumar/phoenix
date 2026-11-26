@@ -1,16 +1,13 @@
 use std::collections::HashMap;
 
-use agent_client_protocol::{JsonRpcRequest, JsonRpcResponse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-use super::EmptyResponse;
 
 fn default_recipe_version() -> String {
     "1.0.0".to_string()
 }
 
-pub const REQUEST_RECIPE_PARAMS_METHOD: &str = "_goose/unstable/session/recipe/request-params";
+pub const REQUEST_RECIPE_PARAMS_METHOD: &str = "_phoenix/unstable/session/recipe/request-params";
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RecipeDto {
@@ -71,9 +68,9 @@ pub struct RecipeAuthorDto {
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RecipeSettingsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goose_provider: Option<String>,
+    pub phoenix_provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goose_model: Option<String>,
+    pub phoenix_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,115 +281,3 @@ pub struct RecipeParamsResponse {
     pub values: HashMap<String, String>,
 }
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(
-    method = "_goose/unstable/recipes/encode",
-    response = EncodeRecipeResponse
-)]
-pub struct EncodeRecipeRequest {
-    pub recipe: RecipeDto,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct EncodeRecipeResponse {
-    pub deeplink: String,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(
-    method = "_goose/unstable/recipes/decode",
-    response = DecodeRecipeResponse
-)]
-pub struct DecodeRecipeRequest {
-    pub deeplink: String,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct DecodeRecipeResponse {
-    pub recipe: RecipeDto,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/scan", response = ScanRecipeResponse)]
-pub struct ScanRecipeRequest {
-    pub recipe: RecipeDto,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct ScanRecipeResponse {
-    pub has_security_warnings: bool,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/save", response = SaveRecipeResponse)]
-pub struct SaveRecipeRequest {
-    pub recipe: RecipeDto,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct SaveRecipeResponse {
-    pub id: String,
-    pub file_name: String,
-    pub file_path: String,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/parse", response = ParseRecipeResponse)]
-pub struct ParseRecipeRequest {
-    pub content: String,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct ParseRecipeResponse {
-    pub recipe: RecipeDto,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/delete", response = EmptyResponse)]
-pub struct DeleteRecipeRequest {
-    pub id: String,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/list", response = ListRecipesResponse)]
-pub struct ListRecipesRequest {}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct ListRecipesResponse {
-    pub recipes: Vec<RecipeListEntryDto>,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(method = "_goose/unstable/recipes/schedule", response = EmptyResponse)]
-pub struct ScheduleRecipeRequest {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cron_schedule: Option<String>,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(
-    method = "_goose/unstable/recipes/slash-command",
-    response = EmptyResponse
-)]
-pub struct SetRecipeSlashCommandRequest {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slash_command: Option<String>,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
-#[request(
-    method = "_goose/unstable/recipes/to-yaml",
-    response = RecipeToYamlResponse
-)]
-pub struct RecipeToYamlRequest {
-    pub recipe: RecipeDto,
-}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
-pub struct RecipeToYamlResponse {
-    pub yaml: String,
-}

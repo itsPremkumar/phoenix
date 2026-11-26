@@ -145,5 +145,5 @@ Use **1-based integer indices** (human-friendly). **Omit the field when there ar
 
 ## Files
 
-- **Minimal example**: `~/.opencrabs/profiles/ops/plans/coding-plans/sample-minimal-plan.json`
-- **Full example**: `~/.opencrabs/profiles/ops/plans/coding-plans/rust-full.json`
+Example plan JSON is shown inline in this document. The project does not bundle
+separate plan template files.

@@ -5,7 +5,7 @@ fn mode_with_notice(notice: &str) -> AgentsViewMode {
         socket_path: PathBuf::from("/tmp/agents-view-test.sock"),
         cwd: PathBuf::from("/tmp"),
         session_dir: None,
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         version: "0.0.0".to_string(),
         anchor_session_id: None,
         scope: None,
@@ -25,12 +25,12 @@ fn mode_with_notice(notice: &str) -> AgentsViewMode {
 
 #[test]
 fn a_multiline_refusal_notice_renders_as_a_dismissible_panel() {
-    let refusal = "This session is currently open in another Rust build of Prime Agent \
+    let refusal = "This session is currently open in another Rust build of Phoenix \
 (active in 6b558be357e3) — another daemon or window of this product holds the file's \
-runtime lease.\n\n• Continue where you left off:\n  prime-agent --daemon-socket \
+runtime lease.\n\n• Continue where you left off:\n  phoenix-agent --daemon-socket \
 <socket> --resume 'sess-1'\n  (<socket> is that instance's daemon socket, from the \
 shell where you started it — that daemon owns this session)\n\n• Take over on this \
-daemon:\n  kill 4242 # the holder is prime-agent\n  Then retry — the file unlocks when \
+daemon:\n  kill 4242 # the holder is phoenix-agent\n  Then retry — the file unlocks when \
 the holder exits.";
     let render = |mode: &mut AgentsViewMode| {
         let (lines, _) = mode.render_frame(120, 40);
@@ -50,7 +50,7 @@ the holder exits.";
         "Continue where you left off",
         "--daemon-socket <socket> --resume 'sess-1'",
         "Take over on this daemon",
-        "kill 4242 # the holder is prime-agent",
+        "kill 4242 # the holder is phoenix-agent",
     ] {
         assert!(
             shown.contains(way_out),

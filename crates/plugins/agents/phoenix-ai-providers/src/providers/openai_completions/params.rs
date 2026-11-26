@@ -343,13 +343,13 @@ mod tests {
     use crate::types::{Message, StreamOptions, UserMessage, UserMessageContent};
 
     #[test]
-    fn prime_inference_adds_no_team_header_the_caller_did_not_pass() {
-        std::env::set_var("PRIME_TEAM_ID", "cli-profile-team");
-        let model = models_generated::get_model("prime-inference", "z-ai/glm-5.3")
-            .expect("the catalog carries a prime-inference model");
+    fn phoenix_inference_adds_no_team_header_the_caller_did_not_pass() {
+        std::env::set_var("PHOENIX_TEAM_ID", "cli-profile-team");
+        let model = models_generated::get_model("phoenix-inference", "z-ai/glm-5.3")
+            .expect("the catalog carries a phoenix-inference model");
         let compat = crate::providers::openai_completions::get_compat(model);
         let headers = build_headers(model, "k", None, None, &compat, None);
-        std::env::remove_var("PRIME_TEAM_ID");
+        std::env::remove_var("PHOENIX_TEAM_ID");
         assert!(
             headers
                 .iter()
@@ -372,8 +372,8 @@ mod tests {
 
     #[test]
     fn explicit_authorization_replaces_the_default_without_case_duplicates() {
-        let mut model = models_generated::get_model("prime-inference", "z-ai/glm-5.3")
-            .expect("the catalog carries a prime-inference model")
+        let mut model = models_generated::get_model("phoenix-inference", "z-ai/glm-5.3")
+            .expect("the catalog carries a phoenix-inference model")
             .clone();
         let authorizations = |model: &Model, caller: Option<&HashMap<String, String>>| {
             let compat = crate::providers::openai_completions::get_compat(model);
@@ -510,7 +510,7 @@ mod tests {
             );
         }
         let gateway = tiered_params(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-fable-5",
             Some(ServiceTier::Priority),
         );
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn sends_only_the_declared_reasoning_parameters_for_live_rebuilt_routes() {
-        let mut effort_model = models_generated::get_model("prime-inference", "z-ai/glm-5.3")
+        let mut effort_model = models_generated::get_model("phoenix-inference", "z-ai/glm-5.3")
             .expect("compiled template")
             .clone();
         effort_model.compat = Some(crate::types::ModelCompat::from_kind(
@@ -587,14 +587,14 @@ mod tests {
     }
 
     #[test]
-    fn compiled_fallback_prime_inference_routes_send_no_reasoning_parameters() {
+    fn compiled_fallback_phoenix_inference_routes_send_no_reasoning_parameters() {
         for (model_id, level) in [
             ("z-ai/glm-5.3", ModelThinkingLevel::High),
             ("z-ai/glm-5.3", ModelThinkingLevel::Medium),
             ("z-ai/glm-4.7", ModelThinkingLevel::High),
             ("z-ai/glm-4.7", ModelThinkingLevel::Off),
         ] {
-            let params = compiled_params("prime-inference", model_id, level);
+            let params = compiled_params("phoenix-inference", model_id, level);
             for key in [
                 "enable_thinking",
                 "chat_template_kwargs",

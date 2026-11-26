@@ -61,7 +61,7 @@ async fn batch_posts_the_exact_ts_request() {
     );
     assert_eq!(
         header(&request.headers, "user-agent"),
-        Some("prime-agent/0.9.9-beta.3")
+        Some("phoenix-agent/0.9.9-beta.3")
     );
     assert_eq!(header(&request.headers, "authorization"), None);
     assert_eq!(request.body, ts_body(&events));

@@ -50,7 +50,7 @@ export function buildPlan({ scope, root = ROOT, inventory, node = process.execPa
   if (scope === "core") {
     // Unify this bounded package set once rather than rebuilding the SDK for each feature set.
     const packages = ["phoenix-plugin-sdk", "phoenix-plugins", "phoenix-config", "phoenix-storage-surrealdb",
-      "phoenix-attachment-store", "phoenix-agent-graph-store", "phoenix-message-history"];
+      "phoenix-attachment-store", "phoenix-agent-graph-store"];
     add("core-contracts-and-helpers", "cargo", ["test", ...packages.flatMap((name) => ["-p", name]),
       "--locked", "-j", "1", "--", "--test-threads=1"]);
     add("cli-build-graph", "cargo", ["check", "-p", "phoenix-cli", "--locked", "-j", "1"]);

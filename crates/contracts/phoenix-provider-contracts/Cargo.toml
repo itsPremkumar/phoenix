@@ -31,3 +31,8 @@ zstd = "0.14"
 
 [build-dependencies]
 zstd = "0.14"
+
+[dev-dependencies]
+env-lock = "1"
+test-case = "3"
+tempfile = "3"

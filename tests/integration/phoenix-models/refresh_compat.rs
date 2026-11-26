@@ -6,9 +6,9 @@ use std::sync::Arc;
 use phoenix_models::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use phoenix_models::model_catalog::fetch::CatalogFetcher;
 use phoenix_models::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
-use phoenix_models::model_catalog::prime_inference::{
-    build_prime_inference_models, parse_prime_inference_model_catalog, PrimeInferenceCatalog,
-    PrimeInferenceCredentials,
+use phoenix_models::model_catalog::phoenix_inference::{
+    build_phoenix_inference_models, parse_phoenix_inference_model_catalog, PhoenixInferenceCatalog,
+    PhoenixInferenceCredentials,
 };
 use serde_json::{json, Value};
 
@@ -344,9 +344,9 @@ async fn not_modified_keeps_snapshot_and_updates_fetched_at() {
 }
 
 #[tokio::test]
-async fn prime_inference_cache_is_scope_keyed_and_isolated() {
+async fn phoenix_inference_cache_is_scope_keyed_and_isolated() {
     let dir = tempfile::tempdir().unwrap();
-    let compiled = phoenix_models::model_catalog::transports::prime_inference_offline_entries();
+    let compiled = phoenix_models::model_catalog::transports::phoenix_inference_offline_entries();
     let ids: Vec<String> = compiled.iter().map(|m| m.id.clone()).take(60).collect();
     let entry = |id: &str| {
         json!({
@@ -368,13 +368,13 @@ async fn prime_inference_cache_is_scope_keyed_and_isolated() {
         let url = server.url("/api/v1");
         url.trim_end_matches("/models").to_string()
     };
-    let catalog = PrimeInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
+    let catalog = PhoenixInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
 
-    let team_a = PrimeInferenceCredentials {
+    let team_a = PhoenixInferenceCredentials {
         api_key: "key-a".into(),
         team_id: Some("team-a".into()),
     };
-    let team_b = PrimeInferenceCredentials {
+    let team_b = PhoenixInferenceCredentials {
         api_key: "key-b".into(),
         team_id: Some("team-b".into()),
     };
@@ -397,7 +397,7 @@ async fn prime_inference_cache_is_scope_keyed_and_isolated() {
         "account B sees nothing from account A's scope"
     );
 
-    let fresh = PrimeInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
+    let fresh = PhoenixInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
     assert!(
         fresh.get(&team_a).is_some(),
         "A's scope reloads its own disk snapshot"
@@ -407,17 +407,17 @@ async fn prime_inference_cache_is_scope_keyed_and_isolated() {
         "B's scope stays empty across processes"
     );
     let stored: Value = serde_json::from_slice(
-        &std::fs::read(dir.path().join("prime-inference-models-cache.json")).unwrap(),
+        &std::fs::read(dir.path().join("phoenix-inference-models-cache.json")).unwrap(),
     )
     .unwrap();
-    let expected_scope = phoenix_models::model_catalog::prime_inference::scope_key("key-a", "team-a");
+    let expected_scope = phoenix_models::model_catalog::phoenix_inference::scope_key("key-a", "team-a");
     assert_eq!(stored["scope"], expected_scope, "scope fingerprint on disk");
 }
 
 #[tokio::test]
-async fn unauthorized_prime_inference_clears_only_that_scope() {
+async fn unauthorized_phoenix_inference_clears_only_that_scope() {
     let dir = tempfile::tempdir().unwrap();
-    let compiled = phoenix_models::model_catalog::transports::prime_inference_offline_entries();
+    let compiled = phoenix_models::model_catalog::transports::phoenix_inference_offline_entries();
     let ids: Vec<String> = compiled.iter().map(|m| m.id.clone()).take(60).collect();
     let data: Vec<Value> = ids
         .iter()
@@ -444,13 +444,13 @@ async fn unauthorized_prime_inference_clears_only_that_scope() {
         let url = server.url("/api/v1");
         url.trim_end_matches("/models").to_string()
     };
-    let catalog = PrimeInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
+    let catalog = PhoenixInferenceCatalog::with_base_url(Some(PathBuf::from(dir.path())), &base);
 
-    let creds = PrimeInferenceCredentials {
+    let creds = PhoenixInferenceCredentials {
         api_key: "key-a".into(),
         team_id: Some("team-a".into()),
     };
-    let other = PrimeInferenceCredentials {
+    let other = PhoenixInferenceCredentials {
         api_key: "key-z".into(),
         team_id: Some("team-z".into()),
     };
@@ -461,7 +461,7 @@ async fn unauthorized_prime_inference_clears_only_that_scope() {
     assert!(catalog.get(&creds).is_none(), "scope cleared");
     assert!(
         !dir.path()
-            .join("prime-inference-models-cache.json")
+            .join("phoenix-inference-models-cache.json")
             .exists(),
         "cache file removed"
     );
@@ -469,11 +469,11 @@ async fn unauthorized_prime_inference_clears_only_that_scope() {
 }
 
 #[test]
-fn prime_inference_parse_and_coverage_gate_use_public_fns() {
-    let compiled = phoenix_models::model_catalog::transports::prime_inference_offline_entries();
+fn phoenix_inference_parse_and_coverage_gate_use_public_fns() {
+    let compiled = phoenix_models::model_catalog::transports::phoenix_inference_offline_entries();
     let payload = json!({"data": []});
-    let entries = parse_prime_inference_model_catalog(&payload, true).expect("empty ok");
-    assert!(build_prime_inference_models(&compiled, &entries, false, None).is_none());
+    let entries = parse_phoenix_inference_model_catalog(&payload, true).expect("empty ok");
+    assert!(build_phoenix_inference_models(&compiled, &entries, false, None).is_none());
 }
 
 #[tokio::test]
@@ -582,7 +582,7 @@ async fn a_dropped_refresh_resolves_the_gate_and_the_next_refresh_starts_fresh()
 #[tokio::test]
 async fn the_hourly_loop_refreshes_through_the_credentials_closure() {
     let dir = tempfile::tempdir().unwrap();
-    let compiled = phoenix_models::model_catalog::transports::prime_inference_offline_entries();
+    let compiled = phoenix_models::model_catalog::transports::phoenix_inference_offline_entries();
     let ids: Vec<String> = compiled.iter().map(|m| m.id.clone()).take(60).collect();
     let entry = |id: &str| {
         json!({
@@ -609,7 +609,7 @@ async fn the_hourly_loop_refreshes_through_the_credentials_closure() {
         &server.url("/catalog"),
         &server.url("/api/v1"),
     ));
-    let credentials = phoenix_models::model_catalog::PrimeCredentials {
+    let credentials = phoenix_models::model_catalog::PhoenixCredentials {
         api_key: "sk-hourly".into(),
         team_id: Some("team-hourly".into()),
     };

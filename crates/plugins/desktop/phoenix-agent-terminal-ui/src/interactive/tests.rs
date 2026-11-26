@@ -86,7 +86,7 @@ pub(crate) fn options(selection: ModelSelection) -> InteractiveOptions {
         initial_message: None,
         show_images: true,
         fullscreen_mouse: true,
-        theme: "prime".to_string(),
+        theme: "phoenix".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),
         branch_summary_skip_prompt: false,
@@ -160,7 +160,7 @@ fn resume_hint_names_a_flushed_session() {
     });
     assert_eq!(
         crate::session_ui::resume_hint_from_stats(&stats),
-        Some("Resume this session with: prime-agent --resume s1".to_string())
+        Some("Resume this session with: phoenix-agent --resume s1".to_string())
     );
     assert_eq!(
         crate::session_ui::resume_hint_from_stats(&json!({
@@ -282,7 +282,7 @@ fn the_headless_settle_names_every_stuck_member() {
 #[test]
 fn the_startup_placeholder_carries_the_dock_a_fresh_session_mounts() {
     let mut view = AgentView::new(crate::theme::Theme::builtin(
-        "prime",
+        "phoenix",
         crate::theme::ColorMode::TrueColor,
     ));
     apply_startup_chrome(&mut view, &options(ModelSelection::default()));

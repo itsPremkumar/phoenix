@@ -278,11 +278,11 @@ fn render_page(title: &str, message: &str, details: Option<&str>) -> String {
 }
 
 fn success_page(message: &str) -> String {
-    render_page("Prime Agent authentication completed", message, None)
+    render_page("Phoenix authentication completed", message, None)
 }
 
 fn error_page(message: &str, details: Option<&str>) -> String {
-    render_page("Prime Agent authentication failed", message, details)
+    render_page("Phoenix authentication failed", message, details)
 }
 
 #[cfg(test)]
@@ -298,7 +298,7 @@ mod tests {
     }
 
 async fn request(port: u16, target: &str) -> String {
-    super::super::oauth::http_util::http_test_util::request(port, target).await
+    super::super::http_util::http_test_util::request(port, target).await
 }
 
     #[tokio::test]

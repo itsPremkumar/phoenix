@@ -7,7 +7,7 @@ pub mod context_limit;
 pub mod conversation;
 pub mod documents;
 pub mod errors;
-pub mod goose_mode;
+pub mod phoenix_mode;
 pub mod images;
 pub mod json;
 pub mod maybe_send;

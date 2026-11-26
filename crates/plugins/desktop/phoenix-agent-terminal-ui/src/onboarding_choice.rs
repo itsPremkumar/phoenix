@@ -173,12 +173,12 @@ mod tests {
 
     #[test]
     fn detail_renders_as_a_dim_subtitle_and_counts_toward_the_row_width() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let wash = highlight_wash(&theme);
         let choice = OnboardingChoice::new(
             vec![
                 option("Personal account", None),
-                option("Prime", Some("prime-intellect")),
+                option("Phoenix", Some("phoenix-inference")),
             ],
             Some(1),
             choice_config(None),
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(
             unselected[2],
             Span::styled(
-                " ".repeat(30 - "  Personal account".len()),
+                " ".repeat(34 - "  Personal account".len()),
                 theme.fg_style(ThemeColor::Dim)
             )
         );
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(
             selected[1],
             Span::styled(
-                "> Prime",
+                "> Phoenix",
                 theme
                     .fg_style(ThemeColor::Text)
                     .add_modifier(Modifier::BOLD)
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(
             selected[2],
             Span::styled(
-                format!("  @prime-intellect{}", " ".repeat(30 - 7 - 18)),
+                format!("  @phoenix-inference{}", " ".repeat(34 - 9 - 20)),
                 theme.fg_style(ThemeColor::Dim).bg(wash)
             )
         );
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn row_width_overrides_and_clamps_to_the_pane() {
-        let theme = Theme::builtin("prime", ColorMode::TrueColor);
+        let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let choice =
             OnboardingChoice::new(vec![option("Share", None)], None, choice_config(Some(20)));
         let lines = choice.render(&theme, 80);

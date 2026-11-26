@@ -10,7 +10,7 @@ use crate::formats::openai::{
 };
 use crate::maybe_send::MaybeSend;
 use crate::mcp_utils::extract_text_from_resource;
-use crate::model::{is_goose_internal_request_param, ModelConfig};
+use crate::model::{is_internal_request_param, ModelConfig};
 use crate::utils::{sanitize_unicode_tags, strip_unicode_tags};
 use anyhow::{anyhow, Error};
 use async_stream::try_stream;
@@ -797,7 +797,7 @@ pub fn create_responses_request_for_model(
         }
         let object = payload.as_object_mut().unwrap();
         for (key, value) in params {
-            if is_goose_internal_request_param(key) {
+            if is_internal_request_param(key) {
                 continue;
             }
             if matches!(
@@ -2120,11 +2120,11 @@ mod tests {
     fn test_responses_request_always_on_gpt6_off_uses_low_not_none() {
         for model_name in [
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6-1-sol",
-            "goose-gpt-6-1-sol",
-            "catalog.schema.goose-gpt-6-1-sol",
+            "phoenix-gpt-6-1-sol",
+            "catalog.schema.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6-1-sol",
         ] {
             let model_config = ModelConfig::new(model_name)
@@ -2228,7 +2228,7 @@ mod tests {
         assert_eq!(result["model"], "gpt-5.6-sol");
         assert!(
             result.get("max_output_tokens").is_none(),
-            "unknown/new models should not receive Goose's fallback max_output_tokens"
+            "unknown/new models should not receive Phoenix's fallback max_output_tokens"
         );
     }
 
@@ -2378,7 +2378,7 @@ mod tests {
 
     #[test]
     fn test_responses_request_non_reasoning_model_ignores_global_thinking_effort() {
-        let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", Some("high"))]);
+        let _guard = env_lock::lock_env([("PHOENIX_THINKING_EFFORT", Some("high"))]);
         let model_config = ModelConfig {
             model_name: "gpt-4o".to_string(),
             context_limit: None,
