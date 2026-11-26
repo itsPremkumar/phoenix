@@ -3292,23 +3292,23 @@ mod tests {
     fn test_openai_reasoning_effort_gpt6_does_not_support_none() {
         for model in [
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
             "openrouter/openai/gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6.1-sol-high",
-            "data_workflow_tools.goose.goose-gpt-6.1-sol",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6.1-sol",
             "gpt-6.1-sol@eu",
             "openai/gpt-6.1-sol-fast",
             "openai/gpt-6.1-sol-fast-high",
             "gpt-6-1-sol",
             "gpt-6-1-sol-high",
-            "goose-gpt-6-1-sol",
-            "catalog.schema.goose-gpt-6-1-sol",
+            "phoenix-gpt-6-1-sol",
+            "catalog.schema.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6-1-sol",
             "gpt-6-1-sol@eu",
             "openai/gpt-6-1-sol-fast-high",
-            "GOOSE-GPT-6-1-SOL",
+            "PHOENIX-GPT-6-1-SOL",
         ] {
             assert_eq!(
                 openai_reasoning_effort_for_thinking(model, ThinkingEffort::Off),
@@ -5302,10 +5302,10 @@ data: [DONE]"#;
             "gpt-5-4",
             "gpt-5-2-pro",
             "databricks-gpt-5.4",
-            "goose-gpt-5.4-high",
+            "phoenix-gpt-5.4-high",
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
-            "headless-goose-o3-mini",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
+            "headless-phoenix-o3-mini",
         ] {
             assert!(is_openai_responses_model(model), "{model} should match");
         }
@@ -5454,7 +5454,7 @@ data: [DONE]"#;
                 Some("high"),
             ),
             ("databricks-o3-low", "databricks-o3", Some("low")),
-            ("goose-gpt-5-high", "goose-gpt-5", Some("high")),
+            ("phoenix-gpt-5-high", "phoenix-gpt-5", Some("high")),
             ("gpt-4o", "gpt-4o", None),
         ] {
             let (name, effort) = extract_reasoning_effort(model);
@@ -5649,7 +5649,7 @@ data: [DONE]"#;
             format!(
                 "<turn-context>\n\
                  <current-time>{time}</current-time>\n\
-                 <working-directory>/Users/me/code/goose</working-directory>\n\
+                 <working-directory>/Users/me/code/phoenix</working-directory>\n\
                  <turn-budget>{turn_budget}</turn-budget>\n\
                  </turn-context>"
             )

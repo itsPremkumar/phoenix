@@ -2120,11 +2120,11 @@ mod tests {
     fn test_responses_request_always_on_gpt6_off_uses_low_not_none() {
         for model_name in [
             "gpt-6-astra",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
             "gpt-6.1-sol",
             "gpt-6-1-sol",
-            "goose-gpt-6-1-sol",
-            "catalog.schema.goose-gpt-6-1-sol",
+            "phoenix-gpt-6-1-sol",
+            "catalog.schema.phoenix-gpt-6-1-sol",
             "openrouter/openai/gpt-6-1-sol",
         ] {
             let model_config = ModelConfig::new(model_name)
@@ -2228,7 +2228,7 @@ mod tests {
         assert_eq!(result["model"], "gpt-5.6-sol");
         assert!(
             result.get("max_output_tokens").is_none(),
-            "unknown/new models should not receive Goose's fallback max_output_tokens"
+            "unknown/new models should not receive Phoenix's fallback max_output_tokens"
         );
     }
 

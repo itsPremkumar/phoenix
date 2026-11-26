@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prime-inference differential verifier.
+# Phoenix-inference differential verifier.
 #
 # 1. Replays the captured real SSE exchange with z-ai/glm-5.3-flash through a
 #    local server.
@@ -41,6 +41,6 @@ echo "--- TS baseline written ---"
 
 # Rust side.
 PA_DIFF_REPLAY_URL="$REPLAY_URL" PA_DIFF_EXPECTED=/tmp/pa_diff_ts.json \
-  cargo test -p phoenix-agent-ai --lib differential_prime_inference -- --ignored --nocapture
+  cargo test -p phoenix-agent-ai --lib differential_phoenix_inference -- --ignored --nocapture
 
 echo "DIFFERENTIAL PASS: Rust matches the TS reference for z-ai/glm-5.3-flash"

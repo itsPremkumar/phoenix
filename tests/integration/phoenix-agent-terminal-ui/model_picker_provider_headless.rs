@@ -35,7 +35,7 @@ fn duplicate_id_model(provider: &str, name: &str) -> Model {
 fn duplicate_id_catalog() -> Vec<Model> {
     vec![
         duplicate_id_model("openrouter", "GLM 5.3 Open"),
-        duplicate_id_model("prime-inference", "GLM 5.3 Prime"),
+        duplicate_id_model("phoenix-inference", "GLM 5.3 Prime"),
     ]
 }
 
@@ -114,7 +114,7 @@ impl MockSupervisor {
                             "success": true,
                             "data": {
                                 "models": self.catalog,
-                                "configuredProviders": ["prime-inference", "openrouter"],
+                                "configuredProviders": ["phoenix-inference", "openrouter"],
                             },
                         }),
                     );
@@ -177,7 +177,7 @@ impl MockSupervisor {
                         "cwd": "/tmp",
                         "sessionId": "sess-1",
                         "sessionName": "provider session",
-                        "model": { "id": "z-ai/glm-5.3", "provider": "prime-inference" },
+                        "model": { "id": "z-ai/glm-5.3", "provider": "phoenix-inference" },
                         "isStreaming": false,
                         "isCompacting": false,
                         "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
@@ -200,7 +200,7 @@ impl MockSupervisor {
             "command": command,
             "success": true,
             "data": {
-                "model": { "id": "z-ai/glm-5.3", "provider": "prime-inference" },
+                "model": { "id": "z-ai/glm-5.3", "provider": "phoenix-inference" },
                 "isStreaming": false,
                 "isCompacting": false,
                 "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
@@ -218,7 +218,7 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
 
 fn options(socket: PathBuf, catalog: Vec<Model>) -> InteractiveOptions {
     let mut configured_providers = std::collections::HashSet::new();
-    configured_providers.insert("prime-inference".to_string());
+    configured_providers.insert("phoenix-inference".to_string());
     configured_providers.insert("openrouter".to_string());
     InteractiveOptions {
         models: None,
@@ -294,17 +294,17 @@ fn the_picker_marks_the_sessions_own_provider_current() {
     ]);
     let last = frames.last().expect("a frame with the picker open");
     let rows: Vec<&str> = last.split('\n').collect();
-    let prime_row = rows
+    let phoenix_row = rows
         .iter()
         .find(|row| row.contains("GLM 5.3 Prime"))
-        .expect("the prime-inference row renders");
+        .expect("the phoenix-inference row renders");
     assert!(
-        prime_row.contains("current") && prime_row.contains("prime-inference"),
-        "the session's own provider's row is the current model: {prime_row}"
+        phoenix_row.contains("current") && phoenix_row.contains("phoenix-inference"),
+        "the session's own provider's row is the current model: {phoenix_row}"
     );
     assert!(
-        prime_row.starts_with("\u{203a}"),
-        "the selection band lands on the session's own provider's row: {prime_row}"
+        phoenix_row.starts_with("\u{203a}"),
+        "the selection band lands on the session's own provider's row: {phoenix_row}"
     );
     let open_row = rows
         .iter()

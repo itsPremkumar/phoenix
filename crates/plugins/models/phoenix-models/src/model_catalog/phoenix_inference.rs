@@ -14,16 +14,16 @@ use crate::model_catalog::cache::{CatalogCache, RefreshOptions};
 use crate::model_catalog::fetch::CatalogFetcher;
 use crate::model_catalog::transports;
 
-pub const PRIME_INFERENCE_BASE_URL: &str = "https://api.pinference.ai/api/v1";
+pub const PHOENIX_INFERENCE_BASE_URL: &str = "https://api.pinference.ai/api/v1";
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 const MIN_CATALOG_COVERAGE: f64 = 0.5;
 
-const CACHE_FILE: &str = "prime-inference-models-cache.json";
+const CACHE_FILE: &str = "phoenix-inference-models-cache.json";
 
 #[derive(Debug, Clone, Default)]
-pub struct PrimeInferenceEntry {
+pub struct PhoenixInferenceEntry {
     pub id: String,
     pub name: Option<String>,
     pub input: f64,
@@ -40,7 +40,7 @@ pub struct PrimeInferenceEntry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PrimeInferenceReasoningControls {
+pub struct PhoenixInferenceReasoningControls {
     pub supports_reasoning_effort: bool,
     pub thinking_format: Option<ThinkingFormat>,
     pub thinking_level_map: Option<ThinkingLevelMap>,
@@ -56,9 +56,9 @@ const REASONING_EFFORT_LEVELS: [ModelThinkingLevel; 6] = [
 ];
 
 #[must_use]
-pub fn prime_inference_reasoning_controls(
-    entry: &PrimeInferenceEntry,
-) -> Option<PrimeInferenceReasoningControls> {
+pub fn phoenix_inference_reasoning_controls(
+    entry: &PhoenixInferenceEntry,
+) -> Option<PhoenixInferenceReasoningControls> {
     let supported = entry.supported_parameters.as_ref()?;
     let includes = |parameter: &str| supported.iter().any(|p| p == parameter);
     let supports_reasoning_effort = includes("reasoning_effort");
@@ -104,7 +104,7 @@ pub fn prime_inference_reasoning_controls(
     } else {
         None
     };
-    Some(PrimeInferenceReasoningControls {
+    Some(PhoenixInferenceReasoningControls {
         supports_reasoning_effort,
         thinking_format,
         thinking_level_map,
@@ -112,13 +112,13 @@ pub fn prime_inference_reasoning_controls(
 }
 
 #[derive(Debug, Clone)]
-pub struct PrimeInferenceCredentials {
+pub struct PhoenixInferenceCredentials {
     pub api_key: String,
     pub team_id: Option<String>,
 }
 
 #[must_use]
-pub fn is_private_prime_inference_model_id(model_id: &str) -> bool {
+pub fn is_private_phoenix_inference_model_id(model_id: &str) -> bool {
     let normalized = model_id.to_ascii_lowercase();
     normalized.starts_with("internal/")
         || normalized.starts_with("dev/")
@@ -129,7 +129,7 @@ pub fn is_private_prime_inference_model_id(model_id: &str) -> bool {
 pub fn scope_key(api_key: &str, team_id: &str) -> String {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(api_key.as_bytes()).expect("HMAC accepts any key length");
-    mac.update(b"prime-agent:private-prime-authorization:v1\0");
+    mac.update(b"phoenix-agent:private-phoenix-authorization:v1\0");
     mac.update(team_id.as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
@@ -202,12 +202,12 @@ fn parse_string_array(value: Option<&serde_json::Value>) -> Option<Vec<String>> 
 }
 
 #[allow(clippy::too_many_lines)]
-pub fn parse_prime_inference_model_catalog(
+pub fn parse_phoenix_inference_model_catalog(
     value: &serde_json::Value,
     allow_empty: bool,
-) -> Result<Vec<PrimeInferenceEntry>, String> {
+) -> Result<Vec<PhoenixInferenceEntry>, String> {
     let Some(items) = value.get("data").and_then(serde_json::Value::as_array) else {
-        return Err("Invalid Prime Inference model catalog".into());
+        return Err("Invalid Phoenix Inference model catalog".into());
     };
     let mut entries = Vec::with_capacity(items.len());
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -241,7 +241,7 @@ pub fn parse_prime_inference_model_catalog(
             continue;
         };
         if !seen.insert(wire.id.clone()) {
-            return Err(format!("Duplicate Prime Inference model {}", wire.id));
+            return Err(format!("Duplicate Phoenix Inference model {}", wire.id));
         }
         let supported_parameters = parse_string_array(wire.supported_parameters.as_ref());
         if supported_parameters
@@ -275,7 +275,7 @@ pub fn parse_prime_inference_model_catalog(
             .and_then(|spec| spec.get("mandatory"))
             .and_then(serde_json::Value::as_bool)
             .filter(|mandatory| *mandatory);
-        let mut entry = PrimeInferenceEntry {
+        let mut entry = PhoenixInferenceEntry {
             id: wire.id,
             name,
             input,
@@ -291,7 +291,7 @@ pub fn parse_prime_inference_model_catalog(
             supported_parameters,
             reasoning_efforts,
             reasoning_mandatory,
-            ..PrimeInferenceEntry::default()
+            ..PhoenixInferenceEntry::default()
         };
         if has_specs {
             let context_window = positive_integer(wire.specs.context_window).unwrap_or_default();
@@ -306,7 +306,7 @@ pub fn parse_prime_inference_model_catalog(
         entries.push(entry);
     }
     if entries.is_empty() && !allow_empty {
-        return Err("Prime Inference model catalog is empty".into());
+        return Err("Phoenix Inference model catalog is empty".into());
     }
     Ok(entries)
 }
@@ -325,9 +325,9 @@ fn default_compat() -> ModelCompat {
 }
 
 #[allow(clippy::too_many_lines)]
-pub fn build_prime_inference_models(
+pub fn build_phoenix_inference_models(
     bundled: &[Model],
-    entries: &[PrimeInferenceEntry],
+    entries: &[PhoenixInferenceEntry],
     include_private: bool,
     minimum_models: Option<usize>,
 ) -> Option<Vec<Model>> {
@@ -337,7 +337,7 @@ pub fn build_prime_inference_models(
         .collect();
     let mut models = Vec::with_capacity(entries.len());
     for entry in entries {
-        if !include_private && is_private_prime_inference_model_id(&entry.id) {
+        if !include_private && is_private_phoenix_inference_model_id(&entry.id) {
             continue;
         }
         let template = templates.get(&entry.id.to_ascii_lowercase()).copied();
@@ -366,7 +366,7 @@ pub fn build_prime_inference_models(
             raw.insert("cacheControlFormat".into(), serde_json::json!("anthropic"));
             compat = ModelCompat { raw };
         }
-        let controls = prime_inference_reasoning_controls(entry);
+        let controls = phoenix_inference_reasoning_controls(entry);
         if let Some(controls) = &controls {
             compat.raw.insert(
                 "supportsReasoningEffort".into(),
@@ -420,8 +420,8 @@ pub fn build_prime_inference_models(
                 .or_else(|| template.map(|t| t.name.clone()))
                 .unwrap_or_else(|| entry.id.clone()),
             api: "openai-completions".into(),
-            provider: "prime-inference".into(),
-            base_url: PRIME_INFERENCE_BASE_URL.into(),
+            provider: "phoenix-inference".into(),
+            base_url: PHOENIX_INFERENCE_BASE_URL.into(),
             reasoning: entry
                 .reasoning
                 .or_else(|| template.map(|t| t.reasoning))
@@ -461,13 +461,13 @@ pub fn build_prime_inference_models(
 }
 
 #[must_use]
-pub fn merge_prime_inference_models(bundled: &[Model], live: Option<&[Model]>) -> Vec<Model> {
+pub fn merge_phoenix_inference_models(bundled: &[Model], live: Option<&[Model]>) -> Vec<Model> {
     match live {
         None => bundled.to_vec(),
         Some(live) => {
             let mut merged: Vec<Model> = bundled
                 .iter()
-                .filter(|model| model.provider != "prime-inference")
+                .filter(|model| model.provider != "phoenix-inference")
                 .cloned()
                 .collect();
             merged.extend(live.iter().cloned());
@@ -476,25 +476,25 @@ pub fn merge_prime_inference_models(bundled: &[Model], live: Option<&[Model]>) -
     }
 }
 
-pub struct PrimeInferenceCatalog {
+pub struct PhoenixInferenceCatalog {
     cache: CatalogCache<Vec<Model>>,
 }
 
-impl PrimeInferenceCatalog {
+impl PhoenixInferenceCatalog {
     #[must_use]
     pub fn new(models_dir: Option<PathBuf>) -> Self {
-        let templates = Arc::new(transports::prime_inference_offline_entries());
+        let templates = Arc::new(transports::phoenix_inference_offline_entries());
         let cache_path = models_dir.map(|dir| dir.join(CACHE_FILE));
         let parse_templates = Arc::clone(&templates);
         let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> =
             Arc::new(move |payload, _scope| {
-                let entries = parse_prime_inference_model_catalog(payload, false)?;
-                build_prime_inference_models(&parse_templates, &entries, false, None)
-                    .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
+                let entries = parse_phoenix_inference_model_catalog(payload, false)?;
+                build_phoenix_inference_models(&parse_templates, &entries, false, None)
+                    .ok_or_else(|| "Phoenix Inference catalog coverage gate failed".to_string())
             });
         Self {
             cache: CatalogCache::new(
-                &format!("{PRIME_INFERENCE_BASE_URL}/models"),
+                &format!("{PHOENIX_INFERENCE_BASE_URL}/models"),
                 cache_path,
                 Arc::new(CatalogFetcher::with_limits(
                     crate::model_catalog::fetch::FETCH_TIMEOUT,
@@ -507,14 +507,14 @@ impl PrimeInferenceCatalog {
 
     #[must_use]
     pub fn with_base_url(models_dir: Option<PathBuf>, base_url: &str) -> Self {
-        let templates = Arc::new(transports::prime_inference_offline_entries());
+        let templates = Arc::new(transports::phoenix_inference_offline_entries());
         let cache_path = models_dir.map(|dir| dir.join(CACHE_FILE));
         let parse_templates = Arc::clone(&templates);
         let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> =
             Arc::new(move |payload, _scope| {
-                let entries = parse_prime_inference_model_catalog(payload, false)?;
-                build_prime_inference_models(&parse_templates, &entries, false, None)
-                    .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
+                let entries = parse_phoenix_inference_model_catalog(payload, false)?;
+                build_phoenix_inference_models(&parse_templates, &entries, false, None)
+                    .ok_or_else(|| "Phoenix Inference catalog coverage gate failed".to_string())
             });
         Self {
             cache: CatalogCache::new(
@@ -529,7 +529,7 @@ impl PrimeInferenceCatalog {
         }
     }
 
-    pub fn scope_for(&self, credentials: &PrimeInferenceCredentials) -> String {
+    pub fn scope_for(&self, credentials: &PhoenixInferenceCredentials) -> String {
         scope_key(
             &credentials.api_key,
             credentials.team_id.as_deref().unwrap_or_default(),
@@ -540,17 +540,17 @@ impl PrimeInferenceCatalog {
         self.cache.stored_scope()
     }
 
-    pub fn get(&self, credentials: &PrimeInferenceCredentials) -> Option<Vec<Model>> {
+    pub fn get(&self, credentials: &PhoenixInferenceCredentials) -> Option<Vec<Model>> {
         self.cache.get(&self.scope_for(credentials))
     }
 
-    pub fn clear(&self, credentials: &PrimeInferenceCredentials) {
+    pub fn clear(&self, credentials: &PhoenixInferenceCredentials) {
         self.cache.clear(&self.scope_for(credentials));
     }
 
     pub async fn refresh(
         &self,
-        credentials: &PrimeInferenceCredentials,
+        credentials: &PhoenixInferenceCredentials,
         force: bool,
     ) -> Option<Vec<Model>> {
         let mut headers = vec![(
@@ -598,10 +598,10 @@ mod tests {
 
     #[test]
     fn private_ids_are_recognized() {
-        assert!(is_private_prime_inference_model_id("internal/foo"));
-        assert!(is_private_prime_inference_model_id("DEV/bar"));
-        assert!(is_private_prime_inference_model_id("x:y"));
-        assert!(!is_private_prime_inference_model_id(
+        assert!(is_private_phoenix_inference_model_id("internal/foo"));
+        assert!(is_private_phoenix_inference_model_id("DEV/bar"));
+        assert!(is_private_phoenix_inference_model_id("x:y"));
+        assert!(!is_private_phoenix_inference_model_id(
             "anthropic/claude-fable-5"
         ));
     }
@@ -625,7 +625,7 @@ mod tests {
         without_tools["supported_parameters"] = json!(["max_tokens", "temperature", "top_p"]);
         let undeclared = wire_entry("qwen/qwen3.8-max", 1.0, 4.0);
         let value = json!({"data": [with_tools, without_tools, undeclared]});
-        let entries = parse_prime_inference_model_catalog(&value, false).expect("entries");
+        let entries = parse_phoenix_inference_model_catalog(&value, false).expect("entries");
         let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
         assert_eq!(ids, vec!["z-ai/glm-5.3", "qwen/qwen3.8-max"]);
     }
@@ -637,54 +637,54 @@ mod tests {
             {"id": "no-pricing"},
             {"id": "good", "pricing": {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 1.0}},
         ]});
-        let err = parse_prime_inference_model_catalog(&value, false).expect_err("duplicate");
+        let err = parse_phoenix_inference_model_catalog(&value, false).expect_err("duplicate");
         assert!(err.contains("Duplicate"), "{err}");
         let value = json!({"data": [
             wire_entry("good", 1.0, 2.0),
             {"id": "no-pricing"},
             {"id": "", "pricing": {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 1.0}},
         ]});
-        let entries = parse_prime_inference_model_catalog(&value, false).expect("kept rest");
+        let entries = parse_phoenix_inference_model_catalog(&value, false).expect("kept rest");
         assert_eq!(entries.len(), 1);
-        assert!(parse_prime_inference_model_catalog(&json!({"data": []}), false).is_err());
-        assert!(parse_prime_inference_model_catalog(&json!({"data": []}), true).is_ok());
-        assert!(parse_prime_inference_model_catalog(&json!({}), false).is_err());
+        assert!(parse_phoenix_inference_model_catalog(&json!({"data": []}), false).is_err());
+        assert!(parse_phoenix_inference_model_catalog(&json!({"data": []}), true).is_ok());
+        assert!(parse_phoenix_inference_model_catalog(&json!({}), false).is_err());
     }
 
     #[test]
     fn build_gates_on_coverage() {
-        let compiled = transports::prime_inference_offline_entries();
+        let compiled = transports::phoenix_inference_offline_entries();
         let ids: Vec<&str> = compiled.iter().map(|m| m.id.as_str()).take(60).collect();
-        let entries = parse_prime_inference_model_catalog(&payload(&ids), false).expect("entries");
-        let built = build_prime_inference_models(&compiled, &entries, false, None)
+        let entries = parse_phoenix_inference_model_catalog(&payload(&ids), false).expect("entries");
+        let built = build_phoenix_inference_models(&compiled, &entries, false, None)
             .expect("coverage met (60 >= 55)");
         assert_eq!(built.len(), 60);
-        assert!(built.iter().all(|m| m.provider == "prime-inference"));
+        assert!(built.iter().all(|m| m.provider == "phoenix-inference"));
 
         let thin: Vec<&str> = compiled.iter().map(|m| m.id.as_str()).take(5).collect();
-        let entries = parse_prime_inference_model_catalog(&payload(&thin), false).expect("entries");
+        let entries = parse_phoenix_inference_model_catalog(&payload(&thin), false).expect("entries");
         assert!(
-            build_prime_inference_models(&compiled, &entries, false, None).is_none(),
+            build_phoenix_inference_models(&compiled, &entries, false, None).is_none(),
             "coverage gate rejects thin fetches"
         );
     }
 
     #[test]
     fn build_requires_full_specs_without_a_template() {
-        let compiled = transports::prime_inference_offline_entries();
+        let compiled = transports::phoenix_inference_offline_entries();
         let unknown = json!({"data": [{
             "id": "brand/new-model",
             "pricing": {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 1.0},
         }]});
-        let entries = parse_prime_inference_model_catalog(&unknown, false).expect("entries");
+        let entries = parse_phoenix_inference_model_catalog(&unknown, false).expect("entries");
         let built =
-            build_prime_inference_models(&compiled, &entries, false, Some(0)).expect("built");
+            build_phoenix_inference_models(&compiled, &entries, false, Some(0)).expect("built");
         assert_eq!(built.len(), 0, "entry without template and specs dropped");
     }
 
     #[test]
     fn anthropic_entries_get_cache_economics() {
-        let compiled = transports::prime_inference_offline_entries();
+        let compiled = transports::phoenix_inference_offline_entries();
         let mut value = payload(
             &compiled
                 .iter()
@@ -697,8 +697,8 @@ mod tests {
             .and_then(Value::as_array_mut)
             .unwrap()
             .push(wire_entry("anthropic/live-only-model", 2.0, 4.0));
-        let entries = parse_prime_inference_model_catalog(&value, false).expect("entries");
-        let built = build_prime_inference_models(&compiled, &entries, false, None).expect("built");
+        let entries = parse_phoenix_inference_model_catalog(&value, false).expect("entries");
+        let built = build_phoenix_inference_models(&compiled, &entries, false, None).expect("built");
         let anthropic = built
             .iter()
             .find(|m| m.id == "anthropic/live-only-model")
@@ -715,13 +715,13 @@ mod tests {
     }
 
     #[test]
-    fn merge_swaps_the_prime_section() {
+    fn merge_swaps_the_phoenix_section() {
         let compiled = transports::compiled_models();
-        let mut live = transports::prime_inference_offline_entries();
+        let mut live = transports::phoenix_inference_offline_entries();
         live.truncate(3);
-        let merged = merge_prime_inference_models(compiled, Some(&live));
+        let merged = merge_phoenix_inference_models(compiled, Some(&live));
         assert_eq!(merged.len(), compiled.len() - 110 + 3);
-        let kept = merge_prime_inference_models(compiled, None);
+        let kept = merge_phoenix_inference_models(compiled, None);
         assert_eq!(kept.len(), compiled.len());
     }
 
@@ -734,7 +734,7 @@ mod tests {
             "supported_parameters": ["max_tokens", "reasoning", "reasoning_effort", "tools", 42, null],
             "reasoning": {"supported_efforts": ["low", "high", "max", "high", null], "mandatory": true},
         }]});
-        let entries = parse_prime_inference_model_catalog(&value, false).expect("entries");
+        let entries = parse_phoenix_inference_model_catalog(&value, false).expect("entries");
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].supported_parameters,
@@ -763,14 +763,14 @@ mod tests {
         supported: Option<&[&str]>,
         efforts: Option<&[&str]>,
         mandatory: Option<bool>,
-    ) -> PrimeInferenceEntry {
-        PrimeInferenceEntry {
+    ) -> PhoenixInferenceEntry {
+        PhoenixInferenceEntry {
             supported_parameters: supported
                 .map(|parameters| parameters.iter().copied().map(str::to_string).collect()),
             reasoning_efforts: efforts
                 .map(|levels| levels.iter().copied().map(str::to_string).collect()),
             reasoning_mandatory: mandatory,
-            ..PrimeInferenceEntry::default()
+            ..PhoenixInferenceEntry::default()
         }
     }
 
@@ -792,7 +792,7 @@ mod tests {
             (ModelThinkingLevel::Xhigh, None),
             (ModelThinkingLevel::Max, Some("max")),
         ]);
-        let controls = prime_inference_reasoning_controls(&declared_entry(
+        let controls = phoenix_inference_reasoning_controls(&declared_entry(
             Some(&["reasoning", "reasoning_effort"]),
             Some(&["low", "high", "max"]),
             Some(true),
@@ -811,7 +811,7 @@ mod tests {
             (ModelThinkingLevel::Xhigh, Some("xhigh")),
             (ModelThinkingLevel::Max, None),
         ]);
-        let controls = prime_inference_reasoning_controls(&declared_entry(
+        let controls = phoenix_inference_reasoning_controls(&declared_entry(
             Some(&["reasoning", "reasoning_effort"]),
             Some(&["xhigh", "high"]),
             None,
@@ -829,7 +829,7 @@ mod tests {
             (ModelThinkingLevel::Max, None),
         ]);
         for efforts in [None, Some(&["high"][..])] {
-            let controls = prime_inference_reasoning_controls(&declared_entry(
+            let controls = phoenix_inference_reasoning_controls(&declared_entry(
                 Some(&["reasoning"]),
                 efforts,
                 None,
@@ -841,17 +841,17 @@ mod tests {
         }
 
         let controls =
-            prime_inference_reasoning_controls(&declared_entry(Some(&["max_tokens"]), None, None))
+            phoenix_inference_reasoning_controls(&declared_entry(Some(&["max_tokens"]), None, None))
                 .expect("reasoning-free route declares controls");
         assert!(!controls.supports_reasoning_effort);
         assert_eq!(controls.thinking_format, None);
         assert_eq!(controls.thinking_level_map, None);
 
-        assert!(prime_inference_reasoning_controls(&declared_entry(None, None, None)).is_none());
+        assert!(phoenix_inference_reasoning_controls(&declared_entry(None, None, None)).is_none());
     }
 
-    fn route_entry(id: &str) -> PrimeInferenceEntry {
-        PrimeInferenceEntry {
+    fn route_entry(id: &str) -> PhoenixInferenceEntry {
+        PhoenixInferenceEntry {
             id: id.into(),
             input: 1.0,
             output: 2.0,
@@ -859,12 +859,12 @@ mod tests {
             max_tokens: Some(20_000),
             vision: Some(true),
             reasoning: Some(false),
-            ..PrimeInferenceEntry::default()
+            ..PhoenixInferenceEntry::default()
         }
     }
 
-    fn effort_entry(id: &str) -> PrimeInferenceEntry {
-        PrimeInferenceEntry {
+    fn effort_entry(id: &str) -> PhoenixInferenceEntry {
+        PhoenixInferenceEntry {
             reasoning: Some(true),
             supported_parameters: Some(vec![
                 "max_tokens".into(),
@@ -877,8 +877,8 @@ mod tests {
         }
     }
 
-    fn toggle_entry(id: &str) -> PrimeInferenceEntry {
-        PrimeInferenceEntry {
+    fn toggle_entry(id: &str) -> PhoenixInferenceEntry {
+        PhoenixInferenceEntry {
             reasoning: Some(true),
             supported_parameters: Some(vec![
                 "max_tokens".into(),
@@ -894,8 +894,8 @@ mod tests {
             id: id.into(),
             name: format!("Bundled {id}"),
             api: "openai-completions".into(),
-            provider: "prime-inference".into(),
-            base_url: PRIME_INFERENCE_BASE_URL.into(),
+            provider: "phoenix-inference".into(),
+            base_url: PHOENIX_INFERENCE_BASE_URL.into(),
             reasoning: true,
             thinking_level_map: Some(
                 [(ModelThinkingLevel::High, Some("high".to_string()))]
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn live_declarations_rebuild_reasoning_controls() {
-        let built = build_prime_inference_models(
+        let built = build_phoenix_inference_models(
             &[stale_template("z-ai/glm-5.3")],
             &[effort_entry("z-ai/glm-5.3")],
             false,
@@ -976,7 +976,7 @@ mod tests {
         .collect();
         assert_eq!(live.thinking_level_map, Some(expected));
 
-        let built = build_prime_inference_models(
+        let built = build_phoenix_inference_models(
             &[stale_template("z-ai/glm-4.7")],
             &[toggle_entry("z-ai/glm-4.7")],
             false,
@@ -1001,7 +1001,7 @@ mod tests {
         .collect();
         assert_eq!(live.thinking_level_map, Some(expected));
 
-        let built = build_prime_inference_models(
+        let built = build_phoenix_inference_models(
             &[stale_template("z-ai/glm-5.3")],
             &[route_entry("z-ai/glm-5.3")],
             false,
@@ -1021,7 +1021,7 @@ mod tests {
 
         let mut reasoning_free = route_entry("qwen/qwen3-coder");
         reasoning_free.supported_parameters = Some(vec!["max_tokens".into()]);
-        let built = build_prime_inference_models(
+        let built = build_phoenix_inference_models(
             &[stale_template("qwen/qwen3-coder")],
             &[reasoning_free],
             false,
@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn new_live_models_get_the_conservative_default_plus_declared_controls() {
-        let built = build_prime_inference_models(
+        let built = build_phoenix_inference_models(
             &[],
             &[effort_entry("vendor/new"), route_entry("vendor/plain")],
             false,

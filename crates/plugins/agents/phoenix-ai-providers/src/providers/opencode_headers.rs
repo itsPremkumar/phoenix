@@ -3,7 +3,7 @@ pub(super) fn apply(headers: &mut Vec<(String, String)>, provider: &str, session
         return;
     }
     for (name, value) in [
-        ("User-Agent", Some("prime-agent")),
+        ("User-Agent", Some("phoenix-agent")),
         ("x-opencode-session", session_id),
     ] {
         let Some(value) = value else {

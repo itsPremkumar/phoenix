@@ -302,40 +302,40 @@ async fn run_onboarding_flow(
     let Some(provider_auth) = task.provider_auth.clone() else {
         return Ok(false);
     };
-    let prime_row = provider_auth
+    let phoenix_row = provider_auth
         .0
         .login_options()
         .await
         .into_iter()
-        .find(|row| row.id == crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID);
-    let Some(prime_row) = prime_row else {
+        .find(|row| row.id == crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID);
+    let Some(phoenix_row) = phoenix_row else {
         return Ok(false);
     };
-    let prime_panel = session.auth_panel_handle();
-    let prime_cancel = prime_panel.cancel_signal();
-    let mut prime_dialog =
-        crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", prime_row.name));
-    prime_dialog.set_cancel_signal(prime_cancel.clone());
+    let phoenix_panel = session.auth_panel_handle();
+    let phoenix_cancel = phoenix_panel.cancel_signal();
+    let mut phoenix_dialog =
+        crate::auth_panel::AuthPanel::onboarding(format!("Login to {}", phoenix_row.name));
+    phoenix_dialog.set_cancel_signal(phoenix_cancel.clone());
     screen.mount_panel(crate::onboarding_flow::OnboardingPanel::Auth {
-        panel: std::boxed::Box::new(prime_dialog),
-        heading: Some(crate::onboarding_flow::PRIME_LOGIN_HEADING.to_string()),
+        panel: std::boxed::Box::new(phoenix_dialog),
+        heading: Some(crate::onboarding_flow::PHOENIX_LOGIN_HEADING.to_string()),
     });
-    let prime_row_for_flow = prime_row.clone();
-    let prime_auth = provider_auth.clone();
-    let prime_flow = OnboardingFlowTask::spawn(
+    let phoenix_row_for_flow = phoenix_row.clone();
+    let phoenix_auth = provider_auth.clone();
+    let phoenix_flow = OnboardingFlowTask::spawn(
         async move {
-            prime_auth
+            phoenix_auth
                 .0
-                .login_on_panel(&prime_row_for_flow, prime_panel)
+                .login_on_panel(&phoenix_row_for_flow, phoenix_panel)
                 .await
         },
-        prime_cancel,
+        phoenix_cancel,
     );
     let (mut screen, outcome) = drive_onboarding_pane(
         view,
         &mut *drive,
         screen,
-        Some(prime_flow),
+        Some(phoenix_flow),
         &mut session.osc_sink,
     )
     .await?;
@@ -344,7 +344,7 @@ async fn run_onboarding_flow(
         PaneOutcome::Decision(crate::onboarding::OnboardingDecision::Exit) => return Ok(true),
         PaneOutcome::Flow(result) => result.unwrap_or_else(|_| {
             crate::provider_auth::ProviderAuthOutcome::Error(
-                "the Prime Inference login task failed".to_string(),
+                "the Phoenix Inference login task failed".to_string(),
             )
         }),
         PaneOutcome::Decision(_) => {
@@ -356,7 +356,7 @@ async fn run_onboarding_flow(
             session
                 .apply_auth_outcome(
                     crate::provider_auth::ProviderAuthOutcome::Status(message),
-                    crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID,
+                    crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID,
                     view,
                 )
                 .await;
@@ -365,7 +365,7 @@ async fn run_onboarding_flow(
             session
                 .apply_auth_outcome(
                     outcome,
-                    crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID,
+                    crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID,
                     view,
                 )
                 .await;
@@ -376,8 +376,8 @@ async fn run_onboarding_flow(
     if task.current_model.is_none() {
         session
             .apply_model_selection(
-                crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID,
-                crate::provider_auth::PRIME_INFERENCE_DEFAULT_MODEL_ID,
+                crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID,
+                crate::provider_auth::PHOENIX_INFERENCE_DEFAULT_MODEL_ID,
                 view,
             )
             .await;
@@ -389,7 +389,7 @@ async fn run_onboarding_flow(
         let options: Vec<crate::onboarding_flow::ProviderPickerOption> = rows
             .iter()
             .filter(|row| {
-                row.id != crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID
+                row.id != crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID
                     && !row.id.starts_with("mcp:")
             })
             .filter(|row| seen.insert(row.id.clone()))

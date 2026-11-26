@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::model_catalog::pinning::{pin_catalog_models, PinnedTemplates};
-use crate::model_catalog::prime_inference::is_private_prime_inference_model_id;
+use crate::model_catalog::phoenix_inference::is_private_phoenix_inference_model_id;
 use crate::model_catalog::schema::{parse_model_catalog, InvalidEntries};
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -63,16 +63,16 @@ pub fn load_bundled_models(asset: &str, templates: &PinnedTemplates) -> Option<V
     let catalog = parse_model_catalog(&payload, InvalidEntries::Reject).ok()?;
     let mut models = pin_catalog_models(catalog.models.clone(), templates).ok()?;
     for model in catalog.models {
-        if model.provider != "prime-inference"
+        if model.provider != "phoenix-inference"
             || model.api != "openai-completions"
-            || model.base_url != crate::model_catalog::prime_inference::PRIME_INFERENCE_BASE_URL
-            || is_private_prime_inference_model_id(&model.id)
+            || model.base_url != crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL
+            || is_private_phoenix_inference_model_id(&model.id)
         {
             continue;
         }
         models.push(model);
     }
-    let offline = transports::prime_inference_offline_entries();
+    let offline = transports::phoenix_inference_offline_entries();
     for model in offline {
         if !models
             .iter()
@@ -108,10 +108,10 @@ mod tests {
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&libexec).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(libexec.join("prime-agent"), b"binary").unwrap();
-        let launcher = bin.join("prime-agent");
-        std::os::unix::fs::symlink(libexec.join("prime-agent"), &launcher).unwrap();
-        let real = libexec.join("prime-agent");
+        std::fs::write(libexec.join("phoenix-agent"), b"binary").unwrap();
+        let launcher = bin.join("phoenix-agent");
+        std::os::unix::fs::symlink(libexec.join("phoenix-agent"), &launcher).unwrap();
+        let real = libexec.join("phoenix-agent");
         assert_eq!(exe_dir_of(&launcher), Some(libexec.clone()));
         assert_eq!(exe_dir_of(&real), Some(libexec));
     }
@@ -142,18 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn loads_pins_and_joins_prime_offline_entries() {
+    fn loads_pins_and_joins_phoenix_offline_entries() {
         let asset = asset(vec![entry("m1", "anthropic"), entry("m2", "openai")]);
         let models =
             load_bundled_models(&asset, &PinnedTemplates::from_compiled()).expect("loaded");
         assert!(
             models.len() > 110,
-            "pinned entries + 110 offline prime entries"
+            "pinned entries + 110 offline phoenix entries"
         );
         assert_eq!(
             models
                 .iter()
-                .filter(|m| m.provider == "prime-inference")
+                .filter(|m| m.provider == "phoenix-inference")
                 .count(),
             110
         );

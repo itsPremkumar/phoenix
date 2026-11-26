@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-# Tiny SSE replay server for the prime-inference differential test.
+# Tiny SSE replay server for the phoenix-inference differential test.
 # Serves the captured stream from
-# crates/plugins/agents/phoenix-agent-ai/tests/testdata/prime_inference_glm53_flash.sse for every
+# crates/plugins/agents/phoenix-agent-ai/tests/testdata/phoenix_inference_glm53_flash.sse for every
 # POST to /api/v1/chat/completions.
 # Usage: replay_server.py <port>
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-SSE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata", "prime_inference_glm53_flash.sse")
+SSE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata", "phoenix_inference_glm53_flash.sse")
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):

@@ -96,7 +96,7 @@ impl SessionUi {
                 } else {
                     let auth = self.provider_auth.clone().expect("the selector was open");
                     if provider.id.starts_with("mcp:")
-                        || provider.id == crate::provider_auth::PRIME_INFERENCE_PROVIDER_ID
+                        || provider.id == crate::provider_auth::PHOENIX_INFERENCE_PROVIDER_ID
                         || crate::provider_auth::SUBSCRIPTION_PROVIDER_IDS
                             .contains(&provider.id.as_str())
                     {

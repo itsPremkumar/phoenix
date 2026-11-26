@@ -178,7 +178,7 @@ mod tests {
         let choice = OnboardingChoice::new(
             vec![
                 option("Personal account", None),
-                option("Prime", Some("prime-intellect")),
+                option("Phoenix", Some("phoenix-inference")),
             ],
             Some(1),
             choice_config(None),
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(
             unselected[2],
             Span::styled(
-                " ".repeat(30 - "  Personal account".len()),
+                " ".repeat(34 - "  Personal account".len()),
                 theme.fg_style(ThemeColor::Dim)
             )
         );
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(
             selected[1],
             Span::styled(
-                "> Prime",
+                "> Phoenix",
                 theme
                     .fg_style(ThemeColor::Text)
                     .add_modifier(Modifier::BOLD)
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(
             selected[2],
             Span::styled(
-                format!("  @prime-intellect{}", " ".repeat(30 - 7 - 18)),
+                format!("  @phoenix-inference{}", " ".repeat(34 - 9 - 20)),
                 theme.fg_style(ThemeColor::Dim).bg(wash)
             )
         );

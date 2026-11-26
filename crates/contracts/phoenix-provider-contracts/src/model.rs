@@ -913,12 +913,12 @@ mod tests {
                 ("PHOENIX_MAX_TOKENS", None::<&str>),
                 ("PHOENIX_CONTEXT_LIMIT", None::<&str>),
             ]);
-            let config = ModelConfig::new("data_workflow_tools.goose.goose-gpt-6-astra")
+            let config = ModelConfig::new("data_workflow_tools.phoenix.phoenix-gpt-6-astra")
                 .with_canonical_limits("databricks_v2");
 
             let canonical = crate::canonical::maybe_get_canonical_model(
                 "databricks_v2",
-                "data_workflow_tools.goose.goose-gpt-6-astra",
+                "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
             )
             .expect("GPT-6 Astra should have canonical metadata");
             assert_eq!(canonical.limit.context, 1_050_000);
@@ -1005,7 +1005,7 @@ mod tests {
             assert!(ModelConfig::new("gemini-3-pro").is_reasoning_model());
             assert!(ModelConfig::new("glm-5.3").is_reasoning_model());
             assert!(
-                ModelConfig::new("data_workflow_tools.goose.goose-glm-5-3").is_reasoning_model()
+                ModelConfig::new("data_workflow_tools.phoenix.phoenix-glm-5-3").is_reasoning_model()
             );
             assert!(!ModelConfig::new("glm-5.30").is_reasoning_model());
             assert!(!ModelConfig::new("glm_5_3_models.prod.llama-3").is_reasoning_model());
@@ -1019,7 +1019,7 @@ mod tests {
             for model in [
                 "kimi-k3",
                 "moonshotai/kimi-k3",
-                "catalog.schema.goose-kimi-k3",
+                "catalog.schema.phoenix-kimi-k3",
                 "Kimi-K3",
             ] {
                 assert!(ModelConfig::new(model).is_reasoning_model(), "{model}");

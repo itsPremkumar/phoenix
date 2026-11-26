@@ -15,7 +15,7 @@ fn glm_53_flash(base_url: &str) -> Model {
         id: "z-ai/glm-5.3-flash".into(),
         name: "GLM 5.3 Flash".into(),
         api: "openai-completions".into(),
-        provider: "prime-inference".into(),
+        provider: "phoenix-inference".into(),
         base_url: base_url.into(),
         reasoning: true,
         thinking_level_map: None,
@@ -113,7 +113,7 @@ async fn normalized_result(model: &Model) -> Value {
 
 #[tokio::test]
 #[ignore = "needs the SSE replay server and the TS baseline; run tests/differential/run.sh"]
-async fn differential_prime_inference_glm_53_flash() {
+async fn differential_phoenix_inference_glm_53_flash() {
     let replay_base_url = std::env::var("PA_DIFF_REPLAY_URL")
         .expect("PA_DIFF_REPLAY_URL must point at the replay server base URL");
     let expected_path = std::env::var("PA_DIFF_EXPECTED")

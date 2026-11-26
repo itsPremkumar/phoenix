@@ -252,7 +252,7 @@ pub fn format_upload_outcome(outcome: &TraceUploadOutcome, log_path: &str) -> St
             "Trace is already uploaded; no new content since the last upload.".to_string()
         }
         TraceUploadOutcome::MissingCredentials => {
-            "Trace sharing needs a Prime API key. Run /traces login.".to_string()
+            "Trace sharing needs a Phoenix API key. Run /traces login.".to_string()
         }
         TraceUploadOutcome::NoSessionFile => {
             "Current session has no persisted trace yet.".to_string()
@@ -377,7 +377,7 @@ mod tests {
     fn the_status_block_matches_the_ts_layout() {
         let block = status_block(
             true,
-            Some("Prime Inference credential"),
+            Some("Phoenix Inference credential"),
             Some("/s/a.jsonl"),
             "https://api.primeintellect.ai",
         );
@@ -395,7 +395,7 @@ mod tests {
                 "Trace Sharing".to_string(),
                 String::new(),
                 "Automatic uploads: Enabled".to_string(),
-                "Credential: Prime Inference credential".to_string(),
+                "Credential: Phoenix Inference credential".to_string(),
                 "Endpoint: https://api.primeintellect.ai".to_string(),
                 "Session file: /s/a.jsonl".to_string(),
                 String::new(),
@@ -470,7 +470,7 @@ mod tests {
         );
         assert_eq!(
             format_upload_outcome(&TraceUploadOutcome::MissingCredentials, log),
-            "Trace sharing needs a Prime API key. Run /traces login."
+            "Trace sharing needs a Phoenix API key. Run /traces login."
         );
         assert_eq!(
             format_upload_outcome(&TraceUploadOutcome::NoSessionFile, log),

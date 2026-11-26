@@ -13,8 +13,8 @@ fn theme() -> Theme {
     Theme::builtin("phoenix", crate::theme::ColorMode::TrueColor)
 }
 
-fn acme() -> PrimeTeamOption {
-    PrimeTeamOption {
+fn acme() -> PhoenixTeamOption {
+    PhoenixTeamOption {
         team_id: "team-acme".to_string(),
         name: "Acme Corp".to_string(),
         slug: Some("acme".to_string()),
@@ -23,8 +23,8 @@ fn acme() -> PrimeTeamOption {
     }
 }
 
-fn beta() -> PrimeTeamOption {
-    PrimeTeamOption {
+fn beta() -> PhoenixTeamOption {
+    PhoenixTeamOption {
         team_id: "team-beta".to_string(),
         name: "Beta Team".to_string(),
         slug: None,
@@ -46,10 +46,10 @@ fn mount_paste() -> (AuthPanel, oneshot::Receiver<Option<String>>) {
 }
 
 fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Option<String>>) {
-    let mut panel = AuthPanel::new("Login to Prime Inference");
+    let mut panel = AuthPanel::new("Login to Phoenix Inference");
     let (reply, answer) = oneshot::channel();
     panel.mount_paste(
-        "Paste a Prime API key below:",
+        "Paste a Phoenix API key below:",
         tone,
         PasteStyle::Visible,
         false,
@@ -59,10 +59,10 @@ fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Opti
 }
 
 fn mount_teams(
-    teams: Vec<PrimeTeamOption>,
+    teams: Vec<PhoenixTeamOption>,
     current: Option<&str>,
-) -> (AuthPanel, oneshot::Receiver<PrimeTeamPick>) {
-    let mut panel = AuthPanel::new("Login to Prime Inference");
+) -> (AuthPanel, oneshot::Receiver<PhoenixTeamPick>) {
+    let mut panel = AuthPanel::new("Login to Phoenix Inference");
     let (reply, answer) = oneshot::channel();
     panel.mount_teams(teams, current.map(str::to_string), reply);
     (panel, answer)
@@ -70,12 +70,12 @@ fn mount_teams(
 
 #[test]
 fn the_first_progress_line_lands_under_the_section_title() {
-    let mut panel = AuthPanel::new("Login to Prime Inference");
-    panel.push_progress("Checking existing Prime CLI credentials...");
+    let mut panel = AuthPanel::new("Login to Phoenix Inference");
+    panel.push_progress("Checking existing Phoenix CLI credentials...");
     let rows = frame_text(&mut panel);
     assert!(rows
         .iter()
-        .any(|row| row.contains("Login to Prime Inference")));
+        .any(|row| row.contains("Login to Phoenix Inference")));
     assert!(
         rows.iter()
             .any(|row| row.contains("Preparing authentication")),
@@ -83,7 +83,7 @@ fn the_first_progress_line_lands_under_the_section_title() {
     );
     assert!(rows
         .iter()
-        .any(|row| row.contains("Checking existing Prime CLI credentials...")));
+        .any(|row| row.contains("Checking existing Phoenix CLI credentials...")));
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn the_paste_prompt_submits_the_typed_value() {
     let rows = frame_text(&mut panel);
     assert!(rows
         .iter()
-        .any(|row| row.contains("Paste a Prime API key below:")));
+        .any(|row| row.contains("Paste a Phoenix API key below:")));
     let field = rows
         .iter()
         .position(|row| row.contains("Paste value"))
@@ -278,10 +278,10 @@ fn the_masked_field_renders_bullets_never_the_secret() {
 fn the_team_picker_renders_the_ts_rows() {
     let (mut panel, _answer) = mount_teams(vec![acme(), beta()], Some("team-beta"));
     let rows = frame_text(&mut panel);
-    assert!(rows.iter().any(|row| row.contains("Select a Prime Team:")));
+    assert!(rows.iter().any(|row| row.contains("Select a Phoenix Team:")));
     assert!(rows
         .iter()
-        .any(|row| { row.contains("Choose which account pays for Prime Inference usage.") }));
+        .any(|row| { row.contains("Choose which account pays for Phoenix Inference usage.") }));
     assert!(rows.iter().any(|row| row.contains("Search teams")));
     assert!(rows.iter().any(|row| row.contains("Personal")));
     assert!(rows.iter().any(|row| row.contains("personal account")));
@@ -317,17 +317,17 @@ fn the_picker_navigates_and_picks() {
     let (mut panel, mut answer) = mount_teams(vec![acme(), beta()], None);
     panel.handle_key("down", &kb(), &mut sink());
     panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(PrimeTeamPick::Team(acme())));
+    assert_eq!(answer.try_recv(), Ok(PhoenixTeamPick::Team(acme())));
     let (mut panel, mut answer) = mount_teams(vec![acme()], None);
     panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(PrimeTeamPick::PersonalAccount));
+    assert_eq!(answer.try_recv(), Ok(PhoenixTeamPick::PersonalAccount));
 }
 
 #[test]
 fn escape_on_the_picker_answers_the_cancelled_pick() {
     let (mut panel, mut answer) = mount_teams(vec![acme()], None);
     panel.handle_key("escape", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(PrimeTeamPick::Cancelled));
+    assert_eq!(answer.try_recv(), Ok(PhoenixTeamPick::Cancelled));
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn the_picker_search_filters_and_picks_the_surviving_row() {
         "the personal row is filtered out too: {rows:?}"
     );
     panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(PrimeTeamPick::Team(acme())));
+    assert_eq!(answer.try_recv(), Ok(PhoenixTeamPick::Team(acme())));
     let (mut panel, _answer) = mount_teams(vec![acme()], None);
     for character in "personal".chars() {
         panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
@@ -382,7 +382,7 @@ fn the_picker_navigation_clamps_instead_of_wrapping() {
     panel.handle_key("enter", &kb(), &mut sink());
     assert_eq!(
         answer.try_recv(),
-        Ok(PrimeTeamPick::PersonalAccount),
+        Ok(PhoenixTeamPick::PersonalAccount),
         "up clamps at the personal row (index 0)"
     );
     let (mut panel, mut answer) = mount_teams(vec![acme()], None);
@@ -391,7 +391,7 @@ fn the_picker_navigation_clamps_instead_of_wrapping() {
     panel.handle_key("enter", &kb(), &mut sink());
     assert_eq!(
         answer.try_recv(),
-        Ok(PrimeTeamPick::Team(acme())),
+        Ok(PhoenixTeamPick::Team(acme())),
         "down clamps at the last row"
     );
 }
@@ -409,7 +409,7 @@ async fn a_dropped_prompt_reply_cancels_the_flow() {
     );
     assert_eq!(
         handle.select_team(vec![acme()], None).await,
-        PrimeTeamPick::Cancelled
+        PhoenixTeamPick::Cancelled
     );
 }
 
@@ -422,7 +422,7 @@ fn a_paste_payload_lands_in_the_mounted_field() {
     let (mut panel, mut answer) = mount_teams(vec![acme()], None);
     panel.handle_paste("acme");
     panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(PrimeTeamPick::Team(acme())));
+    assert_eq!(answer.try_recv(), Ok(PhoenixTeamPick::Team(acme())));
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn provider_text_is_scrubbed_never_a_terminal_sequence() {
     assert!(!joined.contains("\u{1b}]8;;"));
 
     let (mut panel, mut _answer) = mount_teams(
-        vec![PrimeTeamOption {
+        vec![PhoenixTeamOption {
             team_id: "t".to_string(),
             name: "A\u{1b}[2J Corp".to_string(),
             slug: Some("s\u{7}".to_string()),
@@ -476,7 +476,7 @@ fn the_auth_url_link_carries_the_url_as_display_text() {
 
 #[test]
 fn the_session_chrome_is_the_ts_inline_panel() {
-    let mut panel = AuthPanel::new("Login to Prime Inference");
+    let mut panel = AuthPanel::new("Login to Phoenix Inference");
     let rows = frame_text(&mut panel);
     assert_eq!(
         rows.len(),
@@ -488,14 +488,14 @@ fn the_session_chrome_is_the_ts_inline_panel() {
         "the rule opens the panel: {rows:?}"
     );
     assert_eq!(
-        rows[1], " Login to Prime Inference",
+        rows[1], " Login to Phoenix Inference",
         "the muted 1-space title"
     );
     panel.push_progress("Opening the browser challenge...");
     let rows = frame_text(&mut panel);
     assert_eq!(rows[2], "", "the startContent blank opens the body");
     assert!(
-        !rows.iter().any(|row| row == " Login to Prime Inference  "),
+        !rows.iter().any(|row| row == " Login to Phoenix Inference  "),
         "no 2-space raw title rides the panel"
     );
     assert!(
@@ -508,7 +508,7 @@ fn the_session_chrome_is_the_ts_inline_panel() {
 
 #[test]
 fn the_onboarding_panel_is_chrome_less() {
-    let mut panel = AuthPanel::onboarding("Login to Prime Inference");
+    let mut panel = AuthPanel::onboarding("Login to Phoenix Inference");
     let rows = frame_text(&mut panel);
     assert!(
         rows.is_empty(),
@@ -525,7 +525,7 @@ fn the_onboarding_panel_is_chrome_less() {
     assert!(
         !rows
             .iter()
-            .any(|row| row.contains("Login to Prime Inference")),
+            .any(|row| row.contains("Login to Phoenix Inference")),
         "no title rides the onboarding dialog: {rows:?}"
     );
     assert_eq!(rows[0], "");
@@ -624,7 +624,7 @@ fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
 
 #[test]
 fn escape_on_a_url_screen_marks_the_flow_cancelled() {
-    let mut panel = AuthPanel::onboarding("Login to Prime Inference");
+    let mut panel = AuthPanel::onboarding("Login to Phoenix Inference");
     let handle = AuthPanelHandle::new(mpsc::unbounded_channel().0);
     let cancel = handle.cancel_signal();
     panel.set_cancel_signal(cancel.clone());
@@ -642,7 +642,7 @@ fn escape_on_a_url_screen_marks_the_flow_cancelled() {
 
 #[test]
 fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
-    let mut panel = AuthPanel::onboarding("Login to Prime Inference");
+    let mut panel = AuthPanel::onboarding("Login to Phoenix Inference");
     panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
     panel.handle_key("c", &kb(), &mut sink());
     let rows = frame_text(&mut panel);

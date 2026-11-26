@@ -137,7 +137,7 @@ impl SessionUi {
                 let credential = traces.0.credential().await;
                 if credential.is_none() {
                     self.error_row(
-                        "Trace sharing needs a Prime API key. Run /traces login.",
+                        "Trace sharing needs a Phoenix API key. Run /traces login.",
                         view,
                     );
                     return Ok(());
@@ -153,7 +153,7 @@ impl SessionUi {
                 let credential = traces.0.credential().await;
                 if credential.is_none() {
                     self.error_row(
-                        "Trace sharing needs a Prime API key. Run /traces login.",
+                        "Trace sharing needs a Phoenix API key. Run /traces login.",
                         view,
                     );
                     return Ok(());
@@ -256,7 +256,7 @@ impl SessionUi {
                 if matches!(intent, Some(TracesLoginIntent::Enable)) {
                     let credential = traces.0.credential().await;
                     if credential.is_none() {
-                        self.error_row("Trace sharing needs a Prime API key.", view);
+                        self.error_row("Trace sharing needs a Phoenix API key.", view);
                     } else {
                         let state = self.connection_state(view).await;
                         let session_file = state

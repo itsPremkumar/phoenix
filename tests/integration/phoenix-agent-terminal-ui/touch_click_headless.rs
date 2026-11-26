@@ -315,7 +315,7 @@ fn attach_data(id: &str) -> Value {
 
 fn model(id: &str, name: &str) -> Model {
     serde_json::from_value(serde_json::json!({
-        "id": id, "name": name, "api": "openai-completions", "provider": "prime-inference",
+        "id": id, "name": name, "api": "openai-completions", "provider": "phoenix-inference",
         "baseUrl": "https://example.invalid/v1", "reasoning": false,
         "input": ["text"],
         "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },

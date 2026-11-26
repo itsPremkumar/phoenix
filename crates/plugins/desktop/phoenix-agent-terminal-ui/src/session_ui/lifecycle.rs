@@ -831,7 +831,7 @@ mod backfill_tests {
                             "summary": {
                                 "id": "s1", "cwd": "/tmp",
                                 "modelFallbackMessage":
-                                    "Default model prime-inference/internal/glm-5.3-fast is not available. Using prime-inference/z-ai/glm-5.3",
+                                    "Default model phoenix-inference/internal/glm-5.3-fast is not available. Using phoenix-inference/z-ai/glm-5.3",
                             },
                             "state": {"sessionId": "s1", "cwd": "/tmp", "isStreaming": false},
                             "messages": [], "lastEventSequence": 0,
@@ -893,7 +893,7 @@ mod backfill_tests {
             .collect();
         assert_eq!(
             warnings,
-            vec!["\u{26a0} Default model prime-inference/internal/glm-5.3-fast is not available. Using prime-inference/z-ai/glm-5.3".to_string()],
+            vec!["\u{26a0} Default model phoenix-inference/internal/glm-5.3-fast is not available. Using phoenix-inference/z-ai/glm-5.3".to_string()],
             "the startup fallback warns once at the open"
         );
         session.rebuild_view(&mut view, &RebuildKind::Resync);

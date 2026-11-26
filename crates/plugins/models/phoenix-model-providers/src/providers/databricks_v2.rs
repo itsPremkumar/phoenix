@@ -645,8 +645,8 @@ mod tests {
     #[test]
     fn always_on_effort_mapping_preserves_supported_values() {
         for model in [
-            "catalog.schema.goose-glm-5-3",
-            "catalog.schema.goose-kimi-k3",
+            "catalog.schema.phoenix-glm-5-3",
+            "catalog.schema.phoenix-kimi-k3",
         ] {
             for (effort, expected) in [
                 (None, "max"),
@@ -681,7 +681,7 @@ mod tests {
         for model in [
             "databricks-gpt-5-5",
             "databricks-gpt5",
-            "data_workflow_tools.goose.goose-gpt-6-astra",
+            "data_workflow_tools.phoenix.phoenix-gpt-6-astra",
         ] {
             assert_eq!(
                 DatabricksV2Provider::route_for_model(model),
@@ -694,7 +694,7 @@ mod tests {
             "databricks-claude-opus-4-7",
             "databricks-claude-sonnet-4-6",
             "catalog.schema.claude-alias",
-            "data_workflow_tools.goose.goose-claude-fable-5-1",
+            "data_workflow_tools.phoenix.phoenix-claude-fable-5-1",
         ] {
             assert_eq!(
                 DatabricksV2Provider::route_for_model(model),
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     fn detects_gemini_only_from_the_model_service_name() {
         assert!(DatabricksV2Provider::is_gemini_model_service(
-            "catalog.schema.goose-Gemini-3-pro"
+            "catalog.schema.phoenix-gemini-3-pro"
         ));
         for model in ["team.gemini.kimi-chat", "databricks-gemini-3-pro"] {
             assert!(
@@ -921,7 +921,7 @@ mod tests {
 
         #[tokio::test]
         async fn model_service_gpt_6_uses_responses_route_and_preserves_fqn() {
-            let model = "data_workflow_tools.goose.goose-gpt-6-astra";
+            let model = "data_workflow_tools.phoenix.phoenix-gpt-6-astra";
             let completed = format!(
                 r#"data: {{"type":"response.completed","sequence_number":1,"response":{{"id":"resp_1","object":"response","created_at":0,"status":"completed","model":"{model}","output":[],"usage":{{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}}}}"#
             );
@@ -948,7 +948,7 @@ mod tests {
 
         #[tokio::test]
         async fn model_service_claude_uses_messages_route_with_cache_breakpoints() {
-            let model = "data_workflow_tools.goose.goose-claude-fable-5-1";
+            let model = "data_workflow_tools.phoenix.phoenix-claude-fable-5-1";
             let body = concat!(
                 r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#,
                 "\n",
@@ -990,8 +990,8 @@ mod tests {
                 .expect("Claude model service should use the Anthropic Messages API");
         }
 
-        #[test_case::test_case("catalog.schema.goose-glm-5-3" ; "glm 5.3")]
-        #[test_case::test_case("catalog.schema.goose-kimi-k3" ; "kimi k3")]
+        #[test_case::test_case("catalog.schema.phoenix-glm-5-3" ; "glm 5.3")]
+        #[test_case::test_case("catalog.schema.phoenix-kimi-k3" ; "kimi k3")]
         #[tokio::test]
         async fn model_service_forwards_reasoning_effort(model: &str) {
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -1025,7 +1025,7 @@ mod tests {
 
         #[tokio::test]
         async fn gemini_model_service_omits_stream_options_and_keeps_usage() {
-            let model = "catalog.schema.goose-gemini-3-pro";
+            let model = "catalog.schema.phoenix-gemini-3-pro";
             let delta = format!(
                 r#"data: {{"model":"{model}","choices":[{{"delta":{{"content":"Hello"}},"finish_reason":null}}]}}"#
             );
@@ -1063,7 +1063,7 @@ mod tests {
 
         #[tokio::test]
         async fn non_gemini_model_service_keeps_stream_options() {
-            let model = "catalog.schema.goose-kimi-k3";
+            let model = "catalog.schema.phoenix-kimi-k3";
             let body = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 
             let server = MockServer::start().await;
@@ -1197,7 +1197,7 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                     "model_services": [
                         {"name": "model-services/catalog.schema.shared-model"},
-                        {"name": "model-services/data.goose.goose-kimi-k3"}
+                        {"name": "model-services/data.phoenix.phoenix-kimi-k3"}
                     ]
                 })))
                 .expect(1)
@@ -1210,7 +1210,7 @@ mod tests {
                 models,
                 vec![
                     "catalog.schema.shared-model",
-                    "data.goose.goose-kimi-k3",
+                    "data.phoenix.phoenix-kimi-k3",
                     "databricks-gpt-5-5",
                 ]
             );

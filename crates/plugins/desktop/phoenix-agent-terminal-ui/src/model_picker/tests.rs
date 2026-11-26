@@ -36,58 +36,58 @@ fn opus_map() -> &'static str {
 
 fn battery_catalog() -> Vec<Model> {
     vec![
-        model("prime-inference", "mock-1", "Mock 1", false, None),
+        model("phoenix-inference", "mock-1", "Mock 1", false, None),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-fable-5",
             "Claude Fable 5",
             true,
             Some(fable_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-haiku-4.5",
             "Claude Haiku 4.5",
             true,
             Some(high_only_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.6",
             "Claude Opus 4.6",
             true,
             Some(opus_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.7",
             "Claude Opus 4.7",
             true,
             Some(opus_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.8",
             "Claude Opus 4.8",
             true,
             Some(opus_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-sonnet-4.5",
             "Claude Sonnet 4.5",
             true,
             Some(high_only_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-sonnet-4.6",
             "Claude Sonnet 4.6",
             true,
             Some(opus_map()),
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "deepseek/deepseek-v4",
             "Deepseek V4",
             false,
@@ -98,13 +98,13 @@ fn battery_catalog() -> Vec<Model> {
 
 fn current() -> CurrentModel {
     CurrentModel {
-        provider: "prime-inference".to_string(),
+        provider: "phoenix-inference".to_string(),
         model_id: "mock-1".to_string(),
     }
 }
 
 fn configured() -> HashSet<String> {
-    ["prime-inference".to_string()].into_iter().collect()
+    ["phoenix-inference".to_string()].into_iter().collect()
 }
 
 fn picker_options(catalog: Vec<Model>) -> ModelPickerOptions {
@@ -193,7 +193,7 @@ fn scope_toggles_between_the_scoped_list_and_the_catalog() {
 fn a_scope_the_catalog_cannot_resolve_still_scopes() {
     let catalog = battery_catalog();
     let mut options = picker_options(catalog);
-    options.scoped_models = vec!["prime-inference/mock-9".to_string()];
+    options.scoped_models = vec!["phoenix-inference/mock-9".to_string()];
     let mut picker = ModelPicker::new(options);
     assert!(picker.has_scoped_models(), "the session's scope counts");
     assert_eq!(picker.filtered_len(), 0, "the scoped side has no rows yet");
@@ -213,7 +213,7 @@ fn a_scope_the_catalog_cannot_resolve_still_scopes() {
         "alt+s returns to the scoped side"
     );
     let mut refreshed = battery_catalog();
-    refreshed.push(model("prime-inference", "mock-9", "Mock 9", false, None));
+    refreshed.push(model("phoenix-inference", "mock-9", "Mock 9", false, None));
     picker.update_state(None, refreshed, configured());
     assert_eq!(
         picker.filtered_len(),
@@ -233,17 +233,17 @@ fn renders_the_ts_inline_panel_shape() {
     assert_eq!(
         rows[3],
         format!(
-            "\u{203a} Mock 1{}current \u{b7} prime-inference",
-            " ".repeat(87)
+            "\u{203a} Mock 1{}current \u{b7} phoenix-inference",
+            " ".repeat(85)
         )
     );
     let effort_row = |name: &str, squares: &str, label: &str| {
         let name_pad = " ".repeat(17 - name.chars().count());
         let label_pad = " ".repeat(6 - label.chars().count());
         format!(
-            "  {name}{name_pad}{}  {squares}   {label}{label_pad}{}prime-inference",
+            "  {name}{name_pad}{}  {squares}   {label}{label_pad}{}phoenix-inference",
             " ".repeat(33),
-            " ".repeat(37),
+            " ".repeat(35),
         )
     };
     assert_eq!(
@@ -305,7 +305,7 @@ fn enter_applies_the_selection() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "mock-1".to_string(),
             effort: None,
         }))
@@ -320,7 +320,7 @@ fn typed_filter_selects_the_match_and_enter_applies_it() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "anthropic/claude-haiku-4.5".to_string(),
             effort: None,
         }))
@@ -369,7 +369,7 @@ fn typing_into_the_picker_filters_and_resets_the_selection() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "mock-1".to_string(),
             effort: None,
         }))
@@ -396,7 +396,7 @@ fn navigation_wraps_and_enter_applies_the_moved_selection() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "deepseek/deepseek-v4".to_string(),
             effort: None,
         }))
@@ -406,7 +406,7 @@ fn navigation_wraps_and_enter_applies_the_moved_selection() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "anthropic/claude-fable-5".to_string(),
             effort: None,
         }))
@@ -423,7 +423,7 @@ fn left_right_adjust_the_selected_effort_and_enter_carries_it() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "anthropic/claude-fable-5".to_string(),
             effort: Some("low".to_string()),
         }))
@@ -445,7 +445,7 @@ fn a_nonempty_filter_keeps_arrows_on_the_search_cursor() {
 #[test]
 fn unconfigured_providers_mark_require_sign_in_and_sort_last() {
     let catalog = vec![
-        model("prime-inference", "mock-1", "Mock 1", false, None),
+        model("phoenix-inference", "mock-1", "Mock 1", false, None),
         model(
             "other",
             "unconfigured-model",
@@ -472,7 +472,7 @@ fn update_state_keeps_the_selection_on_the_surviving_model() {
     let mut catalog = battery_catalog();
     catalog.pop();
     catalog.push(model(
-        "prime-inference",
+        "phoenix-inference",
         "new/model",
         "New Model",
         false,
@@ -486,9 +486,9 @@ fn update_state_keeps_the_selection_on_the_surviving_model() {
 #[test]
 fn the_effort_seed_clamps_to_the_model_levels() {
     let catalog = vec![
-        model("prime-inference", "mock-1", "Mock 1", false, None),
+        model("phoenix-inference", "mock-1", "Mock 1", false, None),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-haiku-4.5",
             "Claude Haiku 4.5",
             true,
@@ -505,7 +505,7 @@ fn paging_moves_by_the_visible_window() {
     let mut catalog = battery_catalog();
     for extra in 0..20 {
         catalog.push(model(
-            "prime-inference",
+            "phoenix-inference",
             &format!("extra/{extra}"),
             "Extra",
             false,
@@ -526,9 +526,9 @@ fn paging_moves_by_the_visible_window() {
 fn the_sorted_order_matches_the_ts_chain() {
     let catalog = vec![
         model("other", "b-model", "B", false, None),
-        model("prime-inference", "z-model-2", "Z2", false, None),
-        model("prime-inference", "z-model-10", "Z10", false, None),
-        model("prime-inference", "mock-1", "Mock 1", false, None),
+        model("phoenix-inference", "z-model-2", "Z2", false, None),
+        model("phoenix-inference", "z-model-10", "Z10", false, None),
+        model("phoenix-inference", "mock-1", "Mock 1", false, None),
     ];
     let mut options = picker_options(catalog);
     options.current = Some(current());
@@ -572,7 +572,7 @@ fn paste_edits_the_filter_like_the_ts_input() {
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: "prime-inference".to_string(),
+            provider: "phoenix-inference".to_string(),
             model_id: "mock-1".to_string(),
             effort: None,
         }))
@@ -663,28 +663,28 @@ fn version_desc_orders_runs_newest_first() {
 fn search_ranks_version_descending() {
     let catalog = vec![
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.7",
             "Claude Opus 4.7",
             false,
             None,
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-5.5",
             "Claude Opus 5.5",
             false,
             None,
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-5-5",
             "Claude Opus 5 5",
             false,
             None,
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4-5-20251101",
             "Claude Opus 4.5 Snapshot",
             false,
@@ -708,7 +708,7 @@ fn search_ranks_version_descending() {
 fn search_keeps_logged_in_providers_above_newer_matches() {
     let catalog = vec![
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.7",
             "Claude Opus 4.7",
             false,
@@ -730,14 +730,14 @@ fn search_keeps_logged_in_providers_above_newer_matches() {
 fn search_ranks_version_above_the_current_model() {
     let catalog = vec![
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.7",
             "Claude Opus 4.7",
             false,
             None,
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.8",
             "Claude Opus 4.8",
             false,
@@ -746,7 +746,7 @@ fn search_ranks_version_above_the_current_model() {
     ];
     let mut options = picker_options(catalog);
     options.current = Some(CurrentModel {
-        provider: "prime-inference".to_string(),
+        provider: "phoenix-inference".to_string(),
         model_id: "anthropic/claude-opus-4.7".to_string(),
     });
     let mut picker = ModelPicker::new(options);
@@ -761,14 +761,14 @@ fn search_ranks_version_above_the_current_model() {
 fn search_keeps_recent_use_within_an_equal_version() {
     let catalog = vec![
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4-7",
             "Claude Opus 4 7",
             false,
             None,
         ),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "anthropic/claude-opus-4.7",
             "Claude Opus 4.7",
             false,
@@ -777,7 +777,7 @@ fn search_keeps_recent_use_within_an_equal_version() {
     ];
     let mut options = picker_options(catalog);
     options.current = None;
-    options.recent_models = vec!["prime-inference/anthropic/claude-opus-4.7".to_string()];
+    options.recent_models = vec!["phoenix-inference/anthropic/claude-opus-4.7".to_string()];
     let mut picker = ModelPicker::new(options);
     picker.set_query("opus");
     assert_eq!(
@@ -789,10 +789,10 @@ fn search_keeps_recent_use_within_an_equal_version() {
 #[test]
 fn search_compares_version_numbers_and_leaves_unversioned_ids_last() {
     let catalog = vec![
-        model("prime-inference", "z-model-2", "Z Model 2", false, None),
-        model("prime-inference", "z-model-10", "Z Model 10", false, None),
+        model("phoenix-inference", "z-model-2", "Z Model 2", false, None),
+        model("phoenix-inference", "z-model-10", "Z Model 10", false, None),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "z-model-next",
             "Z Model Next",
             false,
@@ -810,9 +810,9 @@ fn search_compares_version_numbers_and_leaves_unversioned_ids_last() {
 #[test]
 fn search_ranks_preview_suffixed_ids_by_their_version() {
     let catalog = vec![
-        model("prime-inference", "tencent/hy3", "HY3", false, None),
+        model("phoenix-inference", "tencent/hy3", "HY3", false, None),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "tencent/hy4-preview",
             "HY4 Preview",
             false,
@@ -830,9 +830,9 @@ fn search_ranks_preview_suffixed_ids_by_their_version() {
 #[test]
 fn search_preserves_overlong_version_runs() {
     let catalog = vec![
-        model("prime-inference", "model-2", "Model Two", false, None),
+        model("phoenix-inference", "model-2", "Model Two", false, None),
         model(
-            "prime-inference",
+            "phoenix-inference",
             "model-18446744073709551616",
             "Model Oversized",
             false,

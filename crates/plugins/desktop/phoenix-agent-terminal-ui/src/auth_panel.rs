@@ -22,10 +22,10 @@ use render::verification_code;
 
 mod picker;
 
-use picker::{PickerSegment, PrimeTeamPicker};
+use picker::{PickerSegment, PhoenixTeamPicker};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrimeTeamOption {
+pub struct PhoenixTeamOption {
     pub team_id: String,
     pub name: String,
     pub slug: Option<String>,
@@ -34,8 +34,8 @@ pub struct PrimeTeamOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PrimeTeamPick {
-    Team(PrimeTeamOption),
+pub enum PhoenixTeamPick {
+    Team(PhoenixTeamOption),
     PersonalAccount,
     Cancelled,
 }
@@ -73,9 +73,9 @@ pub enum AuthPanelRequest {
         reply: oneshot::Sender<Option<String>>,
     },
     SelectTeam {
-        teams: Vec<PrimeTeamOption>,
+        teams: Vec<PhoenixTeamOption>,
         current: Option<String>,
-        reply: oneshot::Sender<PrimeTeamPick>,
+        reply: oneshot::Sender<PhoenixTeamPick>,
     },
     ProviderSettled {
         provider: String,
@@ -237,11 +237,11 @@ impl AuthPanelHandle {
 
     pub async fn select_team(
         &self,
-        teams: Vec<PrimeTeamOption>,
+        teams: Vec<PhoenixTeamOption>,
         current: Option<&str>,
-    ) -> PrimeTeamPick {
+    ) -> PhoenixTeamPick {
         if self.cancelled() {
-            return PrimeTeamPick::Cancelled;
+            return PhoenixTeamPick::Cancelled;
         }
         let (reply, answer) = oneshot::channel();
         self.send(AuthPanelRequest::SelectTeam {
@@ -250,8 +250,8 @@ impl AuthPanelHandle {
             reply,
         });
         tokio::select! {
-            picked = answer => picked.unwrap_or(PrimeTeamPick::Cancelled),
-            () = self.cancelled_wait() => PrimeTeamPick::Cancelled,
+            picked = answer => picked.unwrap_or(PhoenixTeamPick::Cancelled),
+            () = self.cancelled_wait() => PhoenixTeamPick::Cancelled,
         }
     }
 
@@ -270,9 +270,9 @@ const PREFERRED_VISIBLE_TEAMS: usize = 8;
 
 const TOKEN_PLACEHOLDER: &str = "Paste token";
 
-const TEAM_PANEL_TITLE: &str = "Select a Prime Team:";
+const TEAM_PANEL_TITLE: &str = "Select a Phoenix Team:";
 
-const TEAM_PANEL_SUBTITLE: &str = "Choose which account pays for Prime Inference usage.";
+const TEAM_PANEL_SUBTITLE: &str = "Choose which account pays for Phoenix Inference usage.";
 
 const TEAM_SEARCH_PLACEHOLDER: &str = "Search teams";
 
@@ -322,8 +322,8 @@ enum PanelInput {
         reply: Option<oneshot::Sender<Option<String>>>,
     },
     Teams {
-        picker: PrimeTeamPicker,
-        reply: Option<oneshot::Sender<PrimeTeamPick>>,
+        picker: PhoenixTeamPicker,
+        reply: Option<oneshot::Sender<PhoenixTeamPick>>,
     },
 }
 
@@ -411,9 +411,9 @@ impl AuthPanel {
 
     pub fn mount_teams(
         &mut self,
-        teams: Vec<PrimeTeamOption>,
+        teams: Vec<PhoenixTeamOption>,
         current: Option<String>,
-        reply: oneshot::Sender<PrimeTeamPick>,
+        reply: oneshot::Sender<PhoenixTeamPick>,
     ) {
         self.title = TEAM_PANEL_TITLE.to_string();
         self.subtitle = Some(TEAM_PANEL_SUBTITLE.to_string());
@@ -424,7 +424,7 @@ impl AuthPanel {
         self.auth_instructions = None;
         self.copy_status = None;
         self.notice = None;
-        let mut picker = PrimeTeamPicker {
+        let mut picker = PhoenixTeamPicker {
             teams,
             current,
             search: SearchInput::new(),
@@ -493,7 +493,7 @@ impl AuthPanel {
             PanelInput::Teams { picker, reply } => {
                 if kb.matches(key, "tui.select.cancel") {
                     if let Some(reply) = reply.take() {
-                        let _ = reply.send(PrimeTeamPick::Cancelled);
+                        let _ = reply.send(PhoenixTeamPick::Cancelled);
                     }
                     answered = true;
                 } else if kb.matches(key, "tui.select.up") && !picker.filtered.is_empty() {

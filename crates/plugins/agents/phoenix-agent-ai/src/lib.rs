@@ -22,7 +22,7 @@ pub mod registry;
 mod stream;
 
 #[cfg(test)]
-mod prime_inference_differential_test;
+mod phoenix_inference_differential_test;
 
 pub use event_stream::{AssistantMessageEventExt, AssistantMessageEventStream};
 pub use phoenix_provider_types::formats;
