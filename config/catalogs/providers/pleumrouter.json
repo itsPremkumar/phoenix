@@ -7,8 +7,8 @@
   "base_url": "https://router.pleum.ai/v1",
   "catalog_provider_id": "pleumrouter",
   "headers": {
-    "http-referer": "https://goose-docs.ai",
-    "x-title": "goose"
+    "http-referer": "https://github.com/itsPremkumar/phoenix",
+    "x-title": "phoenix"
   },
   "models": [
     { "name": "deepseek-v4-pro", "context_limit": 1000000 },

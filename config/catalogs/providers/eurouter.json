@@ -6,8 +6,8 @@
   "api_key_env": "EUROUTER_API_KEY",
   "base_url": "https://api.eurouter.ai/api/v1",
   "headers": {
-    "http-referer": "https://goose-docs.ai",
-    "x-eurouter-title": "goose"
+    "http-referer": "https://github.com/itsPremkumar/phoenix",
+    "x-eurouter-title": "phoenix"
   },
   "models": [
     { "name": "mistral-large-3", "context_limit": 262144 },
