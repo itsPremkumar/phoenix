@@ -278,15 +278,14 @@ impl Store {
         _owner_id: Option<&str>,
         label: Option<&str>,
     ) -> phoenix_core::Result<crate::channels::ChannelBinding> {
-        let thread_id = thread_id.to_string();
         self.repositories
-            .core
-            .get_thread_for_owner(&thread_id, &self.owner_id)
+            .conversations
+            .get_thread(thread_id.clone())
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "thread",
-                id: thread_id.clone(),
+                id: thread_id.to_string(),
             })?;
         let ledger = &self.repositories.capability_ledger;
         let id = channel_ledger_id("chanbind", &[channel, chat_id]);
