@@ -1,5 +1,5 @@
 {
-    "generated":  "2026-11-25T03:22:27.7015950Z",
+    "generated":  "2026-11-25T09:37:51.8870455Z",
     "total":  322,
     "results":  [
                     {
@@ -8,7 +8,7 @@
                         "crate":  "phoenix-api-parity-peer-ext",
                         "status":  200,
                         "len":  1054,
-                        "hash":  "2C50605EE538",
+                        "hash":  "6A4142E8FE2A",
                         "error":  ""
                     },
                     {
@@ -17,7 +17,7 @@
                         "crate":  "phoenix-api-parity-peer-ext",
                         "status":  200,
                         "len":  1054,
-                        "hash":  "FC16FC2F7A60",
+                        "hash":  "672901B78848",
                         "error":  ""
                     },
                     {
@@ -79,8 +79,8 @@
                         "path":  "/api/apex/mode",
                         "crate":  "phoenix-api-company-apex",
                         "status":  200,
-                        "len":  307,
-                        "hash":  "2BB71126452B",
+                        "len":  387,
+                        "hash":  "918DE0FFBA3F",
                         "error":  ""
                     },
                     {
@@ -88,8 +88,8 @@
                         "path":  "/api/apex/policy",
                         "crate":  "phoenix-api-company-apex",
                         "status":  200,
-                        "len":  1240,
-                        "hash":  "5D38575C7B21",
+                        "len":  1239,
+                        "hash":  "C4275D8ABA8C",
                         "error":  ""
                     },
                     {
@@ -97,8 +97,8 @@
                         "path":  "/api/apex/status",
                         "crate":  "phoenix-api-company-apex",
                         "status":  200,
-                        "len":  703,
-                        "hash":  "34C87AB36ACF",
+                        "len":  716,
+                        "hash":  "9E1E198961F8",
                         "error":  ""
                     },
                     {
@@ -196,8 +196,8 @@
                         "path":  "/api/autonomy/sentinel/reports",
                         "crate":  "phoenix-api-parity-ext",
                         "status":  200,
-                        "len":  24,
-                        "hash":  "C8E0EB67F4A1",
+                        "len":  411,
+                        "hash":  "4C2715558491",
                         "error":  ""
                     },
                     {
@@ -214,8 +214,8 @@
                         "path":  "/api/autonomy/status",
                         "crate":  "phoenix-api-parity-ext",
                         "status":  200,
-                        "len":  96,
-                        "hash":  "1669ED3E8BAB",
+                        "len":  190,
+                        "hash":  "9F7F3F75FE74",
                         "error":  ""
                     },
                     {
@@ -223,8 +223,8 @@
                         "path":  "/api/autopilot/status",
                         "crate":  "phoenix-api-cognitive",
                         "status":  200,
-                        "len":  114,
-                        "hash":  "2C8308E59953",
+                        "len":  113,
+                        "hash":  "7D361B40508F",
                         "error":  ""
                     },
                     {
@@ -286,8 +286,8 @@
                         "path":  "/api/bots/health/overview",
                         "crate":  "phoenix-api-company-workforce",
                         "status":  200,
-                        "len":  254,
-                        "hash":  "B6DCB09DA8C2",
+                        "len":  257,
+                        "hash":  "D36A9852464F",
                         "error":  ""
                     },
                     {
@@ -323,17 +323,17 @@
                         "crate":  "phoenix-api-parity-rest",
                         "status":  200,
                         "len":  280,
-                        "hash":  "E193E6A46F8B",
+                        "hash":  "4EC1A3D2DA31",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/brain/files",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  500,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                        "status":  200,
+                        "len":  1443,
+                        "hash":  "18B9F15E5169",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -447,10 +447,10 @@
                         "method":  "GET",
                         "path":  "/api/channels/bindings",
                         "crate":  "phoenix-api",
-                        "status":  500,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "3F5FC290DFAB",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -575,7 +575,7 @@
                         "crate":  "phoenix-api-parity-rest",
                         "status":  200,
                         "len":  258,
-                        "hash":  "B8283CEE4E1B",
+                        "hash":  "5C0F7CFF5792",
                         "error":  ""
                     },
                     {
@@ -638,7 +638,7 @@
                         "crate":  "phoenix-api-parity-completion",
                         "status":  200,
                         "len":  503,
-                        "hash":  "509D921D9159",
+                        "hash":  "6FA338B06761",
                         "error":  ""
                     },
                     {
@@ -674,7 +674,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  129,
-                        "hash":  "AC4508EFD6D8",
+                        "hash":  "8849BB86B34D",
                         "error":  ""
                     },
                     {
@@ -755,7 +755,7 @@
                         "crate":  "phoenix-api",
                         "status":  200,
                         "len":  6428,
-                        "hash":  "1A59BFBB8E5C",
+                        "hash":  "D37EC76A37F9",
                         "error":  ""
                     },
                     {
@@ -916,8 +916,8 @@
                         "path":  "/api/evolution/update-state",
                         "crate":  "phoenix-api-parity-ext",
                         "status":  200,
-                        "len":  85,
-                        "hash":  "D18AA2D6A0BD",
+                        "len":  477,
+                        "hash":  "B3DEFAA7B450",
                         "error":  ""
                     },
                     {
@@ -960,19 +960,19 @@
                         "method":  "GET",
                         "path":  "/api/feedback",
                         "crate":  "phoenix-api-evolution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "C058A385438E",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/feedback/opportunities",
                         "crate":  "phoenix-api-evolution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  30,
+                        "hash":  "7916879E3AA4",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -987,10 +987,10 @@
                         "method":  "GET",
                         "path":  "/api/file-write-intents",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  21,
+                        "hash":  "52D743435CEB",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1114,8 +1114,8 @@
                         "path":  "/api/integrations/lark/status",
                         "crate":  "phoenix-api-parity-ext",
                         "status":  200,
-                        "len":  60,
-                        "hash":  "2804BB44E8C3",
+                        "len":  379,
+                        "hash":  "992E2EDD191D",
                         "error":  ""
                     },
                     {
@@ -1149,10 +1149,10 @@
                         "method":  "GET",
                         "path":  "/api/intelligence/experts",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  704,
+                        "hash":  "66106AFBD190",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1185,10 +1185,10 @@
                         "method":  "GET",
                         "path":  "/api/intelligence/health",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  151,
+                        "hash":  "E096435FF7F7",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1257,10 +1257,10 @@
                         "method":  "GET",
                         "path":  "/api/intelligence/regressions",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The request was aborted: The request was canceled."
+                        "status":  200,
+                        "len":  83,
+                        "hash":  "1559772B433C",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1277,17 +1277,17 @@
                         "crate":  "phoenix-api-parity-rest",
                         "status":  200,
                         "len":  636,
-                        "hash":  "92C348162346",
+                        "hash":  "5EE96AC7101C",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/intelligence/state",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  702,
+                        "hash":  "823478731DC8",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1339,8 +1339,8 @@
                         "path":  "/api/letta/dreams",
                         "crate":  "phoenix-api-cognitive",
                         "status":  200,
-                        "len":  11,
-                        "hash":  "8FE32E407A10",
+                        "len":  184,
+                        "hash":  "64D5D9AB86BB",
                         "error":  ""
                     },
                     {
@@ -1356,19 +1356,19 @@
                         "method":  "GET",
                         "path":  "/api/letta/memfs",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  118,
+                        "hash":  "6C688D46B3AC",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/letta/memfs/commits",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  175,
+                        "hash":  "EF253BE4C570",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1383,28 +1383,28 @@
                         "method":  "GET",
                         "path":  "/api/letta/search",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  64,
+                        "hash":  "065D97F5C708",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/letta/status",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  140,
+                        "hash":  "3D82D4F4A66F",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/letta/subagents",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  1406,
+                        "hash":  "7ACF5D06DC46",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1419,19 +1419,19 @@
                         "method":  "GET",
                         "path":  "/api/live-sources",
                         "crate":  "phoenix-api-collaboration",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  7148,
+                        "hash":  "715F76FAF305",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/mcp/config",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  159,
+                        "hash":  "9CD89CF8D150",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1447,8 +1447,8 @@
                         "path":  "/api/memory",
                         "crate":  "phoenix-api",
                         "status":  200,
-                        "len":  11,
-                        "hash":  "8FE32E407A10",
+                        "len":  1892,
+                        "hash":  "3E413FC014A1",
                         "error":  ""
                     },
                     {
@@ -1473,19 +1473,19 @@
                         "method":  "GET",
                         "path":  "/api/memory/cognitive/overview",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  185,
+                        "hash":  "12A440AE84F8",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/config",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  163,
+                        "hash":  "FC92098A2D87",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1500,37 +1500,37 @@
                         "method":  "GET",
                         "path":  "/api/memory/decay",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  609,
+                        "hash":  "C58B54F6A054",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/export",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  1987,
+                        "hash":  "D58B9FFEEE0C",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/extraction/health",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
+                        "status":  500,
                         "len":  0,
                         "hash":  "",
-                        "error":  "The operation has timed out."
+                        "error":  "The remote server returned an error: (500) Internal Server Error."
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/facts",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1545,19 +1545,19 @@
                         "method":  "GET",
                         "path":  "/api/memory/health",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  216,
+                        "hash":  "0FA4BA7A93E2",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/overview",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  31,
+                        "hash":  "34FF81F192CF",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1581,10 +1581,10 @@
                         "method":  "GET",
                         "path":  "/api/memory/records",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  1912,
+                        "hash":  "1BAD1B217631",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1600,27 +1600,27 @@
                         "path":  "/api/memory/substrate",
                         "crate":  "phoenix-api-cognitive",
                         "status":  200,
-                        "len":  45,
-                        "hash":  "6FC9325D415D",
+                        "len":  4875,
+                        "hash":  "54BBB9FEFF05",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/substrate/export",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  4921,
+                        "hash":  "45448168196E",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/memory/summaries",
                         "crate":  "phoenix-api-cognitive",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1635,10 +1635,10 @@
                         "method":  "GET",
                         "path":  "/api/missions",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  25,
+                        "hash":  "E1C5093FA6CF",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1653,37 +1653,37 @@
                         "method":  "GET",
                         "path":  "/api/models/discovery",
                         "crate":  "phoenix-api-core",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  170136,
+                        "hash":  "09D7BFBD61D6",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/models/free/catalog",
                         "crate":  "phoenix-api",
                         "status":  200,
-                        "len":  1423,
-                        "hash":  "06556D44FA19",
+                        "len":  2221,
+                        "hash":  "0F9D97ED811A",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/models/free/router",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  1927,
+                        "hash":  "66D2161B02C4",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/models/local/health",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  175,
+                        "hash":  "415A1B7CF6D4",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1736,7 +1736,7 @@
                         "crate":  "phoenix-api-parity-ext",
                         "status":  200,
                         "len":  81,
-                        "hash":  "C6A6C8B303F7",
+                        "hash":  "05332E6FBF51",
                         "error":  ""
                     },
                     {
@@ -1779,10 +1779,10 @@
                         "method":  "GET",
                         "path":  "/api/mods/ui-cards",
                         "crate":  "phoenix-api-parity-ext",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  37,
+                        "hash":  "7D6CB2B11AB1",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1816,18 +1816,18 @@
                         "path":  "/api/notifications/unread-count",
                         "crate":  "phoenix-api-execution",
                         "status":  200,
-                        "len":  29,
-                        "hash":  "51245A24024C",
+                        "len":  30,
+                        "hash":  "7CAED42F512B",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/ops/advice",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  170,
+                        "hash":  "7924EB39360E",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1860,10 +1860,10 @@
                         "method":  "GET",
                         "path":  "/api/ops/integration-health",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  48647,
+                        "hash":  "E9B05AED49D4",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -1880,7 +1880,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  961,
-                        "hash":  "1F08F779AFDA",
+                        "hash":  "95824EE5E3B5",
                         "error":  ""
                     },
                     {
@@ -1907,7 +1907,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  62,
-                        "hash":  "FB7E82380D39",
+                        "hash":  "A38221DAF06A",
                         "error":  ""
                     },
                     {
@@ -1941,19 +1941,19 @@
                         "method":  "GET",
                         "path":  "/api/peer-network/card",
                         "crate":  "phoenix-api-parity-peer-ext",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  1054,
+                        "hash":  "57FF8F537045",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/peer-network/events",
                         "crate":  "phoenix-api-parity-rest",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  23,
+                        "hash":  "C058A385438E",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2139,10 +2139,10 @@
                         "method":  "GET",
                         "path":  "/api/recipes/runs",
                         "crate":  "phoenix-api-evolution",
-                        "status":  500,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The remote server returned an error: (500) Internal Server Error."
+                        "status":  200,
+                        "len":  11,
+                        "hash":  "8FE32E407A10",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2240,7 +2240,7 @@
                         "crate":  "phoenix-api-parity-rest",
                         "status":  200,
                         "len":  111,
-                        "hash":  "DB1B0C6036FA",
+                        "hash":  "50F9ABB2469B",
                         "error":  ""
                     },
                     {
@@ -2249,7 +2249,7 @@
                         "crate":  "phoenix-api-cognitive",
                         "status":  200,
                         "len":  2938,
-                        "hash":  "18FA3DBDE566",
+                        "hash":  "C2A2A639E7BE",
                         "error":  ""
                     },
                     {
@@ -2329,8 +2329,8 @@
                         "path":  "/api/skills/curator",
                         "crate":  "phoenix-api-evolution",
                         "status":  200,
-                        "len":  24,
-                        "hash":  "75D2B212CA76",
+                        "len":  195,
+                        "hash":  "C317725D0006",
                         "error":  ""
                     },
                     {
@@ -2490,10 +2490,10 @@
                         "method":  "GET",
                         "path":  "/api/swarms/governor/status",
                         "crate":  "phoenix-api-company-workforce",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  47,
+                        "hash":  "B9BF8338D61A",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2528,17 +2528,17 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  7827,
-                        "hash":  "B6095064112C",
+                        "hash":  "CBD9E9DEA358",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/system/history",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  295,
+                        "hash":  "8B33135C168B",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2546,7 +2546,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  438,
-                        "hash":  "AAB33C59DC91",
+                        "hash":  "CE9BF260FDD3",
                         "error":  ""
                     },
                     {
@@ -2562,10 +2562,10 @@
                         "method":  "GET",
                         "path":  "/api/system/vitals",
                         "crate":  "phoenix-api-execution",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  2625,
+                        "hash":  "FBA782FF40E5",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2600,17 +2600,17 @@
                         "crate":  "phoenix-api",
                         "status":  200,
                         "len":  72254,
-                        "hash":  "D12700CB9C4E",
+                        "hash":  "34EFAE1495D4",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/tools/permissions",
                         "crate":  "phoenix-api-integrations",
-                        "status":  0,
+                        "status":  500,
                         "len":  0,
                         "hash":  "",
-                        "error":  "The operation has timed out."
+                        "error":  "The remote server returned an error: (500) Internal Server Error."
                     },
                     {
                         "method":  "GET",
@@ -2618,17 +2618,17 @@
                         "crate":  "phoenix-api",
                         "status":  200,
                         "len":  8965,
-                        "hash":  "5A2F8C031894",
+                        "hash":  "E45EF952B067",
                         "error":  ""
                     },
                     {
                         "method":  "GET",
                         "path":  "/api/toolsets",
                         "crate":  "phoenix-api",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  2586,
+                        "hash":  "DB7CD51E9F70",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2661,10 +2661,10 @@
                         "method":  "GET",
                         "path":  "/api/user-profile",
                         "crate":  "phoenix-api-core",
-                        "status":  0,
-                        "len":  0,
-                        "hash":  "",
-                        "error":  "The operation has timed out."
+                        "status":  200,
+                        "len":  112,
+                        "hash":  "F849B6EB56B5",
+                        "error":  ""
                     },
                     {
                         "method":  "GET",
@@ -2725,8 +2725,8 @@
                         "path":  "/api/vitals",
                         "crate":  "phoenix-api",
                         "status":  200,
-                        "len":  1495,
-                        "hash":  "EBD1AE85837E",
+                        "len":  1516,
+                        "hash":  "7024D52E46F1",
                         "error":  ""
                     },
                     {
@@ -2770,8 +2770,8 @@
                         "path":  "/api/workflows",
                         "crate":  "phoenix-api-execution",
                         "status":  200,
-                        "len":  11,
-                        "hash":  "8FE32E407A10",
+                        "len":  298,
+                        "hash":  "63187D6A8C78",
                         "error":  ""
                     },
                     {
@@ -2806,8 +2806,8 @@
                         "path":  "/api/workflows/system/executors",
                         "crate":  "phoenix-api-execution",
                         "status":  200,
-                        "len":  11,
-                        "hash":  "8FE32E407A10",
+                        "len":  20,
+                        "hash":  "310ABD411BBC",
                         "error":  ""
                     },
                     {
@@ -2816,7 +2816,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  37,
-                        "hash":  "5E0177D39F25",
+                        "hash":  "76BE738DC11E",
                         "error":  ""
                     },
                     {
@@ -2852,7 +2852,7 @@
                         "crate":  "phoenix-api-execution",
                         "status":  200,
                         "len":  336,
-                        "hash":  "0FBEE6C4E3A0",
+                        "hash":  "4422A08D4C54",
                         "error":  ""
                     },
                     {

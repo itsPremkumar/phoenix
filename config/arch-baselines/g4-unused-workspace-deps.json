@@ -135,6 +135,7 @@
     "phoenix-memory": [
       "phoenix-config",
       "phoenix-models",
+      "phoenix-plugin-sdk",
       "phoenix-plugins",
       "phoenix-security",
       "phoenix-utils"
@@ -143,7 +144,9 @@
     "phoenix-memory-cognition": [
       "phoenix-config",
       "phoenix-plugin-sdk",
-      "phoenix-security"
+      "phoenix-plugins",
+      "phoenix-security",
+      "phoenix-utils"
     ],
     "phoenix-memory-cognition-engine": [
       "phoenix-core",
@@ -151,24 +154,35 @@
       "phoenix-security"
     ],
     "phoenix-memory-letta": [
+      "phoenix-models",
       "phoenix-plugin-sdk",
-      "phoenix-storage-surrealdb"
+      "phoenix-security",
+      "phoenix-storage-surrealdb",
+      "phoenix-utils"
     ],
     "phoenix-memory-retrieval": [
       "phoenix-config",
+      "phoenix-memory-cognition",
       "phoenix-models",
+      "phoenix-plugins",
       "phoenix-security"
     ],
     "phoenix-memory-service": [
-      "phoenix-plugin-sdk"
+      "phoenix-plugin-sdk",
+      "phoenix-plugins"
     ],
     "phoenix-memory-support": [
       "phoenix-config",
       "phoenix-models",
-      "phoenix-plugin-sdk",
-      "phoenix-security"
+      "phoenix-security",
+      "phoenix-utils"
     ],
-    "phoenix-memory-types": [],
+    "phoenix-memory-types": [
+      "phoenix-plugin-sdk",
+      "phoenix-plugins",
+      "phoenix-security",
+      "phoenix-utils"
+    ],
     "phoenix-messages": [],
     "phoenix-model-providers": [
       "phoenix-agent-ai",

@@ -729,21 +729,46 @@ impl RunRepository for SurrealRunRepository {
         plan: &str,
         max_attempts: i64,
     ) -> Result<()> {
+        if id.is_empty() || id.len() > 128 || id != id.trim() {
+            return Err(PhoenixError::Invalid(
+                "a recipe run identifier must be 1-128 bytes without surrounding whitespace".into(),
+            ));
+        }
+        if recipe_name.trim().is_empty() || recipe_name.len() > 255 {
+            return Err(PhoenixError::Invalid(
+                "a recipe name must be 1-255 bytes".into(),
+            ));
+        }
+        if max_attempts < 1 {
+            return Err(PhoenixError::Invalid(
+                "a recipe run needs at least one attempt".into(),
+            ));
+        }
+        self.core
+            .get_thread_for_owner(thread_id, &self.owner_id)
+            .await
+            .map_err(Self::storage_error)?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_owned(),
+            })?;
+        if self.get_recipe_run(id).await?.is_some() {
+            return Ok(());
+        }
         self.core
             .engine()
             .execute_with(
-                "UPSERT $id SET owner_id = $owner, recipe_name = $recipe_name, \
-                 thread_id = $thread_id, plan = $plan, steps = $steps, \
-                 state = 'created', output = NONE, error = NONE, \
-                 max_attempts = $max_attempts, created_at = $created_at, \
-                 updated_at = NONE, ended_at = NONE;",
+                "CREATE $id CONTENT { owner_id: $owner, \
+                 recipe_name: $recipe_name, thread_id: $thread_id, plan: $plan, \
+                 steps: '{}', state: 'created', output: NONE, error: NONE, \
+                 max_attempts: $max_attempts, created_at: $created_at, \
+                 updated_at: NONE, ended_at: NONE };",
                 vec![
                     ("id", value(RecordId::new("recipe_runs", id))),
                     ("owner", value(self.owner_id.clone())),
                     ("recipe_name", value(recipe_name.to_string())),
                     ("thread_id", value(thread_id.to_string())),
                     ("plan", value(plan.to_string())),
-                    ("steps", value("{}".to_string())),
                     ("max_attempts", value(max_attempts)),
                     ("created_at", value(chrono::Utc::now().to_rfc3339())),
                 ],
@@ -840,10 +865,7 @@ impl RunRepository for SurrealRunRepository {
         Ok(rows.into_iter().map(Self::recipe_run_row).collect())
     }
 
-    async fn list_resumable_recipe_runs(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<crate::RecipeRunRow>> {
+    async fn list_resumable_recipe_runs(&self, limit: usize) -> Result<Vec<crate::RecipeRunRow>> {
         // A run left `running` by a stopped process is not finished: it is
         // resumable. Terminal states are `completed`, `failed`, `cancelled`.
         let rows: Vec<RecipeRunRecord> = self

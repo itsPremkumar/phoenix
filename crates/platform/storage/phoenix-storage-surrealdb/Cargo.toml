@@ -10,6 +10,16 @@ license = "MIT"
 default = []
 embedded-db = ["surrealdb/kv-surrealkv", "surrealdb/kv-mem", "surrealdb/parse", "surrealdb/cjk"]
 
+[[test]]
+name = "backup_restore"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/backup.rs"
+required-features = ["embedded-db"]
+
+[[test]]
+name = "storage_facade_regressions"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
+required-features = ["embedded-db"]
+
 [dependencies]
 anyhow.workspace = true
 aes-gcm.workspace = true

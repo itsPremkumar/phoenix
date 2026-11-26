@@ -12,6 +12,7 @@
       "phoenix-memory-retrieval",
       "phoenix-memory-service",
       "phoenix-memory-support",
+      "phoenix-memory-types",
       "phoenix-rig-agent",
       "phoenix-storage-attachments",
       "phoenix-storage-backup",

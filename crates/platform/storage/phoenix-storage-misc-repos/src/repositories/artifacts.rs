@@ -297,9 +297,10 @@ impl ArtifactRepository for SurrealArtifactRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let record = rows.into_iter().next().ok_or_else(|| {
-            PhoenixError::Storage("brain file upsert returned no record".into())
-        })?;
+        let record = rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage("brain file upsert returned no record".into()))?;
         Ok(Self::brain_file_row(record))
     }
 
@@ -328,10 +329,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
         Ok(!rows.is_empty())
     }
 
-    async fn create_brain_proposal(
-        &self,
-        proposal: NewBrainProposal,
-    ) -> Result<BrainProposalRow> {
+    async fn create_brain_proposal(&self, proposal: NewBrainProposal) -> Result<BrainProposalRow> {
         let target_kind = proposal.target_kind.trim();
         if target_kind.is_empty() || target_kind.len() > 64 {
             return Err(PhoenixError::Invalid(
@@ -357,10 +355,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
         let confidence = proposal.confidence.clamp(0.0, 1.0);
         let evidence_refs = serde_json::to_string(&proposal.evidence_refs)?;
         let id = phoenix_core::EventId::new().to_string();
-        let owner = proposal
-            .owner_id
-            .clone()
-            .unwrap_or_else(|| self.owner_id.clone());
+        let owner = self.owner_id.clone();
         let rows: Vec<BrainProposalRecord> = self
             .engine
             .query_with(
@@ -450,10 +445,13 @@ impl ArtifactRepository for SurrealArtifactRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let record = rows.into_iter().next().ok_or_else(|| PhoenixError::NotFound {
-            entity: "brain proposal",
-            id: id.to_owned(),
-        })?;
+        let record = rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "brain proposal",
+                id: id.to_owned(),
+            })?;
         Ok(Self::brain_proposal_row(record))
     }
 }

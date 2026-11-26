@@ -275,9 +275,19 @@ impl Store {
         chat_id: &str,
         thread_id: phoenix_core::ThreadId,
         principal_id: Option<&str>,
-        owner_id: Option<&str>,
+        _owner_id: Option<&str>,
         label: Option<&str>,
     ) -> phoenix_core::Result<crate::channels::ChannelBinding> {
+        let thread_id = thread_id.to_string();
+        self.repositories
+            .core
+            .get_thread_for_owner(&thread_id, &self.owner_id)
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.clone(),
+            })?;
         let ledger = &self.repositories.capability_ledger;
         let id = channel_ledger_id("chanbind", &[channel, chat_id]);
         let now = channel_now();
@@ -294,11 +304,11 @@ impl Store {
             .as_ref()
             .and_then(|record| channel_body_optional_string(&record.body, "created_at"))
             .unwrap_or_else(|| now.clone());
-        let owner = owner_id.unwrap_or(&self.owner_id);
+        let owner = self.owner_id.clone();
         let body = serde_json::json!({
             "channel": channel,
             "chat_id": chat_id,
-            "thread_id": thread_id.to_string(),
+            "thread_id": thread_id,
             "principal_id": principal_id,
             "owner_id": owner,
             "label": label,

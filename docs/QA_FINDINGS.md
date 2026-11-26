@@ -6,25 +6,30 @@
 ## Phase 0 — Baseline (complete)
 
 - Endpoint manifest: `config/qa/endpoint-manifest.json` — **839 endpoints** (487 GET, 328 POST, 11 PUT, 8 DELETE, 4 PATCH, 1 NEST)
-- Live GET baseline: `config/qa/baseline-get.json` — **322 parameterless GETs** tested against `phoenix serve`
+- Live GET baseline: `config/qa/baseline-get.json` — **322 parameterless GETs** tested against `phoenix serve`; regenerated `2026-11-25T09:37:51Z`
 
 ### Baseline status distribution
 | Status | Count |
 |---|---:|
-| 200 | 294 |
+| 200 | 297 |
 | 400 | 18 |
 | 404 | 2 |
-| 500 | 4 |
+| 500 | 2 |
 | 503 | 1 |
-| 0 (unreachable/timeout) | 3 |
+| 0 (unreachable/timeout) | 2 |
 
-### Confirmed defects
+### Initial confirmed defects (fixed in Phase 2)
 
 | ID | Endpoint | Status | Response | Assessment |
 |---|---|---|---|---|
 | QA-001 | `GET /api/brain/files` | 500 | `service unavailable: SurrealDB facade operation list_brain_files is not yet exposed by a typed repository` | Pre-existing unimplemented facade operation (blame: 2026-11-17) |
 | QA-002 | `GET /api/channels/bindings` | 500 | `... list_channel_bindings is not yet exposed ...` | Same |
 | QA-003 | `GET /api/recipes/runs` | 500 | `... list_resumable_recipe_runs is not yet exposed ...` | Same |
+
+**Remaining GET defects:**
+- QA-004 — `GET /api/memory/extraction/health` → 500 because `get_extraction_health` is still an `unavailable()` facade operation.
+- QA-005 — `GET /api/tools/permissions` → 500 because `list_tool_permissions` is still an `unavailable()` facade operation.
+- `GET /api/system/alerts` and `GET /api/system/processes` exceeded the four-second baseline timeout; diagnose separately.
 
 **Not defects:**
 - `GET /api/peer-network/invite` → 503 `peer network is disabled; enable peer_network.enabled` — expected feature flag behavior.
@@ -42,7 +47,7 @@
 
 ## Systemic finding (not a regression)
 
-`phoenix-storage-facade` contains **163 `unavailable()` fallbacks** (`crates/platform/storage/phoenix-storage-facade/src/compat/store/*.rs`), all dating to 2026-11-17. These are pre-existing placeholder operations where no typed repository was ever implemented — e.g. brain files, channel bindings, recipe runs, affective memory, memory chunks, FTS/vector search, bot transitions, cron queries.
+`phoenix-storage-facade` originally contained **163 `unavailable()` fallbacks** (`crates/platform/storage/phoenix-storage-facade/src/compat/store/*.rs`), all dating to 2026-11-17. These were pre-existing placeholder operations where no typed repository was implemented — e.g. affective memory, memory chunks, FTS/vector search, bot transitions, and cron queries. After QA-001/002/003 were implemented, **142 fallbacks remain**.
 
 These cause 500s wherever a route calls them. **Fixing them properly means implementing the missing typed repositories and their SurrealDB queries** — a feature project, not a bug fix. Alternatives:
 1. Implement real repositories (correct, large).
@@ -60,6 +65,8 @@ These cause 500s wherever a route calls them. **Fixing them properly means imple
 | QA-003 | `list_resumable_recipe_runs` + 4 related recipe methods | `RunRepository` trait + `SurrealRunRepository` (table `recipe_runs`) | `GET /api/recipes/runs` → **200** `{"data":[]}` |
 
 Additional change: migration `0023_facade_operations.surql` defines `brain_file`, `brain_proposal`, `recipe_runs` tables and indexes. SurrealDB rejects queries against undeclared tables in this deployment, so the DDL is required despite schemaless capability.
+
+Tenant-isolation hardening: brain proposals cannot override the repository owner; channel bindings cannot override the owner or reference another owner's thread; recipe-run creation no longer uses a global upsert that could overwrite a foreign owner's run.
 
 Live end-to-end round trips (rebuilt binary, real SurrealDB):
 - `POST /api/brain/proposals` → 201 with generated id; `GET` → persisted row; `.../approve` → 200 with `status: approved` and `decided_at` set.
@@ -87,6 +94,13 @@ After the fixes, **142 `unavailable()` fallbacks remain** (down from 163), conce
 - `POST /api/memory/benchmark` with default parameters exceeds 60s; with minimal parameters it returns `500 {"error":"provider `embeddings` failed: error sending request for url (http://localhost:11434/api/embed)"}`. **Environmental** — the Ollama embedding provider is not running (already reported by `phoenix doctor`); not a Phoenix code defect. No fake embeddings were substituted.
 
 Script bug fixed: `WriteAllText` was called with 4 arguments; reduced to the valid 3-argument overload so the JSON report is written.
+
+## Recovery regression coverage
+
+- `tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs` covers brain-file/proposal persistence, channel-binding isolation (including identical business keys across owners), and recipe-run validation/idempotency/resumability/tenant boundaries.
+- `backup_restore` and `storage_facade_regressions` are registered Cargo test targets gated by `embedded-db`; the `recovery` verification scope runs both with one job and one test thread.
+- Production inventory, verification-runner, storage-architecture, and SurrealDB audit tooling: **30/30 tests passed**.
+- Rust compile/runtime verification is blocked in this environment: repeated `cargo check` attempts terminated with exit 127 while compiling dependencies (the embedded target at `surrealdb-core`; the library-only attempt at `geo`), without Rust diagnostics. The embedded regression and backup tests are wired but are **not claimed as passed**.
 
 ## Tooling added
 

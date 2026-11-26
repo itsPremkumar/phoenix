@@ -16,7 +16,10 @@ function sources(directory) {
 test("the storage package has no reverse dependency on application services", () => {
   const manifest = readFileSync(join(root, "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
   const dependencies = [...manifest.matchAll(/^(phoenix-[\w-]+)(?:\.|\s*=)/gm)].map((match) => match[1]);
-  assert.deepEqual(dependencies.sort(), ["phoenix-core", "phoenix-identity", "phoenix-plugin-sdk"]);
+  const allowed = (dependency) =>
+    ["phoenix-core", "phoenix-plugin-sdk", "phoenix-security", "phoenix-surreal-engine"].includes(dependency) ||
+    dependency.startsWith("phoenix-storage-");
+  assert.deepEqual(dependencies.filter((dependency) => !allowed(dependency)), []);
 });
 
 test("the workspace no longer declares a second storage package", () => {
@@ -39,5 +42,5 @@ test("Rust consumers do not import the deleted storage crate", () => {
 test("pending memory proposals have one canonical storage-owned payload type", () => {
   const definitions = sources(join(root, "crates")).filter((path) => /\bpub struct PendingMemoryProposal\b/.test(maskRust(readFileSync(path, "utf8"))));
   assert.equal(definitions.length, 1);
-  assert.match(definitions[0].replaceAll("\\", "/"), /phoenix-storage-surrealdb\/src\/records\/pending_memory_proposal\.rs$/);
+  assert.match(definitions[0].replaceAll("\\", "/"), /phoenix-storage-records\/src\/records\/pending_memory_proposal\.rs$/);
 });
