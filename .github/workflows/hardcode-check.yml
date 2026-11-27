@@ -33,7 +33,20 @@ jobs:
           # repo's documented source of truth. Malformed JSON fails the job.
           $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
-          Write-Host "Node from config/versions.json: $($v.node)"
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "pnpm=$($v.pnpm)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+          Write-Host "Node/PnPM/Rust from config/versions.json: $($v.node) / $($v.pnpm) / $($v.rust)"
+
+      - name: Assert tool-version consistency (blocking)
+        shell: pwsh
+        run: |
+          # HC-12: package.json must not pin a different pnpm than versions.json.
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          $pkg = Get-Content -Raw frontend/package.json | ConvertFrom-Json
+          if ($pkg.packageManager -ne "pnpm@$($v.pnpm)") {
+            throw "frontend/package.json pins $($pkg.packageManager) but config/versions.json pins pnpm@$($v.pnpm)"
+          }
+          Write-Host "pnpm pins agree: $($pkg.packageManager)"
 
       - name: Secret / PII sweep (blocking)
         # Guards against raw credentials, personal identifiers and machine paths
@@ -42,12 +55,12 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/verify-hardcodes.ps1
 
-      - name: Endpoint drift report (informational)
-        # Guards visibility only: reports topology literals still outside the
-        # allow-list while migration is in progress. Non-blocking by design.
-        continue-on-error: true
+      - name: Endpoint / config drift check (blocking)
+        # HC-18: planted topology, owner, model-id, version and repo literals
+        # must fail the job. The checker's allow-list contains only reviewed
+        # source-of-truth and fixture files.
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1 -ReportOnly
+        run: powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1
 
       - uses: actions/setup-node@v4
         with:
@@ -205,8 +218,9 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          # Guards against an unpinned pnpm: packageManager in frontend/package.json
-          # pins 11.25.0, matching config/versions.json. No install here.
+          # Pinned from config/versions.json; the assertion above proves
+          # package.json agrees. No install here.
+          version: ${{ steps.versions.outputs.pnpm }}
           package_json_file: frontend/package.json
           run_install: false
 

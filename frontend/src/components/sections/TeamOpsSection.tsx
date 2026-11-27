@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -340,10 +341,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     return () => window.clearInterval(timer);
   }, [shouldRefreshSwarms, refreshSwarms]);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const act = async (fn: () => Promise<void>, ok?: string) => {
     try {

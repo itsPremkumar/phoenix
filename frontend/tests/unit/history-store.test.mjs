@@ -4,12 +4,16 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("session history store has no application-level truncation caps and no legacy IndexedDB/localStorage", () => {
+test("the session archive is IndexedDB-backed, bounded and never uses localStorage", () => {
   const source = read("../../src/lib/history-store.ts");
-  assert.doesNotMatch(source, /indexedDB\.open/);
+  assert.match(source, /indexedDB\.open\(/);
+  assert.match(source, /createObjectStore\(/);
   assert.doesNotMatch(source, /\blocalStorage\./);
-  assert.doesNotMatch(source, /MAX_THREADS|MAX_MSGS_PER_THREAD|MAX_CONTENT_CHARS/);
-  assert.doesNotMatch(source, /\.slice\(-MAX_/);
+  // The caps are configurable (never hardcoded into a growing map) and enforced.
+  assert.match(source, /configureHistoryArchive/);
+  assert.match(source, /maxMessagesPerThread/);
+  assert.match(source, /maxTotalMessages/);
+  assert.match(source, /ttlMs/);
   assert.match(source, /if \(typeof message\.content === "string"\) content = message\.content/);
 });
 
@@ -97,7 +101,7 @@ test("the local archive is never destructively swept for 'empty' threads on star
   assert.match(hide, /uploads unavailable/);
 });
 
-test("local history read-modify-write runs synchronously against the in-memory owner store", () => {
+test("local history writes mutate an owner-scoped projection, then await persistence", () => {
   const source = read("../../src/lib/history-store.ts");
   for (const fn of [
     "export async function upsertLocalThread",
@@ -108,15 +112,18 @@ test("local history read-modify-write runs synchronously against the in-memory o
     const start = source.indexOf(fn);
     assert.ok(start > 0, `missing ${fn}`);
     const body = source.slice(start, source.indexOf("\nexport ", start + 10));
-    assert.match(body, /getOwnerStore\(\)/, `${fn} must read-modify-write the in-memory owner store`);
-    assert.doesNotMatch(body, /await /, `${fn} must not yield before mutating the store`);
+    assert.match(body, /getOwnerState\(owner\)/, `${fn} must read-modify-write the owner projection`);
+    assert.match(body, /await hydrate\(state, owner\)/, `${fn} must hydrate before mutating`);
+    assert.match(body, /await save\(state, owner, record\)/, `${fn} must await durable confirmation`);
   }
 });
 
-test("legacy IndexedDB connection caching is removed in favor of SurrealDB + owner-scoped memory map", () => {
+test("owner projections are bounded and IndexedDB handles are cached per owner", () => {
   const source = read("../../src/lib/history-store.ts");
   assert.doesNotMatch(source, /databasePromise/);
-  assert.match(source, /ownerStores = new Map/);
+  assert.match(source, /ownerStates = new Map/);
+  assert.match(source, /MAX_OWNER_PROJECTIONS/);
+  assert.match(source, /dbHandles = new Map/);
 });
 
 test("thread metadata merges field-wise, distinguishing an omitted field from an explicit null", () => {

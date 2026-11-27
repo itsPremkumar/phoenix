@@ -8,9 +8,16 @@
 # duplicated here, so changing config changes every script that dot-sources it.
 # This file intentionally does not change the caller's preferences or location.
 
-$script:RepoRoot = Split-Path -Parent $PSScriptRoot
-$script:EndpointsPath = Join-Path $script:RepoRoot 'config/endpoints.json'
-$script:VersionsPath = Join-Path $script:RepoRoot 'config/versions.json'
+# Resolve the repository root from where this file actually lives. The header
+# promises it can be dot-sourced from either scripts/ or the repo root, so test
+# for the config directory instead of assuming the caller's location.
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config/endpoints.json')) {
+    $script:RepoRoot = $PSScriptRoot
+} else {
+    $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+}
+$script:EndpointsPath = if ($env:PHOENIX_ENDPOINTS) { [string]$env:PHOENIX_ENDPOINTS } else { Join-Path $script:RepoRoot 'config/endpoints.json' }
+$script:VersionsPath = if ($env:PHOENIX_VERSIONS) { [string]$env:PHOENIX_VERSIONS } else { Join-Path $script:RepoRoot 'config/versions.json' }
 
 if (-not (Test-Path -LiteralPath $script:EndpointsPath)) {
     throw "Missing endpoint configuration: $($script:EndpointsPath)"

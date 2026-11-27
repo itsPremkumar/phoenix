@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BrandLogo } from "./BrandLogo";
 import { Btn, ErrorBox, Field, inputCls } from "./ui";
 import { fetchBrowserSession, signInBrowser, signOutBrowser, type BrowserSession, type BrowserSessionState } from "@/lib/auth-session";
+import { SESSION_EXPIRED_EVENT } from "@/lib/http";
 import { setHistoryOwner } from "@/lib/history-store";
 
 interface SessionContextValue {
@@ -24,15 +25,60 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [retry, setRetry] = useState(0);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const reopeningRef = useRef(false);
+  const authenticatedRef = useRef(false);
   const queryClient = useQueryClient();
 
   function accept(session: BrowserSession) {
     // Human accounts must never inherit the pre-identity local archive. The
     // original archive stays intact for explicit local-operator deployments.
     setHistoryOwner(session.kind === "service" ? null : session.id);
+    authenticatedRef.current = true;
+    setSessionExpired(false);
     setState({ status: "authenticated", session });
   }
+
+  /**
+   * Re-read the HttpOnly cookie. A 401 from any ordinary API call is not proof
+   * by itself that this browser lost its session (it can be a route-level auth
+   * quirk), so the backend's own `/auth/me` verdict decides the transition.
+   */
+  const revalidate = useCallback(async (reason?: string) => {
+    if (reopeningRef.current) return;
+    reopeningRef.current = true;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    try {
+      const next = await fetchBrowserSession(
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      );
+      if (controller.signal.aborted) return;
+      if (next.status === "authenticated") {
+        accept(next.session);
+        return;
+      }
+      // The backend confirmed this browser is no longer signed in. Drop any
+      // cached data from the previous identity before its sign-in view mounts;
+      // no archive is deleted here, only the in-memory account cache.
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      setHistoryOwner(null);
+      authenticatedRef.current = false;
+      setSessionExpired(true);
+      if (reason) setError(reason);
+      setState(next);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      // A failed revalidation is NOT an expired session: keep the current UI
+      // and show why the check could not be completed.
+      setError(failure instanceof Error ? failure.message : "Session check could not be completed.");
+    } finally {
+      reopeningRef.current = false;
+    }
+  }, [queryClient]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,12 +87,33 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
     void fetchBrowserSession(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then((next) => {
       if (controller.signal.aborted) return;
       if (next.status === "authenticated") accept(next.session);
-      else setState(next);
+      else {
+        authenticatedRef.current = false;
+        setState(next);
+      }
     }).catch((failure: unknown) => {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Cannot connect to the runtime.");
     });
     return () => { controller.abort(); controllerRef.current?.abort(); };
   }, [retry]);
+
+  // Hours-old tabs need the same verdict a fresh tab gets. Revalidate when the
+  // tab becomes visible again, and when any request reports a 401.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && authenticatedRef.current) void revalidate();
+    };
+    const onExpired = (event: Event) => {
+      const reason = (event as CustomEvent<{ reason?: string | null }>).detail?.reason;
+      void revalidate(reason ?? undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    };
+  }, [revalidate]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -106,6 +173,11 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
         <h1 id="browser-session-title" className="text-lg font-semibold">
           {state?.status === "sign_in" ? state.needsSetup ? "Create owner account" : "Sign in to Phoenix" : "Connect to Phoenix"}
         </h1>
+        {sessionExpired && (
+          <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
+            Your session expired. Sign in again to continue — your saved data was not deleted.
+          </p>
+        )}
         {error && <ErrorBox message={error} />}
         {!state && (
           <>

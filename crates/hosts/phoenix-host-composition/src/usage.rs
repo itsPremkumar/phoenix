@@ -1,13 +1,18 @@
 use async_trait::async_trait;
+use phoenix_core::{EventId, Severity};
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
 use phoenix_storage_surrealdb::{
-    OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository,
+    EventRow, OwnedResource, OwnershipRepository, RunRepository, Store, UsageRecord, UsageRepository,
 };
+use serde_json::json;
 use std::sync::Arc;
 
 pub struct StoreUsageSink {
     usage: Arc<dyn UsageRepository>,
     ownership: Arc<dyn OwnershipRepository>,
+    /// When present, persistence failures and unpriced observations are
+    /// disclosed on the run itself rather than only in the server log.
+    runs: Option<Arc<dyn RunRepository>>,
 }
 
 impl StoreUsageSink {
@@ -15,6 +20,7 @@ impl StoreUsageSink {
         Self {
             usage: store.repositories().usage.clone(),
             ownership: store.repositories().ownership.clone(),
+            runs: Some(store.repositories().runs.clone()),
         }
     }
 
@@ -22,13 +28,65 @@ impl StoreUsageSink {
         usage: Arc<dyn UsageRepository>,
         ownership: Arc<dyn OwnershipRepository>,
     ) -> Self {
-        Self { usage, ownership }
+        // Callers that compose repositories explicitly do not supply a run
+        // repository; diagnostics still go to the structured log.
+        Self {
+            usage,
+            ownership,
+            runs: None,
+        }
+    }
+
+    /// Use this when the caller already injects repositories and wants
+    /// failures/unknown cost disclosed on the run as well as in the log.
+    pub fn with_repositories_and_runs(
+        usage: Arc<dyn UsageRepository>,
+        ownership: Arc<dyn OwnershipRepository>,
+        runs: Arc<dyn RunRepository>,
+    ) -> Self {
+        Self {
+            usage,
+            ownership,
+            runs: Some(runs),
+        }
+    }
+
+    async fn append_diagnostic(
+        &self,
+        owner: &str,
+        run_id: &str,
+        kind: &str,
+        message: &str,
+        detail: serde_json::Value,
+    ) {
+        let Some(runs) = self.runs.as_ref() else {
+            return;
+        };
+        let event = EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: kind.to_string(),
+            severity: Severity::Warn.as_str().into(),
+            message: message.to_string(),
+            payload: detail.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        if let Err(error) = runs.scoped_to(owner).append_event(&event).await {
+            tracing::debug!(%error, run_id, "usage diagnostic could not be appended to the run");
+        }
     }
 }
 
 #[async_trait]
 impl UsageSink for StoreUsageSink {
     async fn record(&self, rec: ProviderUsage) {
+        // Cost is only a number when the provider reported one or a catalog
+        // estimate exists. `cost_usd() == None` means "unknown", never zero.
+        let cost_usd = rec.usage.cost_usd();
+        let cost_known = cost_usd.is_some();
+        let cost_is_estimated =
+            rec.usage.reported_cost_usd.is_none() && rec.usage.estimated_cost_usd.is_some();
         let record = UsageRecord {
             id: phoenix_core::EventId::new().to_string(),
             ts: chrono::Utc::now().to_rfc3339(),
@@ -39,37 +97,72 @@ impl UsageSink for StoreUsageSink {
             output_tokens: rec.usage.output_tokens as i64,
             cached: rec.usage.cached_input_tokens.map(|value| value as i64),
             reasoning: rec.usage.reasoning_tokens.map(|value| value as i64),
-            cost_micros: (rec.usage.cost_usd().unwrap_or(0.0) * 1_000_000.0)
-                .round()
-                .max(0.0) as i64,
+            cost_micros: cost_usd
+                .map(|usd| (usd * 1_000_000.0).round().max(0.0) as i64)
+                .unwrap_or(0),
             latency_ms: rec.latency_ms as i64,
             ok: rec.ok,
             error_kind: rec.error_kind,
         };
-        let usage = if let Some(run_id) = record.run_id.as_deref() {
-            match self
-                .ownership
-                .resource_owner(OwnedResource::Runs, run_id)
-                .await
-            {
-                Ok(Some(owner)) if !owner.trim().is_empty() => self.usage.scoped_to(&owner),
-                Ok(_) => {
-                    tracing::warn!(
-                        run_id,
-                        "provider usage has no owning run; accounting was not written"
-                    );
-                    return;
+        let (usage, owner): (Arc<dyn UsageRepository>, Option<String>) =
+            if let Some(run_id) = record.run_id.as_deref() {
+                match self
+                    .ownership
+                    .resource_owner(OwnedResource::Runs, run_id)
+                    .await
+                {
+                    Ok(Some(owner)) if !owner.trim().is_empty() => {
+                        (self.usage.scoped_to(&owner), Some(owner))
+                    }
+                    Ok(_) => {
+                        tracing::error!(
+                            run_id,
+                            "provider usage has no owning run; accounting was not written"
+                        );
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::error!(run_id, %error, "could not resolve provider-usage owner");
+                        return;
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(run_id, %error, "could not resolve provider-usage owner");
-                    return;
+            } else {
+                (self.usage.clone(), None)
+            };
+        match usage.apply_provider_usage(&record, 1).await {
+            Ok(()) => {
+                if !cost_known {
+                    // The persisted cost field is non-nullable in the storage
+                    // contract, so disclose that the zero is not a measurement.
+                    if let (Some(owner), Some(run_id)) =
+                        (owner.as_deref(), record.run_id.as_deref())
+                    {
+                        self.append_diagnostic(
+                            owner,
+                            run_id,
+                            "usage.cost_unknown",
+                            "provider usage had no reported or estimated cost",
+                            json!({"cost_known": false, "cost_is_estimated": false}),
+                        )
+                        .await;
+                    }
                 }
             }
-        } else {
-            self.usage.clone()
-        };
-        if let Err(error) = usage.apply_provider_usage(&record, 1).await {
-            tracing::warn!(%error, "failed to persist provider usage");
+            Err(error) => {
+                // Failures are no longer logged and swallowed: they are
+                // attached to the run so the turn cannot claim full success.
+                tracing::error!(%error, "failed to persist provider usage");
+                if let (Some(owner), Some(run_id)) = (owner.as_deref(), record.run_id.as_deref()) {
+                    self.append_diagnostic(
+                        owner,
+                        run_id,
+                        "usage.persist_failed",
+                        "provider usage could not be persisted",
+                        json!({"error": error.public_message(), "cost_is_estimated": cost_is_estimated}),
+                    )
+                    .await;
+                }
+            }
         }
     }
 }
@@ -144,5 +237,49 @@ mod tests {
             .unwrap();
         assert_eq!(records.len(), 2);
         assert!(records.iter().any(|record| record.cached == Some(100)));
+    }
+
+    #[tokio::test]
+    async fn unpriced_usage_is_disclosed_as_unknown_instead_of_a_measured_zero() {
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+                .await
+                .unwrap();
+        let store = repositories.store_for_owner("user-owner");
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store
+            .repositories()
+            .runs
+            .create_run_with_parent(run, thread, "measure", None)
+            .await
+            .unwrap();
+
+        let sink = StoreUsageSink::new(store.clone());
+        sink.record(ProviderUsage {
+            provider: "openai".into(),
+            model: "gpt-4o".into(),
+            run_id: Some(run.to_string()),
+            latency_ms: 1,
+            ok: true,
+            error_kind: None,
+            usage: Usage::default(),
+        })
+        .await;
+
+        let events = store
+            .repositories()
+            .runs
+            .list_events_after(run, 0, 100)
+            .await
+            .unwrap();
+        let diagnostic = events
+            .iter()
+            .find(|event| event.kind == "usage.cost_unknown")
+            .expect("an unpriced observation must be disclosed on the run");
+        let payload: serde_json::Value = serde_json::from_str(&diagnostic.payload).unwrap();
+        assert_eq!(payload["cost_known"], false);
+        assert_eq!(payload["cost_is_estimated"], false);
     }
 }

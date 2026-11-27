@@ -3,9 +3,10 @@
 pub mod documents;
 pub mod generate;
 pub mod parse;
-pub mod plugin;
 
-pub use plugin::DocumentsPlugin;
+// The document tools are registered by `phoenix-tools`. The former
+// `DocumentsPlugin` only logged on activate() and was never constructed by a
+// host (PA-05); the parsing/generation library remains.
 
 pub use generate::{generate, DocumentSpec, GenerateError, OutputFormat, Section};
 pub use parse::{parse_bytes, parse_path, DocumentFormat, ParseError, ParsedDocument};

@@ -27,4 +27,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Tests exercise the real Kanban store; the embedded engine is opt-in for
+# production builds but enabled for this crate's tests (PA-11).
+phoenix-storage-surrealdb = { workspace = true, features = ["embedded-db"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

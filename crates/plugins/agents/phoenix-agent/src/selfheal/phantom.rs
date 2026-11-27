@@ -156,6 +156,7 @@ impl SelfHealDetector for PhantomToolDetector {
                  returned. If you cannot, say so plainly."
                     .to_string(),
             ),
+            attempt: 0,
         })
     }
 }
@@ -186,7 +187,7 @@ mod tests {
             ))
             .expect("a phantom");
         match action {
-            SelfHealAction::Retry { reason, inject } => {
+            SelfHealAction::Retry { reason, inject, .. } => {
                 assert!(reason.contains("no tool"));
                 assert!(inject.is_some());
             }

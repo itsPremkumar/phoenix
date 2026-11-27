@@ -7,7 +7,7 @@
     (they mean validation worked), 500+ or timeout is a bug.
 #>
 param(
-  [string] $Base = 'http://127.0.0.1:8181',
+  [string] $Base = '',
   [string] $Manifest = 'config/qa/endpoint-manifest.json',
   [string] $Out = 'config/qa/crud-smoke.json',
   [int] $TimeoutSec = 5
@@ -15,6 +15,31 @@ param(
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
 Set-Location $root
+
+# Single source of truth: an explicit -Base, PHOENIX_URL, or the same
+# endpoints.json used by the Rust server. Missing configuration fails closed.
+if ([string]::IsNullOrWhiteSpace($Base)) {
+  if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_URL)) {
+    $Base = $env:PHOENIX_URL
+  } else {
+    $endpointsFile = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_ENDPOINTS_FILE)) {
+      $env:PHOENIX_ENDPOINTS_FILE
+    } else {
+      Join-Path $root 'config/endpoints.json'
+    }
+    if (-not (Test-Path -LiteralPath $endpointsFile)) {
+      throw "No Phoenix URL configured. Set PHOENIX_URL or provide $endpointsFile"
+    }
+    $endpoints = Get-Content -LiteralPath $endpointsFile -Raw | ConvertFrom-Json
+    $hostValue = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { $env:PHOENIX_HOST } else { [string]$endpoints.host }
+    $portValue = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PORT)) { $env:PHOENIX_PORT } else { [string]$endpoints.phoenix }
+    if ([string]::IsNullOrWhiteSpace($hostValue) -or [string]::IsNullOrWhiteSpace($portValue)) {
+      throw "config/endpoints.json must define host and phoenix; got host='$hostValue' port='$portValue'"
+    }
+    $Base = 'http://{0}:{1}' -f $hostValue, $portValue
+  }
+}
+$Base = $Base.TrimEnd('/')
 
 $items = (Get-Content $Manifest -Raw | ConvertFrom-Json).endpoints
 $writes = @($items | Where-Object { $_.method -in @('POST','PUT','PATCH','DELETE') -and $_.path -notmatch '\{' })

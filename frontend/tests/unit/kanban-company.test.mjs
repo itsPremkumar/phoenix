@@ -42,8 +42,11 @@ const httpUrl = moduleUrl(`
   }
 `);
 
+// The SSE lifecycle is inert in this suite; this suite never subscribes.
+const sseChannelUrl = moduleUrl("export function subscribeSseChannel() { return () => {}; }");
 let source = readFileSync(new URL("../../src/lib/kanban.ts", import.meta.url), "utf8")
   .replaceAll('from "./http"', `from "${httpUrl}"`)
+  .replaceAll('from "./sse-channel"', `from "${sseChannelUrl}"`)
   .replaceAll('import("./company")', `import("${companyUrl}")`);
 const js = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

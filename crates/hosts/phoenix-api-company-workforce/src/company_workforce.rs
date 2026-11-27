@@ -556,15 +556,9 @@ fn resolve_model_config_envelope(
 }
 
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    // Never advertise models the install has not configured. An empty list
+    // means "no models configured", not a fabricated catalogue (HC-04).
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    if known_models.is_empty() {
-        known_models = vec![
-            "gemini-2.5-pro".to_string(),
-            "gemini-2.5-flash".to_string(),
-            "claude-3-5-sonnet".to_string(),
-            "gpt-4o".to_string(),
-        ];
-    }
     known_models.sort();
 
     let (bot_name, bot_model, raw_config) = match state
@@ -624,11 +618,8 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
                 };
                 (b.name, b.model, raw)
             } else {
-                let fallback_model = known_models
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "nemotron".to_string());
-                (bot_id.clone(), Some(fallback_model), json!({}))
+                let fallback_model = state.config.default_model.clone();
+                (bot_id.clone(), fallback_model, json!({}))
             }
         }
     };
@@ -696,15 +687,9 @@ async fn set_bot_model_config(
 
     let _ = state.bot_config().set_model_config(&config_row).await;
 
+    // Never advertise models the install has not configured. An empty list
+    // means "no models configured", not a fabricated catalogue (HC-04).
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    if known_models.is_empty() {
-        known_models = vec![
-            "gemini-2.5-pro".to_string(),
-            "gemini-2.5-flash".to_string(),
-            "claude-3-5-sonnet".to_string(),
-            "gpt-4o".to_string(),
-        ];
-    }
     known_models.sort();
 
     Json(resolve_model_config_envelope(
@@ -769,15 +754,9 @@ async fn preview_bot_model_config(
         body.clone()
     };
 
+    // Never advertise models the install has not configured. An empty list
+    // means "no models configured", not a fabricated catalogue (HC-04).
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    if known_models.is_empty() {
-        known_models = vec![
-            "gemini-2.5-pro".to_string(),
-            "gemini-2.5-flash".to_string(),
-            "claude-3-5-sonnet".to_string(),
-            "gpt-4o".to_string(),
-        ];
-    }
     known_models.sort();
 
     let full_envelope = resolve_model_config_envelope(

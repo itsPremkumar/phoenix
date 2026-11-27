@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, CustomAgent } from "@/lib/agents";
@@ -55,10 +56,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.enabled]);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const onCreate = async () => {
     if (!form.name.trim()) {

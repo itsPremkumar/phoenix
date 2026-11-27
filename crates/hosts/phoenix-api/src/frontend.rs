@@ -8,6 +8,44 @@ use axum::Router;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
+/// Browser-facing diagnostic used when the built UI is not installed.
+///
+/// The old behavior redirected `/` to a Vite dev server, so a broken install
+/// looked like a healthy server with a useful UI. There is no dev server in a
+/// production install; the operator needs the reason and the remedy instead.
+pub(crate) const MISSING_FRONTEND_HTML: &str = "<!doctype html>\
+<html lang=\"en\"><head><meta charset=\"utf-8\">\
+<title>Phoenix UI build missing</title></head>\
+<body><h1>Phoenix UI build missing</h1>\
+<p>The server started, but the built frontend could not be found. \
+No request was redirected to a development server.</p>\
+<p>Checked directory: <code>{DIR}</code>. Build the UI with \
+<code>pnpm build</code> in <code>frontend/</code>, or set \
+<code>PHOENIX_FRONTEND_DIR</code> to the directory that contains \
+<code>index.html</code>, then restart Phoenix.</p></body></html>";
+
+/// Vite emits content-hashed names (`app-a1b2c3d4e5.js`). Only those may be
+/// cached forever; a reused plain filename must be revalidated or a stale UI
+/// would be served for a year after a redeploy.
+fn is_hashed_asset(path: &str) -> bool {
+    let Some(name) = path.rsplit('/').next() else {
+        return false;
+    };
+    let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
+    stem.split(['.', '-', '_'])
+        .any(|part| {
+            part.len() >= 8
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
+
+/// The static shell (HTML, JS, CSS) is intentionally unauthenticated: it holds
+/// no operator data and the HttpOnly session cookie is checked by the `/api/*`
+/// routes. Unknown `/api/*` paths therefore stay 404/503 here rather than being
+/// served the shell. Operators must document this boundary; see the report for
+/// the documentation change this needs outside this crate.
 pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     directory: &Path,
@@ -18,7 +56,9 @@ pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
         let files = files.clone();
         let index = index.clone();
         async move {
-            let path = request.uri().path();
+            // Own the path: `request` is moved into oneshot below, so no
+            // borrow of it may survive past this point.
+            let path = request.uri().path().to_string();
             if path == "/api" || path.starts_with("/api/") || path.starts_with("/.well-known/") {
                 return Ok::<Response, std::convert::Infallible>(
                     StatusCode::NOT_FOUND.into_response(),
@@ -37,17 +77,55 @@ pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
             let mut response = response
                 .unwrap_or_else(|error| match error {})
                 .map(Body::new);
-            if spa {
+            if spa || (response.status().is_success() && !assets && !is_hashed_asset(&path)) {
+                // HTML shell and every non-hashed asset are revalidated.
                 response
                     .headers_mut()
                     .insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
-            } else if assets && response.status().is_success() {
+            } else if assets && response.status().is_success() && is_hashed_asset(&path) {
                 response.headers_mut().insert(
                     header::CACHE_CONTROL,
                     "public, max-age=31536000, immutable".parse().unwrap(),
                 );
             }
             Ok(response)
+        }
+    }))
+}
+
+/// Serve an honest, non-redirecting diagnostic when `index.html` is absent.
+///
+/// `attach` is only called by the host when a real dist directory exists; this
+/// fallback is what the host must use in the other branch so `/` never becomes
+/// a 307 to a dev server that is not there in a production install.
+pub(crate) fn attach_missing<S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    directory: &Path,
+) -> Router<S> {
+    let body = MISSING_FRONTEND_HTML.replace("{DIR}", &directory.to_string_lossy());
+    router.fallback_service(tower::service_fn(move |request: Request| {
+        let body = body.clone();
+        async move {
+            let path = request.uri().path();
+            let mut response = if path == "/api" || path.starts_with("/api/") {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"frontend build missing\"}",
+                )
+                    .into_response()
+            } else {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    body,
+                )
+                    .into_response()
+            };
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                "no-store".parse().unwrap(),
+            );
+            Ok::<Response, std::convert::Infallible>(response)
         }
     }))
 }
@@ -67,8 +145,14 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            directory.path().join("assets/app-fixture.js"),
+            directory.path().join("assets/app-a1b2c3d4e5.js"),
             "console.log('verified');",
+        )
+        .unwrap();
+        std::fs::write(directory.path().join("brand.svg"), "<svg/>").unwrap();
+        std::fs::write(
+            directory.path().join("assets/app-fixture.js"),
+            "console.log('plain');",
         )
         .unwrap();
         (
@@ -97,8 +181,9 @@ mod tests {
             );
         }
         let response = app
+            .clone()
             .oneshot(
-                Request::get("/assets/app-fixture.js")
+                Request::get("/assets/app-a1b2c3d4e5.js")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -109,6 +194,20 @@ mod tests {
             response.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
         );
+    }
+
+    #[tokio::test]
+    async fn non_hashed_assets_are_explicitly_revalidated() {
+        let (app, _directory) = application();
+        for path in ["/brand.svg", "/assets/app-fixture.js"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+        }
     }
 
     #[tokio::test]
@@ -142,5 +241,54 @@ mod tests {
             to_bytes(response.into_body(), 4096).await.unwrap(),
             "native-api"
         );
+    }
+
+    #[tokio::test]
+    async fn a_missing_build_serves_a_diagnostic_and_never_redirects() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("README.txt"), "no build here").unwrap();
+        let app = attach_missing(
+            Router::new().route("/api/live", get(|| async { "native-api" })),
+            directory.path(),
+        );
+        for path in ["/", "/bots/fixture", "/brand.svg"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = String::from_utf8_lossy(
+                &to_bytes(response.into_body(), 8192).await.unwrap(),
+            )
+            .into_owned();
+            assert!(body.contains("Phoenix UI build missing"), "{path}: {body}");
+            assert!(body.contains("pnpm build"), "{path}: {body}");
+            assert!(body.contains(&directory.path().to_string_lossy().into_owned()));
+            assert!(!body.contains("3000"), "must not redirect to a dev server");
+        }
+        let response = app
+            .clone()
+            .oneshot(Request::get("/api/live").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            to_bytes(response.into_body(), 4096).await.unwrap(),
+            "native-api"
+        );
+        let response = app
+            .oneshot(Request::get("/api/missing").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn only_content_hashed_names_are_cacheable_forever() {
+        assert!(is_hashed_asset("/assets/app-a1b2c3d4e5.js"));
+        assert!(!is_hashed_asset("/assets/app.js"));
+        assert!(!is_hashed_asset("/brand.svg"));
     }
 }

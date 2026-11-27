@@ -146,13 +146,27 @@ impl Preflight {
         &self.endpoints
     }
 
-    pub async fn check(&self) -> std::result::Result<(), String> {
-        if self.endpoints.is_empty() {
+    /// Probe only the endpoint that owns the job's configured model. With no
+    /// configured model there is no provider to attribute the job to, so no
+    /// unrelated local provider is probed and no job is skipped for it.
+    pub async fn check_for_model(
+        &self,
+        model: Option<&str>,
+    ) -> std::result::Result<(), String> {
+        let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
+            return Ok(());
+        };
+        let targeted: Vec<&LocalEndpoint> = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.model_ids.iter().any(|id| id.as_str() == model))
+            .collect();
+        if targeted.is_empty() {
             return Ok(());
         }
         let now = Utc::now();
         let mut unreachable: Vec<String> = Vec::new();
-        for endpoint in &self.endpoints {
+        for endpoint in targeted {
             let cached = self
                 .cache
                 .lock()
@@ -180,7 +194,7 @@ impl Preflight {
             return Ok(());
         }
         Err(format!(
-            "no local provider endpoint answered: {}",
+            "local provider for model '{model}' is unreachable: {}",
             unreachable.join(", ")
         ))
     }
@@ -297,6 +311,7 @@ impl AutomationService {
             .next_occurrence(&updated, Utc::now())
             .map(|next| next.to_rfc3339());
         updated.state.consecutive_errors = 0;
+        updated.state.consecutive_skipped = 0;
         updated.state.schedule_error_count = 0;
         updated.state.auto_disabled = None;
         updated.state.auto_disabled_at = None;
@@ -314,6 +329,7 @@ impl AutomationService {
         job.enabled = enabled;
         if enabled {
             job.state.consecutive_errors = 0;
+            job.state.consecutive_skipped = 0;
             job.state.schedule_error_count = 0;
             job.state.auto_disabled = None;
             job.state.auto_disabled_at = None;
@@ -442,8 +458,12 @@ impl AutomationService {
         let started_at = Utc::now();
         let run_id = format!("run_{}", uuid_like());
         let needs_model = matches!(job.payload, Payload::AgentMessage { .. });
+        let model = job.model.as_deref().or_else(|| match &job.payload {
+            Payload::AgentMessage { model, .. } => model.as_deref(),
+            _ => None,
+        });
         let preflight = if needs_model {
-            match self.preflight.check().await {
+            match self.preflight.check_for_model(model).await {
                 Ok(()) => None,
                 Err(reason) => Some(reason),
             }
@@ -533,13 +553,35 @@ impl AutomationService {
             return Ok(());
         }
 
+        // A prolonged streak of `Skipped` used to be terminal in effect but
+        // never incremented an error count, so auto-disable never fired and the
+        // job was skipped forever. Treat it as a bounded failure with a reason.
+        let errors_exhausted =
+            updated.state.consecutive_errors >= MAX_CONSECUTIVE_RUN_FAILURES;
+        let skips_exhausted =
+            updated.state.consecutive_skipped >= MAX_CONSECUTIVE_RUN_FAILURES;
         if matches!(job.schedule, Schedule::Every { .. } | Schedule::Cron { .. })
-            && updated.state.consecutive_errors >= MAX_CONSECUTIVE_RUN_FAILURES
+            && (errors_exhausted || skips_exhausted)
             && updated.enabled
         {
+            let reason = if errors_exhausted {
+                crate::automations::job::AutoDisableReason::ConsecutiveFailures
+            } else {
+                crate::automations::job::AutoDisableReason::ConsecutiveSkipped
+            };
+            updated.state.last_error = Some(format!(
+                "auto-disabled after {} consecutive {} ({}); last reason: {}",
+                if errors_exhausted {
+                    updated.state.consecutive_errors
+                } else {
+                    updated.state.consecutive_skipped
+                },
+                if errors_exhausted { "failures" } else { "skips" },
+                reason.as_str(),
+                run.error.as_deref().unwrap_or("no reason recorded")
+            ));
             updated.enabled = false;
-            updated.state.auto_disabled =
-                Some(crate::automations::job::AutoDisableReason::ConsecutiveFailures);
+            updated.state.auto_disabled = Some(reason);
             updated.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             updated.state.next_run_at = None;
         } else if updated.enabled {
@@ -603,6 +645,9 @@ pub struct LocalEndpoint {
     pub provider: String,
     pub base_url: String,
     pub address: String,
+    /// Model ids (and aliases) configured on this provider. A job is probed
+    /// against only the endpoint that owns its configured model.
+    pub model_ids: Vec<String>,
 }
 
 pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
@@ -625,10 +670,16 @@ pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
             continue;
         };
         let port = url.port().unwrap_or(80);
+        let mut model_ids = Vec::new();
+        for model in config.models.iter().filter(|model| model.provider == provider.id) {
+            model_ids.push(model.id.clone());
+            model_ids.extend(model.aliases.iter().cloned());
+        }
         endpoints.push(LocalEndpoint {
             provider: provider.id.clone(),
             base_url: provider.base_url.clone(),
             address: format!("{host}:{port}"),
+            model_ids,
         });
     }
     endpoints
@@ -1346,6 +1397,7 @@ mod tests {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
             address: "127.0.0.1:1".into(),
+            model_ids: vec!["local-model".into()],
         }]);
         let job = service
             .create(request(
@@ -1357,16 +1409,86 @@ mod tests {
         let mut job = job;
         job.payload = Payload::AgentMessage {
             message: "say hello".into(),
-            model: None,
+            model: Some("local-model".into()),
             timeout_seconds: None,
         };
         let job = service.update(&job).await.unwrap();
         let run = service.run_now(&job.id).await.unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Skipped);
-        assert!(run
-            .error
+        assert!(run.error.unwrap().contains("local provider for model 'local-model'"));
+    }
+
+    #[tokio::test]
+    async fn preflight_probes_only_the_endpoint_that_owns_the_jobs_model() {
+        use crate::automations::service::{probe_local_endpoint, LocalEndpoint, Preflight};
+
+        let local = LocalEndpoint {
+            provider: "ollama".into(),
+            base_url: "http://127.0.0.1:1".into(),
+            address: "127.0.0.1:1".into(),
+            model_ids: vec!["job-model".into()],
+        };
+        let unrelated = LocalEndpoint {
+            provider: "another-local".into(),
+            base_url: "http://127.0.0.1:2".into(),
+            address: "127.0.0.1:2".into(),
+            model_ids: vec!["other-model".into()],
+        };
+        assert!(!probe_local_endpoint(&local).await);
+        assert!(!probe_local_endpoint(&unrelated).await);
+        let preflight = Preflight::new(vec![local, unrelated]);
+
+        // No configured model: nothing to attribute, so nothing is probed.
+        assert!(preflight.check_for_model(None).await.is_ok());
+        // An unrecognised model is not blamed on unrelated providers.
+        assert!(preflight.check_for_model(Some("unmapped-model")).await.is_ok());
+        // Only the owning provider's failure is reported.
+        let error = preflight
+            .check_for_model(Some("job-model"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("ollama"));
+        assert!(error.contains("job-model"));
+        assert!(!error.contains("another-local"));
+    }
+
+    #[tokio::test]
+    async fn a_prolonged_skip_streak_auto_disables_the_job_with_a_reason() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor)).with_preflight(vec![
+            crate::automations::service::LocalEndpoint {
+                provider: "ollama".into(),
+                base_url: "http://127.0.0.1:1".into(),
+                address: "127.0.0.1:1".into(),
+                model_ids: vec!["local-model".into()],
+            },
+        ]);
+        let mut request = request(
+            "skipped",
+            Schedule::every(Duration::minutes(5), Utc::now()),
+        );
+        request.payload = Payload::AgentMessage {
+            message: "say hello".into(),
+            model: Some("local-model".into()),
+            timeout_seconds: None,
+        };
+        let job = service.create(request).await.unwrap();
+        for _ in 0..MAX_CONSECUTIVE_RUN_FAILURES {
+            let run = service.run_now(&job.id).await.unwrap().unwrap();
+            assert_eq!(run.status, RunStatus::Skipped);
+        }
+        let updated = service.get(&job.id).await.unwrap().unwrap();
+        assert!(!updated.enabled);
+        assert_eq!(
+            updated.state.auto_disabled,
+            Some(crate::automations::job::AutoDisableReason::ConsecutiveSkipped)
+        );
+        assert!(updated
+            .state
+            .last_error
             .unwrap()
-            .contains("no local provider endpoint answered"));
+            .contains("local provider for model"));
     }
 
     #[tokio::test]
@@ -1378,6 +1500,7 @@ mod tests {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
             address: "127.0.0.1:1".into(),
+            model_ids: vec!["local-model".into()],
         }]);
         let mut request = request("command", Schedule::every(Duration::minutes(5), Utc::now()));
         request.payload = Payload::Command {

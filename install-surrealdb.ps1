@@ -8,6 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Public bootstrap default; operator-overridable for forks and mirrors.
+$RepoSlug = if ($env:PHOENIX_REPO_SLUG) { $env:PHOENIX_REPO_SLUG } else { "itsPremkumar/phoenix" }
+$RawBase = "https://raw.githubusercontent.com/$RepoSlug/main"
 
 # Shared version/endpoint helpers. This installer is shipped both inside a
 # checkout and as a standalone Tauri resource; in the latter case fetch the
@@ -18,10 +21,10 @@ if ($configScript -and -not (Test-Path -LiteralPath $configScript)) { $configScr
 if (-not (Test-Path -LiteralPath $configScript)) {
     $configBoot = Join-Path $env:TEMP ("phoenix-config-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'scripts'), (Join-Path $configBoot 'config') | Out-Null
-    Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/itsPremkumar/phoenix/main/scripts/config.ps1' `
+    Invoke-WebRequest -Uri "$RawBase/scripts/config.ps1" `
         -OutFile (Join-Path $configBoot 'scripts/config.ps1') -UseBasicParsing
     foreach ($name in @('endpoints.json', 'versions.json')) {
-        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/itsPremkumar/phoenix/main/config/$name" `
+        Invoke-WebRequest -Uri "$RawBase/config/$name" `
             -OutFile (Join-Path $configBoot "config/$name") -UseBasicParsing
     }
     $configScript = Join-Path $configBoot 'scripts/config.ps1'

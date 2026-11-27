@@ -1,16 +1,34 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+/// Engine model/voice defaults live in the catalog next to the model catalog.
+#[derive(Debug, Deserialize)]
+struct VoiceCatalog {
+    stt_models: BTreeMap<String, String>,
+    tts_models: BTreeMap<String, String>,
+    tts_voices: BTreeMap<String, String>,
+}
+
+fn voice_catalog() -> &'static VoiceCatalog {
+    static CATALOG: OnceLock<VoiceCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../../config/catalogs/voice_models.json"))
+            .expect("the checked-in voice catalog must be valid")
+    })
+}
+
+fn catalog_default<'a>(table: &'a BTreeMap<String, String>, engine: &str) -> &'a str {
+    table.get(engine).map(String::as_str).unwrap_or_default()
+}
+
 // Voicebox (STT/TTS) address resolution. `config/endpoints.json` is the source
 // of truth: Voicebox shares the SurrealDB port there. PHOENIX_VOICEBOX_URL is
-// an explicit full-URL override. The literal below is a LAST-RESORT fallback
-// used only when no configuration is available, preserving offline behaviour.
-const VOICEBOX_URL_FALLBACK: &str = "http://127.0.0.1:8000";
-const ENDPOINTS_HOST_FALLBACK: &str = "127.0.0.1";
-
+// an explicit full-URL override. There is no guessed host/port: an unconfigured
+// Voicebox yields an empty base URL and its engine fails closed.
 static VOICEBOX_BASE_URL: OnceLock<String> = OnceLock::new();
 
 fn voicebox_base_url() -> &'static str {
@@ -44,11 +62,13 @@ fn voicebox_base_url() -> &'static str {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
                 continue;
             };
-            let host = value
+            let Some(host) = value
                 .get("host")
                 .and_then(|entry| entry.as_str())
-                .filter(|host| !host.is_empty())
-                .unwrap_or(ENDPOINTS_HOST_FALLBACK);
+                .filter(|host| !host.trim().is_empty())
+            else {
+                continue;
+            };
             let Some(port) = value.get("surreal").and_then(|entry| entry.as_u64()) else {
                 continue;
             };
@@ -58,8 +78,8 @@ fn voicebox_base_url() -> &'static str {
             return format!("http://{}:{}", host, port);
         }
 
-        // 3. Final documented fallback (offline installs).
-        VOICEBOX_URL_FALLBACK.to_string()
+        // 3. No configuration: report "not configured" rather than guessing.
+        String::new()
     })
 }
 
@@ -187,14 +207,11 @@ pub struct SttConfig {
 
 impl SttConfig {
     pub fn new(engine: SttEngine) -> Self {
+        let catalog = voice_catalog();
         Self {
             base_url: engine.default_base_url().to_string(),
             engine,
-            model: match engine {
-                SttEngine::Groq => "whisper-large-v3-turbo".to_string(),
-                SttEngine::LocalWhisper => "base".to_string(),
-                _ => "whisper-1".to_string(),
-            },
+            model: catalog_default(&catalog.stt_models, engine.as_str()).to_string(),
             ..Self::default()
         }
     }
@@ -212,18 +229,13 @@ pub struct TtsConfig {
 
 impl TtsConfig {
     pub fn new(engine: TtsEngine) -> Self {
+        let catalog = voice_catalog();
         Self {
             base_url: engine.default_base_url().to_string(),
             api_key: None,
             engine,
-            model: match engine {
-                TtsEngine::LocalPiper => "en_US-ryan-medium".to_string(),
-                _ => "gpt-4o-mini-tts".to_string(),
-            },
-            voice: match engine {
-                TtsEngine::LocalPiper => "ryan".to_string(),
-                _ => "alloy".to_string(),
-            },
+            model: catalog_default(&catalog.tts_models, engine.as_str()).to_string(),
+            voice: catalog_default(&catalog.tts_voices, engine.as_str()).to_string(),
         }
     }
 }
@@ -350,8 +362,11 @@ impl Transcriber for VoiceboxTranscriber {
     }
 
     async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
-        let bytes = std::fs::read(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
         let base = config.base_url.trim_end_matches('/');
+        if base.is_empty() {
+            return Err(VoiceError::NotConfigured);
+        }
+        let bytes = std::fs::read(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
         let response = self
             .client
             .post(format!("{base}/generate"))
@@ -673,6 +688,35 @@ mod tests {
         assert_eq!(config.model, "whisper-large-v3-turbo");
         let synthesis = TtsConfig::new(TtsEngine::OpenAiCompatible);
         assert_eq!(synthesis.voice, "alloy");
+    }
+
+    #[test]
+    fn engine_model_defaults_come_from_the_catalog() {
+        let catalog = voice_catalog();
+        assert_eq!(
+            catalog_default(&catalog.stt_models, SttEngine::Groq.as_str()),
+            "whisper-large-v3-turbo"
+        );
+        assert_eq!(
+            catalog_default(&catalog.tts_voices, TtsEngine::LocalPiper.as_str()),
+            "ryan"
+        );
+        assert_eq!(catalog_default(&catalog.stt_models, "unknown"), "");
+    }
+
+    #[tokio::test]
+    async fn voicebox_without_a_configured_url_fails_closed() {
+        let transcriber = VoiceboxTranscriber::new();
+        let config = SttConfig {
+            engine: SttEngine::Voicebox,
+            base_url: String::new(),
+            ..SttConfig::default()
+        };
+        let error = transcriber
+            .transcribe(&PathBuf::from("audio.wav"), &config)
+            .await
+            .expect_err("an unconfigured voicebox must not guess a host");
+        assert!(matches!(error, VoiceError::NotConfigured));
     }
 
     #[tokio::test]

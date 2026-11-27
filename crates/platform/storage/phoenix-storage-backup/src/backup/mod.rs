@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::SurrealConfig;
+use crate::config::{SurrealConfig, SurrealEndpoint};
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
 
@@ -15,6 +15,11 @@ pub struct Backup {
     pub manifest: PathBuf,
     pub digest: String,
     pub bytes: u64,
+    /// Identity recorded in the manifest. Restore validates these against
+    /// the target before importing anything.
+    pub namespace: String,
+    pub database: String,
+    pub owner: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -24,10 +29,19 @@ pub struct BackupManifest {
     pub snapshot: String,
     pub namespace: String,
     pub database: String,
+    /// Owner configured when the backup was produced. Older manifests omit
+    /// it; they cannot be validated against a target and are rejected on
+    /// restore with an actionable error.
+    #[serde(default = "default_manifest_owner")]
+    pub owner: String,
     pub schema_revision: u32,
     pub bytes: u64,
     pub checksum: String,
     pub created_at: String,
+}
+
+fn default_manifest_owner() -> String {
+    crate::engine::configured_owner()
 }
 
 pub const MANIFEST_VERSION: u32 = 1;
@@ -97,6 +111,9 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     let partial_snapshot = directory.join(format!("{SNAPSHOT_NAME}.partial"));
     let partial_manifest = directory.join(format!("{MANIFEST_NAME}.partial"));
 
+    // Consistent export: establish a committed durability barrier before the
+    // snapshot so the dump cannot straddle an in-flight write batch.
+    engine.checkpoint().await?;
     engine
         .db()
         .export(&partial_snapshot)
@@ -121,6 +138,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
         snapshot: SNAPSHOT_NAME.to_string(),
         namespace: engine.namespace().to_string(),
         database: engine.database().to_string(),
+        owner: crate::engine::configured_owner(),
         schema_revision: crate::schema::SCHEMA_REVISION,
         bytes,
         checksum: digest.clone(),
@@ -147,6 +165,9 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
         manifest,
         digest,
         bytes,
+        namespace: backup_manifest.namespace,
+        database: backup_manifest.database,
+        owner: backup_manifest.owner,
     })
 }
 
@@ -197,7 +218,14 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
                 "the manifest creation time is not valid RFC 3339".to_string(),
             ));
         }
-        (parsed.snapshot, parsed.checksum, parsed.bytes)
+        (
+            parsed.snapshot,
+            parsed.checksum,
+            parsed.bytes,
+            parsed.namespace,
+            parsed.database,
+            parsed.owner,
+        )
     } else {
         let mut snapshot_name = None;
         let mut digest = None;
@@ -240,6 +268,10 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
             bytes.ok_or_else(|| {
                 SurrealError::Backup("the manifest does not name a byte count".to_string())
             })?,
+            // Legacy manifests carry no target identity; restore rejects them.
+            String::new(),
+            String::new(),
+            String::new(),
         )
     };
 
@@ -274,7 +306,66 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         manifest,
         digest: actual,
         bytes: actual_bytes,
+        namespace: parsed.3,
+        database: parsed.4,
+        owner: parsed.5,
     })
+}
+
+/// Verify a backup and refuse to import it into a different namespace,
+/// database or owner. A legacy (text) manifest has no target identity and is
+/// rejected rather than restored into an unknown target.
+pub fn verify_backup_for_target(
+    directory: &Path,
+    target: &SurrealConfig,
+) -> SurrealResult<Backup> {
+    let backup = verify_backup(directory)?;
+    if backup.namespace.is_empty()
+        || backup.database.is_empty()
+        || backup.owner.is_empty()
+    {
+        return Err(SurrealError::Backup(
+            "this backup has a legacy manifest without namespace, database or owner; \
+             re-export it with the current Phoenix build before restoring"
+                .into(),
+        ));
+    }
+    let expected_owner = crate::engine::configured_owner();
+    if backup.namespace != target.namespace
+        || backup.database != target.database
+        || backup.owner != expected_owner
+    {
+        return Err(SurrealError::Backup(format!(
+            "backup target mismatch: manifest is {}/{} (owner `{}`) but the configured target is {}/{} (owner `{}`). \
+             Restore into a datastore whose namespace, database and owner match the manifest.",
+            backup.namespace,
+            backup.database,
+            backup.owner,
+            target.namespace,
+            target.database,
+            expected_owner
+        )));
+    }
+    Ok(backup)
+}
+
+/// A restore must never overwrite the datastore the running server is using.
+/// For an embedded target the path must not exist yet; for a remote target
+/// `create_restore_target` reserves a new database name. After a successful
+/// restore the operator must switch configuration and restart.
+pub fn refuse_active_target(target: &SurrealConfig) -> SurrealResult<()> {
+    if let SurrealEndpoint::Local { path } = &target.endpoint {
+        if path.exists() {
+            return Err(SurrealError::Backup(format!(
+                "refusing to restore into the active datastore `{}`. Set \
+                 [database.surreal] path to a NEW, nonexistent directory (or use a new \
+                 database name on the remote server), restart Phoenix against it, then \
+                 run `phoenix workspace restore` again to import and activate the backup.",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub async fn restore_backup(
@@ -282,10 +373,15 @@ pub async fn restore_backup(
     target: &SurrealConfig,
 ) -> SurrealResult<SurrealEngine> {
     let directory = directory.to_path_buf();
-    let backup = tokio::task::spawn_blocking(move || verify_backup(&directory))
+    let target = target.clone();
+    let verify_target = target.clone();
+    let backup = tokio::task::spawn_blocking(move || {
+        verify_backup_for_target(&directory, &verify_target)
+    })
         .await
         .map_err(|error| SurrealError::Backup(format!("backup verifier stopped: {error}")))??;
-    let engine = SurrealEngine::create_restore_target(target).await?;
+    refuse_active_target(&target)?;
+    let engine = SurrealEngine::create_restore_target(&target).await?;
 
     engine
         .db()
@@ -377,6 +473,7 @@ mod tests {
                 snapshot: snapshot.to_string(),
                 namespace: "phoenix".to_string(),
                 database: "phoenix".to_string(),
+                owner: crate::engine::configured_owner(),
                 schema_revision,
                 bytes: data.len() as u64,
                 checksum: checksum.clone(),
@@ -406,6 +503,7 @@ mod tests {
             snapshot: SNAPSHOT_NAME.to_string(),
             namespace: "phoenix".to_string(),
             database: "phoenix".to_string(),
+            owner: crate::engine::configured_owner(),
             schema_revision: crate::schema::SCHEMA_REVISION,
             bytes: data.len() as u64,
             checksum: digest.clone(),
@@ -458,17 +556,48 @@ mod tests {
         remove_fixture(&directory);
     }
 
+    #[test]
+    fn verification_refuses_a_manifest_target_mismatch() {
+        let data = b"surreal snapshot";
+        let checksum = format!("{:x}", Sha256::digest(data));
+        let manifest = serde_json::to_string(&BackupManifest {
+            version: MANIFEST_VERSION,
+            snapshot: SNAPSHOT_NAME.to_string(),
+            namespace: "someone-else".to_string(),
+            database: "phoenix".to_string(),
+            owner: crate::engine::configured_owner(),
+            schema_revision: crate::schema::SCHEMA_REVISION,
+            bytes: data.len() as u64,
+            checksum,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .expect("serialize manifest");
+        let directory = fixture(&manifest, data);
+        let target = SurrealConfig::default();
+        let error = verify_backup_for_target(&directory, &target)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("target mismatch"), "{error}");
+        remove_fixture(&directory);
+    }
+
     #[tokio::test]
     async fn restore_refuses_existing_targets_before_open_or_import() {
         let data = b"not a database dump";
         let digest = format!("{:x}", Sha256::digest(data));
-        let directory = fixture(
-            &format!(
-                "snapshot={SNAPSHOT_NAME}\ndigest={digest}\nbytes={}\n",
-                data.len()
-            ),
-            data,
-        );
+        let manifest = serde_json::to_string(&BackupManifest {
+            version: MANIFEST_VERSION,
+            snapshot: SNAPSHOT_NAME.to_string(),
+            namespace: "phoenix".to_string(),
+            database: "phoenix".to_string(),
+            owner: crate::engine::configured_owner(),
+            schema_revision: crate::schema::SCHEMA_REVISION,
+            bytes: data.len() as u64,
+            checksum: digest.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .expect("serialize manifest");
+        let directory = fixture(&manifest, data);
         let target = tempfile::tempdir().unwrap();
         let sentinel = target.path().join("existing-user-data");
         std::fs::write(&sentinel, b"preserve me").unwrap();
@@ -483,7 +612,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string()
-            .contains("nonexistent directory"));
+            .contains("refusing to restore into the active datastore"));
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"preserve me");
         assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 1);
         remove_fixture(&directory);

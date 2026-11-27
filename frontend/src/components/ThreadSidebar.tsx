@@ -34,7 +34,7 @@ import {
   searchLocalMessages,
   removeLocalThread,
   upsertLocalThread,
-  storageInfo,
+  historyArchiveStats,
   clearLocalStore,
   SearchHit,
 } from "@/lib/history-store";
@@ -140,12 +140,12 @@ export function ThreadSidebar({
   const [error, setError] = useState<string | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
-  const [storage, setStorage] = useState<{
-    threads: number;
-    messages: number;
-    kb: number;
-  } | null>(null);
+  const [storage, setStorage] = useState<Awaited<ReturnType<typeof historyArchiveStats>> | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const importMsgTimerRef = React.useRef<number | null>(null);
+  useEffect(() => () => {
+    if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
+  }, []);
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   // Search responses are matched against this generation before they are
   // applied, so a slow earlier query cannot paint over a newer one.
@@ -159,7 +159,7 @@ export function ThreadSidebar({
 
   const refreshStorage = async () => {
     try {
-      setStorage(await storageInfo());
+      setStorage(await historyArchiveStats());
       setStorageError(null);
     } catch (err) {
       setStorage(null);
@@ -785,13 +785,13 @@ export function ThreadSidebar({
                 storageError
                   ? `Local history storage error: ${storageError}`
                   : serverOnline
-                    ? "This browser keeps a complete local copy and the Gateway keeps the live server history"
-                    : "No server connection — this browser keeps chats until the Gateway is reachable"
+                    ? "Bounded local copy (IndexedDB) plus live server history"
+                    : "No server connection — this browser keeps a bounded local copy until the Gateway is reachable"
               }
             >
               💾{" "}
               {storage
-                ? `${storage.threads} chats • ${storage.messages} msgs`
+                ? `${storage.threads} chats • ${storage.messages} msgs • ${storage.backend}${storage.evicted + storage.expired > 0 ? ` • ${storage.evicted} evicted, ${storage.expired} expired` : ""}`
                 : storageError
                   ? "local history unavailable"
                   : "loading local history…"}{" "}
@@ -799,8 +799,8 @@ export function ThreadSidebar({
               {storageError
                 ? "storage error"
                 : serverOnline
-                  ? "complete local + server copy"
-                  : "complete local copy"}
+                  ? "bounded local + server copy"
+                  : "bounded local copy"}
             </p>
             {importMsg && (
               <p className="text-[11px] text-emerald-600">{importMsg}</p>
@@ -838,7 +838,11 @@ export function ThreadSidebar({
                       err instanceof Error ? err.message : "Import failed.",
                     );
                   }
-                  window.setTimeout(() => setImportMsg(null), 5000);
+                  if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
+                  importMsgTimerRef.current = window.setTimeout(() => {
+                    importMsgTimerRef.current = null;
+                    setImportMsg(null);
+                  }, 5000);
                 }}
               />
             </div>

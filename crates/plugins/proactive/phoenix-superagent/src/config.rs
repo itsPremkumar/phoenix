@@ -186,10 +186,43 @@ pub struct ExecutionConfig {
     pub role_bots: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub role_models: std::collections::BTreeMap<String, String>,
+    /// Measured completion checks run the `shell_exec` tool. On Windows the
+    /// shell tool is denied unless an OS sandbox grant is present, so a host
+    /// that sets `completion_policy = "measured"` must also provision that
+    /// sandbox; otherwise checks fail closed and the assignment is blocked.
     #[serde(default = "default_require_os_sandbox")]
     pub require_os_sandbox: bool,
     #[serde(default)]
     pub completion_checks: Vec<CompletionCheck>,
+    /// How an assignment with no configured acceptance commands is settled.
+    /// `attested` records the agent's textual result as explicit, labelled
+    /// attestation evidence; `measured` requires real completion checks.
+    #[serde(default)]
+    pub completion_policy: CompletionPolicy,
+}
+
+/// Explicit completion policy for assignments. Kept in config so an operator
+/// can require independently measured checks instead of attestation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionPolicy {
+    Attested,
+    Measured,
+}
+
+impl Default for CompletionPolicy {
+    fn default() -> Self {
+        Self::Attested
+    }
+}
+
+impl CompletionPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CompletionPolicy::Attested => "attested",
+            CompletionPolicy::Measured => "measured",
+        }
+    }
 }
 
 fn default_require_os_sandbox() -> bool {
@@ -204,6 +237,7 @@ impl Default for ExecutionConfig {
             role_models: Default::default(),
             require_os_sandbox: true,
             completion_checks: Vec::new(),
+            completion_policy: CompletionPolicy::default(),
         }
     }
 }
@@ -238,6 +272,14 @@ impl ExecutionConfig {
             {
                 return Err("bot/model selections must contain 1..=256 non-control bytes".into());
             }
+        }
+        if self.completion_policy == CompletionPolicy::Measured
+            && self.completion_checks.is_empty()
+        {
+            return Err(
+                "measured completion requires at least one completion check (or set completion_policy = \"attested\")"
+                    .into(),
+            );
         }
         for check in &self.completion_checks {
             if check.criterion.len() > 4_000
@@ -335,6 +377,30 @@ mod tests {
         };
         assert!(checks.validate().is_err());
         assert!(serde_json::from_str::<ExecutionConfig>(r#"{"grant_permissions":true}"#).is_err());
+    }
+
+    #[test]
+    fn completion_policy_defaults_to_attested_and_measured_requires_checks() {
+        let execution: ExecutionConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(execution.completion_policy, CompletionPolicy::Attested);
+        assert!(execution.completion_checks.is_empty());
+        execution.validate().unwrap();
+
+        let measured: ExecutionConfig = serde_json::from_str(
+            r#"{"completion_policy":"measured"}"#,
+        )
+        .unwrap();
+        assert!(measured.validate().is_err());
+
+        let with_check: ExecutionConfig = serde_json::from_str(
+            r#"{
+                "completion_policy":"measured",
+                "completion_checks":[{"criterion":"tests pass","program":"cargo","args":["test"]}]
+            }"#,
+        )
+        .unwrap();
+        with_check.validate().unwrap();
+        assert_eq!(with_check.completion_policy.as_str(), "measured");
     }
 
     #[test]

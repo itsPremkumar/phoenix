@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 // SupervisorSection — the AutonomySupervisor + Sentinel repair loop, finally visible.
 //
@@ -71,10 +72,7 @@ export function SupervisorSection() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const flash = useCallback((m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 8000);
-  }, []);
+  const { flash } = useNoticeTimer(setNotice, 8000);
 
   return (
     <Section

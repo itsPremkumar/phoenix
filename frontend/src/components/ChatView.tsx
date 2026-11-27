@@ -30,8 +30,7 @@ import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { WorkspaceSheet } from "@/components/WorkspaceSheet";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
-import { getServerPreference, saveServerPreference } from "@/lib/preferences";
-import { readStoredSwarmPreference } from "@/lib/swarm-preference";
+import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
 import { exportTranscript, exportFilename } from "@/lib/transcript-export";
 import { collectWorkspaceContent } from "@/lib/workspace-sheet";
@@ -110,6 +109,8 @@ import {
   updateLocalMessage,
   removeLocalThread,
   setThreadMeta,
+  archiveMarker,
+  markThreadArchived,
   searchLocalMessages,
   storageInfo,
   exportStoreJson,
@@ -590,15 +591,13 @@ async function hideConfirmedEmptyDrafts(
 }
 
 /**
- * Copy every server conversation into the uncapped local archive.
+ * Copy server conversations into the bounded local archive.
  *
- * This runs in the background, in small batches, so the whole history is kept
- * on this computer without blocking the first paint or opening an unbounded
- * number of requests. Partial pages are archived too — they are real history —
- * and the truncation is reported instead of being presented as a complete
- * copy. Per-thread failures are collected and returned as one notice, which is
- * shown only when something needs attention: a clean archive is already
- * visible in the sidebar's storage counter.
+ * This runs in the background, in small batches. A server revision already
+ * archived at the same `updated_at` is skipped, so a reload does not re-read
+ * and re-copy every thread. The store itself applies per-thread, global and
+ * TTL/LRU bounds. Partial pages are archived too — they are real history — and
+ * the truncation is reported instead of being presented as a complete copy.
  */
 async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
   const notes: string[] = [];
@@ -606,15 +605,23 @@ async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
   for (let offset = 0; offset < threads.length; offset += ARCHIVE_BATCH_SIZE) {
     const batch = threads.slice(offset, offset + ARCHIVE_BATCH_SIZE);
     const results = await Promise.all(
-      batch.map(async (thread) => ({
-        thread,
-        history: await fetchThreadHistoryResult(thread.thread_id),
-      })),
+      batch.map(async (thread) => {
+        const marker = await archiveMarker(thread.thread_id).catch(() => null);
+        if (marker && marker.updatedAt === thread.updated_at && marker.count > 0) {
+          return { thread, history: null as null, alreadyArchived: true };
+        }
+        return {
+          thread,
+          history: await fetchThreadHistoryResult(thread.thread_id),
+          alreadyArchived: false,
+        };
+      }),
     );
-    for (const { thread, history } of results) {
-      if (!history.ok) {
+    for (const { thread, history, alreadyArchived } of results) {
+      if (alreadyArchived) continue;
+      if (!history || !history.ok) {
         // Keep the thread visible with whatever local copy exists.
-        notes.push(`${threadLabel(thread)}: ${history.error}`);
+        notes.push(`${threadLabel(thread)}: ${history?.error ?? "archive marker unavailable"}`);
         continue;
       }
       if (history.incomplete) {
@@ -625,6 +632,7 @@ async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
       if (history.value.length === 0) continue;
       try {
         await setLocalMessages(thread.thread_id, history.value);
+        await markThreadArchived(thread.thread_id, thread.updated_at ?? "", history.value.length);
         archived += 1;
       } catch (error) {
         notes.push(
@@ -1237,6 +1245,7 @@ export default function ChatView({
   const [subagentConcurrency, setSubagentConcurrency] = useState(1);
   const [subagentTotal, setSubagentTotal] = useState(3);
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
+  const [slashCommandsError, setSlashCommandsError] = useState<string | null>(null);
   const [gatewayOk, setGatewayOk] = useState<boolean | null>(null);
   // Project scope for the active chat (creation + permission/selection in-chat).
   const [projects, setProjects] = useState<Project[]>([]);
@@ -1259,6 +1268,7 @@ export default function ChatView({
   // Synchronous attachment lock: two rapid drops must not create two drafts.
   const attachmentLockRef = useRef(false);
   // Server conversation-list failure reason. Null means "the list loaded".
+  const [bootstrapErrors, setBootstrapErrors] = useState<string[]>([]);
   const [serverHistoryError, setServerHistoryError] = useState<string | null>(
     null,
   );
@@ -1322,6 +1332,25 @@ export default function ChatView({
   useEffect(() => () => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
   }, []);
+
+  /**
+   * Confirm a composer preference write before announcing it. The UI changes
+   * optimistically so the selector feels immediate, but the previous choice is
+   * restored when the backend rejects the write.
+   */
+  const persistComposerPreference = async (
+    previous: { model: string; effort: EffortChoice },
+    payload: { selected_model: string; reasoning_effort: string | null },
+  ) => {
+    try {
+      await writeServerPreference("composer.model", payload, () => {
+        setSelectedModel(previous.model);
+        setReasoningEffort(previous.effort);
+      });
+    } catch {
+      flash("Model settings could not be saved — previous choice restored.");
+    }
+  };
 
   // Gateway connectivity is a changing fact, not a mount-time snapshot. It used
   // to be probed exactly once, inside the mount effect: the offline banner and
@@ -1636,8 +1665,11 @@ export default function ChatView({
         flash(`Local history could not be opened. ${errMsg(error)}`);
       }
 
-      const [threadResult, effortCatalog, bList, feats, suggOn] =
-        await Promise.all([
+      // One failed mount read must not hide the whole workspace. Each surface
+      // is read independently; a rejection is disclosed by its own banner
+      // while every other surface still renders.
+      const [threadsSettled, catalogSettled, botsSettled, featuresSettled, suggSettled] =
+        await Promise.allSettled([
           fetchThreadsResult(),
           fetchModelCatalog(),
           // The roster is the one surface that renders last-message previews and
@@ -1646,7 +1678,25 @@ export default function ChatView({
           fetchFeatures(),
           suggestionsEnabled(),
         ]);
-      const mList = effortCatalog.models;
+      const failed: string[] = [];
+      const threadResult = threadsSettled.status === "fulfilled"
+        ? threadsSettled.value
+        : { ok: false as const, error: errMsg(threadsSettled.reason) };
+      const effortCatalog = catalogSettled.status === "fulfilled"
+        ? catalogSettled.value
+        : null;
+      const bList = botsSettled.status === "fulfilled"
+        ? botsSettled.value
+        : { ok: false as const, error: errMsg(botsSettled.reason) };
+      const feats = featuresSettled.status === "fulfilled"
+        ? featuresSettled.value
+        : null;
+      const suggOn = suggSettled.status === "fulfilled" ? suggSettled.value : null;
+      if (catalogSettled.status === "rejected") failed.push(`Model catalog: ${errMsg(catalogSettled.reason)}`);
+      if (featuresSettled.status === "rejected") failed.push(`Workspace capabilities: ${errMsg(featuresSettled.reason)}`);
+      if (suggSettled.status === "rejected") failed.push(`Follow-up setting: ${errMsg(suggSettled.reason)}`);
+      setBootstrapErrors(failed);
+      const mList = effortCatalog?.models ?? [];
       const serverThreads = threadResult.ok
         ? (await hideConfirmedEmptyDrafts(threadResult.value, localMessages))
             .visible
@@ -1667,32 +1717,37 @@ export default function ChatView({
       // Keep the whole history on this computer without blocking first paint.
       if (threadResult.ok)
         startHistoryArchive(serverThreads, archiveInFlightRef, flash);
-      setModels(mList);
-      if (effortCatalog.reasoningEffortLevels.length > 0)
+      if (effortCatalog) setModels(mList);
+      if (effortCatalog?.reasoningEffortLevels.length)
         setEffortLadder(effortCatalog.reasoningEffortLevels);
-      if (Object.keys(effortCatalog.reasoningEffortLabels).length > 0)
+      if (effortCatalog && Object.keys(effortCatalog.reasoningEffortLabels).length > 0)
         setEffortLabels(effortCatalog.reasoningEffortLabels);
-      const composerPrefs = await getServerPreference<{
+      const composerPref = await readServerPreference<{
         selected_model?: string | null;
         reasoning_effort?: string | null;
       }>("composer.model");
-      const savedModel = composerPrefs?.selected_model ?? null;
-      const initialModel = initialSelectedModel(savedModel, mList);
-      setSelectedModel(initialModel);
-      // A stored effort is only restored when the model that will serve it
-      // actually declares that rung.
-      let initialEffort: EffortChoice = DEFAULT_EFFORT;
-      const savedEffort = composerPrefs?.reasoning_effort ?? null;
-      if (savedEffort) {
-        const target = mList.find((m) => m.id === initialModel) ?? null;
-        initialEffort = reconcileEffortForModel(savedEffort, target);
-        if (initialEffort === DEFAULT_EFFORT) {
-          void saveServerPreference("composer.model", {
-            selected_model: initialModel,
-            reasoning_effort: null,
-          });
+      // A failed read keeps whatever the operator is using now; only a server
+      // answer is allowed to change the model or effort.
+      let initialModel = selectedModel;
+      let initialEffort: EffortChoice = reasoningEffort;
+      if (composerPref.ok) {
+        initialModel = initialSelectedModel(composerPref.value?.selected_model ?? null, mList);
+        // A stored effort is only restored when the model that will serve it
+        // actually declares that rung.
+        const savedEffort = composerPref.value?.reasoning_effort ?? null;
+        initialEffort = savedEffort
+          ? reconcileEffortForModel(savedEffort, mList.find((m) => m.id === initialModel) ?? null)
+          : DEFAULT_EFFORT;
+        if (savedEffort && initialEffort === DEFAULT_EFFORT) {
+          await persistComposerPreference(
+            { model: initialModel, effort: initialEffort },
+            { selected_model: initialModel, reasoning_effort: null },
+          );
         }
+      } else {
+        flash(`Composer preferences could not be read. ${composerPref.reason} — current choices kept.`);
       }
+      setSelectedModel(initialModel);
       setReasoningEffort(initialEffort);
       setActiveThreadId(
         (prev) => runGenerationRef.current === selectionGeneration
@@ -1709,7 +1764,9 @@ export default function ChatView({
         flash(`Agent roster unavailable. ${bList.error}`);
       }
       setBotsLoading(false);
-      setFeatures(feats);
+      // Keep the "unknown" feature state when the read failed; asserting false
+      // would tell the operator a capability is disabled without measuring it.
+      if (feats) setFeatures(feats);
       // A `null` here means the Gateway did not report the setting, so the
       // session toggle starts off and the UI reports "unknown" rather than
       // claiming suggestions are disabled.
@@ -1772,8 +1829,16 @@ export default function ChatView({
       // this mount effect; see `probeGateway` below.
       // Shortcut commands for the "/" palette (quiet if unavailable).
       listCommands()
-        .then(setSlashCommands)
-        .catch(() => setSlashCommands([]));
+        .then((rows) => {
+          setSlashCommands(rows);
+          setSlashCommandsError(null);
+        })
+        .catch((error) => {
+          // An empty list would claim the registry has no commands when the
+          // truth is that it could not be read.
+          setSlashCommands([]);
+          setSlashCommandsError(`Command registry unavailable — ${errMsg(error)}`);
+        });
       setThreadsLoading(false);
     }
     void init().catch((error) => {
@@ -3874,7 +3939,7 @@ export default function ChatView({
                 <span className="flex-1 min-w-0">
                   <strong>Server conversation list unavailable.</strong>{" "}
                   <span className="text-muted-foreground">
-                    {serverHistoryError} — you are seeing the complete copy
+                    {serverHistoryError} — you are seeing the bounded local copy
                     saved on this computer, not a confirmed empty history.
                   </span>
                 </span>
@@ -3894,6 +3959,25 @@ export default function ChatView({
                   onClick={() => setServerHistoryError(null)}
                   className="px-2 py-1 rounded-lg text-[11px] text-muted-foreground hover:text-foreground shrink-0"
                   aria-label="Dismiss server history warning"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {bootstrapErrors.length > 0 && (
+            <div className="shrink-0 px-4 pt-2">
+              <div role="alert" className="max-w-4xl mx-auto rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+                <strong>Some workspace surfaces could not be read.</strong>{" "}
+                <span className="text-muted-foreground">
+                  {bootstrapErrors.join(" · ")} — other surfaces loaded normally.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBootstrapErrors([])}
+                  className="ml-2 px-2 py-1 rounded-lg text-[11px] text-muted-foreground hover:text-foreground"
+                  aria-label="Dismiss surface warnings"
                 >
                   Dismiss
                 </button>
@@ -4191,6 +4275,7 @@ export default function ChatView({
                   initialTab={settingsInitialTab}
                   currentModel={selectedModel}
                   onModelChange={(m: any) => {
+                    const previous = { model: selectedModel, effort: reasoningEffort };
                     setSelectedModel((current) => {
                       const next = m;
                       if (next !== current) {
@@ -4203,7 +4288,7 @@ export default function ChatView({
                       }
                       return next;
                     });
-                    void saveServerPreference("composer.model", {
+                    void persistComposerPreference(previous, {
                       selected_model: m,
                       reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
                     });
@@ -4846,6 +4931,7 @@ export default function ChatView({
                         models={models}
                         selectedModel={selectedModel}
                         onSelectModel={(m) => {
+                          const previous = { model: selectedModel, effort: reasoningEffort };
                           setSelectedModel((current) => {
                             if (m !== current) {
                               setReasoningEffort((effort) =>
@@ -4857,15 +4943,16 @@ export default function ChatView({
                             }
                             return m;
                           });
-                          void saveServerPreference("composer.model", {
+                          void persistComposerPreference(previous, {
                             selected_model: m,
                             reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
                           });
                         }}
                         effort={reasoningEffort}
                         onEffortChange={(next) => {
+                          const previous = { model: selectedModel, effort: reasoningEffort };
                           setReasoningEffort(next);
-                          void saveServerPreference("composer.model", {
+                          void persistComposerPreference(previous, {
                             selected_model: selectedModel,
                             reasoning_effort: next === DEFAULT_EFFORT ? null : next,
                           });
@@ -4907,6 +4994,7 @@ export default function ChatView({
                           );
                         }}
                         slashCommands={slashCommands}
+                        slashCommandsError={slashCommandsError}
                         mentionAgents={mentionAgents}
                         mentionAgentsState={mentionAgentsState}
                         mentionAgentsError={botsError}

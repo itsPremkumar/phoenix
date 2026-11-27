@@ -37,8 +37,26 @@ if (-not (Test-Path -LiteralPath $configScript)) {
     $assetConfig = Join-Path $PSScriptRoot 'config.ps1'
     if (Test-Path -LiteralPath $assetConfig) { $configScript = $assetConfig }
 }
-if (Test-Path -LiteralPath $configScript) { . $configScript }
-$script:TrayHost = if ($script:PhoenixHost) { $script:PhoenixHost } else { if ($env:PHOENIX_HOST) { $env:PHOENIX_HOST } else { '127.0.0.1' } }
+if (Test-Path -LiteralPath $configScript) {
+    try { . $configScript }
+    catch { Write-Warning "The shared Phoenix config could not be loaded: $($_.Exception.Message)" }
+}
+
+# HC-09: never invent a loopback host. Prefer an explicit PHOENIX_HOST, then
+# config/endpoints.json (loaded above), then the host in the launcher-supplied
+# UI URL, which the Rust binary derives from the same config resolver.
+function Resolve-PhoenixTrayHost {
+    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { return ([string]$env:PHOENIX_HOST).Trim() }
+    if (-not [string]::IsNullOrWhiteSpace([string]$script:PhoenixHost)) { return [string]$script:PhoenixHost }
+    if (-not [string]::IsNullOrWhiteSpace($UiUrl)) {
+        try {
+            $candidate = [Uri]$UiUrl
+            if ($candidate.Host) { return $candidate.Host }
+        } catch { }
+    }
+    throw 'The Phoenix tray host is unknown. Set PHOENIX_HOST or provide config/endpoints.json.'
+}
+$script:TrayHost = Resolve-PhoenixTrayHost
 if ([string]::IsNullOrWhiteSpace($UiUrl)) {
     if (Get-Command Get-DevUiUrl -ErrorAction SilentlyContinue) {
         $UiUrl = Get-DevUiUrl

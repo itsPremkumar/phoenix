@@ -113,6 +113,7 @@ pub struct SurrealRepositories {
 impl SurrealRepositories {
     pub fn storage_contracts(&self) -> crate::Repositories {
         crate::Repositories {
+            engine: self.engine.clone(),
             autopilot: self.autopilot.clone(),
             batches: self.batches.clone(),
             board: self.board.clone(),

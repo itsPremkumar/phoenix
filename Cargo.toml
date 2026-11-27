@@ -7,7 +7,10 @@ exclude = [
     # surface. It does not compile yet and is not wired into the CLI, so keep
     # it out of the workspace build until its refactor is completed. The live
     # routes are served by phoenix-api.
-    
+    # phoenix-workflow is an orphan crate: no host or plugin depends on it and
+    # it is not registered in any composition. Keep the source for reference
+    # but gate it out of the standard workspace build (PA-08).
+    "crates/plugins/scheduling/phoenix-workflow",
 ]
 default-members = [
     "crates/hosts/phoenix-cli",
@@ -135,7 +138,6 @@ members = [
     "crates/plugins/desktop/phoenix-tui-palette",
     "crates/plugins/agents/phoenix-agent-ai",
     "crates/plugins/desktop/phoenix-agent-terminal-ui",
-    "crates/plugins/scheduling/phoenix-workflow",
     "crates/plugins/proactive/phoenix-superagent",
     "crates/plugins/proactive/phoenix-proactive",
     "crates/plugins/governance/phoenix-governance",
@@ -355,7 +357,10 @@ subtle = "2.6"
 sha1 = "0.10"
 sha2 = "0.10"
 tempfile = "3"
-surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls", "kv-mem"] }
+# `kv-mem` is only needed for embedded/ephemeral deployments. It is enabled by
+# `phoenix-storage-surrealdb/embedded-db` (and the CLI's `embedded-db` feature),
+# not by the lean ws-only build (PA-11).
+surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"] }
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }

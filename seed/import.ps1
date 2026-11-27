@@ -64,6 +64,16 @@ if ([string]::IsNullOrWhiteSpace($Cli)) {
 
 $pass = (Get-Content $PassFile -Raw).Trim()
 
+# Seeds are unconditional UPSERTs. Re-applying them on every launcher start
+# overwrites operator edits to bundled skills/prompts (S-17). Import once per
+# datastore; operators can force a re-import explicitly.
+$seedStateDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' } else { Join-Path $HOME '.config/phoenix' }
+$seedMarker = Join-Path $seedStateDir 'seed-import.done'
+if ((Test-Path -LiteralPath $seedMarker) -and -not $env:PHOENIX_SEED_FORCE) {
+  Write-Host "Seeds already imported ($seedMarker); set PHOENIX_SEED_FORCE=1 to re-apply."
+  exit 0
+}
+
 Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
   Write-Host "Importing $($_.Name)"
   $sourceText = Get-Content -LiteralPath $_.FullName -Raw
@@ -77,3 +87,6 @@ Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEac
     if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }
   }
 }
+
+[System.IO.Directory]::CreateDirectory($seedStateDir) | Out-Null
+Set-Content -LiteralPath $seedMarker -Value (Get-Date -Format o) -Encoding ascii

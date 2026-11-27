@@ -192,7 +192,8 @@ pub async fn list_company_docs(
     let legacy = state.store.list_companies(500).await.map_err(|error| fail(StatusCode::SERVICE_UNAVAILABLE, format!("The legacy company store could not be read: {error}")))?;
     for row in legacy {
         let belongs_to_owner = row.owner_id.as_deref() == Some(owner)
-            || (owner == "local-user" && row.owner_id.as_deref().is_none_or(str::is_empty));
+            || (owner == phoenix_storage_surrealdb::configured_owner()
+                && row.owner_id.as_deref().is_none_or(str::is_empty));
         if !belongs_to_owner || docs.iter().any(|doc| doc.company_id == row.id) {
             continue;
         }

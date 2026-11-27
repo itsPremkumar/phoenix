@@ -197,7 +197,10 @@ pub(crate) fn spawn_detached_with_env(
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     let paths =
         phoenix_supervisor::state::ServicePaths::new(phoenix_supervisor::state::state_home());
-    if phoenix_supervisor::state::stop_requested(&paths) {
+    let stop_ttl = phoenix_supervisor::state::stop_request_ttl(
+        phoenix_config::ServiceConfig::default().shutdown_grace_seconds,
+    );
+    if phoenix_supervisor::state::stop_requested(&paths, stop_ttl) {
         return false;
     }
     if probe_address(port)

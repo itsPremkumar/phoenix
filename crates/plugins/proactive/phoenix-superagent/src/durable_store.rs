@@ -343,6 +343,28 @@ impl DurableStore {
         Ok(!rows.is_empty())
     }
 
+    /// Move a repeatedly failing effect to a terminal dead-letter state so it
+    /// is retained for diagnosis but never claimed again.
+    pub async fn dead_effect(
+        &self,
+        key: &str,
+        generation: i64,
+        error: &str,
+    ) -> DurableResult<bool> {
+        let rows = self
+            .rows::<EffectRow>(
+                "UPDATE $id SET state = 'dead', error = $error \
+                 WHERE (scope_id ?? 'local') = $scope AND state = 'running' AND generation = $generation RETURN AFTER;",
+                vec![
+                    ("id", value(self.id(EFFECT_TABLE, key))),
+                    ("error", value(error.to_string())),
+                    ("generation", value(generation)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
     pub async fn defer_effect(&self, key: &str, generation: i64, due: i64) -> DurableResult<bool> {
         let rows = self
             .rows::<EffectRow>(

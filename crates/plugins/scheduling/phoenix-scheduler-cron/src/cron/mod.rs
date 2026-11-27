@@ -1,7 +1,7 @@
 pub mod cron_tool;
-pub mod plugin;
 
-pub use plugin::CronPlugin;
+// The no-op `CronPlugin` wrapper was never constructed outside its own tests;
+// scheduling is driven by `phoenix-scheduler::SchedulerPlugin` (PA-08).
 
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,

@@ -75,24 +75,29 @@ pub fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
 
 pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Response {
     let diagnostic = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor());
+    // A facade that has no typed repository is an unimplemented operation,
+    // not a server fault. Map it to an honest 501 instead of a misleading 500
+    // (or a 503 that reads as a transient outage).
+    let unimplemented = matches!(&error, PhoenixError::Unavailable(_));
     let status = match &error {
         PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
         PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
         PhoenixError::PermissionDenied(_) | PhoenixError::ApprovalRequired { .. } => {
             StatusCode::FORBIDDEN
         }
-        PhoenixError::Config(_) | PhoenixError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        PhoenixError::Unavailable(_) => StatusCode::NOT_IMPLEMENTED,
+        PhoenixError::Config(_) => StatusCode::SERVICE_UNAVAILABLE,
         PhoenixError::RateLimited { .. } | PhoenixError::BudgetExhausted(_) => {
             StatusCode::TOO_MANY_REQUESTS
         }
         PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    let mut response = (
-        status,
-        Json(json!({"detail":diagnostic.message, "diagnostic":diagnostic})),
-    )
-        .into_response();
+    let mut body = json!({"detail":diagnostic.message, "diagnostic":diagnostic});
+    if unimplemented {
+        body["unimplemented"] = json!(true);
+    }
+    let mut response = (status, Json(body)).into_response();
     if let PhoenixError::RateLimited {
         provider,
         retry_after_ms,
@@ -242,60 +247,115 @@ async fn events(
             "event cursor is outside this run's history",
         );
     }
+    // The stream deadline is config-driven (the same agent request timeout the
+    // model turn uses). Without it, a run wedged in `running` holds the SSE
+    // connection open forever with no terminal frame.
+    let stream_deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(state.config.agent.request_timeout_seconds.max(1));
     let stream = async_stream::stream! {
         let mut cursor = cursor;
         let mut segment_id: Option<String> = None;
         let mut observed_close = false;
-        loop {
-            match repository.list_events_after(run, cursor, 128).await {
-                Ok(rows) => {
-                    let empty = rows.is_empty();
-                    for row in rows {
-                        cursor = row.seq;
-                        let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
-                        if matches!(row.kind.as_str(), "chat.accepted" | "chat.resuming") {
-                            segment_id = payload["segment_id"].as_str().map(str::to_owned);
-                            observed_close = false;
-                        }
-                        if row.kind == "chat.closed" && segment_id.as_deref() == payload["segment_id"].as_str() { observed_close = true; }
-                        if row.kind == "run.recovered" { observed_close = true; }
-                        let data = state.agent.browser_redactor().redact_json(&event_json(row));
-                        yield Ok::<Event, std::convert::Infallible>(Event::default().event("run-event").id(cursor.to_string()).json_data(data).unwrap());
-                    }
-                    if let Ok(Some(row)) = repository.get_run(run).await {
-                        let terminal = matches!(row.state.as_str(), "completed" | "failed" | "cancelled");
-                        let parked = row.state == "awaiting_approval";
-                        let closed = if observed_close { true } else {
-                            let closed = repository.latest_event_kind(run, "chat.closed").await.ok().flatten();
-                            let recovered = repository.latest_event_kind(run, "run.recovered").await.ok().flatten();
-                            let accepted = repository.latest_event_kind(run, "chat.accepted").await.ok().flatten();
-                            let resumed = repository.latest_event_kind(run, "chat.resuming").await.ok().flatten();
-                            let segment = accepted.iter().chain(resumed.iter()).max_by_key(|event| event.seq);
-                            let segment_start = segment.map(|event| event.seq).unwrap_or(0);
-                            let expected_segment = segment.and_then(|event| serde_json::from_str::<Value>(&event.payload).ok())
-                                .and_then(|payload| payload["segment_id"].as_str().map(str::to_owned));
-                            closed.iter().any(|event| event.seq <= cursor && event.seq > segment_start
-                                && serde_json::from_str::<Value>(&event.payload).ok().and_then(|payload| payload["segment_id"].as_str().map(str::to_owned)) == expected_segment)
-                                || recovered.is_some_and(|event| event.seq <= cursor && event.seq > segment_start)
-                                || (segment_start == 0 && terminal)
-                        };
-                        let caught_up = repository.latest_event_seq(run).await.is_ok_and(|latest| cursor >= latest);
-                        if caught_up && closed && (terminal || parked) {
-                            let state = state.agent.browser_redactor().redact_json(&run_json(&row));
-                            yield Ok(Event::default().event("run-state").json_data(state).unwrap());
-                            break;
-                        }
-                    } else {
-                        yield Ok(Event::default().event("error").data("{\"message\":\"Run observation unavailable; reconnect to the same run\"}"));
-                        break;
-                    }
-                    if empty { tokio::time::sleep(Duration::from_millis(120)).await; }
+        'stream: loop {
+            let rows = tokio::select! {
+                _ = tokio::time::sleep_until(stream_deadline) => {
+                    yield Ok(Event::default().event("error").data(json!({"message":"run observation deadline exceeded before a terminal state; reconnect with the last event ID","last_seq":cursor,"reconnect":true}).to_string()));
+                    break 'stream;
                 }
-                Err(_) => {
-                    yield Ok(Event::default().event("error").data("{\"message\":\"Event journal temporarily unavailable; reconnect with the last event ID\"}"));
-                    break;
+                result = repository.list_events_after(run, cursor, 128) => {
+                    match result {
+                        Ok(rows) => rows,
+                        Err(error) => {
+                            let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                            yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                            break 'stream;
+                        }
+                    }
                 }
+            };
+            let empty = rows.is_empty();
+            for row in rows {
+                cursor = row.seq;
+                let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
+                if matches!(row.kind.as_str(), "chat.accepted" | "chat.resuming") {
+                    segment_id = payload["segment_id"].as_str().map(str::to_owned);
+                    observed_close = false;
+                }
+                if row.kind == "chat.closed" && segment_id.as_deref() == payload["segment_id"].as_str() { observed_close = true; }
+                if row.kind == "run.recovered" { observed_close = true; }
+                let data = state.agent.browser_redactor().redact_json(&event_json(row));
+                yield Ok::<Event, std::convert::Infallible>(Event::default().event("run-event").id(cursor.to_string()).json_data(data).unwrap());
             }
+            let run_row = match repository.get_run(run).await {
+                Ok(row) => row,
+                Err(error) => {
+                    let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                    yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                    break 'stream;
+                }
+            };
+            let Some(row) = run_row else {
+                yield Ok(Event::default().event("error").data(json!({"message":"Run observation unavailable; reconnect to the same run","last_seq":cursor,"reconnect":true}).to_string()));
+                break 'stream;
+            };
+            let terminal = matches!(row.state.as_str(), "completed" | "failed" | "cancelled");
+            let parked = row.state == "awaiting_approval";
+            let closed = if observed_close { true } else {
+                let closed = match repository.latest_event_kind(run, "chat.closed").await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                        yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                        break 'stream;
+                    }
+                };
+                let recovered = match repository.latest_event_kind(run, "run.recovered").await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                        yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                        break 'stream;
+                    }
+                };
+                let accepted = match repository.latest_event_kind(run, "chat.accepted").await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                        yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                        break 'stream;
+                    }
+                };
+                let resumed = match repository.latest_event_kind(run, "chat.resuming").await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                        yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                        break 'stream;
+                    }
+                };
+                let segment = accepted.iter().chain(resumed.iter()).max_by_key(|event| event.seq);
+                let segment_start = segment.map(|event| event.seq).unwrap_or(0);
+                let expected_segment = segment.and_then(|event| serde_json::from_str::<Value>(&event.payload).ok())
+                    .and_then(|payload| payload["segment_id"].as_str().map(str::to_owned));
+                closed.iter().any(|event| event.seq <= cursor && event.seq > segment_start
+                    && serde_json::from_str::<Value>(&event.payload).ok().and_then(|payload| payload["segment_id"].as_str().map(str::to_owned)) == expected_segment)
+                    || recovered.is_some_and(|event| event.seq <= cursor && event.seq > segment_start)
+                    || (segment_start == 0 && terminal)
+            };
+            let latest = match repository.latest_event_seq(run).await {
+                Ok(seq) => seq,
+                Err(error) => {
+                    let message = PublicDiagnostic::from_error(&error, &state.agent.browser_redactor()).message;
+                    yield Ok(Event::default().event("error").data(json!({"message":message,"last_seq":cursor,"reconnect":true}).to_string()));
+                    break 'stream;
+                }
+            };
+            if cursor >= latest && closed && (terminal || parked) {
+                let state = state.agent.browser_redactor().redact_json(&run_json(&row));
+                yield Ok(Event::default().event("run-state").json_data(state).unwrap());
+                break 'stream;
+            }
+            if empty { tokio::time::sleep(Duration::from_millis(120)).await; }
         }
     };
     let mut response = Sse::new(stream)

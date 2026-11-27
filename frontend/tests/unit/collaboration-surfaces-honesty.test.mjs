@@ -77,6 +77,11 @@ const agentsStubUrl = toUrl(`
   export async function saveUserProfile() {}
 `);
 
+// SSE lifecycle is inert in this suite; the named channels are never opened.
+const sseChannelStubUrl = toUrl(`
+  export function subscribeSseChannel() { return () => {}; }
+`);
+
 const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
   for (const [spec, url] of Object.entries(deps))
@@ -90,8 +95,8 @@ const compileTs = (name, deps = {}) => {
   return transpile(src);
 };
 
-const kanbanUrl = toUrl(compileTs("kanban", { http: httpStubUrl }));
-const kanban = await load(compileTs("kanban", { http: httpStubUrl }));
+const kanbanUrl = toUrl(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
+const kanban = await load(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
 const board = await load(compileTs("kanban-board", { kanban: kanbanUrl }));
 const teamops = await load(compileTs("teamops", { http: httpStubUrl }));
 const subagents = await load(compileTs("subagents", { http: httpStubUrl }));
@@ -777,7 +782,7 @@ const apiClientUrl = toUrl("export function apiUrl(p) { return p; }");
 const envelopeUrl = toUrl(`export function rows(body) { return Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []); }
 export function firstString(row, keys, fallback = "") { for (const k of keys) if (typeof row?.[k] === "string") return row[k]; return fallback; }`);
 const groupsProfileUrl = toUrl(
-  compileTs("groups-profile", {})
+  compileTs("groups-profile", { "sse-channel": sseChannelStubUrl })
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/api-client"/, `from "${apiClientUrl}"`)
     .replace(/from\s+"@\/lib\/api-envelope"/, `from "${envelopeUrl}"`)
@@ -815,6 +820,12 @@ const inboxUrl = toUrl(`
 // surface and do not exercise Arena. Keep the isolated component render from
 // trying to resolve a Next.js @/ alias inside a data URL.
 const arenaPanelUrl = toUrl("export function ArenaPanel() { return null; }");
+// The owned notice timer is a React hook; this pure render harness stubs it.
+const useNoticeStubUrl = toUrl(`
+  export function useNoticeTimer(setNotice) {
+    return { flash: (message) => setNotice(message), clear: () => setNotice(null) };
+  }
+`);
 
 const loadSection = async (file) => {
   const code = transpile(read(`../../src/components/sections/${file}`), {
@@ -829,6 +840,7 @@ const loadSection = async (file) => {
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
+    .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
     .replace(/from\s+"@\/lib\/time"/, `from "${timeUrl}"`)
     .replace(
       /from\s+"@\/lib\/teamops-progress"/,
@@ -876,6 +888,7 @@ const loadAgentsSection = async () => {
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
+    .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
     .replace(/from\s+"@\/lib\/agents"/, `from "${agentsStubUrl}"`);
   return load(code);
 };

@@ -156,9 +156,13 @@ pub async fn run_events_stream_response(
             return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
         }
     }
+    // A repository error is a disclosure to the client, not a silent EOF. The
+    // last delivered sequence is included so a reader can rejoin without
+    // guessing which events it already saw. Never emit a bare `retry` here: a
+    // transient read failure must be reported, not disguised as a clean close.
     let stream = async_stream::stream! {
         let mut last_sent = cursor;
-        loop {
+        'stream: loop {
             match repository.list_events_after(run_id, last_sent, 128).await {
                 Ok(rows) if !rows.is_empty() => {
                     for row in rows {
@@ -166,24 +170,55 @@ pub async fn run_events_stream_response(
                         let data = event_json(row);
                         match Event::default().id(last_sent.to_string()).json_data(data) {
                             Ok(event) => yield Ok::<Event, std::convert::Infallible>(event),
-                            Err(_) => yield Ok(Event::default().event("error").data("{\"message\":\"event serialization failed\"}")),
+                            Err(_) => {
+                                yield Ok(Event::default().event("error").data(json!({"message":"event serialization failed","last_seq":last_sent}).to_string()));
+                                break 'stream;
+                            }
                         }
                     }
-                    if last_sent >= match repository.latest_event_seq(run_id).await { Ok(seq) => seq, Err(_) => last_sent } {
-                        if let Ok(Some(run)) = repository.get_run(run_id).await {
-                            if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
+                    // A failed cursor-status read must NOT be treated as
+                    // "caught up": only a successful latest-seq observation
+                    // may license the terminal-state check below.
+                    let latest = match repository.latest_event_seq(run_id).await {
+                        Ok(seq) => seq,
+                        Err(error) => {
+                            yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                            break 'stream;
+                        }
+                    };
+                    if last_sent >= latest {
+                        match repository.get_run(run_id).await {
+                            Ok(Some(run))
+                                if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
+                            {
+                                break 'stream;
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                                break 'stream;
+                            }
                         }
                     }
                 }
                 Ok(_) => {
-                    if let Ok(Some(run)) = repository.get_run(run_id).await {
-                        if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
+                    match repository.get_run(run_id).await {
+                        Ok(Some(run))
+                            if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
+                        {
+                            break 'stream;
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                            break 'stream;
+                        }
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
-                Err(_) => {
-                    yield Ok(Event::default().retry(std::time::Duration::from_millis(500)));
-                    break;
+                Err(error) => {
+                    yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                    break 'stream;
                 }
             }
         }
@@ -495,7 +530,7 @@ mod tests {
     use phoenix_security::identity::{Role, UserId};
     use phoenix_storage_surrealdb::ToolInvocationStatus;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn owner_principal() -> Principal {
         let mut roles = BTreeSet::new();
@@ -539,6 +574,8 @@ mod tests {
         events: std::sync::Mutex<Vec<EventRow>>,
         children: std::sync::Mutex<Vec<ChildRunActivity>>,
         fail_next_event_read: AtomicBool,
+        fail_latest_event_seq: AtomicBool,
+        latest_event_seq_calls: AtomicUsize,
     }
 
     #[derive(Clone, Default)]
@@ -566,6 +603,12 @@ mod tests {
         fn fail_next_event_read(&self) {
             self.shared
                 .fail_next_event_read
+                .store(true, Ordering::SeqCst);
+        }
+
+        fn fail_latest_event_seq(&self) {
+            self.shared
+                .fail_latest_event_seq
                 .store(true, Ordering::SeqCst);
         }
     }
@@ -690,7 +733,24 @@ mod tests {
         }
 
         async fn latest_event_seq(&self, _: RunId) -> phoenix_core::Result<i64> {
-            Ok(0)
+            // The first call validates the caller's cursor before the stream
+            // is built. A later failure simulates the cursor-status read that
+            // happens inside the stream loop.
+            let calls = self
+                .shared
+                .latest_event_seq_calls
+                .fetch_add(1, Ordering::SeqCst);
+            if calls > 0 && self.shared.fail_latest_event_seq.load(Ordering::SeqCst) {
+                return Err(phoenix_core::PhoenixError::Storage(
+                    "simulated cursor status failure".into(),
+                ));
+            }
+            Ok(self
+                .shared
+                .events
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .len() as i64)
         }
 
         async fn latest_event_kind(
@@ -1358,7 +1418,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transient_event_read_failure_closes_with_retry_instead_of_run_error() {
+    async fn a_repository_read_failure_emits_an_error_event_with_last_seq_and_closes() {
         let runs = MockRunRepository::default();
         let run_id = RunId::new();
         runs.set_run(run_row(&run_id.to_string(), "running"));
@@ -1371,16 +1431,61 @@ mod tests {
         let body = String::from_utf8(body.to_vec()).unwrap();
 
         assert!(
-            body.contains("retry: 500"),
-            "stream must tell the client when to rejoin: {body:?}"
+            body.contains("event: error"),
+            "a repository failure must be disclosed as an error event: {body:?}"
         );
         assert!(
-            !body.contains("event: error"),
-            "a temporary repository read failure is not a failed run: {body:?}"
+            body.contains("\"last_seq\":"),
+            "the error event must carry the last delivered sequence: {body:?}"
+        );
+        assert!(
+            !body.contains("retry: 500"),
+            "a failed read must not be disguised as a clean retryable close: {body:?}"
         );
         assert!(
             !body.contains("simulated transient"),
             "internal storage errors must not leak into SSE: {body:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_cursor_status_check_never_marks_the_stream_caught_up() {
+        let runs = MockRunRepository::default();
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "running"));
+        *runs
+            .shared
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = vec![EventRow {
+            id: "evt_cursor".to_string(),
+            run_id: run_id.to_string(),
+            seq: 7,
+            kind: "chat.delta".to_string(),
+            severity: "info".to_string(),
+            message: "a delta".to_string(),
+            payload: "{}".to_string(),
+            created_at: "2026-01-01T00:00:03Z".to_string(),
+        }];
+        runs.fail_latest_event_seq();
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        let response = run_events_stream_response(repository, run_id, None, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(
+            body.contains("event: error"),
+            "the failed cursor read must be disclosed: {body:?}"
+        );
+        assert!(
+            body.contains("\"last_seq\":7"),
+            "the last delivered sequence must be reported: {body:?}"
+        );
+        assert!(
+            !body.contains("event: run-state"),
+            "an unverified cursor must not produce a terminal run state: {body:?}"
         );
     }
 

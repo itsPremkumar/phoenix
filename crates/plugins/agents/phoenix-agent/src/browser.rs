@@ -197,6 +197,7 @@ impl AgentRunner {
             if let Ok(row) = &result {
                 runner.maybe_review_completed_turn(
                     thread_id,
+                    Some(run_id.to_string()),
                     content,
                     extract_message_text(&row.parts),
                 );

@@ -7,6 +7,21 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_api_kernel::AppState;
+use phoenix_core::PhoenixError;
+
+/// Central mapping for the storage facade's `unavailable()` fallbacks: an
+/// operation without a typed repository is *unimplemented*, not a server
+/// fault. It must never surface as a 500 or be reported as an empty result.
+fn error_response(error: PhoenixError) -> Response {
+    if matches!(&error, PhoenixError::Unavailable(_)) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({"detail": error.public_message(), "unimplemented": true})),
+        )
+            .into_response();
+    }
+    phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -100,7 +115,7 @@ async fn list_reminders(
             "data": rows.iter().map(prospective_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => error_response(error),
     }
 }
 
@@ -147,7 +162,7 @@ async fn recall_procedures(
             "data": rows.iter().map(procedural_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => error_response(error),
     }
 }
 
@@ -163,7 +178,7 @@ async fn record_procedure_verdict(
     {
         Ok(true) => Json(json!({"updated": true})).into_response(),
         Ok(false) => phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "procedure not found"),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => error_response(error),
     }
 }
 
@@ -192,7 +207,7 @@ async fn list_utility(
                 .collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => error_response(error),
     }
 }
 
@@ -232,17 +247,19 @@ async fn extraction_health(State(state): State<AppState>) -> Response {
             "last_at": health.last_at,
         }))
         .into_response(),
+        // No health row means the counters were never observed. Returning 0
+        // would claim a measured zero; null is the honest representation.
         Ok(None) => Json(json!({
             "scope": scope,
             "status": "unknown",
             "source": Value::Null,
             "model": Value::Null,
-            "captured": 0,
-            "rejected": 0,
+            "captured": Value::Null,
+            "rejected": Value::Null,
             "last_at": Value::Null,
         }))
         .into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => error_response(error),
     }
 }
 
@@ -271,4 +288,15 @@ fn procedural_json(row: &phoenix_storage_surrealdb::cognitive::ProceduralRow) ->
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unimplemented_facade_operation_is_501_not_500() {
+        let response = error_response(PhoenixError::Unavailable("get_extraction_health".into()));
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
 }

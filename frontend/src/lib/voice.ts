@@ -56,7 +56,7 @@ export async function transcribeAudio(blob: Blob, filename = "dictation.webm"): 
 // replayed). Default OFF: absent preference ⇔ disabled.
 // ---------------------------------------------------------------------------
 
-import { getServerPreference, saveServerPreference } from "./preferences";
+import { readServerPreference, writeServerPreference } from "./preferences";
 
 export const AUTOPLAY_STORAGE_KEY = "alpha_voice_autoplay";
 const AUTOPLAY_PREF_NS = "voice.autoplay";
@@ -65,8 +65,10 @@ let autoplayHydrated = false;
 
 export async function hydrateAutoplayEnabled(): Promise<boolean> {
   autoplayHydrated = true;
-  const pref = await getServerPreference<{ enabled?: boolean }>(AUTOPLAY_PREF_NS);
-  cachedAutoplayEnabled = pref?.enabled === true;
+  const result = await readServerPreference<{ enabled?: boolean }>(AUTOPLAY_PREF_NS);
+  // Unreadable preference is not "off"; keep the current value.
+  if (!result.ok) return cachedAutoplayEnabled;
+  cachedAutoplayEnabled = result.value?.enabled === true;
   return cachedAutoplayEnabled;
 }
 
@@ -78,10 +80,13 @@ export function readAutoplayEnabled(): boolean {
   return cachedAutoplayEnabled;
 }
 
-export function writeAutoplayEnabled(enabled: boolean): void {
+export function writeAutoplayEnabled(enabled: boolean): Promise<boolean> {
+  const previous = cachedAutoplayEnabled;
   cachedAutoplayEnabled = enabled;
   autoplayHydrated = true;
-  void saveServerPreference(AUTOPLAY_PREF_NS, { enabled });
+  return writeServerPreference(AUTOPLAY_PREF_NS, { enabled }, () => {
+    cachedAutoplayEnabled = previous;
+  }).then(() => true, () => false);
 }
 
 // ---------------------------------------------------------------------------

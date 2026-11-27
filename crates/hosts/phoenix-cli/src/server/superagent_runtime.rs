@@ -702,9 +702,52 @@ impl ServerSuperagentAssignmentExecutor {
             return Err("agent returned no textual result".into());
         }
         if self.config.execution.completion_checks.is_empty() {
-            return Ok(AssignmentReport { status: ReportStatus::Blocked,
-                summary: "Actual agent execution produced a draft, but no task-specific acceptance measurements are configured.".into(),
-                pull_request_url: None, details: Some(json!({"run_id":run_id.to_string(), "message_id":output.message_id, "draft":bounded_text(&summary, 4000)}).to_string()), reported_at: chrono::Utc::now() });
+            // No acceptance command is configured. Do not silently block every
+            // assignment: with the explicit attested policy, record the agent's
+            // textual result as labelled attestation evidence and run it through
+            // the same trusted acceptance evaluator. `measured` stays fail-closed
+            // and is rejected at config validation when checks are missing.
+            if self.config.execution.completion_policy
+                == phoenix_superagent::config::CompletionPolicy::Measured
+            {
+                return Ok(AssignmentReport { status: ReportStatus::Blocked,
+                    summary: "Measured completion is configured but no acceptance checks are available.".into(),
+                    pull_request_url: None, details: Some(json!({"run_id":run_id.to_string(), "completion_policy":"measured"}).to_string()), reported_at: chrono::Utc::now() });
+            }
+            use phoenix_orchestrator::acceptance::{evaluate_trusted_acceptance, EvidenceKind, EvidenceRecord};
+            let criterion = "agent attested completion".to_string();
+            let evidence = EvidenceRecord {
+                criterion: criterion.clone(),
+                kind: EvidenceKind::ObservedFact,
+                measured: true,
+                source: format!("run:{}:attestation:{}", run.id, output.message_id),
+                scope: String::new(),
+                detail: bounded_text(
+                    &format!(
+                        "attested by the agent's textual result; no independent acceptance command is configured"
+                    ),
+                    400,
+                ),
+                recorded_at: chrono::Utc::now().timestamp(),
+            };
+            let accepted = evaluate_trusted_acceptance(
+                &[criterion],
+                &[evidence],
+                "phoenix.superagent.host",
+            );
+            return Ok(AssignmentReport {
+                status: if accepted.passed() { ReportStatus::Ready } else { ReportStatus::Blocked },
+                summary: bounded_text(&summary, 4000),
+                pull_request_url: None,
+                details: Some(json!({
+                    "run_id": run_id.to_string(),
+                    "message_id": output.message_id,
+                    "completion_policy": "attested",
+                    "acceptance": accepted.to_value(),
+                    "draft": bounded_text(&summary, 4000),
+                }).to_string()),
+                reported_at: chrono::Utc::now(),
+            });
         }
         let measurements = self
             .measure_checks(

@@ -316,6 +316,46 @@ impl SurrealGroupGraphRepository {
             .unwrap_or_else(|| crate::LOCAL_OWNER_SCOPE.to_owned()))
     }
 
+    /// Owner- and membership-checked message lookup. Returns `None` unless
+    /// the row belongs to `owner_id`, its group is owned by the same owner,
+    /// and (when supplied) `bot_name` is an active member of that group.
+    async fn authorized_message(
+        &self,
+        id: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> Result<Option<MessageDocument>> {
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "SELECT * FROM agent_message WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("owner", crate::engine::value(owner_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some(group_id) = row.group_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(group) = self.group_by_id(group_id).await? else {
+            return Ok(None);
+        };
+        if group.owner_id.as_deref() != Some(owner_id) {
+            return Ok(None);
+        }
+        if let Some(bot) = bot_name {
+            if !self.is_group_member(group_id, bot).await? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(row))
+    }
+
     async fn write_message(&self, row: &GroupMessageRow, owner: &str) -> Result<()> {
         let created_at = row
             .created_at
@@ -795,6 +835,117 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
             ).await.map_err(Self::storage)?;
             let _ = rows;
+        }
+        let _: Vec<RelayRecord> = self
+            .engine
+            .query_with(
+                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
+                vec![("message", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(true)
+    }
+
+    async fn get_group_message_for_owner(
+        &self,
+        id: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> Result<Option<GroupMessageRow>> {
+        Ok(self
+            .authorized_message(id, owner_id, bot_name)
+            .await?
+            .map(Self::message_row))
+    }
+
+    async fn update_group_message_content_for_owner(
+        &self,
+        id: &str,
+        content: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> Result<bool> {
+        if self
+            .authorized_message(id, owner_id, bot_name)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "UPDATE agent_message SET content = $content WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("content", crate::engine::value(content.to_owned())),
+                    ("owner", crate::engine::value(owner_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn update_group_message_for_owner(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> Result<bool> {
+        let Some(record) = self.authorized_message(id, owner_id, bot_name).await? else {
+            return Ok(false);
+        };
+        let mut row = Self::message_row(record);
+        if let Some(status) = status {
+            row.status = status.to_owned();
+        }
+        if let Some(pinned) = pinned {
+            row.pinned = pinned;
+        }
+        if let Some(Some(read_at)) = read_at {
+            row.read_at = Some(read_at);
+        }
+        self.write_message(&row, owner_id).await?;
+        Ok(true)
+    }
+
+    async fn delete_group_message_for_owner(
+        &self,
+        id: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> Result<bool> {
+        if self
+            .authorized_message(id, owner_id, bot_name)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "DELETE agent_message WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("owner", crate::engine::value(owner_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        for domain in ["reaction", "read"] {
+            let _: Vec<GroupDocument> = self.engine.query_with(
+                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
+                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
+            ).await.map_err(Self::storage)?;
         }
         let _: Vec<RelayRecord> = self
             .engine

@@ -34,7 +34,7 @@ export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** The mode used when nothing valid is stored. Matches the server's own posture. */
 export const DEFAULT_DELEGATION_MODE = "off";
 
-import { getServerPreference, saveServerPreference } from "./preferences";
+import { readServerPreference, writeServerPreference } from "./preferences";
 
 const DELEGATION_PREF_NS = "composer.delegation";
 let cachedDelegationMode: string | null = null;
@@ -42,8 +42,11 @@ let delegationHydrated = false;
 
 export async function hydrateDelegationMode(): Promise<string | null> {
   delegationHydrated = true;
-  const pref = await getServerPreference<{ mode?: string | null }>(DELEGATION_PREF_NS);
-  cachedDelegationMode = isDelegationModeShape(pref?.mode) ? pref.mode : null;
+  const result = await readServerPreference<{ mode?: string | null }>(DELEGATION_PREF_NS);
+  // A failed read is not "no preference was stored"; keep the current value.
+  if (!result.ok) return cachedDelegationMode;
+  const stored = result.value?.mode;
+  cachedDelegationMode = isDelegationModeShape(stored) ? stored : null;
   return cachedDelegationMode;
 }
 
@@ -58,15 +61,21 @@ const serverBackedStorage: StorageLike = {
   },
   setItem(key: string, value: string): void {
     if (key !== DELEGATION_MODE_STORAGE_KEY) return;
+    const previous = cachedDelegationMode;
     cachedDelegationMode = value;
     delegationHydrated = true;
-    void saveServerPreference(DELEGATION_PREF_NS, { mode: value });
+    void writeServerPreference(DELEGATION_PREF_NS, { mode: value }, () => {
+      cachedDelegationMode = previous;
+    }).catch(() => undefined);
   },
   removeItem(key: string): void {
     if (key !== DELEGATION_MODE_STORAGE_KEY) return;
+    const previous = cachedDelegationMode;
     cachedDelegationMode = null;
     delegationHydrated = true;
-    void saveServerPreference(DELEGATION_PREF_NS, { mode: null });
+    void writeServerPreference(DELEGATION_PREF_NS, { mode: null }, () => {
+      cachedDelegationMode = previous;
+    }).catch(() => undefined);
   },
 };
 

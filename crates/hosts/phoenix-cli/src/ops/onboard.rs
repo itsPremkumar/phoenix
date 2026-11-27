@@ -219,7 +219,7 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         }
     }
 
-    let document = render_toml_with(&chosen, &workspace);
+    let document = render_toml_with(&chosen, &workspace, ports::host(), ports::phoenix_port());
     if args.dry_run {
         println!("\n--dry-run: nothing was written. The configuration would be:\n");
         println!("{document}");
@@ -441,10 +441,10 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
 
 #[allow(dead_code, private_interfaces)]
 pub(crate) fn render_toml(candidate: &Candidate) -> String {
-    render_toml_with(candidate, ".")
+    render_toml_with(candidate, ".", ports::host(), ports::phoenix_port())
 }
 
-fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
+fn render_toml_with(candidate: &Candidate, workspace: &str, host: &str, port: u16) -> String {
     let kind = match candidate.kind {
         ProviderKind::OpenAiCompatible => "open_ai_compatible",
         ProviderKind::Anthropic => "anthropic",
@@ -465,8 +465,8 @@ fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
          default_model = \"default-chat\"\n\
          \n\
          [server]\n\
-         bind = \"127.0.0.1\"\n\
-         port = 8181\n\
+         bind = \"{host}\"\n\
+         port = {port}\n\
          \n\
          [database]\n\
          url = \"phoenix.db\"\n\
@@ -498,6 +498,8 @@ fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
         api_key = api_key,
         model = candidate.model,
         workspace = workspace,
+        host = host,
+        port = port,
     )
 }
 
@@ -574,7 +576,8 @@ mod tests {
         let document = render_toml(&candidate);
         assert!(document.contains("api_key = \"env:OPENAI_API_KEY\""));
         assert!(!document.contains("sk-"));
-        assert!(document.contains("bind = \"127.0.0.1\""));
+        assert!(document.contains(&format!("bind = \"{}\"", ports::host())));
+        assert!(document.contains(&format!("port = {}", ports::phoenix_port())));
         assert!(document.contains("read_only = true"));
         assert!(document.contains("allow_shell = false"));
     }

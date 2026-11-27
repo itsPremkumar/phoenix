@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
@@ -327,10 +328,7 @@ export function IntegrationSection() {
     load();
   }, []);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   if (loading && !health) {
     return (

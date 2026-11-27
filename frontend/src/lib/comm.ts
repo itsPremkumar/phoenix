@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
 
 /**
  * The same-origin API prefix the SSE streams open against.
@@ -786,23 +787,33 @@ export interface RoomTemplateInfo {
  * Events carry `type`: message | edited | deleted | reaction | pinned |
  * unpinned | members | typing | poll | poll_vote | poll_closed | mode |
  * created. A `resync` event means the stream dropped frames and the caller
- * should refetch the room. Returns the close function.
+ * should refetch the room. `onStatus` reports connecting/online/offline and
+ * `onReopen` is called after every successful reconnection. Returns the close
+ * function.
  */
-export function subscribeRoomEvents(name: string, onEvent: (event: Record<string, unknown>) => void): () => void {
-  const source = new EventSource(`${ROOM_SSE_BASE}/groups/${encodeURIComponent(name)}/stream`);
-  source.addEventListener("room_event", (event) => {
-    try {
-      const data = JSON.parse((event as MessageEvent<string>).data);
-      onEvent(data);
-    } catch {
+export function subscribeRoomEvents(
+  name: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  onStatus?: (status: SseChannelStatus) => void,
+  onReopen?: () => void,
+): () => void {
+  return subscribeSseChannel({
+    url: `${ROOM_SSE_BASE}/groups/${encodeURIComponent(name)}/stream`,
+    events: ["room_event", "resync"],
+    onEvent: (type, data) => {
+      if (type === "resync") {
+        onEvent({ type: "resync", room: name });
+        return;
+      }
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        onEvent(data as Record<string, unknown>);
+      }
       // A malformed frame is skipped, not fatal.
-    }
+    },
+    onStatus,
+    // A reconnect is not proof that no events were missed; refetch the room.
+    onReopen: onReopen ?? (() => onEvent({ type: "resync", room: name })),
   });
-  source.addEventListener("resync", () => onEvent({ type: "resync", room: name }));
-  source.onerror = () => {
-    // EventSource reconnects on its own.
-  };
-  return () => source.close();
 }
 
 /** Announce (or retract) that `botName` is typing in the room. */

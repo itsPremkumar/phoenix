@@ -398,6 +398,9 @@ fn load_registry_packages() -> Vec<(
     phoenix_plugins::PackageManifest,
     phoenix_plugins::PluginActivation,
 )> {
+    // Registry::new now installs a file-backed PluginStateStore rooted at the
+    // registry directory, so activations and grants survive a host restart
+    // (PA-02). No explicit set_default_plugin_state_store() call is needed.
     let registry = phoenix_plugins::Registry::new(registry_root());
     let Ok(packages) = registry.packages() else {
         return Vec::new();
@@ -613,30 +616,27 @@ pub async fn build_tooling_with(
     }
     let mut external_plugin_statuses = Vec::new();
     if let Some(directory) = phoenix_plugins::default_plugin_directory() {
-        let (manifests, issues) = phoenix_plugins::discover_report(&directory);
+        // External plugins are mounted only through the pinned SHA-256 catalog.
+        // The old discover_report + mount_all_in path launched arbitrary trees
+        // without verification; it is deliberately gone (PA-03).
+        let catalog_path = phoenix_plugins::default_catalog_path(&directory);
         let mut host = phoenix_plugins::ExternalPluginHost::new();
-        for issue in issues {
-            let plugin_id = issue.plugin_id.as_deref().unwrap_or("unknown").to_owned();
-            let issue_path = issue
-                .path
-                .as_deref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "unknown".into());
-            tracing::warn!(
-                plugin = %plugin_id,
-                path = %issue_path,
-                error = %issue.error,
-                "an external plugin was not loaded"
-            );
-            if let Some(id) = issue.plugin_id {
+        host.require_verified_mounts();
+        match phoenix_plugins::load_catalog(&catalog_path) {
+            Ok(catalog) => {
+                for error in host.mount_all_verified(&catalog, &directory) {
+                    tracing::warn!(%error, "an external plugin could not be mounted");
+                }
+            }
+            Err(error) => {
+                // No catalog means no external plugin may start. Record this
+                // loudly instead of silently mounting whatever was discovered.
+                tracing::warn!(%error, "external plugin catalog is unavailable; no external plugin will be mounted");
                 host.record_plugin_failure(
-                    id,
-                    format!("external plugin manifest discovery failed: {}", issue.error),
+                    "catalog",
+                    format!("external plugin catalog could not be loaded: {error}"),
                 );
             }
-        }
-        for error in host.mount_all_in(manifests, &directory) {
-            tracing::warn!(%error, "an external plugin could not be mounted");
         }
         external_plugin_statuses.extend(host.statuses());
         tool_policy.external_plugins = Some(std::sync::Arc::new(host));
@@ -1092,12 +1092,36 @@ pub async fn build_tooling_with(
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("routes.register".into());
             linked_plugins.register(plugin)?;
-        } else if plugin_config.contains_key(&id) {
-            linked_plugins.register(plugin)?;
         } else {
-            tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
+            // Declarative fallback (PA-13): a plugin is never silently skipped.
+            // Its manifest is the source of truth for the grants it needs; if
+            // the operator disabled it in configuration we keep that decision,
+            // otherwise the plugin joins the composition and any missing grant
+            // surfaces as a mount error rather than a silent omission.
+            let manifest = plugin.manifest();
+            let activation = plugin_config.entry(id.clone()).or_default();
+            activation
+                .grants
+                .extend(manifest.requested_permissions.iter().cloned());
+            if activation.enabled {
+                tracing::info!(plugin = %id, "mounting plugin from its declared manifest");
+            } else {
+                tracing::info!(plugin = %id, "plugin disabled by operator configuration");
+            }
+            linked_plugins.register(plugin)?;
         }
     }
+    // PA-07: build the policy-backed registry once and let every family bundle
+    // filter its tool names from that single instance. Previously each of the
+    // eleven bundles called `ToolRegistry::with_policy()` again at startup.
+    let shared_tool_registry = Arc::new(
+        phoenix_tools::ToolRegistry::with_policy(&tool_policy).map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("cannot build the shared tool registry: {error}"),
+            )
+        })?,
+    );
     for (id, category, subcategory, family) in [
         (
             "phoenix.tools.code",
@@ -1166,22 +1190,12 @@ pub async fn build_tooling_with(
             phoenix_tools::builtins::COMPUTER_FAMILY,
         ),
     ] {
-        match phoenix_tools::builtins::BuiltinToolBundlePlugin::new(
-            id,
-            category,
-            subcategory,
-            family,
-            &tool_policy,
-        ) {
-            Ok(Some(bundle)) => {
-                let tools = bundle.tool_names();
-                add_builtin_family_plugin(&mut linked_plugins, &mut plugin_config, bundle)?;
-                tracing::info!(?tools, "the tool family is available");
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "the tool family could not be built");
-            }
+        if let Some(bundle) =
+            shared_bundle_plugin(id, category, subcategory, family, &shared_tool_registry)
+        {
+            let tools = bundle.tool_names();
+            add_shared_family_plugin(&mut linked_plugins, &mut plugin_config, bundle)?;
+            tracing::info!(?tools, "the tool family is available");
         }
     }
     linked_plugins.require(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)?;
@@ -1470,10 +1484,100 @@ fn add_builtin_tool_plugin(
     plugins.register(Arc::new(plugin))
 }
 
-fn add_builtin_family_plugin(
+/// A family bundle that delegates execution to one shared `ToolRegistry`.
+/// Tool specs are filtered from the registry instead of rebuilding it, which
+/// keeps the delegated execution policy identical across families (PA-07).
+struct SharedToolBundlePlugin {
+    manifest: phoenix_plugins::PluginManifest,
+    registry: Arc<phoenix_tools::ToolRegistry>,
+    tools: Vec<phoenix_core::ToolSpec>,
+}
+
+struct DelegatedFamilyTool {
+    plugin_id: String,
+    registry: Arc<phoenix_tools::ToolRegistry>,
+    spec: phoenix_core::ToolSpec,
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugins::PhoenixTool for DelegatedFamilyTool {
+    fn plugin_id(&self) -> &str {
+        &self.plugin_id
+    }
+
+    fn spec(&self) -> phoenix_core::ToolSpec {
+        self.spec.clone()
+    }
+
+    async fn execute(&self, arguments: &serde_json::Value) -> phoenix_core::ToolOutput {
+        self.registry.execute(&self.spec.name, arguments).await
+    }
+}
+
+impl SharedToolBundlePlugin {
+    fn tool_names(&self) -> Vec<String> {
+        self.tools.iter().map(|spec| spec.name.clone()).collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugins::PhoenixPlugin for SharedToolBundlePlugin {
+    fn manifest(&self) -> phoenix_plugins::PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(
+        &self,
+        context: phoenix_plugins::PluginContext,
+    ) -> Result<(), String> {
+        for spec in &self.tools {
+            context
+                .register_tool(Arc::new(DelegatedFamilyTool {
+                    plugin_id: self.manifest.id.clone(),
+                    registry: self.registry.clone(),
+                    spec: spec.clone(),
+                }))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+fn shared_bundle_plugin(
+    id: &str,
+    category: &str,
+    subcategory: &str,
+    family: &[&str],
+    registry: &Arc<phoenix_tools::ToolRegistry>,
+) -> Option<SharedToolBundlePlugin> {
+    let offered = registry
+        .registered_specs()
+        .into_iter()
+        .filter(|spec| family.iter().any(|name| *name == spec.name))
+        .collect::<Vec<_>>();
+    if offered.is_empty() {
+        return None;
+    }
+    let mut manifest = phoenix_plugins::PluginManifest::new(id, env!("CARGO_PKG_VERSION"));
+    manifest.category = Some(phoenix_plugins::PluginCategory::new(category, subcategory));
+    manifest
+        .requested_permissions
+        .insert("tools.register".into());
+    manifest.capabilities = offered
+        .iter()
+        .map(|spec| format!("tool.{}", spec.name))
+        .collect();
+    Some(SharedToolBundlePlugin {
+        manifest,
+        registry: registry.clone(),
+        tools: offered,
+    })
+}
+
+fn add_shared_family_plugin(
     plugins: &mut phoenix_plugins::PluginSet,
     config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
-    plugin: phoenix_tools::builtins::BuiltinToolBundlePlugin,
+    plugin: SharedToolBundlePlugin,
 ) -> Result<(), phoenix_plugins::PluginError> {
     let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
     let activation = config.entry(manifest.id.clone()).or_default();
@@ -1597,6 +1701,35 @@ mod tests {
                 "the plugin id `{id}` is claimed by more than one bundle"
             );
         }
+    }
+
+    #[test]
+    fn every_tool_family_bundle_shares_one_policy_registry() {
+        let registry = Arc::new(
+            phoenix_tools::ToolRegistry::with_policy(&phoenix_tools::ToolPolicyConfig::default())
+                .expect("the default policy builds a registry"),
+        );
+        // Pick a name the policy actually offers so the test does not depend
+        // on optional feature flags for a particular family.
+        let name = registry
+            .registered_specs()
+            .into_iter()
+            .next()
+            .expect("the default policy registers at least one tool")
+            .name;
+        let family = [name.as_str()];
+        let first =
+            shared_bundle_plugin("phoenix.tools.first", "tools", "first", &family, &registry)
+                .expect("a declared family tool is offered");
+        let second =
+            shared_bundle_plugin("phoenix.tools.second", "tools", "second", &family, &registry)
+                .expect("a declared family tool is offered again");
+        assert!(
+            Arc::ptr_eq(&first.registry, &second.registry),
+            "family bundles must delegate to the same ToolRegistry instance"
+        );
+        assert_eq!(first.tool_names(), vec![name.clone()]);
+        assert_eq!(second.tool_names(), vec![name]);
     }
 
     #[test]
@@ -1774,6 +1907,34 @@ mod tests {
             .find(|status| status.id == "phoenix.test.additional")
             .expect("the inventory row is present");
         assert_eq!(status.state, phoenix_plugins::PluginState::Disabled);
+    }
+
+    #[tokio::test]
+    async fn an_unclassified_plugin_is_mounted_instead_of_silently_skipped() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("declarative.db")).unwrap();
+        let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let plugin: Arc<dyn phoenix_plugins::PhoenixPlugin> = Arc::new(AdditionalMountTestPlugin {
+            manifest: phoenix_plugins::PluginManifest::new("qa.plugin.unclassified", "1.0.0"),
+            activated: activated.clone(),
+        });
+
+        let (_tools, _host, statuses) = build_tooling_with(
+            &phoenix_config::Config::default(),
+            store,
+            false,
+            vec![plugin],
+        )
+        .await
+        .expect("the composition mounts the plugin");
+
+        assert!(activated.load(std::sync::atomic::Ordering::SeqCst));
+        let status = statuses
+            .iter()
+            .find(|status| status.id == "qa.plugin.unclassified")
+            .expect("the plugin has an inventory row");
+        assert_eq!(status.state, phoenix_plugins::PluginState::Active);
     }
 
     #[tokio::test]

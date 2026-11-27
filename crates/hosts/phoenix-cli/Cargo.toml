@@ -20,9 +20,9 @@ required-features = ["verification-runtime"]
 [features]
 verification-runtime = []
 embedded-db = ["phoenix-storage-surrealdb/embedded-db"]
-# Feature-gated subsystems. Defaults are ON, so existing builds are
-# unchanged; `--no-default-features` produces a lean binary without the
-# Boa/Code Mode, computer and multimodal stacks.
+# Feature-gated subsystems. Keep the toolkit defaults: source modules for
+# code-mode/computer/multimodal are not yet fully cfg-gated, so turning these
+# off breaks compilation. Lean-build work is tracked as PA-10.
 default = ["code-mode", "computer", "multimodal"]
 code-mode = ["phoenix-host-composition/code-mode", "phoenix-tools/code-mode"]
 computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]

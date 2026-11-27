@@ -19,6 +19,7 @@
 import { apiUrl } from "@/lib/api-client";
 import { get, send } from "@/lib/http";
 import { firstString, rows } from "@/lib/api-envelope";
+import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
 import type { GroupGoal, GroupLink, GroupProfile } from "./groups-profile-model";
 
 export * from "./groups-profile-model";
@@ -311,24 +312,28 @@ export function subscribeRoomEvents(
   room: string,
   onEvent: (event: RoomEvent) => void,
   onError?: (event: MessageEvent | Event) => void,
+  onStatus?: (status: SseChannelStatus) => void,
+  onReopen?: () => void,
 ): () => void {
   // `/groups/{room}/events` is a JSON list route; the actual SSE stream is
-  // `/groups/{room}/stream` and emits *named* room_event/resync frames. The old
-  // onmessage-only handler never fired.
-  const source = new EventSource(apiUrl(`/groups/${enc(room)}/stream`));
-  source.addEventListener("room_event", (event: Event) => {
-    try {
-      onEvent(JSON.parse((event as MessageEvent<string>).data) as RoomEvent);
-    } catch {
-      // A frame we cannot parse is not an event we can act on; dropping it
-      // keeps the stream alive instead of throwing out every later frame.
-    }
+  // `/groups/{room}/stream` and emits *named* room_event/resync frames.
+  return subscribeSseChannel({
+    url: apiUrl(`/groups/${enc(room)}/stream`),
+    events: ["room_event", "resync"],
+    onEvent: (type, data) => {
+      if (type === "resync") {
+        onEvent({ event: "resync", room_id: room, data: { room } });
+        return;
+      }
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        onEvent(data as RoomEvent);
+      }
+      // A frame we cannot parse is not an event we can act on.
+    },
+    onStatus,
+    onConnectionError: onError,
+    onReopen,
   });
-  source.addEventListener("resync", () =>
-    onEvent({ event: "resync", room_id: room, data: { room } }),
-  );
-  source.onerror = (event: Event) => onError?.(event);
-  return () => source.close();
 }
 
 // ── Mention preview ──────────────────────────────────────────────────────────

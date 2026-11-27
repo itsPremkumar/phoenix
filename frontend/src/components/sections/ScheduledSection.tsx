@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
@@ -57,10 +58,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
     load();
   }, []);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const tz = () => {
     try {

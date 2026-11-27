@@ -132,27 +132,56 @@ pub enum SurrealEndpoint {
 }
 
 impl Default for SurrealEndpoint {
-    // Server-first: a fresh install connects to the supervised shared store
-    // (the sidecar `surreal.exe`) instead of opening a local SurrealKV file
-    // directly. Direct file access stays available via an explicit
-    // `database.surreal.path` and remains the sidecar's own mode.
-    //
-    // Last-resort default only: callers supply the configured endpoint from
-    // `config/endpoints.json` (via `phoenix_config::ports::surreal_endpoint`)
-    // or `PHOENIX_SURREAL_ENDPOINT` before reaching this layer. This crate sits
-    // below `phoenix-config` in the graph (`phoenix-config` depends on
-    // `phoenix-storage-surrealdb`, which depends on this crate), so it cannot
-    // call into that resolver without a dependency cycle. The fallback literal
-    // below is therefore mirrored in `scripts/check-endpoint-drift.ps1`'s
-    // documented allow-list; it is not a second source of truth.
+    // `Default` is only used by ephemeral/test stores. There is no topology
+    // literal here: when an endpoint is configured it is used, otherwise the
+    // explicit in-memory store is the safe last resort. Production callers go
+    // through `SurrealConfig::from_settings`, which fails closed when neither
+    // a path nor an endpoint is configured.
     fn default() -> Self {
-        Self::Remote {
-            url: "ws://127.0.0.1:8000".to_string(),
-        }
+        Self::from_environment().unwrap_or(Self::Memory)
     }
 }
 
 impl SurrealEndpoint {
+    /// Endpoint from `PHOENIX_SURREAL_ENDPOINT` or `config/endpoints.json`.
+    /// This crate sits below `phoenix-config` in the dependency graph, so the
+    /// few fields it needs are read directly instead of through that crate.
+    pub fn from_environment() -> Option<Self> {
+        if let Ok(raw) = std::env::var("PHOENIX_SURREAL_ENDPOINT") {
+            if !raw.trim().is_empty() {
+                return Some(Self::Remote { url: raw.trim().to_string() });
+            }
+        }
+        if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+            if !file.trim().is_empty() {
+                // An explicit file is authoritative: no silent fallback to a
+                // different checkout's endpoints.
+                return Self::endpoint_from_file(PathBuf::from(file));
+            }
+        }
+        let mut paths = vec![PathBuf::from("config/endpoints.json")];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                paths.push(dir.join("config/endpoints.json"));
+            }
+        }
+        paths.into_iter().find_map(Self::endpoint_from_file)
+    }
+
+    fn endpoint_from_file(path: PathBuf) -> Option<Self> {
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+        let host = value
+            .get("host")
+            .and_then(serde_json::Value::as_str)
+            .filter(|host| !host.trim().is_empty())?;
+        let port = value
+            .get("surreal")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|port| (1..=65535).contains(port))?;
+        Some(Self::Remote { url: format!("ws://{host}:{port}") })
+    }
+
     pub fn as_url(&self) -> String {
         match self {
             Self::Memory => "memory".to_string(),
@@ -296,7 +325,9 @@ impl SurrealConfig {
                 }
                 SurrealEndpoint::Remote { url: raw.clone() }
             }
-            (None, None) => SurrealEndpoint::default(),
+            (None, None) => SurrealEndpoint::from_environment().ok_or_else(|| {
+                "no SurrealDB store configured: set database.surreal.path, database.surreal.endpoint, PHOENIX_SURREAL_ENDPOINT, or host/surreal in config/endpoints.json".to_string()
+            })?,
         };
 
         Ok(Self {
@@ -313,20 +344,21 @@ impl SurrealConfig {
 mod tests {
     use super::*;
 
-    // Endpoint literals in this module are expected-value fixtures: asserting
-    // the documented fallback with the same resolver under test would be
-    // tautological. They are covered by the config.rs allow-list entry in
-    // scripts/check-endpoint-drift.ps1 for that reason.
+    // Env vars are process-global; tests that touch them share this lock.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    fn default_phoenix_settings_resolve_to_the_shared_server_store() {
-        let config = SurrealConfig::from_settings(&DatabaseSettings::default())
-            .expect("default settings resolve");
+    fn a_configured_endpoint_is_used_without_a_guessed_url() {
+        let settings = DatabaseSettings {
+            endpoint: Some("ws://localhost:9500".to_string()),
+            ..DatabaseSettings::default()
+        };
+        let config = SurrealConfig::from_settings(&settings).expect("configured endpoint resolves");
 
         assert_eq!(
             config.endpoint,
             SurrealEndpoint::Remote {
-                url: "ws://127.0.0.1:8000".to_string()
+                url: "ws://localhost:9500".to_string()
             }
         );
         assert_eq!(config.namespace, "phoenix");
@@ -334,10 +366,32 @@ mod tests {
     }
 
     #[test]
+    fn missing_endpoint_configuration_fails_closed() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os("PHOENIX_SURREAL_ENDPOINT");
+        let previous_file = std::env::var_os("PHOENIX_ENDPOINTS_FILE");
+        std::env::remove_var("PHOENIX_SURREAL_ENDPOINT");
+        std::env::set_var("PHOENIX_ENDPOINTS_FILE", "does-not-exist-endpoints.json");
+
+        let error = SurrealConfig::from_settings(&DatabaseSettings::default())
+            .expect_err("no configured store must fail closed");
+        assert!(error.contains("no SurrealDB store configured"), "{error}");
+
+        match previous {
+            Some(value) => std::env::set_var("PHOENIX_SURREAL_ENDPOINT", value),
+            None => std::env::remove_var("PHOENIX_SURREAL_ENDPOINT"),
+        }
+        match previous_file {
+            Some(value) => std::env::set_var("PHOENIX_ENDPOINTS_FILE", value),
+            None => std::env::remove_var("PHOENIX_ENDPOINTS_FILE"),
+        }
+    }
+
+    #[test]
     fn phoenix_settings_reject_ambiguous_path_and_endpoint() {
         let mut database = DatabaseSettings::default();
         database.path = Some("local.surrealdb".to_string());
-        database.endpoint = Some("ws://127.0.0.1:8000".to_string());
+        database.endpoint = Some("ws://localhost:9501".to_string());
 
         assert!(SurrealConfig::from_settings(&database).is_err());
     }
@@ -392,7 +446,8 @@ mod tests {
 
     #[test]
     fn environment_overrides_replace_the_datastore_location() {
-        std::env::set_var("PHOENIX_SURREAL_ENDPOINT", "ws://127.0.0.1:8000");
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("PHOENIX_SURREAL_ENDPOINT", "ws://localhost:9502");
         std::env::set_var("PHOENIX_SURREAL_NAMESPACE", "test-ns");
         std::env::set_var("PHOENIX_SURREAL_DATABASE", "test-db");
         std::env::set_var("PHOENIX_SURREAL_USERNAME", "root");
@@ -406,7 +461,7 @@ mod tests {
         settings.apply_env_overrides().expect("the overrides apply");
 
         assert_eq!(settings.path, None);
-        assert_eq!(settings.endpoint.as_deref(), Some("ws://127.0.0.1:8000"));
+        assert_eq!(settings.endpoint.as_deref(), Some("ws://localhost:9502"));
         assert_eq!(settings.namespace, "test-ns");
         assert_eq!(settings.database, "test-db");
         assert_eq!(settings.username.as_deref(), Some("root"));
@@ -414,7 +469,7 @@ mod tests {
         assert_eq!(
             config.endpoint,
             SurrealEndpoint::Remote {
-                url: "ws://127.0.0.1:8000".into()
+                url: "ws://localhost:9502".into()
             }
         );
 

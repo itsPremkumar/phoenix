@@ -464,7 +464,7 @@ $openRouterKey = Get-DotEnvValue -Name 'OPENROUTER_API_KEY' -Path '.env'
 if (-not $openRouterKey) {
     Write-Note "OPENROUTER_API_KEY is empty in .env. The agent cannot reach a model until you fill it in."
     Write-Host "    Get a free key at https://openrouter.ai/keys and put it in .env:" -ForegroundColor DarkGray
-    Write-Host "      OPENROUTER_API_KEY=sk-or-v1-..." -ForegroundColor DarkGray
+    Write-Host "      OPENROUTER_API_KEY=<your-openrouter-key>" -ForegroundColor DarkGray
 }
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import {
@@ -45,10 +46,7 @@ export function ProjectCrewPanel(props: {
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
 
-  const flash = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const load = async () => {
     setLoading(true);

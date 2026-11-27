@@ -259,9 +259,30 @@ test.describe("isolated scripted-provider runtime", () => {
     expect(forbidden.status()).toBe(403);
     const conversations = page.getByRole("region", { name: "Standalone conversations" });
     await expect(conversations.locator(`button[data-thread-id="${threadId}"]`)).toHaveCount(0);
-    const databases = await page.evaluate(async () => (await indexedDB.databases()).map((database) => database.name));
-    expect(databases).toContain(`alpha-chat-history.${owner.id}`);
-    expect(databases).toContain(`alpha-chat-history.${stranger.id}`);
+    // The archive is no longer just a database name: each owner's database
+    // must actually hold a bounded `archive` record for the saved thread.
+    const archives = await page.evaluate(async ([ownerId, strangerId]) => {
+      const read = (name) => new Promise((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => {
+          const db = request.result;
+          const all = db.transaction("archive", "readonly").objectStore("archive").getAll();
+          all.onsuccess = () => resolve(all.result.map((row) => row.threadId));
+          all.onerror = () => reject(all.error);
+        };
+        request.onerror = () => reject(request.error);
+      });
+      return {
+        names: (await indexedDB.databases()).map((database) => database.name),
+        ownerThreads: await read(`alpha-chat-history.${ownerId}`),
+        strangerThreads: await read(`alpha-chat-history.${strangerId}`),
+      };
+    }, [owner.id, stranger.id]);
+    expect(archives.names).toContain(`alpha-chat-history.${owner.id}`);
+    expect(archives.names).toContain(`alpha-chat-history.${stranger.id}`);
+    expect(archives.ownerThreads).toContain(threadId);
+    expect(archives.strangerThreads).not.toContain(threadId);
+    expect(archives.ownerThreads.length).toBeLessThanOrEqual(200);
     await page.getByRole("button", { name: /Operator profile/ }).click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sign in to Phoenix", exact: true })).toBeVisible();

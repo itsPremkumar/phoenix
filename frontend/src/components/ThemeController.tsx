@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { getServerPreference } from "@/lib/preferences";
+import { readServerPreference } from "@/lib/preferences";
 import { applyDensity, applyThemeMode, isThemeMode } from "@/lib/theme";
 
 /** Keeps light/dark/system preferences synchronized with SurrealDB after initial paint. */
@@ -22,16 +22,20 @@ export function ThemeController() {
       applyCurrent();
     };
 
-    void getServerPreference<{ mode?: string }>("ui.theme").then((pref) => {
-      if (pref?.mode && isThemeMode(pref.mode)) {
-        currentMode = pref.mode;
+    // A failed read keeps whatever the operator is looking at right now. Only
+    // a server-confirmed value may change the theme or density.
+    void readServerPreference<{ mode?: string }>("ui.theme").then((result) => {
+      if (!result.ok) return;
+      if (result.value?.mode && isThemeMode(result.value.mode)) {
+        currentMode = result.value.mode;
         applyCurrent();
       }
     });
     // Density is a server preference too — apply it on load so the checkbox
     // state matches the actual layout after a reload.
-    void getServerPreference<{ density?: string }>("ui.density").then((pref) => {
-      if (pref?.density) applyDensity(pref.density === "compact" ? "compact" : "comfortable");
+    void readServerPreference<{ density?: string }>("ui.density").then((result) => {
+      if (!result.ok) return;
+      if (result.value?.density) applyDensity(result.value.density === "compact" ? "compact" : "comfortable");
     });
 
     applyCurrent();

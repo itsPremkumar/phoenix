@@ -54,11 +54,17 @@ const loadUrl = (url) => import(url);
 const A11Y_URL = toDataUrl(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
+// The owned notice timer is a React hook; a static render harness never
+// exercises its clearing, so a no-op stub keeps the import resolvable.
+const USE_NOTICE_URL = toDataUrl(
+  "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }",
+);
 const reactRewrites = (code) =>
   code
     .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
-    .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`);
+    .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
+    .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`);
 
 /* ── The render graph, leaf first ─────────────────────────────────────────── */
 

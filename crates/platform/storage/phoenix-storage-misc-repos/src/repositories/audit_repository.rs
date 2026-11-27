@@ -105,27 +105,35 @@ impl AuditReadRepository for SurrealAuditRepository {
         let core = self.core.clone();
         let event_id = RecordId::new("audit_event", event.id.as_str());
         let cursor_id = RecordId::new("audit_cursor", "global");
+        // Durable replay key for the per-source sequence counter. Scoping the
+        // counter by owner prevents one tenant's events from consuming another
+        // tenant's sequence numbers.
+        let source_key = format!("{owner_id}::{}", event.source_id);
+        let source_cursor_id = RecordId::new("audit_source_cursor", source_key.as_str());
         core.engine()
             .transaction(move |transaction| {
                 Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT owner_id, seq FROM audit_event WHERE source_id = $source AND source_sequence = $source_sequence LIMIT 1;")
-                        .bind(("source", value(event.source_id.clone())))
-                        .bind(("source_sequence", value(event.source_sequence)))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(format!("cannot check audit replay: {error}")))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(format!("cannot check audit replay: {error}")))?;
-                    let replay: Vec<ExistingAuditIdentity> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(format!("cannot decode audit replay: {error}")))?;
-                    if let Some(existing) = replay.first() {
-                        if existing.owner_id != owner_id {
-                            return Err(crate::SurrealError::Record(
-                                "audit replay key is already owned by another principal".into(),
-                            ));
+                    if event.source_sequence != 0 {
+                        let mut response = transaction
+                            .query("SELECT owner_id, seq FROM audit_event WHERE owner_id = $owner AND source_id = $source AND source_sequence = $source_sequence LIMIT 1;")
+                            .bind(("owner", value(owner_id.clone())))
+                            .bind(("source", value(event.source_id.clone())))
+                            .bind(("source_sequence", value(event.source_sequence)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(format!("cannot check audit replay: {error}")))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(format!("cannot check audit replay: {error}")))?;
+                        let replay: Vec<ExistingAuditIdentity> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(format!("cannot decode audit replay: {error}")))?;
+                        if let Some(existing) = replay.first() {
+                            if existing.owner_id != owner_id {
+                                return Err(crate::SurrealError::Record(
+                                    "audit replay key is already owned by another principal".into(),
+                                ));
+                            }
+                            return Ok(existing.seq);
                         }
-                        return Ok(existing.seq);
                     }
 
                     let mut response = transaction
@@ -143,6 +151,33 @@ impl AuditReadRepository for SurrealAuditRepository {
                             "audit event id is already in use".into(),
                         ));
                     }
+
+                    // S-06: a zero source_sequence is a request to allocate
+                    // from a durable counter, in the SAME transaction as the
+                    // row. A process-local atomic would replay keys after a
+                    // restart and the UNIQUE index would silently drop them.
+                    let source_sequence = if event.source_sequence == 0 {
+                        let mut response = transaction
+                            .query("UPSERT $id SET key = $key, seq = IF seq = NONE THEN 1 ELSE seq + 1 END RETURN AFTER;")
+                            .bind(("id", value(source_cursor_id)))
+                            .bind(("key", value(source_key)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(format!("cannot allocate audit source sequence: {error}")))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(format!("cannot allocate audit source sequence: {error}")))?;
+                        let cursors: Vec<AuditCursor> = response.take(0).map_err(|error| {
+                            crate::SurrealError::Query(format!(
+                                "cannot decode audit source sequence: {error}"
+                            ))
+                        })?;
+                        cursors.first().map(|cursor| cursor.seq).ok_or_else(|| {
+                            crate::SurrealError::Record(
+                                "audit source sequence allocation returned no record".into(),
+                            )
+                        })?
+                    } else {
+                        event.source_sequence
+                    };
 
                     let mut response = transaction
                         .query("UPSERT $cursor SET key = 'global', seq = IF seq = NONE THEN 1 ELSE seq + 1 END RETURN AFTER;")
@@ -183,7 +218,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                         tool_call_id: event.tool_call_id,
                         summary: event.summary,
                         source_id: event.source_id,
-                        source_sequence: event.source_sequence,
+                        source_sequence,
                     };
                     transaction
                         .query("CREATE $id CONTENT $event;")
@@ -262,9 +297,116 @@ impl AuditReadRepository for SurrealAuditRepository {
             .map_err(Self::storage_error)?;
         Ok(records.into_iter().next().map(Self::row))
     }
+
+    async fn list_after_for_owner(
+        &self,
+        owner_id: &str,
+        after: i64,
+        limit: usize,
+        kind: Option<AuditKind>,
+    ) -> Result<Vec<AuditRow>> {
+        let kind = kind.map(|kind| kind.as_str().to_string());
+        let records: Vec<AuditRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM audit_event WHERE owner_id = $owner AND seq > $after AND ($kind = NONE OR kind = $kind) ORDER BY seq ASC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("after", value(after)),
+                    ("kind", crate::engine::optional(kind)),
+                    ("limit", value(limit.clamp(1, 1000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(records.into_iter().map(Self::row).collect())
+    }
+
+    async fn list_recent_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<AuditRow>> {
+        let records: Vec<AuditRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM audit_event WHERE owner_id = $owner ORDER BY seq DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("limit", value(limit.clamp(1, 1000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(records.into_iter().map(Self::row).collect())
+    }
+
+    async fn latest_cursor_for_owner(&self, owner_id: &str) -> Result<i64> {
+        #[derive(SurrealValue)]
+        struct Cursor {
+            seq: i64,
+        }
+        let records: Vec<Cursor> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT seq FROM audit_event WHERE owner_id = $owner ORDER BY seq DESC LIMIT 1;",
+                vec![("owner", value(owner_id.to_string()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(records.first().map_or(0, |record| record.seq))
+    }
+
+    async fn get_for_owner(&self, owner_id: &str, id: &str) -> Result<Option<AuditRow>> {
+        let records: Vec<AuditRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", value(RecordId::new("audit_event", id))),
+                    ("owner", value(owner_id.to_string())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(records.into_iter().next().map(Self::row))
+    }
 }
 
 #[derive(Debug, SurrealValue)]
 struct AuditIdentity {
     record_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_core::{AuditKind, AuditOutcome};
+    use phoenix_surreal_engine::SurrealEngine;
+
+    #[tokio::test]
+    async fn owner_scoped_reads_and_durable_source_sequences() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens with migration 0024");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine));
+        for owner in ["owner-a", "owner-b"] {
+            let event = AuditEvent::new(
+                AuditKind::AgentRun,
+                AuditOutcome::Started,
+                "test.event",
+                "shared-source",
+                0,
+            );
+            let seq = repo.append(owner, &event).await.expect("append succeeds");
+            assert!(seq > 0);
+        }
+        assert_eq!(repo.list_recent_for_owner("owner-a", 10).await.unwrap().len(), 1);
+        assert_eq!(repo.list_recent_for_owner("owner-b", 10).await.unwrap().len(), 1);
+
+        let rows = repo.list_recent_for_owner("owner-a", 10).await.unwrap();
+        assert_eq!(rows[0].source_sequence, 1);
+        let rows = repo.list_recent_for_owner("owner-b", 10).await.unwrap();
+        assert_eq!(rows[0].source_sequence, 1);
+    }
 }

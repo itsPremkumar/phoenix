@@ -7,6 +7,10 @@ use crate::durable_store::{DurableResult, DurableStore, EffectHealthSample};
 
 pub const EFFECT_UNHEALTHY_FAILURES: u32 = 3;
 
+/// After this many consecutive retry failures an effect is dead-lettered
+/// instead of being retried on every pass forever.
+pub const EFFECT_DEAD_LETTER_FAILURES: u32 = 10;
+
 pub const ORDERED_KINDS: &[&str] = &["relay", "notice", "reply"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +19,8 @@ pub enum EffectState {
     Pending,
     Running,
     Done,
+    /// Terminal failure: retained for diagnosis but never claimed again.
+    Dead,
 }
 
 impl Default for EffectState {
@@ -268,6 +274,19 @@ impl Effects {
                 }
                 let attempts = current.attempts.saturating_add(1);
                 let consecutive_failures = current.consecutive_failures.saturating_add(1);
+                if consecutive_failures >= EFFECT_DEAD_LETTER_FAILURES {
+                    tracing::warn!(
+                        key,
+                        generation,
+                        consecutive_failures,
+                        error = %message,
+                        "effect dead-lettered after repeated failures"
+                    );
+                    return self
+                        .store
+                        .dead_effect(key, generation, message)
+                        .await;
+                }
                 let due = now.saturating_add(backoff.delay_ms(attempts));
                 self.store
                     .fail_effect(
@@ -611,6 +630,44 @@ mod tests {
             now + 120_000,
             "Later defers by the requested window"
         );
+    }
+
+    #[tokio::test]
+    async fn a_bounded_failure_streak_dead_letters_an_effect() {
+        let effects = test_effects().await;
+        effects
+            .enqueue("delivery", "msg:dead", json!({}))
+            .await
+            .unwrap();
+        let mut now = now_ms();
+        let mut key = String::new();
+        for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
+            let row = effects
+                .claim("delivery", 1, now)
+                .await
+                .unwrap()
+                .remove(0);
+            key = row.key.clone();
+            now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
+            assert!(effects
+                .fail(
+                    &row.key,
+                    row.generation,
+                    &EffectError::Retry("permanent failure".into()),
+                    now,
+                    DEFAULT_BACKOFF
+                )
+                .await
+                .unwrap());
+        }
+        let stored = effects.store().get_effect(&key).await.unwrap().unwrap();
+        assert_eq!(stored.state, EffectState::Dead);
+        assert_eq!(stored.consecutive_failures, EFFECT_DEAD_LETTER_FAILURES);
+        assert!(effects
+            .claim("delivery", 1, now + 86_400_000)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

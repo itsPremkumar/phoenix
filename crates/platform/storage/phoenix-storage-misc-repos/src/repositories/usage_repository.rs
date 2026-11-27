@@ -192,9 +192,14 @@ impl UsageRepository for SurrealUsageRepository {
                 .into_iter()
                 .next()
                 .unwrap_or_default();
+            // The dashboard only needs a title preview. Loading 100k rows
+            // per session made a 500-session request pull tens of millions
+            // of messages into memory. Cap the preview and let the caller
+            // open the thread for the full history.
+            const DASHBOARD_PREVIEW_MESSAGES: usize = 200;
             let messages: Vec<MessageRecord> = self
                 .core
-                .list_messages_for_owner(&thread_id, &self.owner_id, 100_000)
+                .list_messages_for_owner(&thread_id, &self.owner_id, DASHBOARD_PREVIEW_MESSAGES)
                 .await
                 .map_err(Self::storage_error)?;
             let text = messages

@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, Skill, SkillProposal } from "@/lib/skills";
@@ -33,10 +34,7 @@ export function SkillsSection() {
     load();
   }, []);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const toggle = async (s: Skill) => {
     try {

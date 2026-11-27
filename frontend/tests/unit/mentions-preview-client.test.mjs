@@ -49,6 +49,7 @@ function loadClient(handler) {
       },
     };
     if (dependency === "./groups-profile-model") return model;
+    if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
     assert.fail(`Unexpected dependency: ${dependency}`);
   });
   return exports;

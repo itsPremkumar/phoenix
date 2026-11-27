@@ -47,22 +47,71 @@ impl DurablePluginSettings {
         serde_json::from_value(value.clone()).map_err(|e| format!("invalid durable settings: {e}"))
     }
 
-    fn endpoint(&self) -> SurrealEndpoint {
-        if let Some(url) = &self.url {
-            return SurrealEndpoint::Remote { url: url.clone() };
+    /// Resolve the endpoint from the operator's settings or the shared
+    /// endpoint config. There is no last-resort URL: without one of those the
+    /// plugin refuses to activate instead of talking to a guessed listener.
+    fn endpoint(&self) -> Result<SurrealEndpoint, String> {
+        self.endpoint_with(configured_surreal_endpoint().as_deref())
+    }
+
+    fn endpoint_with(&self, configured: Option<&str>) -> Result<SurrealEndpoint, String> {
+        if let Some(url) = self
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .or_else(|| configured.map(str::trim).filter(|url| !url.is_empty()))
+        {
+            return Ok(SurrealEndpoint::Remote { url: url.to_string() });
         }
         // Server-first: the plugin joins the shared supervised store unless a
         // caller explicitly customizes `path` (kept for isolated local mode).
         const DEFAULT_PATH: &str = "data/phoenix-durable";
         if self.path != DEFAULT_PATH && !self.path.trim().is_empty() {
-            return SurrealEndpoint::Local {
+            return Ok(SurrealEndpoint::Local {
                 path: std::path::PathBuf::from(&self.path),
-            };
+            });
         }
-        SurrealEndpoint::Remote {
-            url: "ws://127.0.0.1:8000".to_string(),
+        Err("no SurrealDB endpoint configured for the durable plugin; set the plugin's `url`, PHOENIX_SURREAL_ENDPOINT, or config/endpoints.json".into())
+    }
+}
+
+/// Endpoint from the same source the server uses. This crate sits below
+/// `phoenix-config`, so it reads the config file directly rather than guessing.
+fn configured_surreal_endpoint() -> Option<String> {
+    if let Ok(url) = std::env::var("PHOENIX_SURREAL_ENDPOINT") {
+        if !url.trim().is_empty() {
+            return Some(url.trim().to_string());
         }
     }
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+        if !file.trim().is_empty() {
+            paths.push(std::path::PathBuf::from(file));
+        }
+    }
+    paths.push(std::path::PathBuf::from("config/endpoints.json"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("config/endpoints.json"));
+        }
+    }
+    for path in paths {
+        let Ok(raw) = std::fs::read_to_string(&path) else { continue };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        let host = value
+            .get("host")
+            .and_then(serde_json::Value::as_str)
+            .filter(|host| !host.trim().is_empty());
+        let port = value
+            .get("surreal")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|port| (1..=65535).contains(port));
+        if let (Some(host), Some(port)) = (host, port) {
+            return Some(format!("ws://{host}:{port}"));
+        }
+    }
+    None
 }
 
 pub struct DurablePlugin {
@@ -122,7 +171,7 @@ impl PhoenixPlugin for DurablePlugin {
             match self.settings.storage.as_str() {
                 "surreal" => {
                     let storage = SurrealStorage::open(
-                        self.settings.endpoint(),
+                        self.settings.endpoint()?,
                         &self.settings.namespace,
                         &self.settings.database,
                     )
@@ -197,3 +246,48 @@ fn coding_tool_adapters() -> Vec<Arc<dyn PhoenixToolAdapter>> {
 
 trait PhoenixToolAdapter: phoenix_plugins::PhoenixTool {}
 impl<T: phoenix_plugins::PhoenixTool> PhoenixToolAdapter for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_url_wins_over_the_shared_endpoint() {
+        let settings = DurablePluginSettings {
+            url: Some("ws://surreal.example:9500".into()),
+            ..DurablePluginSettings::default()
+        };
+        let endpoint = settings
+            .endpoint_with(Some("ws://other.example:9600"))
+            .expect("explicit url");
+        assert_eq!(
+            endpoint,
+            SurrealEndpoint::Remote {
+                url: "ws://surreal.example:9500".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_shared_endpoint_is_used_when_no_url_is_set() {
+        let settings = DurablePluginSettings::default();
+        let endpoint = settings
+            .endpoint_with(Some("ws://surreal.example:9500"))
+            .expect("configured endpoint");
+        assert_eq!(
+            endpoint,
+            SurrealEndpoint::Remote {
+                url: "ws://surreal.example:9500".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_missing_endpoint_fails_closed() {
+        let settings = DurablePluginSettings::default();
+        let error = settings
+            .endpoint_with(None)
+            .expect_err("no endpoint must not fall back to a guessed URL");
+        assert!(error.contains("no SurrealDB endpoint configured"), "{error}");
+    }
+}

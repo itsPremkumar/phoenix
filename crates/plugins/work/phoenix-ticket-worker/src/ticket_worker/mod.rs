@@ -4,8 +4,10 @@ pub mod worker_loop;
 
 pub use kanban_dispatch::KanbanCardDispatcher;
 pub use report_verification::{
-    RequiredTicketReportVerifier, TicketReportVerifier, VerifiedTicketReport,
+    DurableReceiptTicketReportVerifier, DurableRunReceipt, DurableRunReceiptStore,
+    TicketReportVerifier, VerifiedTicketReport,
 };
+pub use report_verification::{prompt_digest, ticket_execution_prompt};
 pub use worker_loop::{
     TicketExecutor, TicketWorker, TicketWorkerConfig, WorkerOutcome, WorkerReport, WorkerTicket,
 };
@@ -337,8 +339,59 @@ mod tests {
         }
     }
 
+    struct ReceiptExecutor {
+        run_id: phoenix_core::RunId,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl TicketExecutor for ReceiptExecutor {
+        async fn execute(&self, ticket: &WorkerTicket) -> WorkerReport {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut evidence = ticket
+                .evidence
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(object) = evidence.as_object_mut() {
+                object.insert("run_id".into(), serde_json::json!(self.run_id.to_string()));
+            }
+            WorkerReport {
+                outcome: WorkerOutcome::Ready,
+                summary: "The agent produced a real turn".into(),
+                evidence: serde_json::to_string(&evidence).ok(),
+                progress: None,
+            }
+        }
+    }
+
+    struct DurableReceiptFixture {
+        receipt: Mutex<Option<DurableRunReceipt>>,
+    }
+
+    #[async_trait]
+    impl DurableRunReceiptStore for DurableReceiptFixture {
+        async fn load_receipt(
+            &self,
+            _owner_id: &str,
+            _run_id: &phoenix_core::RunId,
+        ) -> std::result::Result<Option<DurableRunReceipt>, String> {
+            Ok(self.receipt.lock().unwrap().clone())
+        }
+    }
+
+    fn durable_receipt(run_id: phoenix_core::RunId, ticket: &WorkerTicket) -> DurableRunReceipt {
+        DurableRunReceipt {
+            run_id,
+            state: "completed".into(),
+            terminal: true,
+            prompt_digest: prompt_digest(&ticket_execution_prompt(ticket)),
+            assistant_steps: 1,
+        }
+    }
+
     #[tokio::test]
-    async fn required_evidence_gate_parks_the_card_without_execution_or_positive_feedback() {
+    async fn a_durable_receipt_runs_the_executor_once_and_moves_the_card_to_review() {
         let repo = Arc::new(InMemoryKanbanRepo::default());
         let service = Arc::new(KanbanService::new(repo));
         let engine = Arc::new(ProactiveEngine::new(
@@ -358,24 +411,24 @@ mod tests {
             )
             .await
             .unwrap();
-        service
-            .update_card(
-                "main",
-                &card.id,
-                phoenix_kanban::CardPatch {
-                    progress: Some(Some(1.0)),
-                    ..Default::default()
-                },
-                "operator",
-            )
-            .await
-            .unwrap();
-        let executor = Arc::new(CountingExecutor(std::sync::atomic::AtomicUsize::new(0)));
-        let before = engine
-            .sensitivity_handle()
-            .read()
-            .await
-            .accept_probability(SignalKind::Custom);
+        let run_id = phoenix_core::RunId::new();
+        let ticket = WorkerTicket {
+            card_id: card.id.clone(),
+            board_id: "main".into(),
+            title: card.title.clone(),
+            description: card.description.clone(),
+            evidence: card.evidence.clone(),
+        };
+        let executor = Arc::new(ReceiptExecutor {
+            run_id,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let verifier = DurableReceiptTicketReportVerifier::new(
+            "local",
+            Arc::new(DurableReceiptFixture {
+                receipt: Mutex::new(Some(durable_receipt(run_id, &ticket))),
+            }),
+        );
         let worker = TicketWorker::new(
             service.clone(),
             TicketWorkerConfig {
@@ -387,16 +440,78 @@ mod tests {
             executor.clone(),
             Some(engine.clone()),
         )
-        .with_report_verifier(Arc::new(RequiredTicketReportVerifier));
+        .with_report_verifier(Arc::new(verifier));
         assert!(worker.work_next().await.unwrap());
-        assert_eq!(executor.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(executor.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
         let saved = service.list_cards("main", None, None).await.unwrap();
-        assert_eq!(saved[0].status, CardStatus::Blocked);
-        assert_eq!(saved[0].progress, None);
+        assert_eq!(saved[0].status, CardStatus::Review);
+        assert!(saved[0]
+            .evidence
+            .as_deref()
+            .unwrap()
+            .contains(&run_id.to_string()));
         assert!(saved[0]
             .history
             .iter()
-            .any(|event| event.text.contains("Execution result not verified")));
+            .any(|event| event.text.contains("The agent produced a real turn")));
+    }
+
+    #[tokio::test]
+    async fn a_missing_durable_receipt_parks_the_card_after_execution_without_reward() {
+        let repo = Arc::new(InMemoryKanbanRepo::default());
+        let service = Arc::new(KanbanService::new(repo));
+        let engine = Arc::new(ProactiveEngine::new(
+            Arc::new(SuggestionInbox::new()),
+            Arc::new(RwLock::new(ProactiveConfig::default())),
+            Arc::new(RwLock::new(SensitivityModel::default())),
+        ));
+        service
+            .create_card(
+                "main",
+                "No receipt exists",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::High),
+                "operator",
+            )
+            .await
+            .unwrap();
+        let executor = Arc::new(ReceiptExecutor {
+            run_id: phoenix_core::RunId::new(),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let before = engine
+            .sensitivity_handle()
+            .read()
+            .await
+            .accept_probability(SignalKind::Custom);
+        let verifier = DurableReceiptTicketReportVerifier::new(
+            "local",
+            Arc::new(DurableReceiptFixture {
+                receipt: Mutex::new(None),
+            }),
+        );
+        let worker = TicketWorker::new(
+            service.clone(),
+            TicketWorkerConfig {
+                board_id: "main".into(),
+                bot_name: "bot-a".into(),
+                claim_unassigned: true,
+                ..Default::default()
+            },
+            executor.clone(),
+            Some(engine.clone()),
+        )
+        .with_report_verifier(Arc::new(verifier));
+        assert!(worker.work_next().await.unwrap());
+        assert_eq!(executor.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let saved = service.list_cards("main", None, None).await.unwrap();
+        assert_eq!(saved[0].status, CardStatus::Blocked);
+        assert!(saved[0]
+            .history
+            .iter()
+            .any(|event| event.text.contains("no durable run receipt")));
         assert_eq!(
             engine
                 .sensitivity_handle()

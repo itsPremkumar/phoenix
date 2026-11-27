@@ -117,7 +117,7 @@ function desktopBridge(): DesktopBridge | null {
   return candidate || null;
 }
 
-import { getServerPreference, saveServerPreference } from "@/lib/preferences";
+import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 
 const lionPetMemory = new Map<string, string>();
 const lionPetStorageAdapter = {
@@ -126,12 +126,20 @@ const lionPetStorageAdapter = {
   key(index: number) { return Array.from(lionPetMemory.keys())[index] ?? null; },
   getItem(key: string) { return lionPetMemory.get(key) ?? null; },
   setItem(key: string, value: string) {
+    const previous = new Map(lionPetMemory);
     lionPetMemory.set(key, value);
-    void saveServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory));
+    void writeServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory), () => {
+      lionPetMemory.clear();
+      for (const [k, v] of previous) lionPetMemory.set(k, v);
+    }).catch(() => undefined);
   },
   removeItem(key: string) {
+    const previous = new Map(lionPetMemory);
     lionPetMemory.delete(key);
-    void saveServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory));
+    void writeServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory), () => {
+      lionPetMemory.clear();
+      for (const [k, v] of previous) lionPetMemory.set(k, v);
+    }).catch(() => undefined);
   },
 } satisfies Storage;
 
@@ -394,15 +402,15 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   useEffect(() => {
     setSettings(readLionPetSettings(browserStorage()));
     setHydrated(true);
-    void getServerPreference<Record<string, string>>("ui.lionpet")
-      .then((pref) => {
-        if (!pref || typeof pref !== "object") return;
-        for (const [k, v] of Object.entries(pref)) {
+    void readServerPreference<Record<string, string>>("ui.lionpet")
+      .then((result) => {
+        // Keep the current companion settings when the server did not answer.
+        if (!result.ok || !result.value || typeof result.value !== "object") return;
+        for (const [k, v] of Object.entries(result.value)) {
           if (typeof v === "string") lionPetMemory.set(k, v);
         }
         setSettings(readLionPetSettings(browserStorage()));
-      })
-      .catch(() => {});
+      });
   }, []);
 
   useEffect(() => {

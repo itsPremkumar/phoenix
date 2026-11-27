@@ -3631,7 +3631,7 @@ async fn inbound_message(
     }
     let owner_id = match repository.peer_conversation_owner(peer_id).await {
         Ok(Some(owner_id)) => owner_id,
-        Ok(None) => "local-user".to_owned(),
+        Ok(None) => phoenix_config::local_owner_scope().to_owned(),
         Err(error) => return map_error(error),
     };
     let ledger = ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);

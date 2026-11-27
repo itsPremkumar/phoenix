@@ -2,7 +2,7 @@
 # End-to-end smoke test for a running Phoenix server.
 #
 # Usage: ./scripts/e2e-smoke.sh [BASE_URL]
-#   BASE_URL defaults to http://127.0.0.1:8181
+#   BASE_URL defaults to config/endpoints.json (or PHOENIX_URL/PHOENIX_HOST/PHOENIX_PORT)
 #
 # Exercises the chat loop end to end: health, model catalog, thread creation,
 # a streamed agent turn (SSE), transcript persistence, run journal, memory,
@@ -10,7 +10,8 @@
 # model provider; export the provider key first (e.g. OPENROUTER_API_KEY).
 set -euo pipefail
 
-BASE="${1:-${BASE:-${PHOENIX_URL:-http://127.0.0.1:8181}}}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/phoenix-endpoints.sh"
+BASE="${1:-${BASE:-$(phoenix_url)}}"
 PASS=0
 FAIL=0
 

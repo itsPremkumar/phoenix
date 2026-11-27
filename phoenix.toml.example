@@ -974,7 +974,7 @@ population_size = 5
 
 # The models the run uses. Leave the optimizer and judge empty to reuse the evaluation
 # model. Both must be ids in the `models` list above.
-eval_model = "default-chat"
+eval_model = "nemotron"
 optimizer_model = ""
 judge_model = ""
 

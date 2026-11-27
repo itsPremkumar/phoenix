@@ -35,7 +35,9 @@ const EFFECTS_PER_KIND_PER_PASS: usize = 16;
 
 const HOST_HANDLER_RETRY_MS: i64 = 60_000;
 
-pub const PASS_INTERVAL_FALLBACK_SECS: u64 = 2;
+/// A missing live pass signal must not turn the fallback into a 2-second poll
+/// of every effect kind; keep it at the live cadence.
+pub const PASS_INTERVAL_FALLBACK_SECS: u64 = 30;
 
 pub const PASS_INTERVAL_LIVE_SECS: u64 = 30;
 

@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -40,10 +41,7 @@ export function UpdateControl() {
   const [notice, setNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const flash = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(null), 6000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 6000);
 
   // Persisted state only. This route never reaches the network.
   const loadPersisted = useCallback(async () => {

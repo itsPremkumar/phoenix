@@ -254,13 +254,18 @@ impl AgentRunner {
                 .await;
             return Err(error);
         }
+        // AL-09: the deadline is authoritative configuration, not a hardcoded
+        // 15/30-minute fallback. An unconfigured bound fails closed.
         let deadline_seconds = runner
             .config
             .agent
             .budget
             .max_wall_clock_secs
-            .unwrap_or(900)
-            .min(1800);
+            .ok_or_else(|| {
+                PhoenixError::Config(
+                    "agent.budget.max_wall_clock_secs is required for host-scoped turns".into(),
+                )
+            })?;
         let mut execution = Box::pin(runner.execute_turn_inner(
             thread_id,
             &request.turn.content,

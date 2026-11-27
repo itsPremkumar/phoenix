@@ -12,16 +12,20 @@ use phoenix_security::Secret;
 
 pub mod catalog_loader;
 pub mod defaults;
+pub mod owner;
 pub mod ports;
 pub mod profile;
 pub mod validate;
+pub mod versions;
 
 pub use catalog_loader::{model_catalog_text, provider_profiles_text};
 pub use profile::{
     apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
     ProviderProfileRegistry, BUILTIN_PROFILES,
 };
-pub use validate::validate_endpoints_json;
+pub use owner::{local_owner_scope, migration_owner_values, owner_config, legacy_owner};
+pub use validate::{validate_endpoints_json, validate_owner_json};
+pub use versions::{node_version, pnpm_version, rust_version, surrealdb_version};
 
 pub mod serde_secret {
     use super::*;
@@ -2915,6 +2919,23 @@ fn apply_llm_file(
             format!("the document cannot be represented as configuration: {error}"),
         )
     })?;
+    // A default model set in both places used to be resolved by whichever file
+    // happened to be merged last. Fail loudly so there is exactly one source.
+    if let (Some(toml_default), Some(llm_default)) = (
+        root.get("default_model").and_then(toml::Value::as_str),
+        layer.get("default_model").and_then(toml::Value::as_str),
+    ) {
+        if toml_default != llm_default {
+            return Err(llm_error(
+                &path,
+                "default_model",
+                format!(
+                    "phoenix.toml sets default_model `{toml_default}` but {} sets `{llm_default}`; keep exactly one source of truth",
+                    path.display()
+                ),
+            ));
+        }
+    }
     *root = deep_merge(root.clone(), layer);
     if force_local_embeddings {
         clear_remote_embeddings(root);
@@ -4380,6 +4401,36 @@ impl Config {
             .iter()
             .find(|model| model.aliases.iter().any(|alias| alias == name))
             .map(|model| model.id.clone())
+    }
+
+    /// The one resolver for the effective default model. `phoenix.toml` and
+    /// `llm.yaml` are merged at load time (and a disagreement is rejected), so
+    /// doctor, agent and UI must all ask this method instead of guessing.
+    pub fn default_model_id(&self) -> Option<&str> {
+        let name = self.default_model.as_deref()?;
+        if self.models.iter().any(|model| model.id == name) {
+            return Some(name);
+        }
+        self.models
+            .iter()
+            .find(|model| model.aliases.iter().any(|alias| alias == name))
+            .map(|model| model.id.as_str())
+    }
+
+    /// Validate that a model id is actually configured before advertising or
+    /// assigning it. Never invent a fallback id: callers report "unconfigured".
+    pub fn validate_model_id(&self, id: &str) -> Result<(), String> {
+        if self.models.iter().any(|model| model.id == id) {
+            return Ok(());
+        }
+        let configured = self.configured_model_ids().join(", ");
+        Err(format!(
+            "model `{id}` is not configured; add it to phoenix.toml or llm.yaml (configured: {configured})"
+        ))
+    }
+
+    pub fn configured_model_ids(&self) -> Vec<&str> {
+        self.models.iter().map(|model| model.id.as_str()).collect()
     }
 
     pub fn apply_local_provider(&mut self, provider: &str) -> Result<String, ConfigError> {
@@ -7739,6 +7790,52 @@ models:
         assert_eq!(config.models[0].model, "gpt-4o-mini");
         assert_eq!(config.default_model.as_deref(), Some("mini"));
         std::env::remove_var(LLM_FLAT_TEST_KEY);
+    }
+
+    #[test]
+    fn a_conflicting_default_model_in_two_files_is_rejected() {
+        std::env::set_var(LLM_TEST_KEY, "test-secret");
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut phoenix) = write_llm_case(
+            &dir,
+            r#"
+version: 1
+defaults:
+  default_provider: openrouter
+  providers:
+    openrouter:
+      preset: openrouter
+      api_key_env: PHOENIX_TEST_LLM_API_KEY_7C1F
+profiles:
+  default:
+    default_model: chat
+    models:
+      chat:
+        model: openai/gpt-4o-mini
+"#,
+        );
+        phoenix = format!("default_model = \"other\"\n{phoenix}");
+        phoenix = phoenix.replace("profile = \"fast\"", "profile = \"default\"");
+        let error = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+            .expect_err("two disagreeing default models must not be silently merged");
+        assert!(format!("{error}").contains("default_model"));
+        std::env::remove_var(LLM_TEST_KEY);
+    }
+
+    #[test]
+    fn the_default_model_resolver_accepts_an_alias_and_rejects_unconfigured_ids() {
+        let config = Config {
+            default_model: Some("chat".into()),
+            models: vec![ModelConfig {
+                id: "openrouter/gpt-4o-mini".into(),
+                aliases: vec!["chat".into()],
+                ..ModelConfig::default()
+            }],
+            ..Config::default()
+        };
+        assert_eq!(config.default_model_id(), Some("openrouter/gpt-4o-mini"));
+        assert!(config.validate_model_id("openrouter/gpt-4o-mini").is_ok());
+        assert!(config.validate_model_id("nemotron").is_err());
     }
 
     #[test]

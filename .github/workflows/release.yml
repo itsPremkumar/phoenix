@@ -33,21 +33,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "pnpm=$($v.pnpm)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: ${{ steps.versions.outputs.pnpm }}
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: ${{ steps.versions.outputs.node }}
 
       - name: Build frontend
         run: |
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend build
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.versions.outputs.rust }}
           targets: ${{ matrix.target }}
 
       - name: Build phoenix-cli (remote SurrealDB client)
@@ -81,16 +91,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "pnpm=$($v.pnpm)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: ${{ steps.versions.outputs.pnpm }}
 
-      - uses: setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: ${{ steps.versions.outputs.node }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.versions.outputs.rust }}
           targets: x86_64-pc-windows-msvc
 
       - name: Build Windows Desktop App (.exe + .msi)
@@ -112,8 +132,12 @@ jobs:
             Select-Object -First 1
           if (-not $installer) { throw 'No NSIS setup executable found to checksum' }
           $sha = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash
+          # Publisher comes from the repo metadata singleton, matching the
+          # installer slug source and allowing forks to override one file.
+          $metadata = Get-Content -Raw config/repo.json | ConvertFrom-Json
+          $manifestName = "$($metadata.publisher).Phoenix.yaml"
           New-Item -ItemType Directory -Force -Path dist-winget | Out-Null
-          $manifest = Get-Content deploy/winget/itsPremkumar.Phoenix.yaml -Raw
+          $manifest = Get-Content "deploy/winget/$manifestName" -Raw
           $manifest = $manifest -replace 'REPLACE_WITH_RELEASE_SHA256', $sha
           $manifest = $manifest -replace 'PackageVersion: 0\.1\.0', "PackageVersion: $version"
           $manifest = $manifest -replace 'v0\.1\.0/', "v$version/"
@@ -121,7 +145,7 @@ jobs:
           if ($manifest -match 'REPLACE_WITH_RELEASE_SHA256' -or $manifest -notmatch [regex]::Escape($sha)) {
             throw 'Failed to substitute the winget installer checksum'
           }
-          Set-Content -Path dist-winget/itsPremkumar.Phoenix.yaml -Value $manifest -NoNewline
+          Set-Content -Path "dist-winget/$manifestName" -Value $manifest -NoNewline
           Write-Host "Winget manifest generated for $version ($sha)"
 
       - name: Upload Windows installers
@@ -132,4 +156,4 @@ jobs:
             PhoenixDownloader.exe
             target/release/bundle/nsis/*.exe
             target/release/bundle/msi/*.msi
-            dist-winget/itsPremkumar.Phoenix.yaml
+            dist-winget/*.Phoenix.yaml

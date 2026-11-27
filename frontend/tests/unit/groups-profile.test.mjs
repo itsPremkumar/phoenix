@@ -270,6 +270,7 @@ const profileSource = ts
   .outputText.replace(/from\s+"(\.\/http|@\/lib\/http)"/, `from "${httpStubUrl}"`)
   .replace(/from\s+"@\/lib\/api-client"/, `from "${toStubUrl(apiClientStub)}"`)
   .replace(/from\s+"@\/lib\/api-envelope"/, `from "${toStubUrl(envelopeStub)}"`)
+  .replace(/from\s+"\.\/sse-channel"/, `from "${toStubUrl("export function subscribeSseChannel() { return () => {}; }")}"`)
   // The model re-export is not under test here and cannot resolve through the
   // data-URL loader; nothing in previewMentions touches it.
   .replace(/export \* from "\.\/groups-profile-model";/, "");

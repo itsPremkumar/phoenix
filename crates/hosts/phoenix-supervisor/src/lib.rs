@@ -11,14 +11,16 @@ pub mod supervisor;
 
 pub use backoff::BackoffPolicy;
 pub use health::{HealthProbe, HealthReport, HealthState};
-pub use journal::{CrashLoop, ExitRecord, SupervisorJournal};
-pub use logs::RotatingLog;
+pub use journal::{CrashLoop, ExitRecord, KillSwitchEngagement, SupervisorJournal};
+pub use logs::{RotatingLog, RotatingWriter};
 pub use process::{CommandSpec, Exit, ManagedChild};
-pub use recovery::{Recovery, RecoveryAction, RecoveryOutcome, RecoveryReport};
+pub use recovery::{CheckpointAdapter, Recovery, RecoveryAction, RecoveryOutcome, RecoveryReport};
 pub use report::{ServiceReport, ServiceState};
 pub use service::{Registration, ServiceManager, ServiceSpec};
-pub use state::{InstanceLock, PidRecord, ServicePaths};
-pub use supervisor::{Supervisor, SupervisorConfig, SupervisorError, SupervisorOutcome};
+pub use state::{InstanceLock, PidRecord, ServicePaths, StopRequest};
+pub use supervisor::{
+    Supervisor, SupervisorConfig, SupervisorError, SupervisorOutcome, SIDECAR_PID_FILE,
+};
 
 pub async fn shutdown_signal() {
     #[cfg(unix)]

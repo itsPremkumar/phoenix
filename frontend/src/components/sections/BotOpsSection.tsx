@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
@@ -104,10 +105,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     };
   }, []);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const act = async (fn: () => Promise<void>, ok: string) => {
     try {

@@ -67,6 +67,8 @@ pub(crate) async fn restore_with_config(config: &Config, backup: &Path) -> Resul
 
 async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
     let surreal = surreal_config(config)?;
+    phoenix_storage_surrealdb::backup::verify_backup_for_target(backup, &surreal)
+        .map_err(anyhow::Error::from)?;
     let restored = phoenix_storage_surrealdb::backup::restore_backup(backup, &surreal)
         .await
         .map_err(anyhow::Error::from)?;
@@ -75,6 +77,10 @@ async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
         "restored SurrealDB `{}` from `{}`",
         surreal.endpoint.as_url(),
         backup.display()
+    );
+    println!(
+        "the restored datastore is NOT active yet: point [database.surreal] at the new \
+         location, restart the Phoenix service, then verify with `phoenix doctor`"
     );
     Ok(())
 }

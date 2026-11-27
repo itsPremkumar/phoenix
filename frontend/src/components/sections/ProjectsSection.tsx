@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { FolderPicker } from "./FolderPicker";
@@ -461,10 +462,7 @@ export function ProjectsSection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.openProjectRequest]);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   /**
    * Open this project's team room, or say why there is none.

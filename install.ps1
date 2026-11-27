@@ -7,7 +7,9 @@
 #>
 $ErrorActionPreference = 'Stop'
 
-$Repo = "itsPremkumar/phoenix"
+# Repository slug is operator-overridable; the literal is only the public
+# bootstrap default for the one-liner (no checkout exists yet at that point).
+$Repo = if ($env:PHOENIX_REPO_SLUG) { $env:PHOENIX_REPO_SLUG } else { "itsPremkumar/phoenix" }
 
 # Load the shared endpoint/version helpers. From a checkout the local copy is
 # used; the published one-liner (`irm .../install.ps1 | iex`) has no checkout,

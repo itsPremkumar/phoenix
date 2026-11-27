@@ -161,6 +161,8 @@ impl RunStatus {
 pub enum AutoDisableReason {
     ConsecutiveFailures,
     ScheduleErrors,
+    /// The provider stayed unreachable across repeated scheduled skips.
+    ConsecutiveSkipped,
 }
 
 impl AutoDisableReason {
@@ -168,6 +170,7 @@ impl AutoDisableReason {
         match self {
             AutoDisableReason::ConsecutiveFailures => "consecutive_failures",
             AutoDisableReason::ScheduleErrors => "schedule_errors",
+            AutoDisableReason::ConsecutiveSkipped => "consecutive_skipped",
         }
     }
 
@@ -175,6 +178,7 @@ impl AutoDisableReason {
         Some(match value {
             "consecutive_failures" => AutoDisableReason::ConsecutiveFailures,
             "schedule_errors" => AutoDisableReason::ScheduleErrors,
+            "consecutive_skipped" => AutoDisableReason::ConsecutiveSkipped,
             _ => return None,
         })
     }

@@ -126,6 +126,8 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "react"': `from "${resolve("react")}"`,
     'from "lucide-react"': `from "${lucide}"`,
     'from "@/lib/http"': `from "${httpStubUrl}"`,
+    // Owned notice timers are inert in a static render.
+    'from "@/lib/use-notice"': `from "${stub("use-notice", "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }")}"`,
     'from "@/lib/teamops"': `from "${teamopsStubUrl}"`,
     'from "@/lib/bots"': `from "${botsStubUrl}"`,
     'from "@/lib/time"': `from "${timeStubUrl}"`,

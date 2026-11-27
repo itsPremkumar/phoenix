@@ -51,6 +51,12 @@ pub struct EngineStatus {
     pub ticks: u64,
     pub last_tick_at: Option<String>,
     pub last_tick_note: Option<String>,
+    /// True while the fleet kill switch suppresses autopilot ticks. Surfaced
+    /// in health so suppression is observable instead of only a tick note.
+    pub autopilot_suppressed: bool,
+    /// True when the supervised tick loop has not advanced within its staleness
+    /// window (a crashed loop must not look healthy).
+    pub stale: bool,
     pub goals: Vec<AutopilotGoalRow>,
 }
 
@@ -66,6 +72,9 @@ pub struct GoalEngine {
     toolsets: Vec<String>,
     manifest: Mutex<Option<(CapabilityManifest, std::time::Instant)>>,
     idle_ticks: Mutex<HashMap<String, (u32, String)>>,
+    /// Failed task ids for which a repair round has already been issued, so a
+    /// still-failed item is not recreated on every subsequent tick.
+    repaired: Mutex<HashMap<String, std::collections::HashSet<String>>>,
     status: Mutex<EngineStatus>,
 }
 
@@ -95,11 +104,14 @@ impl GoalEngine {
             toolsets,
             manifest: Mutex::new(None),
             idle_ticks: Mutex::new(HashMap::new()),
+            repaired: Mutex::new(HashMap::new()),
             status: Mutex::new(EngineStatus {
                 running: true,
                 ticks: 0,
                 last_tick_at: None,
                 last_tick_note: None,
+                autopilot_suppressed: false,
+                stale: true,
                 goals: Vec::new(),
             }),
         }
@@ -135,8 +147,32 @@ impl GoalEngine {
         self.store.autopilot_unenroll(goal_id).await
     }
 
+    fn staleness_window(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.config
+                .autonomy
+                .tick_seconds
+                .clamp(2, 600)
+                .saturating_mul(3)
+                .max(30),
+        )
+    }
+
     pub async fn status(&self) -> EngineStatus {
         let mut status = self.status.lock().await.clone();
+        let last = status.last_tick_at.as_deref().and_then(|at| {
+            chrono::DateTime::parse_from_rfc3339(at)
+                .ok()
+                .map(|parsed| parsed.with_timezone(&chrono::Utc))
+        });
+        status.stale = status.running
+            && match last {
+                Some(at) => chrono::Utc::now().signed_duration_since(at)
+                    > chrono::Duration::from_std(self.staleness_window()).unwrap_or_else(|_| {
+                        chrono::Duration::seconds(self.staleness_window().as_secs() as i64)
+                    }),
+                None => true,
+            };
         status.goals = self.store.autopilot_list(200).await.unwrap_or_default();
         status
     }
@@ -168,10 +204,14 @@ impl GoalEngine {
         match self.store.kill_switch_active().await {
             Ok(true) => {
                 let mut status = self.status.lock().await;
+                status.autopilot_suppressed = true;
                 status.last_tick_note = Some("the fleet kill switch is engaged".to_string());
                 return;
             }
-            Ok(false) => {}
+            Ok(false) => {
+                let mut status = self.status.lock().await;
+                status.autopilot_suppressed = false;
+            }
             Err(error) => {
                 tracing::warn!(%error, "the autopilot could not read the kill switch; skipping tick");
                 return;
@@ -189,6 +229,21 @@ impl GoalEngine {
                 return;
             }
         };
+        // Bound the bookkeeping maps: entries for goals that reached a terminal
+        // stage must not accumulate across months of unattended operation.
+        let active_ids: std::collections::HashSet<String> = rows
+            .iter()
+            .filter(|row| !stage_is_terminal(&row.stage))
+            .map(|row| row.goal_id.clone())
+            .collect();
+        self.idle_ticks
+            .lock()
+            .await
+            .retain(|goal_id, _| active_ids.contains(goal_id));
+        self.repaired
+            .lock()
+            .await
+            .retain(|goal_id, _| active_ids.contains(goal_id));
         for row in rows {
             if stage_is_terminal(&row.stage) {
                 continue;
@@ -205,22 +260,66 @@ impl GoalEngine {
         status.last_tick_note = None;
     }
 
+    /// Supervised autopilot loop. The ticker runs in a child task so a panic in
+    /// one tick cannot permanently kill autopilot; the supervisor restarts it
+    /// with bounded backoff and reports staleness through `EngineStatus`.
     pub fn spawn(self: &Arc<Self>, cancellation: CancellationToken) -> tokio::task::JoinHandle<()> {
         let engine = Arc::clone(self);
         let tick_seconds = self.config.autonomy.tick_seconds.clamp(2, 600);
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(tick_seconds));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut restarts = 0u32;
             loop {
+                let tick_engine = Arc::clone(&engine);
+                let worker_cancel = cancellation.child_token();
+                let mut worker = tokio::spawn(async move {
+                    let mut ticker =
+                        tokio::time::interval(std::time::Duration::from_secs(tick_seconds));
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tokio::select! {
+                            _ = worker_cancel.cancelled() => break,
+                            _ = ticker.tick() => {
+                                tick_engine.tick().await;
+                            }
+                        }
+                    }
+                });
                 tokio::select! {
-                    _ = cancellation.cancelled() => break,
-                    _ = ticker.tick() => {
-                        engine.tick().await;
+                    _ = cancellation.cancelled() => {
+                        worker.abort();
+                        break;
+                    }
+                    result = &mut worker => {
+                        match result {
+                            Ok(()) => break,
+                            Err(error) => {
+                                restarts = restarts.saturating_add(1);
+                                let backoff = std::time::Duration::from_millis(
+                                    250_u64.saturating_mul(1_u64 << restarts.min(5)),
+                                );
+                                tracing::error!(
+                                    %error,
+                                    restarts,
+                                    backoff_ms = backoff.as_millis(),
+                                    "the goal autopilot tick task panicked; restarting"
+                                );
+                                let mut status = engine.status.lock().await;
+                                status.last_tick_note = Some(format!(
+                                    "autopilot tick task restarted after a panic ({restarts})"
+                                ));
+                                drop(status);
+                                tokio::select! {
+                                    _ = cancellation.cancelled() => break,
+                                    _ = tokio::time::sleep(backoff) => {}
+                                }
+                            }
+                        }
                     }
                 }
             }
             let mut status = engine.status.lock().await;
             status.running = false;
+            status.stale = true;
             tracing::info!("the goal autopilot stopped");
         })
     }
@@ -707,10 +806,34 @@ impl GoalEngine {
         failed_task_ids: &[String],
         reason: &str,
     ) -> Result<()> {
+        // Never recreate a repair for a task that was already repaired in an
+        // earlier round and is still failing: that would loop forever.
+        let new_failed: Vec<String> = {
+            let mut handled = self.repaired.lock().await;
+            let entry = handled.entry(row.goal_id.clone()).or_default();
+            failed_task_ids
+                .iter()
+                .filter(|id| entry.insert((*id).clone()))
+                .cloned()
+                .collect()
+        };
+        if new_failed.is_empty() {
+            self.store
+                .autopilot_set_stage(
+                    &row.goal_id,
+                    "running",
+                    Some(&format!(
+                        "no new failed items to repair; {reason} — waiting for existing repair tasks"
+                    )),
+                    None,
+                )
+                .await?;
+            return Ok(());
+        }
         let (_, replans) = self.store.autopilot_bump(&row.goal_id, false, true).await?;
         let edges = self.tasks.list_goal_task_dependency_edges(goal_id).await?;
         let mut rerouted = 0usize;
-        for failed_id in failed_task_ids {
+        for failed_id in &new_failed {
             let failed = match TaskId::from_str(failed_id) {
                 Ok(id) => self.tasks.get_task(id).await?,
                 Err(_) => None,
@@ -781,7 +904,7 @@ impl GoalEngine {
                 "running",
                 Some(&format!(
                     "repair round {replans}: {} repair task(s) inserted, {rerouted} dependent(s) rerouted — {reason}",
-                    failed_task_ids.len()
+                    new_failed.len()
                 )),
                 None,
             )
@@ -885,6 +1008,8 @@ mod tests {
             ticks: 0,
             last_tick_at: None,
             last_tick_note: None,
+            autopilot_suppressed: false,
+            stale: true,
             goals: Vec::new(),
         };
         assert!(status.goals.is_empty());

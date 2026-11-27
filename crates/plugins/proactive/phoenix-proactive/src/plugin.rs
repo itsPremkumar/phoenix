@@ -229,16 +229,20 @@ impl PhoenixPlugin for ProactivePlugin {
 
         let loop_engine = Arc::clone(&engine);
         let cancellation = context.cancellation();
+        let enabled = settings.enabled;
         let tick_seconds = settings.tick_seconds.clamp(1, 3600);
         context
             .spawn_task(async move {
                 let mut interval =
                     tokio::time::interval(std::time::Duration::from_secs(tick_seconds));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {
                         _ = cancellation.cancelled() => break,
                         _ = interval.tick() => {
-                            if !loop_engine.is_running() {
+                            // `enabled=false` was read but never honoured: the
+                            // tick loop kept running once the plugin activated.
+                            if !enabled || !loop_engine.is_running() {
                                 continue;
                             }
                             let _report = loop_engine.tick_full(TickInput::default()).await;

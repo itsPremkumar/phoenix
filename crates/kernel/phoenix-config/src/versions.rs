@@ -1,0 +1,174 @@
+//! Tool versions loaded from `config/versions.json`.
+//!
+//! This is the single source of truth for the SurrealDB sidecar version and
+//! for the CI toolchain pins. An explicit `PHOENIX_*_VERSION` variable wins;
+//! the built-in constants are last-resort fallbacks for installs that ship
+//! without the config directory.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+mod fallback {
+    pub const NODE: &str = "24.21.0";
+    pub const RUST: &str = "1.99.1";
+    pub const PNPM: &str = "11.25.0";
+    pub const SURREALDB: &str = "4.0.1";
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+struct Versions {
+    node: String,
+    rust: String,
+    pnpm: String,
+    surrealdb: String,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Self {
+            node: fallback::NODE.to_string(),
+            rust: fallback::RUST.to_string(),
+            pnpm: fallback::PNPM.to_string(),
+            surrealdb: fallback::SURREALDB.to_string(),
+        }
+    }
+}
+
+static VERSIONS: OnceLock<Versions> = OnceLock::new();
+
+fn config_path_candidates() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(file) = env::var("PHOENIX_VERSIONS_FILE") {
+        if !file.trim().is_empty() {
+            paths.push(PathBuf::from(file));
+        }
+    }
+    let mut directory = env::current_dir().ok();
+    while let Some(current) = directory {
+        paths.push(current.join("config").join("versions.json"));
+        directory = current.parent().map(Path::to_path_buf);
+    }
+    if let Ok(home) = env::var("PHOENIX_HOME") {
+        if !home.trim().is_empty() {
+            paths.push(Path::new(&home).join("config/versions.json"));
+        }
+    }
+    if let Some(appdata) = env::var_os("APPDATA") {
+        paths.push(Path::new(&appdata).join("phoenix/config/versions.json"));
+    }
+    if let Some(home) = env::var_os("HOME") {
+        paths.push(Path::new(&home).join(".config/phoenix/versions.json"));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("config/versions.json"));
+        }
+    }
+    paths
+}
+
+fn apply_env_overrides(versions: &mut Versions) {
+    fn override_version(name: &str, target: &mut String) {
+        if let Ok(raw) = env::var(name) {
+            if !raw.trim().is_empty() {
+                *target = raw.trim().to_string();
+            }
+        }
+    }
+    override_version("PHOENIX_NODE_VERSION", &mut versions.node);
+    override_version("PHOENIX_RUST_VERSION", &mut versions.rust);
+    override_version("PHOENIX_PNPM_VERSION", &mut versions.pnpm);
+    override_version("PHOENIX_SURREALDB_VERSION", &mut versions.surrealdb);
+}
+
+fn load() -> &'static Versions {
+    VERSIONS.get_or_init(|| {
+        let mut versions = config_path_candidates()
+            .into_iter()
+            .find(|path| path.is_file())
+            .and_then(|path| match std::fs::read_to_string(&path) {
+                Ok(raw) => match serde_json::from_str::<Versions>(&raw) {
+                    Ok(parsed) => Some(parsed),
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "invalid versions config; using defaults");
+                        None
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "could not read versions config; using defaults");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        apply_env_overrides(&mut versions);
+        versions
+    })
+}
+
+pub fn node() -> &'static str {
+    &load().node
+}
+pub fn rust() -> &'static str {
+    &load().rust
+}
+pub fn pnpm() -> &'static str {
+    &load().pnpm
+}
+pub fn surrealdb() -> &'static str {
+    &load().surrealdb
+}
+
+/// Explicit aliases so call sites read naturally.
+pub fn node_version() -> &'static str {
+    node()
+}
+pub fn rust_version() -> &'static str {
+    rust()
+}
+pub fn pnpm_version() -> &'static str {
+    pnpm()
+}
+pub fn surrealdb_version() -> &'static str {
+    surrealdb()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_versions_are_non_empty() {
+        let versions = Versions::default();
+        for value in [
+            versions.node.as_str(),
+            versions.rust.as_str(),
+            versions.pnpm.as_str(),
+            versions.surrealdb.as_str(),
+        ] {
+            assert!(!value.is_empty());
+            assert!(value.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+        }
+    }
+
+    #[test]
+    fn environment_overrides_win_over_the_config_file() {
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => env::set_var("PHOENIX_SURREALDB_VERSION", value),
+                    None => env::remove_var("PHOENIX_SURREALDB_VERSION"),
+                }
+            }
+        }
+        let _guard = EnvGuard(env::var_os("PHOENIX_SURREALDB_VERSION"));
+        env::set_var("PHOENIX_SURREALDB_VERSION", "9.9.9-test");
+        let mut versions = Versions::default();
+        apply_env_overrides(&mut versions);
+        assert_eq!(versions.surrealdb, "9.9.9-test");
+    }
+}

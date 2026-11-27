@@ -240,10 +240,11 @@ async fn create_card(
     Json(request): Json<NewCard>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    let card = state.workspace.create_card(&resolved.company_id, request)?;
-    state
+    // Card writes go through the shared KanbanService/SurrealKanbanStore, so
+    // cards created here are immediately visible to the Kanban API (PA-01).
+    let card = state
         .workspace
-        .sync_card_row(&resolved.company_id, &card)
+        .create_card(&resolved.company_id, request)
         .await?;
     Ok(Json(json!({"card": card})))
 }
@@ -254,14 +255,13 @@ async fn move_card(
     Json(request): Json<MoveRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    let moved = state.workspace.move_card(
-        &resolved.company_id,
-        &card,
-        CardStatus::parse(&request.status),
-    )?;
-    state
+    let moved = state
         .workspace
-        .sync_card_row(&resolved.company_id, &moved)
+        .move_card(
+            &resolved.company_id,
+            &card,
+            CardStatus::parse(&request.status),
+        )
         .await?;
     Ok(Json(json!({"card": moved})))
 }

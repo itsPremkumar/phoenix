@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
 
 /**
  * The same-origin API prefix the SSE stream opens against. A literal, so the
@@ -590,14 +591,18 @@ export async function boardMetricsHistory(
  * happens. A `resync` event means the stream dropped frames: the caller
  * should refetch the whole board. Returns the close function.
  */
-export function subscribeBoardEvents(boardId: string, onEvent: () => void): () => void {
-  const source = new EventSource(
-    `${KANBAN_SSE_BASE}${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`,
-  );
-  source.addEventListener("board_event", () => onEvent());
-  source.addEventListener("resync", () => onEvent());
-  source.onerror = () => {
-    // EventSource reconnects on its own; the next delivered event re-syncs.
-  };
-  return () => source.close();
+export function subscribeBoardEvents(
+  boardId: string,
+  onEvent: () => void,
+  onStatus?: (status: SseChannelStatus) => void,
+  onReopen?: () => void,
+): () => void {
+  return subscribeSseChannel({
+    url: `${KANBAN_SSE_BASE}${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`,
+    events: ["board_event", "resync"],
+    onEvent: () => onEvent(),
+    onStatus,
+    // The stream does not replay frames emitted while it was disconnected.
+    onReopen: onReopen ?? onEvent,
+  });
 }

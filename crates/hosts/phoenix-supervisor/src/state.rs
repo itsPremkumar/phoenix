@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub const SERVICE_NAME: &str = "phoenix";
+pub const STOP_REQUEST_FILE: &str = "stop.request";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServicePaths {
@@ -12,6 +14,7 @@ pub struct ServicePaths {
     pub pid_file: PathBuf,
     pub lock_file: PathBuf,
     pub stop_request_file: PathBuf,
+    pub scope_file: PathBuf,
     pub journal_file: PathBuf,
     pub heartbeat_file: PathBuf,
     pub log_dir: PathBuf,
@@ -26,7 +29,8 @@ impl ServicePaths {
         Self {
             pid_file: service_dir.join("supervisor.pid"),
             lock_file: service_dir.join("supervisor.lock"),
-            stop_request_file: service_dir.join("stop.request"),
+            stop_request_file: service_dir.join(STOP_REQUEST_FILE),
+            scope_file: service_dir.join("scope"),
             journal_file: service_dir.join("journal.json"),
             heartbeat_file: service_dir.join("supervisor.heartbeat"),
             supervisor_log: log_dir.join("supervisor.log"),
@@ -159,10 +163,7 @@ impl InstanceLock {
                     .ok()
                     .and_then(|contents| contents.trim().parse::<u32>().ok());
                 if let Some(pid) = holder_pid {
-                    if matches!(
-                        process_identity(pid),
-                        ProcessIdentity::Gone | ProcessIdentity::Other
-                    ) {
+                    if process_is_stale(pid) {
                         let _ = std::fs::remove_file(path);
                         return Self::acquire(path);
                     }
@@ -190,15 +191,63 @@ impl Drop for InstanceLock {
     }
 }
 
-pub fn request_stop(paths: &ServicePaths) -> std::io::Result<()> {
+/// A stop request carries the PID that asked for it and the time it was
+/// written, so a supervisor that died mid-stop cannot command a permanent
+/// stand-down (SL-15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopRequest {
+    pub pid: Option<u32>,
+    pub at: DateTime<Utc>,
+}
+
+pub fn request_stop(paths: &ServicePaths, pid: Option<u32>) -> std::io::Result<()> {
     if let Some(parent) = paths.stop_request_file.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
-    std::fs::write(
-        &paths.stop_request_file,
-        format!("{}\n", chrono::Utc::now().to_rfc3339()),
+    let request = StopRequest {
+        pid,
+        at: Utc::now(),
+    };
+    let serialized = serde_json::to_vec(&request)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    std::fs::write(&paths.stop_request_file, serialized)
+}
+
+pub fn stop_request(paths: &ServicePaths) -> Option<StopRequest> {
+    let raw = std::fs::read_to_string(&paths.stop_request_file).ok()?;
+    if let Ok(request) = serde_json::from_str::<StopRequest>(&raw) {
+        return Some(request);
+    }
+    // Journals written before the PID was added held a bare RFC3339 stamp.
+    raw.trim()
+        .parse::<DateTime<Utc>>()
+        .ok()
+        .map(|at| StopRequest { pid: None, at })
+}
+
+pub fn stop_requested(paths: &ServicePaths, max_age: Duration) -> bool {
+    let Some(request) = stop_request(paths) else {
+        return false;
+    };
+    let age = Utc::now().signed_duration_since(request.at);
+    if age > chrono::Duration::from_std(max_age).unwrap_or(chrono::Duration::MAX) {
+        // An expired request is removed so the watchdog can resume supervision.
+        clear_stop_request(paths);
+        return false;
+    }
+    true
+}
+
+/// A grace period of at least a minute keeps a growing stop request alive for
+/// the whole `service stop` wait loop, but no longer than that.
+pub fn stop_request_ttl(shutdown_grace_seconds: u64) -> Duration {
+    Duration::from_secs(
+        shutdown_grace_seconds
+            .max(30)
+            .saturating_mul(2)
+            .clamp(60, 600),
     )
 }
 
@@ -206,8 +255,21 @@ pub fn clear_stop_request(paths: &ServicePaths) {
     let _ = std::fs::remove_file(&paths.stop_request_file);
 }
 
-pub fn stop_requested(paths: &ServicePaths) -> bool {
-    paths.stop_request_file.is_file()
+/// Persist the scope chosen at install time so `start`, `stop`, `status` and
+/// the watchdog manage the same registration (SL-10).
+pub fn save_scope(paths: &ServicePaths, scope: phoenix_config::ServiceScope) -> std::io::Result<()> {
+    if let Some(parent) = paths.scope_file.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(&paths.scope_file, format!("{}\n", scope.as_str()))
+}
+
+pub fn load_scope(paths: &ServicePaths) -> Option<phoenix_config::ServiceScope> {
+    std::fs::read_to_string(&paths.scope_file)
+        .ok()
+        .and_then(|raw| phoenix_config::ServiceScope::parse(raw.trim()))
 }
 
 pub fn write_heartbeat(paths: &ServicePaths) -> std::io::Result<()> {
@@ -265,8 +327,15 @@ pub fn process_is_phoenix(pid: u32) -> bool {
     process_identity(pid) == ProcessIdentity::Phoenix
 }
 
+/// The single liveness predicate shared by status, stop and the watchdog.
+/// `Other` is a reused PID and must be treated as stale; `Unknown` is kept
+/// alive because the OS refused to name the process (SL-06).
 pub fn process_is_alive(pid: u32) -> bool {
-    !matches!(process_identity(pid), ProcessIdentity::Gone)
+    matches!(process_identity(pid), ProcessIdentity::Phoenix | ProcessIdentity::Unknown)
+}
+
+pub fn process_is_stale(pid: u32) -> bool {
+    !process_is_alive(pid)
 }
 
 fn process_name_is_phoenix(name: &str) -> bool {
@@ -413,5 +482,62 @@ mod tests {
         let error =
             InstanceLock::acquire(&paths.lock_file).expect_err("a second lock must be refused");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn a_stop_request_carries_its_pid() {
+        let (_dir, paths) = paths();
+        request_stop(&paths, Some(42)).expect("write");
+        let request = stop_request(&paths).expect("read");
+        assert_eq!(request.pid, Some(42));
+        assert!(stop_requested(&paths, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_legacy_stop_request_is_still_understood() {
+        let (_dir, paths) = paths();
+        let at = Utc::now();
+        std::fs::write(&paths.stop_request_file, format!("{}\n", at.to_rfc3339()))
+            .expect("legacy write");
+        assert_eq!(stop_request(&paths).map(|request| request.pid), Some(None));
+        assert!(stop_requested(&paths, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn an_expired_stop_request_stands_back_in() {
+        let (_dir, paths) = paths();
+        let old = Utc::now() - chrono::Duration::seconds(600);
+        std::fs::write(
+            &paths.stop_request_file,
+            serde_json::to_string(&StopRequest { pid: None, at: old }).expect("serialize"),
+        )
+        .expect("write");
+        assert!(!stop_requested(&paths, Duration::from_secs(60)));
+        assert!(!paths.stop_request_file.exists(), "the stale marker is removed");
+    }
+
+    #[test]
+    fn an_unreadable_stop_request_does_not_latch_the_watchdog() {
+        let (_dir, paths) = paths();
+        std::fs::write(&paths.stop_request_file, "garbage").expect("write");
+        assert!(!stop_requested(&paths, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn the_install_scope_survives_a_round_trip() {
+        let (_dir, paths) = paths();
+        assert_eq!(load_scope(&paths), None);
+        save_scope(&paths, phoenix_config::ServiceScope::System).expect("save");
+        assert_eq!(
+            load_scope(&paths),
+            Some(phoenix_config::ServiceScope::System)
+        );
+    }
+
+    #[test]
+    fn the_liveness_predicate_treats_another_process_as_stale() {
+        // pid 0 can never be a live Phoenix process on any supported platform.
+        assert!(process_is_stale(0));
+        assert!(!process_is_alive(0));
     }
 }

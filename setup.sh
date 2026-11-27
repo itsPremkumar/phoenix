@@ -4,6 +4,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
+# One source of truth for the listener address: config/endpoints.json with
+# PHOENIX_HOST / PHOENIX_PORT / PHOENIX_URL overrides (HC-01).
+. "$REPO_ROOT/scripts/phoenix-endpoints.sh"
+PHOENIX_URL="$(phoenix_url)"
+export PHOENIX_URL
 
 NO_LAUNCH=0
 SKIP_FRONTEND=0
@@ -66,10 +71,10 @@ if [ "$NO_LAUNCH" -eq 0 ]; then
   step "Installing & starting always-on self-healing service"
   phoenix service install || true
 
-  step "Waiting for backend & SurrealDB at http://127.0.0.1:8181/api/health"
+  step "Waiting for backend & SurrealDB at ${PHOENIX_URL}/api/health"
   ready=0
   for _ in $(seq 1 30); do
-    if curl -fsS http://127.0.0.1:8181/api/health >/dev/null 2>&1; then
+    if curl -fsS "${PHOENIX_URL}/api/health" >/dev/null 2>&1; then
       ready=1
       break
     fi
@@ -77,11 +82,11 @@ if [ "$NO_LAUNCH" -eq 0 ]; then
   done
 
   if [ "$ready" -eq 1 ]; then
-    printf '\n\033[32mPhoenix is running (always-on service active) at http://127.0.0.1:8181\033[0m\n'
+    printf '\n\033[32mPhoenix is running (always-on service active) at %s\033[0m\n' "$PHOENIX_URL"
     if command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+      xdg-open "$PHOENIX_URL" >/dev/null 2>&1 || true
     elif command -v open >/dev/null 2>&1; then
-      open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+      open "$PHOENIX_URL" >/dev/null 2>&1 || true
     fi
   else
     printf '\033[33mServer did not answer within 30s; run "phoenix service status" or "phoenix".\033[0m\n'
@@ -89,6 +94,6 @@ if [ "$NO_LAUNCH" -eq 0 ]; then
 else
   printf '\n\033[32mPhoenix is installed and ready!\033[0m\n'
   printf '  - Always-on service: phoenix service install\n'
-  printf '  - Web UI:            http://127.0.0.1:8181\n'
+  printf '  - Web UI:            %s\n' "$PHOENIX_URL"
   printf '  - CLI TUI:           phoenix tui\n'
 fi

@@ -15,6 +15,103 @@ use uuid::Uuid;
 
 use crate::engine::{optional, value, SurrealEngine};
 use crate::{SurrealError, SurrealResult, TaskRecord, TaskRouteRecord};
+use std::collections::HashMap;
+
+/// High-water mark of one owner's event stream. These replace the single
+/// global source cursor, which allowed a busy owner to advance past another
+/// owner's still-unconsumed events (S-09).
+#[derive(Debug, Clone, SurrealValue)]
+struct ProactiveOwnerCursorRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    source: String,
+    last_event_at: Option<Datetime>,
+    last_event_id: Option<String>,
+}
+
+type OwnerCursorMap = HashMap<String, (Option<Datetime>, String)>;
+
+fn note_owner_cursor(cursors: &mut OwnerCursorMap, owner_id: &str, at: &Datetime, event_id: &str) {
+    cursors.insert(
+        owner_id.to_owned(),
+        (Some(at.clone()), event_id.to_owned()),
+    );
+}
+
+fn cursor_sort_key(value: &(Option<Datetime>, String)) -> (String, String) {
+    (
+        value
+            .0
+            .as_ref()
+            .map(|at| at.to_string())
+            .unwrap_or_default(),
+        value.1.clone(),
+    )
+}
+
+async fn load_owner_cursors(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    source: &str,
+) -> SurrealResult<OwnerCursorMap> {
+    let mut response = transaction
+        .query("SELECT * FROM proactive_owner_cursor WHERE source = $source;")
+        .bind(("source", value(source.to_owned())))
+        .await
+        .map_err(|error| SurrealError::Query(error.to_string()))?
+        .check()
+        .map_err(|error| SurrealError::Query(error.to_string()))?;
+    let rows: Vec<ProactiveOwnerCursorRecord> = response
+        .take(0)
+        .map_err(|error| SurrealError::Record(error.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.owner_id,
+                (row.last_event_at, row.last_event_id.unwrap_or_default()),
+            )
+        })
+        .collect())
+}
+
+/// Persist every owner's cursor and return the oldest one. Keeping the legacy
+/// global cursor at the oldest high-water mark means the next sweep re-reads
+/// overlapping events; per-owner cursors plus `INSERT IGNORE` make that safe.
+async fn save_owner_cursors(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    source: &str,
+    cursors: &OwnerCursorMap,
+) -> SurrealResult<Option<(Option<Datetime>, String)>> {
+    let mut oldest: Option<(Option<Datetime>, String)> = None;
+    for (owner, high_water) in cursors {
+        let record_id = format!("{source}::{owner}");
+        let record = ProactiveOwnerCursorRecord {
+            id: RecordId::new("proactive_owner_cursor", record_id.as_str()),
+            record_id: record_id.clone(),
+            owner_id: owner.clone(),
+            source: source.to_owned(),
+            last_event_at: high_water.0.clone(),
+            last_event_id: Some(high_water.1.clone()),
+        };
+        transaction
+            .query("UPSERT $id CONTENT $record;")
+            .bind(("id", value(record.id.clone())))
+            .bind(("record", value(record)))
+            .await
+            .map_err(|error| SurrealError::Query(error.to_string()))?
+            .check()
+            .map_err(|error| SurrealError::Query(error.to_string()))?;
+        if oldest
+            .as_ref()
+            .is_none_or(|current| cursor_sort_key(high_water) < cursor_sort_key(current))
+        {
+            oldest = Some(high_water.clone());
+        }
+    }
+    Ok(oldest)
+}
+
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CandidateRecord {
@@ -1254,7 +1351,7 @@ impl SurrealProactiveCandidateRepository {
     async fn collect_task_failure_signals(&self, limit: usize) -> SurrealResult<usize> {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_task_terminal_v2");
         self.engine
-            .transaction(move |transaction| {
+            .transaction(move |mut transaction| {
                 Box::pin(async move {
                     let mut cursor_response = transaction
                         .query("SELECT * FROM $id LIMIT 1;")
@@ -1278,6 +1375,10 @@ impl SurrealProactiveCandidateRepository {
                         .as_ref()
                         .and_then(|row| row.last_event_id.clone())
                         .or_else(|| Some(String::new()));
+                    // Per-owner high-water marks: an owner whose events are
+                    // older than another owner's must never be skipped.
+                    let mut owner_cursors =
+                        load_owner_cursors(&mut transaction, "phoenix_task_event").await?;
                     let mut response = transaction
                         .query("SELECT * FROM task_event WHERE kind IN ['task.attempt_failed','task.completed','task.review_resolved','task.cancelled'] AND to_state IN ['failed','completed','cancelled'] AND ($cursor_time = NONE OR created_at > $cursor_time OR (created_at = $cursor_time AND record_id > $cursor_event)) ORDER BY created_at ASC, record_id ASC LIMIT $limit;")
                         .bind(("cursor_time", optional(cursor_time)))
@@ -1316,6 +1417,15 @@ impl SurrealProactiveCandidateRepository {
                     let mut last_event_at = None;
                     let mut last_event_id = None;
                     for event in &events {
+                        if let Some(high_water) = owner_cursors.get(&event.owner_id) {
+                            let key = (
+                                Some(event.created_at.clone()),
+                                event.record_id.clone(),
+                            );
+                            if cursor_sort_key(&key) <= cursor_sort_key(high_water) {
+                                continue;
+                            }
+                        }
                         let mut task_response = transaction
                             .query("SELECT record_id, owner_id, title, error, attempt, max_attempts, goal_id FROM $id WHERE owner_id = $owner LIMIT 1;")
                             .bind(("id", value(event.task_id.clone())))
@@ -1511,17 +1621,31 @@ impl SurrealProactiveCandidateRepository {
                                 enqueued += 1;
                             }
                         }
+                        note_owner_cursor(
+                            &mut owner_cursors,
+                            &event.owner_id,
+                            &event.created_at,
+                            &event.record_id,
+                        );
                         last_event_at = Some(event.created_at.clone());
                         last_event_id = Some(event.record_id.clone());
                     }
 
+                    let oldest = save_owner_cursors(
+                        &mut transaction,
+                        "phoenix_task_event",
+                        &owner_cursors,
+                    )
+                    .await?;
+                    let (last_event_at, last_event_id) = oldest
+                        .unwrap_or((last_event_at, last_event_id.unwrap_or_default()));
                     let now = Datetime::now();
                     let cursor = ProactiveSourceCursorRecord {
                         id: cursor_id.clone(),
                                 record_id: "phoenix_task_terminal_v2".into(),
                         source: "phoenix_task_event".into(),
                         last_event_at,
-                        last_event_id,
+                        last_event_id: Some(last_event_id),
                         updated_at: now,
                     };
                     transaction
@@ -1540,7 +1664,7 @@ impl SurrealProactiveCandidateRepository {
 
     async fn collect_task_ready_signals(&self, limit: usize) -> SurrealResult<usize> {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_task_ready_v1");
-        self.engine.transaction(move |transaction| Box::pin(async move {
+        self.engine.transaction(move |mut transaction| Box::pin(async move {
             let mut cursor_response = transaction.query("SELECT * FROM $id LIMIT 1;")
                 .bind(("id", value(cursor_id.clone()))).await
                 .map_err(|error| SurrealError::Query(error.to_string()))?
@@ -1552,6 +1676,7 @@ impl SurrealProactiveCandidateRepository {
                 .or_else(|| Some(baseline.clone()));
             let cursor_event = cursor.as_ref().and_then(|row| row.last_event_id.clone())
                 .or_else(|| Some(String::new()));
+            let mut owner_cursors = load_owner_cursors(&mut transaction, "phoenix_task_ready").await?;
             let mut response = transaction.query("SELECT * FROM task_event WHERE kind = 'task.ready' AND to_state = 'ready' AND ($cursor_time = NONE OR created_at > $cursor_time OR (created_at = $cursor_time AND record_id > $cursor_event)) ORDER BY created_at ASC, record_id ASC LIMIT $limit;")
                 .bind(("cursor_time", optional(cursor_time)))
                 .bind(("cursor_event", optional(cursor_event)))
@@ -1564,8 +1689,15 @@ impl SurrealProactiveCandidateRepository {
             let mut last_event_at = None;
             let mut last_event_id = None;
             for event in &events {
+                if let Some(high_water) = owner_cursors.get(&event.owner_id) {
+                    let key = (Some(event.created_at.clone()), event.record_id.clone());
+                    if cursor_sort_key(&key) <= cursor_sort_key(high_water) {
+                        continue;
+                    }
+                }
                 let owner = event.owner_id.trim();
                 if owner.is_empty() || owner == "__legacy__" {
+                    note_owner_cursor(&mut owner_cursors, &event.owner_id, &event.created_at, &event.record_id);
                     last_event_at = Some(event.created_at.clone());
                     last_event_id = Some(event.record_id.clone());
                     continue;
@@ -1586,6 +1718,7 @@ impl SurrealProactiveCandidateRepository {
                     if let Some(task) = task_response.take::<Vec<ReadyTaskContext>>(0)
                         .map_err(|error| SurrealError::Record(error.to_string()))?.into_iter().next() {
                         if task.state != "ready" {
+                            note_owner_cursor(&mut owner_cursors, &event.owner_id, &event.created_at, &event.record_id);
                             last_event_at = Some(event.created_at.clone());
                             last_event_id = Some(event.record_id.clone());
                             continue;
@@ -1664,8 +1797,14 @@ impl SurrealProactiveCandidateRepository {
                         enqueued += 1;
                     }
                 }
+                note_owner_cursor(&mut owner_cursors, &event.owner_id, &event.created_at, &event.record_id);
                 last_event_at = Some(event.created_at.clone());
                 last_event_id = Some(event.record_id.clone());
+            }
+            let oldest = save_owner_cursors(&mut transaction, "phoenix_task_ready", &owner_cursors).await?;
+            if let Some((oldest_at, oldest_id)) = oldest {
+                last_event_at = oldest_at;
+                last_event_id = Some(oldest_id);
             }
             if !events.is_empty() || cursor.is_none() {
                 let cursor = ProactiveSourceCursorRecord {

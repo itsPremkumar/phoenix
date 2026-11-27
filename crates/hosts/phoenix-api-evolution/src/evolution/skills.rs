@@ -13,6 +13,19 @@ use phoenix_storage_surrealdb::{
 
 use phoenix_api_kernel::AppState;
 
+/// Central Unavailable -> 501 mapping: a skill operation without a typed
+/// implementation is not a server fault and must not be reported as a 500.
+fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
+    if matches!(&error, phoenix_core::PhoenixError::Unavailable(_)) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({"detail": error.public_message(), "unimplemented": true})),
+        )
+            .into_response();
+    }
+    skills_error_response(error)
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/skills", get(list_skills))
@@ -140,19 +153,19 @@ async fn list_skills(State(state): State<AppState>) -> Response {
     let discovered = discover(&state);
     let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let pinned = match state.skills().list_pinned_skills().await {
         Ok(rows) => rows,
-        Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        Err(error) => { return skills_error_response(error) }
     };
 
     let mut data: Vec<Value> = Vec::new();
@@ -259,7 +272,7 @@ async fn update_skill(
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
         let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
         let is_installed = installed.iter().any(|row| row.name == skill_name);
         let result = if requested && !is_installed {
@@ -323,7 +336,7 @@ async fn reload(State(state): State<AppState>, principal: phoenix_security::iden
 async fn curator_status(State(state): State<AppState>) -> Response {
     let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let log = state
         .skills()
@@ -341,11 +354,11 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
     let discovered = discover(&state);
     let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let mut names: Vec<String> = discovered
         .iter()
@@ -585,11 +598,11 @@ async fn retrieve(
     let discovered = discover(&state);
     let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     for skill in &discovered {
         if data.len() >= limit {
@@ -653,7 +666,7 @@ async fn retrieve(
 async fn list_tiers(State(state): State<AppState>) -> Response {
     let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     Json(json!({"data": tiers.iter().map(tier_json).collect::<Vec<_>>()})).into_response()
 }
@@ -661,7 +674,7 @@ async fn list_tiers(State(state): State<AppState>) -> Response {
 async fn quarantined_tiers(State(state): State<AppState>) -> Response {
     let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let data = tiers
         .iter()
@@ -708,7 +721,7 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
 async fn usage(State(state): State<AppState>) -> Response {
     let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     Json(json!({
         "data": usage.iter().map(|entry| json!({
@@ -723,7 +736,7 @@ async fn usage(State(state): State<AppState>) -> Response {
 async fn list_custom(State(state): State<AppState>) -> Response {
     let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
-            Err(error) => { return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+            Err(error) => { return skills_error_response(error) }
         };
     let data = installed
         .iter()

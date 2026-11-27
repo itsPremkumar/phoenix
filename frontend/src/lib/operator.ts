@@ -130,7 +130,7 @@ export function landingGreeting(identity: OperatorIdentity, returning: boolean):
   return "Welcome to Phoenix!";
 }
 
-import { getServerPreference, saveServerPreference } from "./preferences";
+import { readServerPreference, writeServerPreference } from "./preferences";
 
 const OPERATOR_PREF_NS = "operator.identity";
 let cachedOperatorName: string | null = null;
@@ -139,8 +139,11 @@ let operatorHydrated = false;
 /** Hydrate the operator name from SurrealDB (`/api/preferences/operator.identity`). */
 export async function hydrateOperatorName(): Promise<string | null> {
   operatorHydrated = true;
-  const pref = await getServerPreference<{ name?: string | null }>(OPERATOR_PREF_NS);
-  const next = normalizeOperatorName(pref?.name ?? null);
+  const result = await readServerPreference<{ name?: string | null }>(OPERATOR_PREF_NS);
+  // A failed read is not "the operator has no name". Keep the current value and
+  // let the globally published reason reach a visible surface.
+  if (!result.ok) return cachedOperatorName;
+  const next = normalizeOperatorName(result.value?.name ?? null);
   if (next !== cachedOperatorName) {
     cachedOperatorName = next;
     if (typeof window !== "undefined") {
@@ -160,14 +163,22 @@ export function readOperatorName(): string | null {
 }
 
 /** Persist (or clear, with `null`) the operator's own name to SurrealDB. */
-export function writeOperatorName(name: string | null): boolean {
+export async function writeOperatorName(name: string | null): Promise<boolean> {
   if (typeof window === "undefined") return false;
   const normalized = normalizeOperatorName(name);
+  const previous = cachedOperatorName;
   cachedOperatorName = normalized;
   operatorHydrated = true;
-  void saveServerPreference(OPERATOR_PREF_NS, { name: normalized });
   window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
-  return true;
+  try {
+    await writeServerPreference(OPERATOR_PREF_NS, { name: normalized });
+    return true;
+  } catch {
+    // The optimistic value was a guess until the server confirmed it.
+    cachedOperatorName = previous;
+    window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
+    return false;
+  }
 }
 
 /** Read the full identity from storage. Safe to call during render. */

@@ -163,6 +163,46 @@ impl Store {
         self.repositories.audit.get(id).await
     }
 
+    /// Owner-scoped audit reads. Prefer these in multi-owner deployments.
+    pub async fn list_audit_events_for_owner(
+        &self,
+        owner_id: &str,
+        after: i64,
+        limit: usize,
+        kind: Option<phoenix_core::AuditKind>,
+    ) -> phoenix_core::Result<Vec<crate::audit::AuditRow>> {
+        self.repositories
+            .audit
+            .list_after_for_owner(owner_id, after, limit, kind)
+            .await
+    }
+
+    pub async fn list_recent_audit_events_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::audit::AuditRow>> {
+        self.repositories
+            .audit
+            .list_recent_for_owner(owner_id, limit)
+            .await
+    }
+
+    pub async fn latest_audit_cursor_for_owner(
+        &self,
+        owner_id: &str,
+    ) -> phoenix_core::Result<i64> {
+        self.repositories.audit.latest_cursor_for_owner(owner_id).await
+    }
+
+    pub async fn get_audit_event_for_owner(
+        &self,
+        owner_id: &str,
+        id: &str,
+    ) -> phoenix_core::Result<Option<crate::audit::AuditRow>> {
+        self.repositories.audit.get_for_owner(owner_id, id).await
+    }
+
     #[allow(unused_variables)]
     pub async fn post_board_message(
         &self,
@@ -1350,6 +1390,35 @@ impl crate::AuditReadRepository for Store {
     }
     async fn get(&self, id: &str) -> phoenix_core::Result<Option<crate::AuditRow>> {
         self.repositories.audit.get(id).await
+    }
+    async fn list_after_for_owner(
+        &self,
+        owner_id: &str,
+        after: i64,
+        limit: usize,
+        kind: Option<phoenix_core::AuditKind>,
+    ) -> phoenix_core::Result<Vec<crate::AuditRow>> {
+        self.repositories
+            .audit
+            .list_after_for_owner(owner_id, after, limit, kind)
+            .await
+    }
+    async fn list_recent_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::AuditRow>> {
+        self.repositories.audit.list_recent_for_owner(owner_id, limit).await
+    }
+    async fn latest_cursor_for_owner(&self, owner_id: &str) -> phoenix_core::Result<i64> {
+        self.repositories.audit.latest_cursor_for_owner(owner_id).await
+    }
+    async fn get_for_owner(
+        &self,
+        owner_id: &str,
+        id: &str,
+    ) -> phoenix_core::Result<Option<crate::AuditRow>> {
+        self.repositories.audit.get_for_owner(owner_id, id).await
     }
 }
 

@@ -117,6 +117,8 @@ const groupActivityUrl = toDataUrl(transpile(read("../../src/lib/group-activity.
 commCode = commCode.replace(/from\s+"\.\/group-activity"/, `from "${groupActivityUrl}"`);
 const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`);
 commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
+const sseChannelStubUrl = toDataUrl("export function subscribeSseChannel() { return () => {}; }");
+commCode = commCode.replace(/from\s+"\.\/sse-channel"/, `from "${sseChannelStubUrl}"`);
 const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toDataUrl(commCode));
 
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));

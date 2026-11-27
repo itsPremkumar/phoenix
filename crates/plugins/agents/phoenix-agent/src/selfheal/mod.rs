@@ -30,6 +30,10 @@ pub enum SelfHealAction {
     Retry {
         reason: String,
         inject: Option<String>,
+        /// How many bounded retry injections have already been made this turn.
+        /// The loop escalates after the configured ceiling rather than looping
+        /// forever on the same detector finding.
+        attempt: usize,
     },
     Strip { reason: String },
     Break { reason: String },
@@ -51,15 +55,32 @@ pub fn default_detectors() -> Vec<Box<dyn SelfHealDetector>> {
     ]
 }
 
-pub fn inspect(detectors: &[Box<dyn SelfHealDetector>], context: &SelfHealContext<'_>) -> Option<SelfHealAction> {
+pub fn inspect(
+    detectors: &[Box<dyn SelfHealDetector>],
+    context: &SelfHealContext<'_>,
+) -> Option<SelfHealAction> {
+    let mut panicked = false;
     for detector in detectors {
-        let action = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             detector.inspect(context)
-        }))
-        .unwrap_or(None);
-        if action.is_some() {
-            return action;
+        }));
+        match result {
+            Ok(Some(action)) => return Some(action),
+            Ok(None) => {}
+            Err(_) => {
+                panicked = true;
+                tracing::error!(
+                    detector = detector.name(),
+                    "self-heal detector panicked; its result is untrusted"
+                );
+            }
         }
+    }
+    if panicked {
+        // A panicking detector must never collapse silently into "no anomaly".
+        return Some(SelfHealAction::Break {
+            reason: "a self-heal detector panicked; stopping to avoid an unverified turn".into(),
+        });
     }
     None
 }
@@ -92,7 +113,19 @@ mod tests {
     }
 
     #[test]
-    fn a_detector_that_panics_is_treated_as_finding_nothing() {
+    fn the_default_chain_reaches_every_registered_detector() {
+        let detectors = default_detectors();
+        // The gaslighting detector is last in the chain; firing here proves
+        // the whole chain is traversed rather than only the first detector.
+        let context = SelfHealContext::text_only("I'm just an AI.\n\nThe answer is 42.", 0);
+        assert!(matches!(
+            inspect(&detectors, &context),
+            Some(SelfHealAction::Strip { .. })
+        ));
+    }
+
+    #[test]
+    fn a_panicking_detector_is_logged_and_breaks_the_turn_instead_of_passing() {
         struct Exploding;
         impl SelfHealDetector for Exploding {
             fn name(&self) -> &'static str {
@@ -105,6 +138,9 @@ mod tests {
         let detectors: Vec<Box<dyn SelfHealDetector>> = vec![Box::new(Exploding)];
         let text = "hello";
         let context = SelfHealContext::text_only(text, 0);
-        assert!(inspect(&detectors, &context).is_none());
+        assert!(matches!(
+            inspect(&detectors, &context),
+            Some(SelfHealAction::Break { .. })
+        ));
     }
 }

@@ -462,6 +462,9 @@ impl ProactiveEngine {
         let cfg = self.config.read().await.clone();
         let tick_id = self.tick_counter.fetch_add(1, Ordering::SeqCst) + 1;
 
+        // Expired pending cards must not go on deduping future signals forever.
+        self.inbox.prune_expired(now_utc).await;
+
         self.ledger.write().await.roll(now_local);
         {
             let today = now_local.date_naive().to_string();

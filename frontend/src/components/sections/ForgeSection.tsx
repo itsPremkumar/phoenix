@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import {
@@ -115,10 +116,7 @@ export function ForgeSection() {
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 8000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 8000);
 
   return (
     <Section

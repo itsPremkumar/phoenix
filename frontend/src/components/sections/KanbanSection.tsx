@@ -171,8 +171,9 @@ export function KanbanSection(props: {
   const [bulkProject, setBulkProject] = useState("__unchanged__");
   /** Column WIP limits for the active board, when the operator set any. */
   const [wip, setWip] = useState<Record<string, number>>({});
-  /** Live-stream state: "live" while the SSE channel is open. */
+  /** Live-stream state: only "online" means the SSE channel is confirmed open. */
   const [live, setLive] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
   /** Swimlane grouping: none | assignee | project. */
   const [groupBy, setGroupBy] = useState<"none" | "assignee" | "project">("none");
   /** Bulk selection (card ids) for multi-move. */
@@ -302,11 +303,14 @@ export function KanbanSection(props: {
         }
       }, wait);
     };
-    const close = subscribeBoardEvents(boardScope, reloadSoon);
-    setLive(true);
+    const close = subscribeBoardEvents(boardScope, reloadSoon, (status) => {
+      setStreamStatus(status);
+      setLive(status === "online");
+    }, reloadSoon);
     return () => {
       close();
       setLive(false);
+      setStreamStatus("offline");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardScope]);
@@ -1073,10 +1077,10 @@ export function KanbanSection(props: {
 
       <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${live ? "border-emerald-500/40 text-emerald-600" : "border-border/60 text-muted-foreground"}`}
-          title={live ? "Live board stream connected — changes appear instantly" : "Live stream offline — the board falls back to polling"}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${streamStatus === "online" ? "border-emerald-500/40 text-emerald-600" : streamStatus === "connecting" ? "border-amber-500/40 text-amber-600" : "border-border/60 text-muted-foreground"}`}
+          title={streamStatus === "online" ? "Live board stream connected — changes appear instantly" : streamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the board falls back to polling"}
         >
-          <RadioTower className="size-3" /> {live ? "Live" : "Polling"}
+          <RadioTower className="size-3" /> {streamStatus === "online" ? "Live" : streamStatus === "connecting" ? "Connecting" : "Polling"}
         </span>
         <span className="text-muted-foreground">Boards:</span>
         {boardChips.map((chip) => (

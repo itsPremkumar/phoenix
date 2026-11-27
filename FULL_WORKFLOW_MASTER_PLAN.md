@@ -209,7 +209,7 @@ Every line must end in `[x]` before the project can be called "fully working".
 
 | ID | Task | Status | Evidence |
 |---|---|---|---|
-| N1 | `cargo check -p phoenix-cli -j 1` | [x] | `CHECK_EXIT=0` (latest 2m 03s) — all fixes compile, incl. tray probe review fix |
+| N1 | `cargo check -p phoenix-cli -j 1` | [x] | `CHECK_EXIT=0` (6m 46s) — all 7 agents' fixes + parent cross-scope patches compile |
 | N2 | Frontend `tsc --noEmit` + unit tests | [x] | TSC=0; `pnpm test` 3129/3129 pass, exit 0 |
 | N3 | Drift scripts | [x] | endpoint clean; parity split-crate check 30 re-exports / 0 unresolved |
 | N4 | Full build + install | [!] | QA-130, needs ≥16 GB |

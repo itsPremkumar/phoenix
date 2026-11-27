@@ -134,7 +134,7 @@ impl SuggestionInbox {
 
     pub async fn list_all(&self) -> Vec<SuggestionCard> {
         let mut cards: Vec<SuggestionCard> = self.cards.read().await.values().cloned().collect();
-        cards.sort_by_key(|card| std::cmp::Reverse(card.created_at));
+        cards.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         cards
     }
 
@@ -158,12 +158,51 @@ impl SuggestionInbox {
         status: SuggestionStatus,
     ) -> Result<Option<SuggestionCard>, String> {
         let mut map = self.cards.write().await;
-        match map.get_mut(id) {
-            Some(card) => {
-                card.status = status;
-                Ok(Some(card.clone()))
-            }
-            None => Err(format!("Card {id} not found")),
+        let card = map.get_mut(id).ok_or_else(|| format!("Card {id} not found"))?;
+        card.status = status;
+        Ok(Some(card.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(id: &str, signature: &str, expires_at: Option<DateTime<Utc>>) -> SuggestionCard {
+        SuggestionCard {
+            id: id.to_string(),
+            title: "Candidate".to_string(),
+            description: String::new(),
+            source_event_id: signature.to_string(),
+            recommended_action: String::new(),
+            autonomy_level: AutonomyLevel::L1Inform,
+            confidence: 0.5,
+            status: SuggestionStatus::Pending,
+            created_at: Utc::now(),
+            snoozed_until: None,
+            priority: 0.0,
+            score_version: 1,
+            rationale: String::new(),
+            evidence: Vec::new(),
+            expires_at,
+            signal_kind: None,
+            shadow: false,
+            policy_version: 1,
         }
+    }
+
+    #[tokio::test]
+    async fn expired_pending_signatures_stop_deduping_future_signals() {
+        let inbox = SuggestionInbox::new();
+        let now = Utc::now();
+        inbox
+            .push(card("expired", "old-signature", Some(now - chrono::Duration::seconds(1))))
+            .await;
+        inbox
+            .push(card("live", "live-signature", Some(now + chrono::Duration::seconds(60))))
+            .await;
+        assert_eq!(inbox.prune_expired(now).await, 1);
+        let signatures = inbox.pending_signatures().await;
+        assert_eq!(signatures, vec!["live-signature".to_string()]);
     }
 }

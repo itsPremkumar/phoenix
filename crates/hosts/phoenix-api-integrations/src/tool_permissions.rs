@@ -6,9 +6,24 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
+use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::ToolPermissionRow;
 
 use crate::AppState;
+
+/// A facade operation without a typed repository is unimplemented, not a
+/// server fault. Keep this mapping in one place so no owned handler reports a
+/// missing feature as a 500 (or as an empty list).
+fn error_response(error: PhoenixError) -> Response {
+    if matches!(&error, PhoenixError::Unavailable(_)) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({"detail": error.public_message(), "unimplemented": true})),
+        )
+            .into_response();
+    }
+    crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -50,16 +65,7 @@ async fn list(State(state): State<AppState>, principal: crate::Principal) -> Res
             let data: Vec<serde_json::Value> = rows.iter().map(permission_json).collect();
             (StatusCode::OK, Json(json!({"data": data}))).into_response()
         }
-        Err(error) => {
-            // An unimplemented typed repository is a missing feature, not a
-            // server fault. Report it honestly so clients can distinguish it
-            // from a real failure.
-            if error.to_string().contains("not yet exposed by a typed repository") {
-                crate::api_error(StatusCode::NOT_IMPLEMENTED, &error.to_string())
-            } else {
-                crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            }
-        }
+        Err(error) => error_response(error),
     }
 }
 
@@ -94,7 +100,7 @@ async fn set(
         updated_at: now,
     };
     if let Err(error) = state.store.set_tool_permission(&row).await {
-        return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return error_response(error);
     }
     (StatusCode::CREATED, Json(permission_json(&row))).into_response()
 }
@@ -120,7 +126,7 @@ async fn remove(
             StatusCode::NOT_FOUND,
             format!("there is no override for `{capability}`"),
         ),
-        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => error_response(error),
     }
 }
 

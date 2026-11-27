@@ -529,13 +529,13 @@ pub fn router_with_extras(
         .merge(workforce::router())
         .layer(auth_middleware.clone());
     let frontend_dir = frontend_directory();
-    let app = if std::path::Path::new(&frontend_dir)
-        .join("index.html")
-        .exists()
-    {
-        frontend::attach(app, std::path::Path::new(&frontend_dir))
+    let frontend_path = std::path::Path::new(&frontend_dir);
+    let app = if frontend_path.join("index.html").exists() {
+        frontend::attach(app, frontend_path)
     } else {
-        app.route("/", get(frontend_redirect))
+        // FE-01: an installed server must never redirect to a dev server that
+        // may not exist. Serve an explicit diagnostic instead.
+        frontend::attach_missing(app, frontend_path)
     };
     let app = app.layer(middleware::from_fn(security_headers));
     let app_state = AppState {
@@ -1195,14 +1195,6 @@ fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
     cookies
 }
 
-fn frontend_url() -> String {
-    std::env::var("PHOENIX_FRONTEND_URL")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(phoenix_config::ports::dev_ui_url)
-}
-
 fn frontend_directory() -> String {
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(value) = std::env::var("PHOENIX_FRONTEND_DIR") {
@@ -1253,14 +1245,6 @@ async fn security_headers(request: Request, next: Next) -> Response {
             .unwrap(),
     );
     response
-}
-
-async fn frontend_redirect() -> Response {
-    (
-        StatusCode::TEMPORARY_REDIRECT,
-        [(axum::http::header::LOCATION, frontend_url())],
-    )
-        .into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {

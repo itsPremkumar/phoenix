@@ -81,6 +81,9 @@ test("human-account history keys do not collide with one another or the preserve
   assert.notEqual(history.historyDatabaseName("usr_one"), history.historyDatabaseName(null));
   assert.throws(() => history.historyDatabaseName("../../src/other"), /Invalid/);
   const source = readFileSync(new URL("../../src/lib/history-store.ts", import.meta.url), "utf8");
-  assert.match(source, /ownerKey\(historyOwner\)/);
-  assert.match(source, /ownerStores\.get\(key\)/);
+  // Owner scoping now goes through an owner key that selects both the
+  // projection and its own IndexedDB database.
+  assert.match(source, /ownerKey\(owner\)/);
+  assert.match(source, /ownerStates\.get\(key\)/);
+  assert.match(source, /historyDatabaseName\(owner\)/);
 });

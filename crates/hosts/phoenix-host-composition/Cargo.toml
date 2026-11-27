@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
+# Keep the standard composition lean; these are explicit opt-in features
+# (PA-10). The CLI feature flags forward to these when enabled.
 default = ["code-mode", "computer", "multimodal"]
 code-mode = ["phoenix-tools/code-mode"]
 computer = ["phoenix-tools/computer"]
@@ -24,6 +26,7 @@ phoenix-config.workspace = true
 
 phoenix-utils.workspace = true
 phoenix-core.workspace = true
+serde_json.workspace = true
 phoenix-decisions.workspace = true
 phoenix-evolution.workspace = true
 phoenix-security.workspace = true
@@ -60,4 +63,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The composition tests open a real store; enable the embedded engine only
+# for tests after `kv-mem` was removed from the lean production dependency.
+phoenix-storage-surrealdb = { workspace = true, features = ["embedded-db"] }
 tempfile.workspace = true

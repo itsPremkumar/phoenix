@@ -1,6 +1,35 @@
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::model::Usage;
+
+/// Pricing and free-tier markers from `config/catalogs/model_pricing.json`.
+/// Keeping them in the catalog means a new model family never needs a code edit.
+#[derive(Debug, Deserialize)]
+struct PricingCatalog {
+    fallback: ModelCost,
+    families: Vec<ModelFamily>,
+    free_markers: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelFamily {
+    contains: String,
+    cost: ModelCost,
+}
+
+fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
+    serde_json::from_str(raw).map_err(|error| format!("invalid model pricing catalog: {error}"))
+}
+
+fn catalog() -> &'static PricingCatalog {
+    static CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        parse_catalog(include_str!("../../../../config/catalogs/model_pricing.json"))
+            .expect("the checked-in model pricing catalog must be valid")
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ModelCost {
@@ -28,71 +57,17 @@ pub fn model_cost(model: &str) -> ModelCost {
     if is_free_model(&id) {
         return ModelCost::FREE;
     }
-    if id.contains("claude-opus") {
-        return ModelCost {
-            input_per_million: 15.0,
-            output_per_million: 75.0,
-            cache_read_per_million: 1.5,
-        };
+    let catalog = catalog();
+    for family in &catalog.families {
+        if id.contains(&family.contains) {
+            return family.cost;
+        }
     }
-    if id.contains("claude-sonnet") {
-        return ModelCost {
-            input_per_million: 3.0,
-            output_per_million: 15.0,
-            cache_read_per_million: 0.3,
-        };
-    }
-    if id.contains("claude-haiku") {
-        return ModelCost {
-            input_per_million: 0.8,
-            output_per_million: 4.0,
-            cache_read_per_million: 0.08,
-        };
-    }
-    if id.contains("gpt-5") {
-        return ModelCost {
-            input_per_million: 1.25,
-            output_per_million: 10.0,
-            cache_read_per_million: 0.125,
-        };
-    }
-    if id.contains("gpt-4o") {
-        return ModelCost {
-            input_per_million: 2.5,
-            output_per_million: 10.0,
-            cache_read_per_million: 1.25,
-        };
-    }
-    if id.contains("o1") || id.contains("o3") || id.contains("o4") {
-        return ModelCost {
-            input_per_million: 15.0,
-            output_per_million: 60.0,
-            cache_read_per_million: 7.5,
-        };
-    }
-    if id.contains("gpt-3.5") {
-        return ModelCost {
-            input_per_million: 0.5,
-            output_per_million: 1.5,
-            cache_read_per_million: 0.5,
-        };
-    }
-    if id.contains("gemini") {
-        return ModelCost {
-            input_per_million: 1.25,
-            output_per_million: 5.0,
-            cache_read_per_million: 0.3125,
-        };
-    }
-    default_cost()
+    catalog.fallback
 }
 
 pub fn default_cost() -> ModelCost {
-    ModelCost {
-        input_per_million: 3.0,
-        output_per_million: 15.0,
-        cache_read_per_million: 3.0,
-    }
+    catalog().fallback
 }
 
 pub fn model_cost_for(model: &str, provider: Option<crate::model::ProviderKind>) -> ModelCost {
@@ -104,14 +79,10 @@ pub fn model_cost_for(model: &str, provider: Option<crate::model::ProviderKind>)
 
 pub fn is_free_model(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    id.contains("ollama")
-        || id.contains("llama.cpp")
-        || id.contains("lmstudio")
-        || id.contains("lm-studio")
-        || id.contains(":free")
-        || id.contains("/free")
-        || id.contains("-local")
-        || id.contains("local-")
+    catalog()
+        .free_markers
+        .iter()
+        .any(|marker| id.contains(marker))
 }
 
 pub fn price_usage(usage: &Usage, cost: &ModelCost) -> f64 {
@@ -179,6 +150,25 @@ impl RunCost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pricing_rules_come_from_the_catalog_not_the_code() {
+        let raw = r#"{
+            "fallback": {"input_per_million": 9.0, "output_per_million": 8.0, "cache_read_per_million": 7.0},
+            "families": [
+                {"contains": "my-family", "cost": {"input_per_million": 1.0, "output_per_million": 2.0, "cache_read_per_million": 0.5}}
+            ],
+            "free_markers": ["freebie"]
+        }"#;
+        let parsed = parse_catalog(raw).expect("valid catalog");
+        assert_eq!(parsed.families[0].cost.input_per_million, 1.0);
+        assert_eq!(parsed.fallback.output_per_million, 8.0);
+        assert!(parsed
+            .free_markers
+            .iter()
+            .any(|marker| "a-freebie-model".contains(marker)));
+        assert!(parse_catalog("{").is_err());
+    }
 
     #[test]
     fn a_known_model_has_its_own_price() {

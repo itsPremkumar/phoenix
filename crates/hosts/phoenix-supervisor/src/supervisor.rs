@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -17,6 +19,11 @@ use crate::state::{InstanceLock, PidRecord, ServicePaths};
 const POLL_INTERVAL_MS: u64 = 500;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The local datastore sidecar writes its PID here on spawn and removes it on
+/// graceful shutdown. A stale marker means a forced kill may have left a lock
+/// behind (SL-12); `surreal_sidecar.rs` owns the write side of this contract.
+pub const SIDECAR_PID_FILE: &str = "surreal-sidecar.pid";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SupervisorError {
@@ -97,6 +104,9 @@ pub struct Supervisor {
     store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
     pub journal_note: Option<String>,
     pub last_health: Option<HealthReport>,
+    /// Mirrors the fleet kill switch so status/health consumers can see that
+    /// autopilot is being suppressed instead of silently skipping ticks.
+    pub autopilot_suppressed: bool,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -122,15 +132,27 @@ impl Supervisor {
             config.api_token.clone(),
         )
         .ok();
-        let recovery = Some(
-            Recovery::new(
-                config.store.clone(),
-                paths.log_dir.clone(),
-                crate::recovery::watched_path(&config.database_path.to_string_lossy()),
-                config.service.min_free_disk_mb * 1024 * 1024,
-            )
-            .with_log_limits(config.service.log_max_bytes, config.service.log_max_files),
-        );
+        let mut recovery = Recovery::new(
+            config.store.clone(),
+            paths.log_dir.clone(),
+            crate::recovery::watched_path(&config.database_path.to_string_lossy()),
+            config.service.min_free_disk_mb * 1024 * 1024,
+        )
+        .with_log_limits(config.service.log_max_bytes, config.service.log_max_files)
+        .with_active_log(paths.server_log.clone())
+        .with_sidecar_pid_file(paths.service_dir.join(SIDECAR_PID_FILE));
+        // SL-03: wire the storage agent's real durability barrier into the
+        // recovery call site. The fake `PRAGMA wal_checkpoint` path is gone.
+        if let Some(store) = store.clone() {
+            recovery = recovery.with_checkpoint(crate::recovery::CheckpointAdapter::new(
+                move || {
+                    let store = store.clone();
+                    async move { store.checkpoint_database().await.map(|_| ()) }
+                },
+            ));
+        }
+        let recovery = Some(recovery);
+        let autopilot_suppressed = loaded.journal.kill_switch.is_some();
         Ok(Self {
             backoff: BackoffPolicy::from_config(&config.service),
             config,
@@ -141,6 +163,7 @@ impl Supervisor {
             store,
             journal_note: loaded.note,
             last_health: None,
+            autopilot_suppressed,
         })
     }
 
@@ -174,6 +197,7 @@ impl Supervisor {
     async fn loop_until_stopped(&mut self, shutdown: &CancellationToken) -> SupervisorOutcome {
         let mut attempt: u32 = 0;
         let mut unhealthy_streak: u32 = 0;
+        let mut healthy_streak: u32 = 0;
         let health_interval =
             Duration::from_secs(self.config.service.health_check_interval_seconds.max(1));
         let recovery_interval = crate::recovery::recovery_interval(&self.config.service);
@@ -261,7 +285,7 @@ impl Supervisor {
                             self.beat();
                             last_heartbeat = Instant::now();
                         }
-                        if crate::state::stop_requested(&self.paths) {
+                        if crate::state::stop_requested(&self.paths, self.stop_request_ttl()) {
                             tracing::info!("the supervisor was asked to stop");
                             break WatchEvent::Stop;
                         }
@@ -287,12 +311,24 @@ impl Supervisor {
                                     self.last_health = Some(report.clone());
                                     if report.state == HealthState::Healthy {
                                         unhealthy_streak = 0;
-                                        if self.journal.clear_crash_loop() {
-                                            tracing::info!("the crash loop marker was cleared after a healthy probe");
+                                        healthy_streak = healthy_streak.saturating_add(1);
+                                        // SL-04/05: a healthy probe records recovery but keeps
+                                        // the persisted marker until the watchdog's cooldown
+                                        // has actually elapsed.
+                                        let now = Utc::now();
+                                        let mut changed = self.journal.mark_crash_loop_recovered(now);
+                                        changed |= self.journal.clear_crash_loop_if_expired(
+                                            now,
+                                            self.crash_loop_cooldown().as_secs(),
+                                        );
+                                        if changed {
+                                            tracing::info!("the crash loop cooldown was honored and recorded");
                                             self.save_journal();
                                         }
+                                        self.maybe_release_kill_switch(healthy_streak).await;
                                     } else {
                                         unhealthy_streak = unhealthy_streak.saturating_add(1);
+                                        healthy_streak = 0;
                                         tracing::warn!(
                                             state = report.state.as_str(),
                                             detail = %report.detail,
@@ -384,27 +420,16 @@ impl Supervisor {
                     // must be subject to the same crash-loop bound as one that
                     // exits; otherwise it restarts forever.
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
-                        chrono::Utc::now(),
+                        Utc::now(),
                         self.config.service.max_restarts,
                         self.config.service.restart_window_seconds,
+                        self.crash_loop_cooldown().as_secs(),
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        self.escalate(&format!(
-                            "CRASH LOOP: {} — kill switch engaged; the supervisor will retry after a cool-down",
-                            crash_loop.summary
-                        ));
-                        if let Some(store) = &self.store {
-                            let _ = store
-                                .set_kill_switch(
-                                    true,
-                                    Some(format!("crash loop: {}", crash_loop.summary).as_str()),
-                                    "supervisor",
-                                )
-                                .await;
-                        }
+                        self.engage_kill_switch(&crash_loop.summary).await;
                         self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
-                        self.journal.clear_crash_loop();
-                        self.save_journal();
+                        // SL-05: the persisted marker (and its cooldown) is
+                        // deliberately NOT cleared here; the watchdog owns it.
                         self.beat();
                         continue;
                     }
@@ -438,27 +463,16 @@ impl Supervisor {
                         };
                     }
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
-                        chrono::Utc::now(),
+                        Utc::now(),
                         self.config.service.max_restarts,
                         self.config.service.restart_window_seconds,
+                        self.crash_loop_cooldown().as_secs(),
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        self.escalate(&format!(
-                            "CRASH LOOP: {} — kill switch engaged; the supervisor will retry after a cool-down",
-                            crash_loop.summary
-                        ));
-                        if let Some(store) = &self.store {
-                            let _ = store
-                                .set_kill_switch(
-                                    true,
-                                    Some(format!("crash loop: {}", crash_loop.summary).as_str()),
-                                    "supervisor",
-                                )
-                                .await;
-                        }
+                        self.engage_kill_switch(&crash_loop.summary).await;
                         self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
-                        self.journal.clear_crash_loop();
-                        self.save_journal();
+                        // SL-05: the persisted marker (and its cooldown) is
+                        // deliberately NOT cleared here; the watchdog owns it.
                         self.beat();
                         continue;
                     }
@@ -502,15 +516,127 @@ impl Supervisor {
         }
     }
 
-    /// Write one operator-addressed escalation through the datastore.
+    /// The watchdog and the supervisor derive the same cooldown from one
+    /// persisted crash-loop marker (SL-04/05).
+    fn crash_loop_cooldown(&self) -> Duration {
+        crash_loop_cooldown(&self.config.service)
+    }
+
+    /// AUTO-03: the release TTL is derived from the configured backoff ceiling
+    /// and the restart window; no extra config field is needed.
+    fn kill_switch_ttl(&self) -> Duration {
+        kill_switch_ttl(&self.config.service)
+    }
+
+    fn kill_switch_healthy_streak_target(&self) -> u32 {
+        self.config.service.health_check_failure_threshold.max(2)
+    }
+
+    fn stop_request_ttl(&self) -> Duration {
+        crate::state::stop_request_ttl(self.config.service.shutdown_grace_seconds)
+    }
+
+    /// Engage the fleet kill switch and record when it may be released. An
+    /// operator-pinned switch is recognized and left latched (AUTO-03).
+    async fn engage_kill_switch(&mut self, summary: &str) {
+        // A switch we already own must keep its original TTL: another crash
+        // inside the cooldown is not an operator pinning the switch.
+        let already_ours = self
+            .journal
+            .kill_switch
+            .as_ref()
+            .is_some_and(|engagement| !engagement.operator_pinned);
+        let mut operator_pinned = false;
+        if let Some(store) = &self.store {
+            match store.kill_switch_active().await {
+                Ok(true) if already_ours => {
+                    tracing::warn!(summary, "the crash-loop kill switch is already engaged");
+                }
+                Ok(true) => operator_pinned = true,
+                Ok(false) => {
+                    let reason = format!("crash loop: {summary}");
+                    if let Err(error) = store
+                        .set_kill_switch(true, Some(reason.as_str()), "supervisor")
+                        .await
+                    {
+                        tracing::warn!(%error, "the fleet kill switch could not be engaged");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the fleet kill switch could not be inspected");
+                }
+            }
+        }
+        if already_ours && !operator_pinned {
+            // Keep the first engagement's deadline; only refresh the reason.
+            if let Some(engagement) = self.journal.kill_switch.as_mut() {
+                engagement.reason = format!("crash loop: {summary}");
+            }
+            self.autopilot_suppressed = true;
+            self.save_journal();
+            return;
+        }
+        let now = Utc::now();
+        let ttl = chrono::Duration::from_std(self.kill_switch_ttl())
+            .unwrap_or_else(|_| chrono::Duration::seconds(600));
+        self.journal.engage_kill_switch(
+            now,
+            format!("crash loop: {summary}"),
+            ttl,
+            operator_pinned,
+        );
+        self.autopilot_suppressed = true;
+        self.save_journal();
+    }
+
+    /// AUTO-03: release our own kill switch after the TTL and N healthy
+    /// heartbeats, with an audit event and a visible health-signal change.
+    async fn maybe_release_kill_switch(&mut self, healthy_streak: u32) {
+        let now = Utc::now();
+        let Some(engagement) = self.journal.kill_switch.clone() else {
+            return;
+        };
+        let target = self.kill_switch_healthy_streak_target();
+        if !kill_switch_release_ready(&engagement, now, healthy_streak, target) {
+            self.journal.record_kill_switch_health(now, healthy_streak);
+            self.save_journal();
+            return;
+        }
+        let Some(store) = &self.store else {
+            self.journal.clear_kill_switch(now);
+            self.autopilot_suppressed = false;
+            self.save_journal();
+            return;
+        };
+        let reason = format!(
+            "crash-loop cooldown elapsed; {healthy_streak} healthy heartbeats; autopilot resumed"
+        );
+        match store
+            .set_kill_switch(false, Some(reason.as_str()), "supervisor")
+            .await
+        {
+            Ok(_) => {
+                self.journal.clear_kill_switch(now);
+                self.autopilot_suppressed = false;
+                self.save_journal();
+                tracing::info!(%reason, "the fleet kill switch was released");
+                self.audit(&format!("AUTOPILOT RESUMED: {reason}"));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the fleet kill switch could not be released yet");
+            }
+        }
+    }
+
+    /// Write one operator-addressed message through the datastore.
     ///
     /// Best effort: a supervisor without a store (or with a dead store) logs
-    /// instead — the escalation must never take the watchdog down with it.
-    fn escalate(&self, summary: &str) {
-        tracing::error!(summary, "supervisor escalation");
+    /// instead — the message must never take the watchdog down with it.
+    fn emit_operator_message(&self, kind: &str, summary: &str) {
         if let Some(store) = &self.store {
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 let summary = summary.to_string();
+                let kind = kind.to_string();
                 let store = store.clone();
                 handle.spawn(async move {
                     let _ = store
@@ -519,7 +645,7 @@ impl Supervisor {
                             Some("ops"),
                             "supervisor",
                             Some("operator"),
-                            Some("escalation"),
+                            Some(kind.as_str()),
                             &summary,
                             None,
                             None,
@@ -528,6 +654,16 @@ impl Supervisor {
                 });
             }
         }
+    }
+
+    fn escalate(&self, summary: &str) {
+        tracing::error!(summary, "supervisor escalation");
+        self.emit_operator_message("escalation", summary);
+    }
+
+    fn audit(&self, summary: &str) {
+        tracing::info!(summary, "supervisor audit event");
+        self.emit_operator_message("audit", summary);
     }
 
     fn beat(&self) {
@@ -546,6 +682,20 @@ impl Supervisor {
                 tracing::info!(action = outcome.action.as_str(), detail = %outcome.detail, "recovery");
             } else {
                 tracing::warn!(action = outcome.action.as_str(), detail = %outcome.detail, "recovery failed");
+                // SL-13/12: a low disk or an orphaned datastore sidecar is not
+                // just a warning; prune (done in Recovery) and escalate so an
+                // operator sees it instead of discovering it after a restart.
+                if matches!(
+                    outcome.action,
+                    crate::recovery::RecoveryAction::CheckDiskSpace
+                        | crate::recovery::RecoveryAction::ReapDatabaseOrphans
+                ) {
+                    self.escalate(&format!(
+                        "RECOVERY: {} — {}",
+                        outcome.action.as_str(),
+                        outcome.detail
+                    ));
+                }
             }
         }
     }
@@ -627,4 +777,67 @@ enum WatchEvent {
     Stop,
     Exited(Exit),
     Unhealthy(HealthReport),
+}
+
+fn crash_loop_cooldown(service: &phoenix_config::ServiceConfig) -> Duration {
+    Duration::from_secs(service.restart_window_seconds.clamp(600, 3600))
+}
+
+fn kill_switch_ttl(service: &phoenix_config::ServiceConfig) -> Duration {
+    crash_loop_cooldown(service).max(Duration::from_millis(service.backoff_max_ms))
+}
+
+fn kill_switch_release_ready(
+    engagement: &crate::journal::KillSwitchEngagement,
+    now: DateTime<Utc>,
+    healthy_streak: u32,
+    target_streak: u32,
+) -> bool {
+    !engagement.operator_pinned
+        && now >= engagement.release_after
+        && healthy_streak >= target_streak
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engagement(pinned: bool) -> crate::journal::KillSwitchEngagement {
+        let now = Utc::now();
+        crate::journal::KillSwitchEngagement {
+            engaged_at: now,
+            reason: "crash loop".to_string(),
+            release_after: now + chrono::Duration::seconds(600),
+            operator_pinned: pinned,
+            healthy_streak: 0,
+        }
+    }
+
+    #[test]
+    fn a_supervisor_kill_switch_waits_for_ttl_and_healthy_streak() {
+        let switch = engagement(false);
+        let during = switch.engaged_at + chrono::Duration::seconds(599);
+        assert!(!kill_switch_release_ready(&switch, during, 10, 2));
+        let after = switch.release_after;
+        assert!(!kill_switch_release_ready(&switch, after, 1, 2));
+        assert!(kill_switch_release_ready(&switch, after, 2, 2));
+    }
+
+    #[test]
+    fn an_operator_pinned_switch_is_never_auto_released() {
+        let switch = engagement(true);
+        let after = switch.release_after + chrono::Duration::seconds(60);
+        assert!(!kill_switch_release_ready(&switch, after, 100, 2));
+    }
+
+    #[test]
+    fn the_cooldowns_are_derived_from_config_not_hardcoded() {
+        let mut service = phoenix_config::ServiceConfig::default();
+        service.restart_window_seconds = 900;
+        service.backoff_max_ms = 30_000;
+        assert_eq!(crash_loop_cooldown(&service), Duration::from_secs(900));
+        assert_eq!(kill_switch_ttl(&service), Duration::from_secs(900));
+        service.backoff_max_ms = 1_200_000;
+        assert_eq!(kill_switch_ttl(&service), Duration::from_secs(1200));
+    }
 }

@@ -1,9 +1,14 @@
 /**
  * SurrealDB-backed operator preferences, read cursors, souls, prompt history,
  * and unified skill document clients.
+ *
+ * Preference and soul reads are **tri-state**: a successful empty read, a
+ * successful stored value, and a failed read are different facts. Callers must
+ * not turn the third into the first — a backend 500 is not proof that the
+ * operator never chose a theme or wrote a soul.
  */
 
-import { get, send } from "./http";
+import { errMsg, get, send } from "./http";
 
 export interface PreferenceRecord<T = Record<string, unknown>> {
   owner_id: string;
@@ -43,16 +48,86 @@ export interface SkillDocRecord {
   source_hash: string;
 }
 
+/** `ok: false` carries the backend's own reason; it never means "no value". */
+export type PreferenceRead<T> =
+  | { ok: true; value: T | null }
+  | { ok: false; reason: string };
+
+export const PREFERENCE_READ_FAILED_EVENT = "phoenix:preference-read-failed";
+export const PREFERENCE_WRITE_FAILED_EVENT = "phoenix:preference-write-failed";
+
+function reportFailure(kind: typeof PREFERENCE_READ_FAILED_EVENT | typeof PREFERENCE_WRITE_FAILED_EVENT,
+  namespace: string, reason: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(kind, { detail: { namespace, reason } }));
+}
+
+async function readRecord<T>(path: string, namespace: string, event: string): Promise<PreferenceRead<T>> {
+  try {
+    const res = await get<{ ok: boolean; data?: T }>(path);
+    return { ok: true, value: res.data ?? null };
+  } catch (error) {
+    const reason = errMsg(error);
+    reportFailure(event as typeof PREFERENCE_READ_FAILED_EVENT, namespace, reason);
+    return { ok: false, reason };
+  }
+}
+
+/** Tri-state preference read. `value: null` means the server answered "unset". */
+export async function readServerPreference<T = Record<string, unknown>>(
+  namespace: string,
+): Promise<PreferenceRead<T>> {
+  return readRecord<T>(`/preferences/${encodeURIComponent(namespace)}`, namespace, PREFERENCE_READ_FAILED_EVENT);
+}
+
+/** Tri-state soul read, with the same distinction between unset and failed. */
+export async function readSoulDoc(
+  kind: "soul" | "user",
+  scopeId = "default",
+): Promise<PreferenceRead<SoulDocRecord>> {
+  return readRecord<SoulDocRecord>(
+    `/souls/${encodeURIComponent(kind)}/${encodeURIComponent(scopeId)}`,
+    `soul.${kind}.${scopeId}`,
+    PREFERENCE_READ_FAILED_EVENT,
+  );
+}
+
+/**
+ * Compatibility wrapper for callers that only need the value. On failure it
+ * returns `null` BUT also publishes the reason, so a surface that cares can
+ * show it instead of presenting a default as if the server chose it.
+ */
 export async function getServerPreference<T = Record<string, unknown>>(
   namespace: string,
 ): Promise<T | null> {
+  const result = await readServerPreference<T>(namespace);
+  return result.ok ? result.value : null;
+}
+
+/** Compatibility wrapper for the soul document; see `readSoulDoc`. */
+export async function getSoulDoc(
+  kind: "soul" | "user",
+  scopeId = "default",
+): Promise<SoulDocRecord | null> {
+  const result = await readSoulDoc(kind, scopeId);
+  return result.ok ? result.value : null;
+}
+
+/**
+ * Awaitable write. Callers that optimistically changed UI state must roll it
+ * back when this rejects; the event is a fallback for callers that cannot.
+ */
+export async function writeServerPreference<T = Record<string, unknown>>(
+  namespace: string,
+  payload: T,
+  rollback?: () => void,
+): Promise<void> {
   try {
-    const res = await get<{ ok: boolean; data?: PreferenceRecord<T> }>(
-      `/preferences/${encodeURIComponent(namespace)}`,
-    );
-    return res.data?.payload ?? null;
-  } catch {
-    return null;
+    await send(`/preferences/${encodeURIComponent(namespace)}`, "PUT", { payload });
+  } catch (error) {
+    rollback?.();
+    reportFailure(PREFERENCE_WRITE_FAILED_EVENT, namespace, errMsg(error));
+    throw error;
   }
 }
 
@@ -60,14 +135,12 @@ export async function saveServerPreference<T = Record<string, unknown>>(
   namespace: string,
   payload: T,
 ): Promise<void> {
-  await send(`/preferences/${encodeURIComponent(namespace)}`, "PUT", { payload });
+  await writeServerPreference(namespace, payload);
 }
 
 export async function deleteServerPreference(namespace: string): Promise<void> {
   await send(`/preferences/${encodeURIComponent(namespace)}`, "DELETE");
 }
-
-
 
 export async function listReadCursors(channel: string): Promise<ReadCursorRecord[]> {
   const res = await get<{ ok: boolean; data?: ReadCursorRecord[] }>(
@@ -86,20 +159,6 @@ export async function saveReadCursor(
     "PUT",
     { seen_at: seenAt },
   );
-}
-
-export async function getSoulDoc(
-  kind: "soul" | "user",
-  scopeId = "default",
-): Promise<SoulDocRecord | null> {
-  try {
-    const res = await get<{ ok: boolean; data?: SoulDocRecord }>(
-      `/souls/${encodeURIComponent(kind)}/${encodeURIComponent(scopeId)}`,
-    );
-    return res.data ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export async function saveSoulDoc(

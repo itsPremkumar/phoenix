@@ -4,9 +4,24 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use phoenix_api_kernel::AppState;
+
+/// The composition currently has no typed harness repository: the storage
+/// facade returns empty vectors / `None` for these reads, which made the UI
+/// claim "no data" when the truth is "not implemented". Writes already return
+/// `Unavailable`. Report that honestly until a typed repository is injected.
+fn unimplemented_response(operation: &str) -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": format!("{operation} is not implemented: no typed harness repository is wired"),
+            "unimplemented": true,
+        })),
+    )
+        .into_response()
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -50,122 +65,29 @@ async fn get_config(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn list_runs(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
-    let limit = query.limit.unwrap_or(50).min(500);
-    match state
-        .store
-        .list_harness_runs(query.task_id.as_deref(), query.mode.as_deref(), limit)
-        .await
-    {
-        Ok(rows) => Json(json!({
-            "runs": rows
-                .iter()
-                .map(|row| json!({
-                    "id": row.id,
-                    "task_id": row.task_id,
-                    "domain": row.domain,
-                    "mode": row.mode,
-                    "k": row.k,
-                    "namespace": row.namespace,
-                    "status": row.status,
-                    "ledger": row.ledger_json.as_deref().and_then(|body| serde_json::from_str::<Value>(body).ok()),
-                    "created_at": row.created_at,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-        .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": error.to_string() })),
-        )
-            .into_response(),
-    }
+async fn list_runs(State(_state): State<AppState>, Query(_query): Query<RunQuery>) -> Response {
+    unimplemented_response("listing harness runs")
 }
 
-async fn get_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    match state.store.get_harness_run(&run_id).await {
-        Ok(Some(row)) => Json(json!({
-            "id": row.id,
-            "task_id": row.task_id,
-            "domain": row.domain,
-            "mode": row.mode,
-            "k": row.k,
-            "namespace": row.namespace,
-            "status": row.status,
-            "ledger": row.ledger_json.as_deref().and_then(|body| serde_json::from_str::<Value>(body).ok()),
-            "record": row.record_json.as_deref().and_then(|body| serde_json::from_str::<Value>(body).ok()),
-            "created_at": row.created_at,
-        }))
-        .into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("there is no harness run {run_id:?}") })),
-        )
-            .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": error.to_string() })),
-        )
-            .into_response(),
-    }
+async fn get_run(State(_state): State<AppState>, Path(_run_id): Path<String>) -> Response {
+    unimplemented_response("reading a harness run")
 }
 
-async fn list_selections(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    match state.store.list_harness_selections(&run_id).await {
-        Ok(rows) => Json(json!({
-            "selections": rows
-                .iter()
-                .map(|row| json!({
-                    "id": row.id,
-                    "task_id": row.task_id,
-                    "mode": row.mode,
-                    "chosen_label": row.chosen_label,
-                    "chosen_run_id": row.chosen_run_id,
-                    "chosen_is_base": row.chosen_is_base,
-                    "why": row.why,
-                    "experience": row.experience_json.as_deref().and_then(|body| serde_json::from_str::<Value>(body).ok()),
-                    "created_at": row.created_at,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-        .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": error.to_string() })),
-        )
-            .into_response(),
-    }
+async fn list_selections(State(_state): State<AppState>, Path(_run_id): Path<String>) -> Response {
+    unimplemented_response("listing harness selections")
 }
 
-async fn list_lessons(State(state): State<AppState>, Query(query): Query<LessonQuery>) -> Response {
-    let domain = query
-        .domain
-        .clone()
-        .unwrap_or_else(|| "default".to_string());
-    let mode = query.mode.clone().unwrap_or_else(|| "agg".to_string());
-    match state.store.list_harness_lessons(&domain, &mode).await {
-        Ok(rows) => Json(json!({
-            "domain": domain,
-            "mode": mode,
-            "lessons": rows
-                .iter()
-                .map(|row| json!({
-                    "id": row.id,
-                    "task_id": row.task_id,
-                    "cue": row.cue,
-                    "lesson": row.lesson,
-                    "evidence": row.evidence,
-                    "confidence": row.confidence,
-                    "harness": row.harness_json.as_deref().and_then(|body| serde_json::from_str::<Value>(body).ok()),
-                    "created_at": row.created_at,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-        .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": error.to_string() })),
-        )
-            .into_response(),
+async fn list_lessons(State(_state): State<AppState>, Query(_query): Query<LessonQuery>) -> Response {
+    unimplemented_response("listing harness lessons")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn harness_read_surfaces_explicit_unimplemented_instead_of_fake_empty_data() {
+        let response = unimplemented_response("listing harness runs");
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
     }
 }

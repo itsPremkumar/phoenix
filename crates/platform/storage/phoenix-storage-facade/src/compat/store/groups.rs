@@ -226,6 +226,56 @@ impl Store {
         self.repositories.group_graph.delete_group_message(id).await
     }
 
+    /// Owner-scoped group-message operations (S-08). `bot_name`, when given,
+    /// must be an active member of the message's group.
+    pub async fn get_group_message_for_owner(
+        &self,
+        id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<Option<crate::groups::GroupMessageRow>> {
+        self.repositories
+            .group_graph
+            .get_group_message_for_owner(id, &self.owner_id, bot_name)
+            .await
+    }
+
+    pub async fn update_group_message_content_for_owner(
+        &self,
+        id: &str,
+        content: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .update_group_message_content_for_owner(id, content, &self.owner_id, bot_name)
+            .await
+    }
+
+    pub async fn update_group_message_for_owner(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .update_group_message_for_owner(id, status, pinned, read_at, &self.owner_id, bot_name)
+            .await
+    }
+
+    pub async fn delete_group_message_for_owner(
+        &self,
+        id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .delete_group_message_for_owner(id, &self.owner_id, bot_name)
+            .await
+    }
+
     #[allow(unused_variables)]
     pub async fn count_group_unread(
         &self,
@@ -730,6 +780,54 @@ impl crate::GroupGraphRepository for Store {
     }
     async fn delete_group_message(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.group_graph.delete_group_message(id).await
+    }
+    async fn get_group_message_for_owner(
+        &self,
+        id: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<Option<crate::groups::GroupMessageRow>> {
+        self.repositories
+            .group_graph
+            .get_group_message_for_owner(id, owner_id, bot_name)
+            .await
+    }
+    async fn update_group_message_content_for_owner(
+        &self,
+        id: &str,
+        content: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .update_group_message_content_for_owner(id, content, owner_id, bot_name)
+            .await
+    }
+    async fn update_group_message_for_owner(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .update_group_message_for_owner(id, status, pinned, read_at, owner_id, bot_name)
+            .await
+    }
+    async fn delete_group_message_for_owner(
+        &self,
+        id: &str,
+        owner_id: &str,
+        bot_name: Option<&str>,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .group_graph
+            .delete_group_message_for_owner(id, owner_id, bot_name)
+            .await
     }
     async fn count_group_unread(
         &self,

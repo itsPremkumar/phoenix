@@ -30,6 +30,9 @@ macro_rules! forward_scoped_to {
 
 #[derive(Clone)]
 pub struct Repositories {
+    /// The underlying engine, exposed for administrative operations that are
+    /// not domain repositories (durability barriers, retention pruning).
+    pub engine: phoenix_surreal_engine::SurrealEngine,
     pub autopilot: std::sync::Arc<dyn crate::autopilot::AutopilotRepository>,
     pub batches: std::sync::Arc<dyn crate::batches::BatchRepository>,
     pub board: std::sync::Arc<dyn crate::BoardRepository>,
@@ -97,6 +100,7 @@ pub struct Repositories {
 impl Repositories {
     pub fn scoped_to(&self, owner_id: &str) -> Self {
         Self {
+            engine: self.engine.clone(),
             autopilot: self.autopilot.scoped_to(owner_id),
             batches: self.batches.scoped_to(owner_id),
             board: self.board.clone(),
@@ -276,9 +280,48 @@ impl Store {
     pub async fn health_check(&self) -> phoenix_core::Result<()> {
         self.repositories.health.health_check().await
     }
+    /// Generic SQL passthrough is intentionally unavailable: SurrealDB is a
+    /// typed store, and accepting arbitrary statements would bypass owner
+    /// scoping. Use a typed method instead. In particular, `PRAGMA
+    /// wal_checkpoint(...)` is SQLite syntax — call `checkpoint_database()`.
     #[allow(unused_variables)]
     pub async fn execute_statement(&self, sql: &str) -> phoenix_core::Result<usize> {
+        if sql.to_ascii_lowercase().contains("wal_checkpoint") {
+            return Err(PhoenixError::Invalid(
+                "`PRAGMA wal_checkpoint(...)` is SQLite syntax; call Store::checkpoint_database() \
+                 for a real SurrealDB durability barrier"
+                    .into(),
+            ));
+        }
         unavailable("execute_statement")
+    }
+
+    /// Real SurrealDB durability barrier (see `SurrealEngine::checkpoint`).
+    pub async fn checkpoint_database(
+        &self,
+    ) -> phoenix_core::Result<phoenix_surreal_engine::CheckpointReport> {
+        self.repositories
+            .engine
+            .checkpoint()
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))
+    }
+
+    /// Owner-scoped retention pruning for the high-volume append-only tables.
+    /// Retention windows come from `PHOENIX_RETENTION_EVENT_DAYS` /
+    /// `PHOENIX_RETENTION_MESSAGE_DAYS` (defaults 90 / 365 days).
+    pub async fn prune_expired_events(
+        &self,
+    ) -> phoenix_core::Result<phoenix_surreal_engine::PruneReport> {
+        self.repositories
+            .engine
+            .prune_expired(
+                &self.owner_id,
+                phoenix_surreal_engine::RetentionPolicy::default(),
+                10_000,
+            )
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))
     }
     #[allow(unused_variables)]
     pub async fn schema_version(&self) -> phoenix_core::Result<i64> {

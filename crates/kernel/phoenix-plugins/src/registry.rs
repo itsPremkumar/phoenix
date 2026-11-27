@@ -280,6 +280,7 @@ pub trait PluginStateStore: Send + Sync + std::fmt::Debug {
     fn save(&self, state: &RegistryState) -> Result<(), RegistryError>;
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Default)]
 struct MemoryPluginStateStore {
     inner: std::sync::Mutex<RegistryState>,
@@ -296,9 +297,64 @@ impl PluginStateStore for MemoryPluginStateStore {
     }
 }
 
+/// A file-backed plugin state store. Activations, grants and settings are
+/// written as JSON under the registry root so they survive a process restart
+/// (PA-02). Writes are atomic: a temporary file is written first and then
+/// renamed over the state file, so a crash cannot leave a truncated registry.
+#[derive(Debug, Clone)]
+pub struct FilePluginStateStore {
+    path: PathBuf,
+}
+
+impl FilePluginStateStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            path: root.into().join(STATE_FILE),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl PluginStateStore for FilePluginStateStore {
+    fn load(&self) -> Result<RegistryState, RegistryError> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(RegistryState::default());
+            }
+            Err(error) => return Err(RegistryError::Io(error.to_string())),
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            RegistryError::Corrupt(format!(
+                "{} is not valid registry state: {error}",
+                self.path.display()
+            ))
+        })
+    }
+
+    fn save(&self, state: &RegistryState) -> Result<(), RegistryError> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| RegistryError::Io(error.to_string()))?;
+        }
+        let temporary = self.path.with_extension("json.tmp");
+        let encoded = serde_json::to_string_pretty(state)
+            .map_err(|error| RegistryError::Corrupt(error.to_string()))?;
+        std::fs::write(&temporary, encoded).map_err(|error| RegistryError::Io(error.to_string()))?;
+        std::fs::rename(&temporary, &self.path)
+            .map_err(|error| RegistryError::Io(error.to_string()))?;
+        Ok(())
+    }
+}
+
 static DEFAULT_STATE_STORE: std::sync::OnceLock<std::sync::Arc<dyn PluginStateStore>> =
     std::sync::OnceLock::new();
 
+/// Override the process-wide state store. Call this before the first
+/// [`Registry::new`] if an operator-supplied store is required; otherwise the
+/// registry uses [`FilePluginStateStore`] rooted at its own directory.
 pub fn set_default_plugin_state_store(store: std::sync::Arc<dyn PluginStateStore>) {
     let _ = DEFAULT_STATE_STORE.set(store);
 }
@@ -311,14 +367,15 @@ pub struct Registry {
 
 impl Registry {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        // Persist by default. Every entry point that builds a Registry (CLI
+        // plugin commands, host startup, tests) now reads the same on-disk
+        // activation/grant state instead of a fresh in-memory map (PA-02).
         let state_store = DEFAULT_STATE_STORE
             .get()
             .cloned()
-            .unwrap_or_else(|| std::sync::Arc::new(MemoryPluginStateStore::default()));
-        Self {
-            root: root.into(),
-            state_store,
-        }
+            .unwrap_or_else(|| std::sync::Arc::new(FilePluginStateStore::new(root.clone())));
+        Self { root, state_store }
     }
 
     pub fn with_state_store(mut self, store: std::sync::Arc<dyn PluginStateStore>) -> Self {
@@ -826,5 +883,37 @@ mod tests {
             registry.set_enabled("nope", true).unwrap_err(),
             RegistryError::NotInstalled(_)
         ));
+    }
+
+    #[test]
+    fn activations_and_grants_survive_a_restart() {
+        let root = tempdir().unwrap();
+        let source = tempdir().unwrap();
+        write_package(source.path(), &manifest("acme.status"));
+
+        Registry::new(root.path()).install(source.path()).unwrap();
+        Registry::new(root.path())
+            .set_enabled("acme.status", true)
+            .unwrap();
+
+        // A fresh Registry instance models a process restart: it must read the
+        // same activation and grants from the JSON state file.
+        let restarted = Registry::new(root.path());
+        let activation = restarted.activation("acme.status").unwrap().unwrap();
+        assert!(activation.enabled);
+        assert_eq!(
+            activation.grants.iter().cloned().collect::<Vec<_>>(),
+            vec!["tools.register".to_string()]
+        );
+        assert!(restarted.activations().unwrap().contains_key("acme.status"));
+        assert!(root.path().join(STATE_FILE).is_file());
+    }
+
+    #[test]
+    fn a_corrupt_state_file_is_reported_instead_of_reset() {
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join(STATE_FILE), "not json").unwrap();
+        let registry = Registry::new(root.path());
+        assert!(matches!(registry.state(), Err(RegistryError::Corrupt(_))));
     }
 }

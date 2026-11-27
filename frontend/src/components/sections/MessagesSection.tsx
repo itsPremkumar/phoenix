@@ -536,6 +536,7 @@ export function MessagesSection(props: {
   const [pollBusy, setPollBusy] = useState(false);
   /** Live-stream state for the open room. */
   const [roomLive, setRoomLive] = useState(false);
+  const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
   /** The template the new-group dialog will provision from. */
   const [createTemplate, setCreateTemplate] = useState("none");
   const [templates, setTemplates] = useState<RoomTemplateInfo[]>([]);
@@ -916,14 +917,17 @@ export function MessagesSection(props: {
         return;
       }
       reloadRoom();
-    });
-    setRoomLive(true);
+    }, (status) => {
+      setRoomStreamStatus(status);
+      setRoomLive(status === "online");
+    }, reloadRoom);
     void listRoomPolls(name)
       .then((rows) => setPolls(rows))
       .catch(() => setPolls([]));
     return () => {
       close();
       setRoomLive(false);
+      setRoomStreamStatus("offline");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel]);
@@ -3697,10 +3701,10 @@ export function MessagesSection(props: {
                   {sel?.kind === "group" && (
                     <div className="flex items-center gap-2 flex-wrap text-[11px] mb-1">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomLive ? "border-emerald-500/40 text-emerald-600" : "border-border/60 text-muted-foreground"}`}
-                        title={roomLive ? "Live stream connected — the room updates instantly" : "Live stream offline — the room falls back to polling"}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomStreamStatus === "online" ? "border-emerald-500/40 text-emerald-600" : roomStreamStatus === "connecting" ? "border-amber-500/40 text-amber-600" : "border-border/60 text-muted-foreground"}`}
+                        title={roomStreamStatus === "online" ? "Live stream connected — the room updates instantly" : roomStreamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the room falls back to polling"}
                       >
-                        <RadioTower className="size-3" /> {roomLive ? "Live" : "Polling"}
+                        <RadioTower className="size-3" /> {roomStreamStatus === "online" ? "Live" : roomStreamStatus === "connecting" ? "Connecting" : "Polling"}
                       </span>
                       {typingWho && (
                         <span className="text-muted-foreground italic">

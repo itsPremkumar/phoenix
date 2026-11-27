@@ -45,6 +45,9 @@ pub struct ServiceReport {
     pub heartbeat_age_seconds: Option<u64>,
     #[serde(default)]
     pub watchdog_registered: Option<bool>,
+    /// AUTO-03: true while the fleet kill switch suppresses autopilot ticks.
+    #[serde(default)]
+    pub autopilot_suppressed: Option<bool>,
     pub autostart: bool,
     pub registration: Option<String>,
     pub journal_path: String,
@@ -92,6 +95,7 @@ impl ServiceReport {
             health: None,
             heartbeat_age_seconds: crate::state::heartbeat_age(paths).map(|age| age.as_secs()),
             watchdog_registered: None,
+            autopilot_suppressed: Some(loaded.journal.kill_switch.is_some()),
             autostart,
             registration: None,
             journal_path: paths.journal_file.display().to_string(),
@@ -124,6 +128,12 @@ impl ServiceReport {
                 } else {
                     "not registered"
                 }
+            ));
+        }
+        if let Some(suppressed) = self.autopilot_suppressed {
+            out.push_str(&format!(
+                "autopilot: {}\n",
+                if suppressed { "suppressed" } else { "active" }
             ));
         }
         out.push_str(&format!("starts:    {}\n", self.total_starts));

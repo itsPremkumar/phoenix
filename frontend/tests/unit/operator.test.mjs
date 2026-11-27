@@ -91,11 +91,11 @@ test("the greeting never renders an empty or double space when a name is absent"
   }
 });
 
-test("storage reads are safe without a window and writes report their outcome", () => {
+test("storage reads are safe without a window and writes report their outcome", async () => {
   // node has no `window`; these must not throw, and must not invent a name.
   assert.equal(readOperatorName(), null);
   assert.equal(currentOperatorIdentity().name, null);
-  assert.equal(writeOperatorName("Ada"), false, "a no-window write reports failure, not silent success");
+  assert.equal(await writeOperatorName("Ada"), false, "a no-window write reports failure, not silent success");
 });
 
 test("the anonymous label is a role word, never a person", () => {

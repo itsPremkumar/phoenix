@@ -94,6 +94,7 @@ function client(responder) {
       if (dependency === "./preferences") {
         return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       }
+      if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

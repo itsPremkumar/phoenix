@@ -8,6 +8,14 @@
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'config.ps1')
+# Probe port is operator-controlled; never a literal that collides with a real install.
+$script:PhoenixProbePort = if ($env:PHOENIX_PROBE_PORT) {
+    [int]$env:PHOENIX_PROBE_PORT
+} elseif ($env:PHOENIX_PORT) {
+    [int]$env:PHOENIX_PORT + 10000
+} else {
+    [int]$script:PhoenixPort + 10000
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $phoenix = Join-Path $repo "target\debug\phoenix.exe"
 if (-not (Test-Path $phoenix)) {
@@ -38,7 +46,7 @@ try {
     $config = @"
 [server]
 bind = "$($script:PhoenixHost)"
-port = 18181
+port = $($script:PhoenixProbePort)
 
 [auth]
 enabled = true

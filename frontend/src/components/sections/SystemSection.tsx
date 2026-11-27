@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useRef, useState } from "react";
 import { probeAll, Probe } from "@/lib/system";
@@ -71,10 +72,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto]);
 
-  const flash = (m: string) => {
-    setNotice(m);
-    window.setTimeout(() => setNotice(null), 4000);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4000);
 
   const onSearchCmds = async (q: string) => {
     setCmdSearch(q);

@@ -1,4 +1,3 @@
-pub mod capability_registry;
 pub mod catalog;
 pub mod composition;
 pub mod factory;
@@ -19,7 +18,6 @@ use scoped_context::{ActivationGuard, ScopedContext};
 pub use catalog::{
     default_catalog_path, load_catalog, Catalog, CatalogError, VerifiedCatalogPlugin, CATALOG_FILE,
 };
-pub use capability_registry::{CapabilityRegistry, Provider};
 pub use host::{
     default_plugin_directory, ExternalPluginHost, HostError, HostedPlugin, HostedTool,
     PluginTransport, StdioTransport, CALL_TIMEOUT, HOST_PROTOCOL_VERSION, MAX_HOSTED_TOOLS,
@@ -57,8 +55,8 @@ pub mod registry;
 
 pub use declarative::DeclarativePlugin;
 pub use registry::{
-    DeclarativeTool, InstalledPackage, PackageManifest, PluginStateStore, Registry, RegistryError,
-    RegistryState, ToolKind,
+    DeclarativeTool, FilePluginStateStore, InstalledPackage, PackageManifest, PluginStateStore,
+    Registry, RegistryError, RegistryState, ToolKind,
 };
 
 pub struct SharedServicePlugin<T> {

@@ -28,6 +28,18 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
+use selfheal::{SelfHealAction, SelfHealContext};
+use phoenix_storage_surrealdb::memory_substrate::{
+    DEFAULT_CONFIDENCE as HEURISTIC_CONFIDENCE, DEFAULT_SALIENCE as HEURISTIC_SALIENCE,
+    DEFAULT_TRUST as HEURISTIC_TRUST,
+};
+
+/// Auto-captured memories have no judge or measurement behind their scores.
+/// The storage contract requires concrete f64 values, so we use its canonical
+/// defaults and label every write as a heuristic. Consumers must never read
+/// these numbers as evidence-derived confidence.
+const HEURISTIC_SCORE_TAG: &str = "confidence:heuristic";
+const HEURISTIC_ELEVATED_SALIENCE: f64 = 0.7;
 
 mod approvals;
 mod browser;
@@ -52,6 +64,7 @@ pub mod roles;
 pub mod runs_surface;
 mod scoped;
 pub mod scorecard;
+pub mod selfheal;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -3715,7 +3728,16 @@ impl AgentRunner {
                 Err(error) => return finish(ToolOutput::error(error.public_message())),
             };
             match run.state.as_str() {
-                "completed" => return finish(ToolOutput::ok(run.output.unwrap_or_default())),
+                "completed" => {
+                    let output = run.output.unwrap_or_default();
+                    if output.trim().is_empty() {
+                        return finish(ToolOutput::error(format!(
+                            "subagent {} completed without producing output; nothing can be collected",
+                            run.id
+                        )));
+                    }
+                    return finish(ToolOutput::ok(output));
+                }
                 "failed" | "cancelled" => {
                     return finish(ToolOutput::error(format!(
                         "subagent {} ended in state {}: {}",
@@ -4535,10 +4557,14 @@ impl AgentRunner {
                     source_ref: Some(run_id.to_string()),
                     source_span: Some(episode.to_string()),
                     summary: Some(summary.to_string()),
-                    tags: vec!["conversation".to_string(), "completed_turn".to_string()],
-                    confidence: 0.9,
-                    trust: 0.5,
-                    salience: 0.5,
+                    tags: vec![
+                        "conversation".to_string(),
+                        "completed_turn".to_string(),
+                        HEURISTIC_SCORE_TAG.to_string(),
+                    ],
+                    confidence: HEURISTIC_CONFIDENCE,
+                    trust: HEURISTIC_TRUST,
+                    salience: HEURISTIC_SALIENCE,
                     ..Default::default()
                 };
                 if let Err(error) = memory.remember_substrate_record(request).await {
@@ -4603,10 +4629,18 @@ impl AgentRunner {
                 source_ref: Some(call_id.to_string()),
                 source_span: Some(content),
                 summary: Some(summary),
-                tags: vec!["tool_use".to_string(), outcome.to_string()],
-                confidence: 0.8,
-                trust: 0.5,
-                salience: if failed { 0.7 } else { 0.5 },
+                tags: vec![
+                    "tool_use".to_string(),
+                    outcome.to_string(),
+                    HEURISTIC_SCORE_TAG.to_string(),
+                ],
+                confidence: HEURISTIC_CONFIDENCE,
+                trust: HEURISTIC_TRUST,
+                salience: if failed {
+                    HEURISTIC_ELEVATED_SALIENCE
+                } else {
+                    HEURISTIC_SALIENCE
+                },
                 ..Default::default()
             };
             if let Err(error) = memory.remember_substrate_record(request).await {
@@ -4651,9 +4685,10 @@ impl AgentRunner {
             source_kind: Some("turn_context".to_string()),
             source_ref: Some(thread_id.to_string()),
             summary: Some(truncate_text_bytes(content, 480).to_string()),
-            confidence: 0.9,
-            trust: 0.5,
-            salience: 0.8,
+            tags: vec![HEURISTIC_SCORE_TAG.to_string()],
+            confidence: HEURISTIC_CONFIDENCE,
+            trust: HEURISTIC_TRUST,
+            salience: HEURISTIC_ELEVATED_SALIENCE,
             ..Default::default()
         };
         if let Err(error) = memory
@@ -4680,7 +4715,12 @@ impl AgentRunner {
                 .execute_turn_with_task_link(thread_id, &content, None, CancellationToken::new())
                 .await?;
             let text = extract_message_text(&answer.parts).unwrap_or_default();
-            self.maybe_review_completed_turn(thread_id, content.clone(), Some(text.clone()));
+            self.maybe_review_completed_turn(
+                thread_id,
+                answer.run_id.clone(),
+                content.clone(),
+                Some(text.clone()),
+            );
             last = Some(answer);
             let Some(goal) = self
                 .goals()
@@ -4853,6 +4893,7 @@ impl AgentRunner {
     fn maybe_review_completed_turn(
         &self,
         thread_id: ThreadId,
+        run_id: Option<String>,
         user_text: String,
         assistant_text: Option<String>,
     ) {
@@ -4866,7 +4907,7 @@ impl AgentRunner {
             let assistant_text = assistant_text.clone();
             tokio::spawn(async move {
                 runner
-                    .file_turn_scorecard(thread_id, user_text, assistant_text)
+                    .file_turn_scorecard(thread_id, run_id, user_text, assistant_text)
                     .await;
             });
         }
@@ -5075,10 +5116,16 @@ impl AgentRunner {
     async fn file_turn_scorecard(
         &self,
         thread_id: ThreadId,
+        run_id: Option<String>,
         user_text: String,
         assistant_text: String,
     ) {
         let Some(repository) = self.scorecards() else {
+            return;
+        };
+        // A scorecard without a run id cannot be attributed to a turn; do not
+        // persist an unattributable judgement.
+        let Some(run_id) = run_id else {
             return;
         };
         let model = match self.config.default_model.as_deref() {
@@ -5116,7 +5163,7 @@ impl AgentRunner {
                 let text = response.content;
                 let mut scorecard = scorecard::parse_scorecard(
                     &text,
-                    "",
+                    &run_id,
                     &thread_id.to_string(),
                     Some(&review_model),
                 );
@@ -5901,6 +5948,7 @@ impl AgentRunner {
             .await?;
         self.maybe_review_completed_turn(
             thread_id,
+            answer.run_id.as_ref().map(|id| id.to_string()),
             content.to_string(),
             extract_message_text(&answer.parts),
         );
@@ -6991,6 +7039,12 @@ impl AgentRunner {
         let max_consecutive_tool_errors = self.config.agent.max_consecutive_tool_errors as usize;
         let mut consecutive_tool_errors = 0usize;
         let mut interim_retried = false;
+        // AUTO-04: self-heal detectors run on every model response. Retries are
+        // bounded so a model stuck repeating itself cannot spin to the step cap.
+        let detectors = selfheal::default_detectors();
+        const MAX_SELFHEAL_RETRIES: usize = 3;
+        let mut selfheal_retries = 0usize;
+        let mut previous_tool_keys: Vec<String> = Vec::new();
         let budget = Arc::new(initial_budget.map_or_else(
             || phoenix_core::BudgetTracker::new(self.config.agent.budget),
             |snapshot| {
@@ -7225,7 +7279,12 @@ impl AgentRunner {
                 }),
             )
             .await;
-            let response = if let Some(event_tx) = events.as_ref() {
+            // AL-05: a stream may legitimately end without a usage chunk. In
+            // that case `Usage::default()` is a placeholder, not a measurement:
+            // carry the fact alongside the response so no surface reports
+            // "0 tokens / $0" as if it were observed.
+            let mut usage_reported = true;
+            let mut response = if let Some(event_tx) = events.as_ref() {
                 let request_deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_secs(
                         self.config.agent.request_timeout_seconds.max(1),
@@ -7287,6 +7346,7 @@ impl AgentRunner {
                     .into_values()
                     .map(StreamToolCall::finish)
                     .collect::<Result<Vec<_>>>()?;
+                usage_reported = last_usage.is_some();
                 phoenix_models::ChatResponse {
                     content: text,
                     tool_calls: calls,
@@ -7316,6 +7376,114 @@ impl AgentRunner {
                 self.observe_route(run_id, &route_trace).await;
                 response
             };
+
+            // AUTO-04: inspect this response with every registered detector.
+            // The action is computed in its own scope so the borrow of
+            // `response` ends before any corrective mutation.
+            let selfheal_action = {
+                let current_tool_key = response.tool_calls.first().map(|call| {
+                    format!("{}:{}", call.name, call.arguments)
+                });
+                let context = SelfHealContext {
+                    text: &response.content,
+                    tool_calls: &response.tool_calls,
+                    iteration: step,
+                    previous_tool_keys: &previous_tool_keys,
+                    current_tool_key: current_tool_key.as_deref(),
+                };
+                selfheal::inspect(&detectors, &context)
+            };
+            if let Some(action) = selfheal_action {
+                match action {
+                    SelfHealAction::Retry {
+                        reason, inject, ..
+                    } => {
+                        if selfheal_retries < MAX_SELFHEAL_RETRIES {
+                            selfheal_retries += 1;
+                            record_model_event(
+                                self.runs(),
+                                run_id,
+                                EventKind::ModelResponse,
+                                Severity::Warn,
+                                &model_id,
+                                step,
+                                json!({"selfheal": "retry", "reason": reason.clone(), "attempt": selfheal_retries}),
+                            )
+                            .await;
+                            let guidance = inject.unwrap_or_else(|| {
+                                "Answer once, concisely, and from verified evidence.".to_string()
+                            });
+                            let injection = Message::user(format!(
+                                "Self-check: {reason}. {guidance}"
+                            ));
+                            self.conversations()
+                                .insert_message(&message_row(thread_id, Some(run_id), &injection)?)
+                                .await?;
+                            history.push(injection);
+                            continue;
+                        }
+                        record_model_event(
+                            self.runs(),
+                            run_id,
+                            EventKind::ModelResponse,
+                            Severity::Warn,
+                            &model_id,
+                            step,
+                            json!({"selfheal": "retry_exhausted", "reason": reason}),
+                        )
+                        .await;
+                    }
+                    SelfHealAction::Strip { reason } => {
+                        if let Some(stripped) =
+                            selfheal::gaslighting::GaslightingDetector::strip(&response.content)
+                        {
+                            response.content = stripped;
+                            record_model_event(
+                                self.runs(),
+                                run_id,
+                                EventKind::ModelResponse,
+                                Severity::Warn,
+                                &model_id,
+                                step,
+                                json!({"selfheal": "strip", "reason": reason}),
+                            )
+                            .await;
+                        }
+                    }
+                    SelfHealAction::Break { reason } => {
+                        record_model_event(
+                            self.runs(),
+                            run_id,
+                            EventKind::ModelResponse,
+                            Severity::Warn,
+                            &model_id,
+                            step,
+                            json!({"selfheal": "break", "reason": reason.clone()}),
+                        )
+                        .await;
+                        response.tool_calls.clear();
+                        if !response.content.trim().is_empty() {
+                            response.content.push_str("\n\n");
+                        }
+                        response
+                            .content
+                            .push_str(&format!("[Self-check: {reason}]"));
+                    }
+                    SelfHealAction::RecoverToolCall { call } => {
+                        record_model_event(
+                            self.runs(),
+                            run_id,
+                            EventKind::ModelResponse,
+                            Severity::Warn,
+                            &model_id,
+                            step,
+                            json!({"selfheal": "recover_tool_call", "tool": call.name.clone()}),
+                        )
+                        .await;
+                        response.tool_calls = vec![call];
+                    }
+                }
+            }
             let selected_tool_names = response
                 .tool_calls
                 .iter()
@@ -7355,13 +7523,28 @@ impl AgentRunner {
                     "input_tokens": response.usage.input_tokens,
                     "output_tokens": response.usage.output_tokens,
                     "latency_ms": response.latency_ms,
+                    "usage_reported": usage_reported,
                 }),
             )
             .await;
+            if !usage_reported {
+                record_model_event(
+                    self.runs(),
+                    run_id,
+                    EventKind::ModelResponse,
+                    Severity::Warn,
+                    &model_id,
+                    step,
+                    json!({"usage_reported": false, "usage": "unknown"}),
+                )
+                .await;
+            }
             self.middleware
                 .on_model_response(&middleware_context, &response);
             self.record_step_hierarchy(&budget);
-            self.record_usage_hierarchy(&budget, &response.usage);
+            if usage_reported {
+                self.record_usage_hierarchy(&budget, &response.usage);
+            }
             for note in self.tools.run_hooks(
                 phoenix_hooks::HookEvent::PostModelRequest,
                 None,
@@ -7439,6 +7622,13 @@ impl AgentRunner {
                 return Err(PhoenixError::BudgetExhausted("agent reached the configured tool-step limit before producing a final response".into()));
             }
             let calls = response.tool_calls;
+            for call in &calls {
+                previous_tool_keys.push(format!("{}:{}", call.name, call.arguments));
+            }
+            let key_limit = step_limit.saturating_mul(2).max(8);
+            if previous_tool_keys.len() > key_limit {
+                previous_tool_keys.drain(0..previous_tool_keys.len() - key_limit);
+            }
             let session_scope = thread_id.to_string();
             let approval_needed = calls.iter().any(|call| {
                 let keys = approval_keys(call);
@@ -12778,6 +12968,43 @@ mod tests {
             malformed_wait.output().is_error,
             "invalid wait bounds must fail closed"
         );
+    }
+
+    #[tokio::test]
+    async fn collecting_a_completed_child_without_output_reports_an_error() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let parent_id = RunId::new();
+        let child_id = RunId::new();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        store
+            .create_run_with_parent(parent_id, thread, "Parent task", None)
+            .await
+            .unwrap();
+        store
+            .create_run_with_parent(child_id, thread, "Child task", Some(parent_id))
+            .await
+            .unwrap();
+        store
+            .transition_run_state(child_id, RunState::Completed)
+            .await
+            .unwrap();
+
+        let runner = scripted_runner(store, &budget_config(Budget::default()), vec![]).0;
+        let collected = runner
+            .resolve_collect_subagent(
+                &ToolCall::new("collect_subagent", json!({"run_id":child_id.to_string()})),
+                parent_id,
+                &CancellationToken::new(),
+            )
+            .await;
+        assert!(
+            collected.output().is_error,
+            "an empty completion must not be presented as a successful collection: {:?}",
+            collected.output()
+        );
+        assert!(collected.output().content.contains("without producing output"));
     }
 
     #[tokio::test]

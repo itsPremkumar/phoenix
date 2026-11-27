@@ -3,8 +3,6 @@
 pub mod search;
 pub mod utility;
 
-use async_trait::async_trait;
-use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -25,32 +23,16 @@ impl Default for FilesystemConfig {
     }
 }
 
+/// A pure library helper for filesystem path scoping. The mountable
+/// `FilesystemPlugin` lives in `phoenix-tools`; this shim used to advertise a
+/// second, unreachable plugin with an activate() that only logged (PA-06).
 pub struct FilesystemPlugin {
-    manifest: PluginManifest,
     config: FilesystemConfig,
 }
 
 impl FilesystemPlugin {
-    pub const ID: &'static str = "phoenix.filesystem";
-
     pub fn new(config: FilesystemConfig) -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
-        manifest.category = Some(PluginCategory::new("tools", "filesystem"));
-        manifest.capabilities.extend([
-            "filesystem.read".into(),
-            "filesystem.write".into(),
-            "filesystem.list".into(),
-            "filesystem.search".into(),
-            "filesystem.patch".into(),
-        ]);
-        manifest
-            .requested_permissions
-            .insert("filesystem.access".into());
-        manifest
-            .requested_permissions
-            .insert("tools.register".into());
-
-        Self { manifest, config }
+        Self { config }
     }
 
     pub fn read_only(roots: Vec<PathBuf>) -> Self {
@@ -67,6 +49,10 @@ impl FilesystemPlugin {
             read_only: false,
             ..Default::default()
         })
+    }
+
+    pub fn config(&self) -> &FilesystemConfig {
+        &self.config
     }
 
     pub fn is_path_allowed(&self, path: &Path) -> bool {
@@ -90,33 +76,16 @@ impl Default for FilesystemPlugin {
     }
 }
 
-#[async_trait]
-impl PhoenixPlugin for FilesystemPlugin {
-    fn manifest(&self) -> PluginManifest {
-        self.manifest.clone()
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        tracing::info!(
-            plugin = Self::ID,
-            read_only = self.config.read_only,
-            roots = ?self.config.roots,
-            "Filesystem plugin activated"
-        );
-        Ok(())
-    }
-
-    async fn deactivate(&self) -> Result<(), String> {
-        tracing::info!(plugin = Self::ID, "Filesystem plugin deactivated");
-        Ok(())
-    }
-
-    async fn health_check(&self) -> Result<(), String> {
-        for root in &self.config.roots {
-            if !root.exists() {
-                return Err(format!("Root directory does not exist: {}", root.display()));
-            }
-        }
-        Ok(())
+    #[test]
+    fn path_scoping_is_config_driven() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("allowed.txt"), "ok").unwrap();
+        let plugin = FilesystemPlugin::read_only(vec![directory.path().to_path_buf()]);
+        assert!(plugin.is_path_allowed(&directory.path().join("allowed.txt")));
+        assert!(plugin.config().read_only);
     }
 }

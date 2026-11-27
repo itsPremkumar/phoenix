@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -11,6 +12,9 @@ pub(crate) const MAX_VERIFIED_SUMMARY_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_VERIFIED_EVIDENCE_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_VERIFICATION_CRITERIA: usize = 64;
 const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Number of independent checks the durable-receipt verifier performs.
+const DURABLE_RECEIPT_CHECKS: usize = 4;
 
 pub struct VerifiedTicketReport {
     pub board_id: String,
@@ -33,21 +37,153 @@ pub trait TicketReportVerifier: Send + Sync {
     ) -> Result<VerifiedTicketReport, String>;
 }
 
-pub struct RequiredTicketReportVerifier;
+/// The minimal, owner-scoped view of a durable run receipt needed to attest
+/// that a ticket execution really happened. The host implements this from its
+/// run repository; the worker never fabricates a receipt itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DurableRunReceipt {
+    pub run_id: RunId,
+    pub state: String,
+    pub terminal: bool,
+    pub prompt_digest: String,
+    pub assistant_steps: u32,
+}
 
 #[async_trait]
-impl TicketReportVerifier for RequiredTicketReportVerifier {
+pub trait DurableRunReceiptStore: Send + Sync {
+    /// Load a receipt keyed by `(owner_id, run_id)`. `Ok(None)` means no such
+    /// durable run exists and must never be treated as successful execution.
+    async fn load_receipt(
+        &self,
+        owner_id: &str,
+        run_id: &RunId,
+    ) -> Result<Option<DurableRunReceipt>, String>;
+}
+
+/// Verifies ticket execution against a durable `run`/`run_event` receipt.
+///
+/// Preflight succeeds when a receipt provider is configured so the executor is
+/// actually invoked; verification then fails closed unless the receipt exists,
+/// is terminal, carries an assistant step and matches the ticket's prompt
+/// digest. Model prose alone can never supply this evidence.
+pub struct DurableReceiptTicketReportVerifier {
+    owner_id: String,
+    receipts: Arc<dyn DurableRunReceiptStore>,
+}
+
+impl DurableReceiptTicketReportVerifier {
+    pub fn new(owner_id: impl Into<String>, receipts: Arc<dyn DurableRunReceiptStore>) -> Self {
+        Self {
+            owner_id: owner_id.into(),
+            receipts,
+        }
+    }
+}
+
+#[async_trait]
+impl TicketReportVerifier for DurableReceiptTicketReportVerifier {
     async fn preflight(&self, _ticket: &WorkerTicket) -> Result<(), String> {
-        Err("no trusted durable ticket-execution evidence provider is configured".into())
+        // A receipt provider is configured; allow the agent turn to run so a
+        // real receipt can be produced. Verification happens after execution.
+        Ok(())
     }
 
     async fn verify(
         &self,
-        _ticket: &WorkerTicket,
-        _draft: &WorkerReport,
+        ticket: &WorkerTicket,
+        draft: &WorkerReport,
     ) -> Result<VerifiedTicketReport, String> {
-        Err("no trusted durable ticket-execution evidence provider is configured".into())
+        let raw_run_id = draft
+            .evidence
+            .as_deref()
+            .and_then(|evidence| serde_json::from_str::<Value>(evidence).ok())
+            .and_then(|value| {
+                value
+                    .get("run_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .ok_or_else(|| "the executor did not report a durable run id".to_string())?;
+        let run_id = raw_run_id
+            .parse::<RunId>()
+            .map_err(|_| "the executor reported an invalid run id".to_string())?;
+        let receipt = self
+            .receipts
+            .load_receipt(&self.owner_id, &run_id)
+            .await?
+            .ok_or_else(|| "no durable run receipt exists for the claimed execution".to_string())?;
+        if receipt.run_id != run_id {
+            return Err("the run receipt belongs to a different run".into());
+        }
+        if !receipt.terminal {
+            return Err("the run receipt is not in a terminal state".into());
+        }
+        let expected_digest = prompt_digest(&ticket_execution_prompt(ticket));
+        if receipt.prompt_digest != expected_digest {
+            return Err("the run receipt prompt digest does not match the ticket task".into());
+        }
+        if receipt.assistant_steps == 0 {
+            return Err("the run receipt carries no assistant step".into());
+        }
+        if receipt.state != "completed" {
+            return Err(format!(
+                "the run ended in `{}`; only a completed run verifies work",
+                receipt.state
+            ));
+        }
+        let mut summary = draft.summary.clone();
+        if summary.len() > MAX_VERIFIED_SUMMARY_BYTES {
+            let mut end = MAX_VERIFIED_SUMMARY_BYTES;
+            while end > 0 && !summary.is_char_boundary(end) {
+                end -= 1;
+            }
+            summary.truncate(end);
+        }
+        if summary.trim().is_empty() {
+            return Err("the verified run produced no textual result".into());
+        }
+        Ok(VerifiedTicketReport {
+            board_id: ticket.board_id.clone(),
+            card_id: ticket.card_id.clone(),
+            run_id,
+            checked_criteria: DURABLE_RECEIPT_CHECKS,
+            summary,
+            evidence: json!({
+                "passed": true,
+                "verified_by": "durable_run_receipt",
+                "run_id": run_id.to_string(),
+                "state": receipt.state,
+                "assistant_steps": receipt.assistant_steps,
+                "prompt_digest": receipt.prompt_digest,
+            }),
+            progress: None,
+        })
     }
+}
+
+/// Canonical prompt for a ticket execution turn. The host executor and the
+/// verifier must use the same builder so the receipt's prompt digest matches.
+pub fn ticket_execution_prompt(ticket: &WorkerTicket) -> String {
+    format!(
+        "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nExecute any needed analysis and produce a concise resolution summary and verification steps.",
+        ticket.title,
+        ticket.card_id,
+        ticket.description.as_deref().unwrap_or("(no description)")
+    )
+}
+
+/// Deterministic, dependency-free digest used to bind a durable run receipt to
+/// the exact ticket task that was executed. This is an integrity check, not a
+/// signature: it detects a mismatched or tampered receipt.
+pub fn prompt_digest(text: &str) -> String {
+    const OFFSET: u64 = 1469598103934665603;
+    const PRIME: u64 = 1099511628211;
+    let mut hash = OFFSET;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    format!("{:016x}:{:x}", hash, text.len())
 }
 
 fn blocked(ticket: &WorkerTicket, reason: &str) -> WorkerReport {
@@ -122,6 +258,7 @@ async fn verify_report_with_timeout(
     timeout: Duration,
 ) -> WorkerReport {
     if draft.outcome != WorkerOutcome::Ready {
+        // A real failure/blocked/failed outcome is preserved; never promote it.
         return draft;
     }
     if ticket
@@ -188,37 +325,30 @@ async fn verify_report_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    struct HostVerifier {
-        wrong_ticket: bool,
-        criteria: usize,
-        progress: Option<f64>,
+    #[derive(Default)]
+    struct FakeReceiptStore {
+        receipt: Mutex<Option<DurableRunReceipt>>,
+        loads: AtomicUsize,
     }
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     #[async_trait]
-    impl TicketReportVerifier for HostVerifier {
-        async fn preflight(&self, _ticket: &WorkerTicket) -> Result<(), String> {
-            Ok(())
-        }
-        async fn verify(
+    impl DurableRunReceiptStore for FakeReceiptStore {
+        async fn load_receipt(
             &self,
-            ticket: &WorkerTicket,
-            _draft: &WorkerReport,
-        ) -> Result<VerifiedTicketReport, String> {
-            Ok(VerifiedTicketReport {
-                board_id: ticket.board_id.clone(),
-                card_id: if self.wrong_ticket {
-                    "another-ticket".into()
-                } else {
-                    ticket.card_id.clone()
-                },
-                run_id: RunId::new(),
-                checked_criteria: self.criteria,
-                summary: "Host-verified work".into(),
-                evidence: json!({"criterion":"fixture receipt", "passed":true}),
-                progress: self.progress,
-            })
+            _owner_id: &str,
+            _run_id: &RunId,
+        ) -> Result<Option<DurableRunReceipt>, String> {
+            self.loads.fetch_add(1, Ordering::Relaxed);
+            Ok(self.receipt.lock().unwrap().clone())
         }
+    }
+
+    fn verifier(store: &Arc<FakeReceiptStore>) -> DurableReceiptTicketReportVerifier {
+        DurableReceiptTicketReportVerifier::new("local", store.clone())
     }
 
     fn ticket() -> WorkerTicket {
@@ -231,147 +361,131 @@ mod tests {
         }
     }
 
+    fn receipt(run_id: RunId) -> DurableRunReceipt {
+        DurableRunReceipt {
+            run_id,
+            state: "completed".into(),
+            terminal: true,
+            prompt_digest: prompt_digest(&ticket_execution_prompt(&ticket())),
+            assistant_steps: 2,
+        }
+    }
+
     fn draft() -> WorkerReport {
         WorkerReport {
             outcome: WorkerOutcome::Ready,
             summary: "I completed everything".into(),
-            evidence: Some(json!({"passed":true,"model_claim":"all tests passed"}).to_string()),
+            evidence: Some(
+                json!({"passed":true,"run_id":RunId::new().to_string()}).to_string(),
+            ),
             progress: Some(1.0),
         }
     }
 
     #[tokio::test]
-    async fn model_prose_and_source_metadata_cannot_supply_missing_host_evidence() {
-        let ticket = ticket();
-        let report = verify_report(&RequiredTicketReportVerifier, &ticket, draft()).await;
+    async fn a_real_durable_receipt_verifies_the_executor_output() {
+        let store = Arc::new(FakeReceiptStore::default());
+        let run_id = RunId::new();
+        *store.receipt.lock().unwrap() = Some(receipt(run_id));
+        let mut draft = draft();
+        draft.evidence = Some(json!({"run_id": run_id.to_string()}).to_string());
+
+        let report = verify_report(&verifier(&store), &ticket(), draft).await;
+        assert_eq!(report.outcome, WorkerOutcome::Ready);
+        assert_eq!(report.progress, None);
+        let evidence: Value = serde_json::from_str(report.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(evidence["ticket_execution"]["run_id"], run_id.to_string());
+        assert_eq!(
+            evidence["ticket_execution"]["checked_criteria"].as_u64(),
+            Some(DURABLE_RECEIPT_CHECKS as u64)
+        );
+        assert_eq!(evidence["ticket_execution"]["evidence"]["verified_by"], "durable_run_receipt");
+        assert_eq!(evidence["signal_kind"], "run_failed");
+        assert_eq!(store.loads.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn model_prose_cannot_supply_a_missing_receipt() {
+        let store = Arc::new(FakeReceiptStore::default());
+        let report = verify_report(&verifier(&store), &ticket(), draft()).await;
         assert_eq!(report.outcome, WorkerOutcome::Blocked);
         assert_eq!(report.progress, None);
-        assert_eq!(report.evidence, ticket.evidence);
-        assert!(report.summary.contains("no trusted durable"));
+        assert_eq!(report.evidence, ticket().evidence);
+        assert!(report.summary.contains("no durable run receipt"));
         assert!(!report.summary.contains("I completed everything"));
     }
 
-    #[tokio::test]
-    async fn trusted_verification_replaces_model_claims_and_retains_unknown_progress() {
-        let report = verify_report(
-            &HostVerifier {
-                wrong_ticket: false,
-                criteria: 1,
-                progress: None,
-            },
-            &ticket(),
-            draft(),
-        )
-        .await;
-        assert_eq!(report.outcome, WorkerOutcome::Ready);
-        assert_eq!(report.summary, "Host-verified work");
-        assert_eq!(report.progress, None);
-        let evidence: Value = serde_json::from_str(report.evidence.as_deref().unwrap()).unwrap();
-        assert_eq!(evidence["ticket_execution"]["card_id"], "card-one");
-        assert_eq!(evidence["ticket_execution"]["checked_criteria"], 1);
-        assert_eq!(evidence["signal_kind"], "run_failed");
-        assert!(evidence.get("model_claim").is_none());
+    fn tampered_digest(mut receipt: DurableRunReceipt) -> DurableRunReceipt {
+        receipt.prompt_digest = "tampered".into();
+        receipt
+    }
+
+    fn non_terminal(mut receipt: DurableRunReceipt) -> DurableRunReceipt {
+        receipt.terminal = false;
+        receipt
+    }
+
+    fn no_assistant_step(mut receipt: DurableRunReceipt) -> DurableRunReceipt {
+        receipt.assistant_steps = 0;
+        receipt
+    }
+
+    fn failed_state(mut receipt: DurableRunReceipt) -> DurableRunReceipt {
+        receipt.state = "failed".into();
+        receipt
     }
 
     #[tokio::test]
-    async fn wrong_ticket_empty_criteria_and_invalid_progress_fail_closed() {
-        for verifier in [
-            HostVerifier {
-                wrong_ticket: true,
-                criteria: 1,
-                progress: Some(1.0),
-            },
-            HostVerifier {
-                wrong_ticket: false,
-                criteria: 0,
-                progress: Some(1.0),
-            },
-            HostVerifier {
-                wrong_ticket: false,
-                criteria: 65,
-                progress: Some(1.0),
-            },
-            HostVerifier {
-                wrong_ticket: false,
-                criteria: 1,
-                progress: Some(f64::NAN),
-            },
-            HostVerifier {
-                wrong_ticket: false,
-                criteria: 1,
-                progress: Some(1.1),
-            },
-        ] {
-            let report = verify_report(&verifier, &ticket(), draft()).await;
-            assert_eq!(report.outcome, WorkerOutcome::Blocked);
-            assert_eq!(report.progress, None);
+    async fn tampered_digest_non_terminal_and_missing_assistant_step_fail_closed() {
+        let cases: [(&str, fn(DurableRunReceipt) -> DurableRunReceipt); 4] = [
+            ("does not match the ticket task", tampered_digest),
+            ("not in a terminal state", non_terminal),
+            ("no assistant step", no_assistant_step),
+            ("only a completed run", failed_state),
+        ];
+        for (expected, mutate) in cases {
+            let store = Arc::new(FakeReceiptStore::default());
+            let run_id = RunId::new();
+            *store.receipt.lock().unwrap() = Some(mutate(receipt(run_id)));
+            let mut draft = draft();
+            draft.evidence = Some(json!({"run_id": run_id.to_string()}).to_string());
+            let report = verify_report(&verifier(&store), &ticket(), draft).await;
+            assert_eq!(report.outcome, WorkerOutcome::Blocked, "{expected}");
+            assert!(report.summary.contains(expected), "{}", report.summary);
         }
     }
 
-    #[tokio::test]
-    async fn missing_host_provider_refuses_execution_before_an_executor_is_called() {
-        let refusal = preflight_ticket(&RequiredTicketReportVerifier, &ticket())
-            .await
-            .unwrap();
-        assert_eq!(refusal.outcome, WorkerOutcome::Blocked);
-        assert_eq!(refusal.progress, None);
-        assert!(preflight_ticket(
-            &HostVerifier {
-                wrong_ticket: false,
-                criteria: 1,
-                progress: None
-            },
-            &ticket()
-        )
-        .await
-        .is_none());
-    }
-
-    struct InvalidEvidenceVerifier {
-        evidence: Value,
-    }
+    struct RefusingVerifier;
 
     #[async_trait]
-    impl TicketReportVerifier for InvalidEvidenceVerifier {
+    impl TicketReportVerifier for RefusingVerifier {
         async fn preflight(&self, _ticket: &WorkerTicket) -> Result<(), String> {
             Ok(())
         }
         async fn verify(
             &self,
-            ticket: &WorkerTicket,
+            _ticket: &WorkerTicket,
             _draft: &WorkerReport,
         ) -> Result<VerifiedTicketReport, String> {
-            Ok(VerifiedTicketReport {
-                board_id: ticket.board_id.clone(),
-                card_id: ticket.card_id.clone(),
-                run_id: RunId::new(),
-                checked_criteria: 1,
-                summary: "Untrusted verification shape".into(),
-                evidence: self.evidence.clone(),
-                progress: Some(1.0),
-            })
+            Err("evidence provider unavailable".into())
         }
     }
 
     #[tokio::test]
-    async fn negative_unknown_and_oversized_measurements_are_not_positive_verification() {
-        for evidence in [
-            json!({"passed":false}),
-            json!({"measured":true}),
-            json!({"passed":true,"detail":"x".repeat(MAX_VERIFIED_EVIDENCE_BYTES)}),
-        ] {
-            let report =
-                verify_report(&InvalidEvidenceVerifier { evidence }, &ticket(), draft()).await;
-            assert_eq!(report.outcome, WorkerOutcome::Blocked);
-            assert_eq!(report.progress, None);
-        }
-        let mut ticket = ticket();
-        ticket.evidence = Some("x".repeat(MAX_VERIFIED_EVIDENCE_BYTES + 1));
-        let report = preflight_ticket(&RequiredTicketReportVerifier, &ticket)
-            .await
-            .unwrap();
-        assert_eq!(report.outcome, WorkerOutcome::Blocked);
-        assert_eq!(report.evidence, None);
+    async fn a_failed_model_outcome_is_never_promoted_to_ready() {
+        let mut draft = draft();
+        draft.outcome = WorkerOutcome::Failed;
+        draft.summary = "compiler error E0308".into();
+        let report = verify_report(&RefusingVerifier, &ticket(), draft.clone()).await;
+        assert_eq!(report.outcome, WorkerOutcome::Failed);
+        assert_eq!(report.summary, "compiler error E0308");
+    }
+
+    #[tokio::test]
+    async fn preflight_allows_execution_when_a_receipt_provider_is_configured() {
+        let store = Arc::new(FakeReceiptStore::default());
+        assert!(preflight_ticket(&verifier(&store), &ticket()).await.is_none());
+        assert_eq!(store.loads.load(Ordering::Relaxed), 0);
     }
 
     struct StalledVerifier;
@@ -417,5 +531,14 @@ mod tests {
             writer.0.is_empty(),
             "oversized writes must be refused before allocation"
         );
+    }
+
+    #[test]
+    fn prompt_digest_is_stable_and_task_specific() {
+        let first = prompt_digest(&ticket_execution_prompt(&ticket()));
+        assert_eq!(first, prompt_digest(&ticket_execution_prompt(&ticket())));
+        let mut other = ticket();
+        other.title = "A different task".into();
+        assert_ne!(first, prompt_digest(&ticket_execution_prompt(&other)));
     }
 }

@@ -44,13 +44,19 @@ pub fn parse_scorecard(
         .get("verdict")
         .and_then(serde_json::Value::as_str)
         .and_then(ScorecardVerdict::parse)?;
-    let score = |key: &str| -> u8 {
+    // A missing dimension is not a measured score of 50. Require every judge
+    // dimension; otherwise the turn is unscored and nothing is persisted.
+    let score = |key: &str| -> Option<u8> {
         object
             .get(key)
             .and_then(serde_json::Value::as_f64)
             .map(|value| value.clamp(0.0, 100.0) as u8)
-            .unwrap_or(50)
     };
+    let (goal_adherence, tool_efficiency, verification_evidence) =
+        match (score("goal_adherence"), score("tool_efficiency"), score("verification_evidence")) {
+            (Some(goal), Some(tools), Some(evidence)) => (goal, tools, evidence),
+            _ => return None,
+        };
     let note = |key: &str| -> String {
         object
             .get(key)
@@ -75,9 +81,9 @@ pub fn parse_scorecard(
         thread_id: thread_id.to_string(),
         turn: 0,
         verdict,
-        goal_adherence: score("goal_adherence"),
-        tool_efficiency: score("tool_efficiency"),
-        verification_evidence: score("verification_evidence"),
+        goal_adherence,
+        tool_efficiency,
+        verification_evidence,
         what_worked: note("what_worked"),
         what_failed: note("what_failed"),
         next_turn_improvement: note("next_turn_improvement"),
@@ -119,13 +125,23 @@ mod tests {
     }
 
     #[test]
-    fn malformed_replies_are_fail_open() {
+    fn malformed_or_incomplete_replies_are_fail_closed() {
         assert!(parse_scorecard("no json here", "r", "t", None).is_none());
         assert!(parse_scorecard("{\"verdict\":\"unknown\"}", "r", "t", None).is_none());
         assert!(parse_scorecard("[]", "r", "t", None).is_none());
         assert!(
-            parse_scorecard("{\"verdict\":\"partial\"}", "r", "t", None).is_some(),
-            "missing scores default to 50, missing notes to empty"
+            parse_scorecard("{\"verdict\":\"partial\"}", "r", "t", None).is_none(),
+            "a judge reply missing a dimension is unscored, not a score of 50"
+        );
+        assert!(
+            parse_scorecard(
+                r#"{"verdict":"partial","goal_adherence":80,"tool_efficiency":70}"#,
+                "r",
+                "t",
+                None
+            )
+            .is_none(),
+            "every dimension is required before a scorecard is recorded"
         );
     }
 
@@ -133,7 +149,7 @@ mod tests {
     fn notes_are_bounded() {
         let long = "x".repeat(2_000);
         let reply = format!(
-            r#"{{"verdict":"partial","what_worked":"{long}","what_failed":"n","next_turn_improvement":"n","proposals":[]}}"#
+            r#"{{"verdict":"partial","goal_adherence":80,"tool_efficiency":70,"verification_evidence":60,"what_worked":"{long}","what_failed":"n","next_turn_improvement":"n","proposals":[]}}"#
         );
         let scorecard = parse_scorecard(&reply, "r", "t", None).expect("parsed");
         assert_eq!(scorecard.what_worked.chars().count(), NOTE_MAX_CHARS);

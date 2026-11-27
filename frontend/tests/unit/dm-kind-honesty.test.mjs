@@ -107,6 +107,7 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./group-activity") return groupActivity;
       if (dependency === "./http") return httpStub([], [], () => ({}));
       if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
+      if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

@@ -26,7 +26,7 @@ import {
   type WorkingStatus,
 } from "@/lib/bot-working-status";
 import { fetchBotRoster, type BotRosterRow } from "@/lib/bots";
-import { getServerPreference, saveServerPreference } from "@/lib/preferences";
+import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import {
   activeFilterCount,
   activeFilterLabels,
@@ -133,6 +133,7 @@ export function BotGallery({
   const [hiddenBots, setHiddenBots] = useState<string[]>([]);
   const [sections, setSections] = useState<Record<string, string>>({});
   const [galleryPrefsLoaded, setGalleryPrefsLoaded] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
   const [sectionFilter, setSectionFilter] = useState<string>("all");
   const [showHidden, setShowHidden] = useState(false);
 
@@ -284,16 +285,27 @@ export function BotGallery({
   }, [bots.length]);
 
   useEffect(() => {
-    void getServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>("bots.gallery").then((pref) => {
-      if (Array.isArray(pref?.hidden)) setHiddenBots(pref.hidden);
-      if (pref?.sections && typeof pref.sections === "object") setSections(pref.sections);
+    void readServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>("bots.gallery").then((result) => {
+      if (!result.ok) {
+        // Keep the current view; a failed read is not an empty preference.
+        setPrefsError(`Gallery preferences could not be read: ${result.reason}`);
+        return;
+      }
+      if (Array.isArray(result.value?.hidden)) setHiddenBots(result.value.hidden);
+      if (result.value?.sections && typeof result.value.sections === "object") setSections(result.value.sections);
+      setPrefsError(null);
       setGalleryPrefsLoaded(true);
     });
   }, []);
 
   useEffect(() => {
+    // Do not persist over a preference we failed to read: the current state is
+    // a guess, not an authoritative replacement.
     if (!galleryPrefsLoaded) return;
-    void saveServerPreference("bots.gallery", { hidden: hiddenBots, sections });
+    const payload = { hidden: hiddenBots, sections };
+    void writeServerPreference("bots.gallery", payload).catch((error) => {
+      setPrefsError(`Gallery preferences could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }, [galleryPrefsLoaded, hiddenBots, sections]);
 
   const sectionNames = useMemo(
@@ -340,6 +352,11 @@ export function BotGallery({
 
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 max-w-6xl w-full mx-auto">
+      {prefsError && (
+        <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700">
+          {prefsError} — showing the current local view.
+        </p>
+      )}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-base font-semibold tracking-tight">Bot Team</h2>

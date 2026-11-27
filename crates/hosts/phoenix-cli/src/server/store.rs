@@ -24,6 +24,9 @@ pub(crate) struct StoreServer {
     password: Option<PasswordSource>,
     health_url: String,
     launcher: PathBuf,
+    /// Handoff marker for the supervisor's orphan reaper. The sidecar writes
+    /// its PID here on spawn and removes it on graceful shutdown (SL-12).
+    pid_marker: PathBuf,
 }
 
 impl StoreServer {
@@ -59,6 +62,9 @@ impl StoreServer {
             password,
             health_url: format!("http://{}/health", store.bind.trim()),
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
+            pid_marker: paths
+                .service_dir
+                .join(phoenix_supervisor::SIDECAR_PID_FILE),
         }))
     }
     pub(crate) async fn is_healthy(&self) -> bool {
@@ -149,6 +155,25 @@ impl StoreServer {
         )
     }
 
+    /// Drop a marker left by a sidecar that was killed before its `Drop` ran.
+    /// Never touch a marker whose PID still belongs to a live Phoenix process.
+    fn clear_stale_sidecar_marker(&self) {
+        let Ok(raw) = std::fs::read_to_string(&self.pid_marker) else {
+            return;
+        };
+        let Ok(pid) = raw.trim().parse::<u32>() else {
+            let _ = std::fs::remove_file(&self.pid_marker);
+            return;
+        };
+        use phoenix_supervisor::state::ProcessIdentity;
+        if matches!(
+            phoenix_supervisor::state::process_identity(pid),
+            ProcessIdentity::Gone | ProcessIdentity::Other
+        ) {
+            let _ = std::fs::remove_file(&self.pid_marker);
+        }
+    }
+
     pub(crate) async fn ensure_running(&self) -> Result<bool> {
         if !cfg!(windows) {
             return Ok(false);
@@ -156,6 +181,7 @@ impl StoreServer {
         if self.is_healthy().await {
             return Ok(true);
         }
+        self.clear_stale_sidecar_marker();
         self.write_launcher()?;
         crate::server::service::run_tool("schtasks", &["/Run", "/TN", STORE_TASK])?;
         Ok(false)
@@ -166,6 +192,7 @@ impl StoreServer {
             let _ =
                 crate::server::service::run_tool("schtasks", &["/Delete", "/TN", STORE_TASK, "/F"]);
         }
+        self.clear_stale_sidecar_marker();
         let _ = std::fs::remove_file(&self.launcher);
         Ok(())
     }
@@ -258,6 +285,29 @@ mod tests {
                 .any(|argument| argument == "--unauthenticated"),
             "a store without a password must say so: {:?}",
             store.args
+        );
+    }
+
+    #[test]
+    fn a_stale_sidecar_marker_is_cleared_but_a_live_one_is_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let store = StoreServer {
+            program: PathBuf::new(),
+            args: Vec::new(),
+            password: None,
+            health_url: String::new(),
+            launcher: dir.path().join("store.cmd"),
+            pid_marker: dir.path().join("sidecar.pid"),
+        };
+        std::fs::write(&store.pid_marker, "0\n").expect("stale marker");
+        store.clear_stale_sidecar_marker();
+        assert!(!store.pid_marker.exists(), "a dead sidecar marker is removed");
+
+        std::fs::write(&store.pid_marker, std::process::id().to_string()).expect("live marker");
+        store.clear_stale_sidecar_marker();
+        assert!(
+            store.pid_marker.exists(),
+            "a live sidecar marker must be left for the supervisor"
         );
     }
 

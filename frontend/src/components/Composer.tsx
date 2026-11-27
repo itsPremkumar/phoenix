@@ -299,6 +299,8 @@ interface ComposerProps {
   onModelsUpdated?: () => Promise<void> | void;
   /** All shortcut commands (for the "/" palette). */
   slashCommands?: SlashCommand[];
+  /** When the parent's shortcut registry read failed, say so instead of showing zero rows. */
+  slashCommandsError?: string | null;
   /**
    * Roster rows the `@` tag palette offers (`GET /api/bots`).
    *
@@ -408,6 +410,7 @@ export function Composer({
   onOpenModelSettings,
   onModelsUpdated,
   slashCommands,
+  slashCommandsError = null,
   mentionAgents = [],
   mentionAgentsState = "ready",
   mentionAgentsError = null,
@@ -567,6 +570,9 @@ export function Composer({
     SlashCommandInfo[]
   >(DEFAULT_CORE_COMMANDS);
   const [registryError, setRegistryError] = useState<string | null>(null);
+  // Either registry read failing is an explicit state; an empty palette is not
+  // the same as an unavailable registry.
+  const registryUnavailable = registryError ?? slashCommandsError ?? null;
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [isDismissed, setIsDismissed] = useState<boolean>(false);
   /**
@@ -1132,7 +1138,7 @@ export function Composer({
                   list is the 16-row built-in fallback, so counts would claim
                   a health nobody measured — the fallback says so instead. */}
               <span className="font-normal">
-                {registryError
+                {registryUnavailable
                   ? "built-in fallback — registry unavailable"
                   : `${runnableCount} runnable of ${listedCount} listed`}
               </span>
@@ -1151,9 +1157,9 @@ export function Composer({
               <span>Use ↑↓ to navigate • Tab to select • Esc to dismiss</span>
             </div>
           </div>
-          {registryError && (
+          {registryUnavailable && (
             <div className="px-3 py-1.5 border-b border-border/60 bg-destructive/10 text-[11px] text-destructive">
-              {registryError} — showing the built-in commands only.
+              {registryUnavailable} — showing the built-in commands only.
             </div>
           )}
           <div

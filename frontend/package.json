@@ -21,7 +21,8 @@
     "test:phoenix": "node --test tests/unit/phoenix/phoenix.test.mjs",
     "test:e2e": "playwright test",
     "coverage:phoenix": "node scripts/phoenix-coverage.mjs",
-    "verify": "pnpm typecheck && pnpm test && pnpm test:phoenix && pnpm test:branding && pnpm test:extra"
+    "verify": "pnpm typecheck && pnpm test && pnpm test:phoenix && pnpm test:branding && pnpm test:extra",
+    "verify:release": "pnpm verify && pnpm test:e2e"
   },
   "dependencies": {
     "@radix-ui/react-dropdown-menu": "^2.1.6",

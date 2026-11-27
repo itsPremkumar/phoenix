@@ -10,6 +10,20 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A 401 is an authentication verdict, not a permission verdict. Every client
+ * that goes through `req` publishes it so the session gate can revalidate the
+ * HttpOnly cookie instead of leaving an expired session looking "live".
+ */
+export const SESSION_EXPIRED_EVENT = "phoenix:session-expired";
+
+export function notifySessionExpired(reason?: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { reason: reason ?? null } }),
+  );
+}
+
 async function parseBody(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) return null;
@@ -38,7 +52,9 @@ export async function req<T = unknown>(path: string, init?: RequestInit, timeout
     if (ctrl.signal.aborted && !init?.signal?.aborted) {
       throw new ApiError(0, `Request timed out after ${Math.round(timeoutMs / 1000)}s — the server may be busy.`);
     }
-    throw new ApiError(err instanceof ApiClientError ? err.status : 0, err instanceof ApiClientError ? err.message : "Network error");
+    const status = err instanceof ApiClientError ? err.status : 0;
+    if (status === 401) notifySessionExpired("The backend rejected this browser session.");
+    throw new ApiError(status, err instanceof ApiClientError ? err.message : "Network error");
   } finally {
     clearTimeout(timer);
     init?.signal?.removeEventListener("abort", onCallerAbort);
@@ -59,12 +75,15 @@ export function send<T = unknown>(path: string, method: string, payload?: unknow
   }, timeoutMs);
 }
 
-/** Human-friendly message for catch blocks. */
+/** Human-friendly message for catch blocks. 401 and 403 are different verdicts. */
 export function errMsg(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 0) return err.message;
-    if (err.status === 401) return "Not allowed — this action needs different permissions.";
-    if (err.status === 403) return "Not allowed — this action needs admin rights or a feature flag.";
+    // 401 says *who* you are is no longer accepted; 403 says *what* you asked
+    // for is not permitted. Showing "different permissions" for an expired
+    // session sent operators to the wrong control for hours at a time.
+    if (err.status === 401) return "Your session has expired — sign in again to continue.";
+    if (err.status === 403) return "Not allowed — your account lacks permission for this action, or the feature is disabled.";
     if (err.status === 404) return "Not found — it may have been deleted.";
     return err.message;
   }

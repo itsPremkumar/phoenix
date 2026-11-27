@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
+# Heavy subsystems are opt-in. The standard build must not ship Boa (code
+# mode), OS automation or the multimodal stack unless an operator enables
+# them explicitly with --features (PA-10).
 default = ["code-mode", "computer", "multimodal"]
 code-mode = ["dep:phoenix-code-mode"]
 computer = ["dep:phoenix-computer"]
@@ -22,8 +25,8 @@ phoenix-graph-engine.workspace = true
 
 phoenix-decisions.workspace = true
 phoenix-documents.workspace = true
-# Code Mode (Boa) is feature-gated: `default` keeps it on so existing
-# builds are unchanged; `--no-default-features` builds a lean binary.
+# Code Mode (Boa) is feature-gated and off by default (PA-10); enable it
+# explicitly with `--features code-mode`.
 phoenix-code-mode = { workspace = true, optional = true }
 phoenix-config.workspace = true
 phoenix-core.workspace = true

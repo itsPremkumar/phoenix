@@ -45,6 +45,11 @@ const LEGACY_SCHEMA_INIT_ENV: &str = "PHOENIX_LEGACY_SCHEMA_INIT";
 /// Optional override for the location of `owner.json`.
 const OWNER_FILE_ENV: &str = "PHOENIX_OWNER_FILE";
 
+/// A database that cannot answer a trivial probe within this window is
+/// unhealthy. The trait implementation must fail closed on timeout — an
+/// `Ok(())` here would let the supervisor report a wedged store as green.
+const HEALTH_CHECK_TIMEOUT_MS: u64 = 500;
+
 /// Bootstrap table for the migration runner itself. It is intentionally
 /// defined here rather than in `config/migrations/`: it must exist before any
 /// migration can be applied. All product DDL still comes from the files.
@@ -170,6 +175,66 @@ fn load_owner_values() -> (String, String) {
         );
     }
     (local, legacy)
+}
+
+/// The owner value configured for *this process* (env override included).
+///
+/// Persisted repair markers and owner-scope repairs must use this value. The
+/// `LOCAL_OWNER_SCOPE` literal is only a compile-time fallback for callers
+/// that have no access to the resolver; using it here made an `owner.json`
+/// change invisible and silently left all existing rows under the old owner.
+pub fn configured_owner() -> String {
+    load_owner_values().0
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+/// Retention windows for the append-only tables. Overridable through the
+/// environment so an operator can shorten or lengthen the soak/retention
+/// policy without a rebuild. Messages default to a year, events to 90 days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionPolicy {
+    pub event_days: u64,
+    pub message_days: u64,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            event_days: env_u64("PHOENIX_RETENTION_EVENT_DAYS", 90),
+            message_days: env_u64("PHOENIX_RETENTION_MESSAGE_DAYS", 365),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PruneReport {
+    /// `(table, deleted_rows)` for every table that was visited.
+    pub deleted: Vec<(String, usize)>,
+}
+
+/// Result of a real SurrealDB durability barrier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointReport {
+    pub sequence: i64,
+    pub checkpointed_at: String,
+    /// SurrealDB (not Phoenix) owns the write-ahead log. This operation is a
+    /// committed barrier plus an auditable record; it never claims to issue
+    /// a SQLite `PRAGMA wal_checkpoint`.
+    pub engine_managed_wal: bool,
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct CheckpointRow {
+    key: String,
+    sequence: i64,
+    checkpointed_at: String,
 }
 
 fn epoch_millis_string() -> String {
@@ -366,9 +431,22 @@ impl SurrealEngine {
         }
 
         // TODO(phase4): legacy group-message migration runs in the facade crate.
-        if !self.owner_scope_is_repaired().await? {
-            self.repair_owner_scope().await?;
-            self.mark_owner_scope_repaired().await?;
+        let owner = configured_owner();
+        match self.owner_scope_repaired_owner().await? {
+            Some(previous) if previous == owner => {}
+            Some(previous) => {
+                tracing::warn!(
+                    previous = %previous,
+                    configured = %owner,
+                    "the configured owner changed since the last boot; repairing owner scope"
+                );
+                self.repair_owner_scope_from(&previous, &owner).await?;
+                self.mark_owner_scope_repaired(&owner).await?;
+            }
+            None => {
+                self.repair_owner_scope(&owner).await?;
+                self.mark_owner_scope_repaired(&owner).await?;
+            }
         }
         self.repair_memory_defaults().await?;
         if legacy_schema_init_enabled()
@@ -517,7 +595,8 @@ impl SurrealEngine {
         .await
     }
 
-    pub async fn repair_owner_scope(&self) -> SurrealResult<()> {
+    /// Repair the historical `local` owner label to the configured owner.
+    pub async fn repair_owner_scope(&self, configured_owner: &str) -> SurrealResult<()> {
         const LEGACY_LABEL: &str = "local";
 
         let existing = self.table_names().await?;
@@ -526,7 +605,7 @@ impl SurrealEngine {
             if columns.is_empty() || !existing.iter().any(|name| name == &table) {
                 continue;
             }
-            self.resolve_owner_duplicates(&table, &columns, LEGACY_LABEL)
+            self.resolve_owner_duplicates(&table, &columns, LEGACY_LABEL, configured_owner)
                 .await?;
         }
 
@@ -538,7 +617,7 @@ impl SurrealEngine {
             self.execute_with(
                 &statement,
                 vec![
-                    ("owner", value(crate::LOCAL_OWNER_SCOPE)),
+                    ("owner", value(configured_owner)),
                     ("legacy", value(LEGACY_LABEL)),
                 ],
             )
@@ -547,7 +626,40 @@ impl SurrealEngine {
         Ok(())
     }
 
-    async fn owner_scope_is_repaired(&self) -> SurrealResult<bool> {
+    /// Repair rows written under a previously configured owner after
+    /// `owner.json` (or its env override) changed. Both the key-bearing and
+    /// plain owner-scoped tables are rewritten so reads scoped to the new
+    /// owner see the data again.
+    async fn repair_owner_scope_from(&self, previous: &str, current: &str) -> SurrealResult<()> {
+        if previous.trim().is_empty() || previous == current {
+            return Ok(());
+        }
+        let existing = self.table_names().await?;
+        let mut tables = schema::owner_scoped_tables();
+        for (table, _) in schema::owner_scoped_keys() {
+            tables.push(table);
+        }
+        for table in tables {
+            if !existing.iter().any(|name| name == &table) {
+                continue;
+            }
+            let statement =
+                format!("UPDATE {table} SET owner_id = $current WHERE owner_id = $previous;");
+            self.execute_with(
+                &statement,
+                vec![
+                    ("current", value(current)),
+                    ("previous", value(previous)),
+                ],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Owner recorded by the last successful repair. `None` means the marker
+    /// has never been written (fresh database).
+    async fn owner_scope_repaired_owner(&self) -> SurrealResult<Option<String>> {
         let row: Option<EngineMarker> = self
             .db
             .select(surrealdb::types::RecordId::new(
@@ -556,10 +668,12 @@ impl SurrealEngine {
             ))
             .await
             .map_err(|error| SurrealError::Query(format!("cannot read the marker: {error}")))?;
-        Ok(row.and_then(|row| row.value).as_deref() == Some(crate::LOCAL_OWNER_SCOPE))
+        Ok(row
+            .and_then(|row| row.value)
+            .filter(|value| !value.trim().is_empty()))
     }
 
-    async fn mark_owner_scope_repaired(&self) -> SurrealResult<()> {
+    async fn mark_owner_scope_repaired(&self, configured_owner: &str) -> SurrealResult<()> {
         let _: Option<EngineMarker> = self
             .db
             .upsert(surrealdb::types::RecordId::new(
@@ -568,7 +682,7 @@ impl SurrealEngine {
             ))
             .content(EngineMarker {
                 key: "owner_scope".to_string(),
-                value: Some(crate::LOCAL_OWNER_SCOPE.to_string()),
+                value: Some(configured_owner.to_string()),
             })
             .await
             .map_err(|error| {
@@ -602,6 +716,7 @@ impl SurrealEngine {
         table: &str,
         columns: &[String],
         legacy: &str,
+        configured_owner: &str,
     ) -> SurrealResult<()> {
         let legacy_rows: Vec<serde_json::Value> = self
             .query_with(
@@ -615,7 +730,7 @@ impl SurrealEngine {
         let canonical_rows: Vec<serde_json::Value> = self
             .query_with(
                 &format!("SELECT * FROM {table} WHERE owner_id = $owner;"),
-                vec![("owner", value(crate::LOCAL_OWNER_SCOPE))],
+                vec![("owner", value(configured_owner))],
             )
             .await?;
 
@@ -643,7 +758,7 @@ impl SurrealEngine {
                 _ => false,
             };
             let (owner, values) = if legacy_wins {
-                (crate::LOCAL_OWNER_SCOPE.to_string(), row_key(other, &logical))
+                (configured_owner.to_string(), row_key(other, &logical))
             } else {
                 (legacy.to_string(), Some(key))
             };
@@ -860,12 +975,31 @@ impl SurrealEngine {
         >,
     {
         let client: Db = (*self.db).clone();
-        let mut transaction = client
-            .begin()
-            .await
-            .map_err(|error| SurrealError::Transaction(format!("cannot begin: {error}")))?;
+        // `body` is FnOnce, so it runs exactly once. Bounded retry with jitter
+        // covers the two points where SurrealDB can report a transaction
+        // conflict without re-running any writes (begin/commit).
+        let mut attempt = 1;
+        let mut transaction = loop {
+            // `begin` consumes the handle; clone per attempt so retry is possible.
+            match client.clone().begin().await {
+                Ok(transaction) => break transaction,
+                Err(error) => {
+                    if !is_retryable_conflict(&error.to_string())
+                        || attempt >= MAX_CONFLICT_ATTEMPTS
+                    {
+                        return Err(SurrealError::Transaction(format!(
+                            "cannot begin after {attempt} attempt(s): {error}"
+                        )));
+                    }
+                    tokio::time::sleep(conflict_retry_delay(attempt)).await;
+                    attempt += 1;
+                }
+            }
+        };
         match body(&mut transaction).await {
             Ok(value) => {
+                // Commit consumes the transaction; a conflict cannot be
+                // replayed without re-running `body`, so report it honestly.
                 transaction.commit().await.map_err(|error| {
                     SurrealError::Transaction(format!("cannot commit: {error}"))
                 })?;
@@ -876,6 +1010,88 @@ impl SurrealEngine {
                 Err(error)
             }
         }
+    }
+
+    /// Establish a durable recovery point in SurrealDB.
+    ///
+    /// SurrealDB has no SQLite-style WAL checkpoint statement: its storage
+    /// engine owns the WAL. This operation writes a monotonically increasing
+    /// checkpoint record inside a committed SurrealQL transaction, which
+    /// forces all earlier writes in this session to be committed and leaves
+    /// an auditable barrier. Callers must describe it accurately — it does
+    /// not truncate a WAL file.
+    pub async fn checkpoint(&self) -> SurrealResult<CheckpointReport> {
+        let id = surrealdb::types::RecordId::new("engine_checkpoint", "last");
+        let at = epoch_millis_string();
+        let row: CheckpointRow = self
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("UPSERT $id SET key = 'last', sequence = IF sequence = NONE THEN 1 ELSE sequence + 1 END, checkpointed_at = $at RETURN AFTER;")
+                        .bind(("id", value(id.clone())))
+                        .bind(("at", value(at.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
+                        })?;
+                    let rows: Vec<CheckpointRow> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode the checkpoint record: {error}"))
+                    })?;
+                    rows.into_iter().next().ok_or_else(|| {
+                        SurrealError::Record("checkpoint write returned no record".into())
+                    })
+                })
+            })
+            .await?;
+        Ok(CheckpointReport {
+            sequence: row.sequence,
+            checkpointed_at: row.checkpointed_at,
+            engine_managed_wal: true,
+        })
+    }
+
+    /// Delete expired rows from the high-volume append-only tables.
+    ///
+    /// Bounded per table (`max_per_table`) so a single recovery pass cannot
+    /// balloon memory or hold one transaction for hours. Owner-scoped and
+    /// backed by the `(owner_id, created_at)` indexes from migration 0024.
+    pub async fn prune_expired(
+        &self,
+        owner_id: &str,
+        policy: RetentionPolicy,
+        max_per_table: usize,
+    ) -> SurrealResult<PruneReport> {
+        let event_window = format!("{}d", policy.event_days);
+        let message_window = format!("{}d", policy.message_days);
+        let limit = max_per_table.clamp(1, 100_000) as i64;
+        let mut report = PruneReport::default();
+        for (table, window) in [
+            ("message", message_window.as_str()),
+            ("agent_message", message_window.as_str()),
+            ("audit_event", event_window.as_str()),
+            ("usage_record", event_window.as_str()),
+            ("run_event", event_window.as_str()),
+            ("task_event", event_window.as_str()),
+            ("workforce_event", event_window.as_str()),
+            ("ops_notification", event_window.as_str()),
+        ] {
+            // `window` is generated from a u64, so it cannot inject SQL.
+            let statement = format!(
+                "DELETE FROM {table} WHERE owner_id = $owner AND created_at < time::now() - {window} LIMIT $limit RETURN BEFORE;"
+            );
+            let rows: Vec<serde_json::Value> = self
+                .query_with(
+                    &statement,
+                    vec![("owner", value(owner_id)), ("limit", value(limit))],
+                )
+                .await?;
+            report.deleted.push((table.to_string(), rows.len()));
+        }
+        Ok(report)
     }
 
     pub async fn shutdown(&self) -> SurrealResult<()> {
@@ -916,7 +1132,7 @@ impl crate::StorageHealthRepository for SurrealEngine {
 
     async fn health_check(&self) -> phoenix_core::Result<()> {
         match tokio::time::timeout(
-            std::time::Duration::from_millis(500),
+            std::time::Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS),
             SurrealEngine::health_check(self),
         )
         .await
@@ -924,9 +1140,10 @@ impl crate::StorageHealthRepository for SurrealEngine {
             Ok(result) => {
                 result.map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))
             }
-            Err(_elapsed) => {
-                Ok(())
-            }
+            Err(elapsed) => Err(phoenix_core::PhoenixError::Storage(format!(
+                "database health check timed out after {}ms: {elapsed}",
+                HEALTH_CHECK_TIMEOUT_MS
+            ))),
         }
     }
 }
@@ -998,6 +1215,33 @@ async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surr
 fn retry_delay(attempt: u32) -> std::time::Duration {
     let exponential = OPEN_RETRY_BASE_MS.saturating_mul(1u64 << (attempt - 1).min(6));
     std::time::Duration::from_millis(exponential.min(OPEN_RETRY_MAX_MS))
+}
+
+const MAX_CONFLICT_ATTEMPTS: u32 = 4;
+
+fn is_retryable_conflict(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "write conflict",
+        "transaction conflict",
+        "can be retried",
+        "concurrent transaction",
+        "too many concurrent",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+fn conflict_retry_delay(attempt: u32) -> std::time::Duration {
+    let exponential = 20u64.saturating_mul(1u64 << (attempt - 1).min(4));
+    // Jitter from the monotonic clock keeps concurrent writers from retrying
+    // in lockstep. No RNG dependency and no shared state.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as u64;
+    let jitter = nanos % 25;
+    std::time::Duration::from_millis(exponential.min(400) + jitter)
 }
 
 fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> bool {
@@ -1100,4 +1344,38 @@ fn row_stamp(row: &serde_json::Value) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_policy_has_finite_defaults() {
+        let policy = RetentionPolicy::default();
+        assert!(policy.event_days > 0 && policy.message_days >= policy.event_days);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_writes_a_monotonic_durable_record() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("the in-memory engine opens and applies every migration");
+        let first = engine.checkpoint().await.expect("first checkpoint");
+        let second = engine.checkpoint().await.expect("second checkpoint");
+        assert_eq!(second.sequence, first.sequence + 1);
+        assert!(second.engine_managed_wal);
+        assert!(engine.health_check().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn prune_expired_is_owner_scoped_and_bounded() {
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let report = engine
+            .prune_expired("owner-a", RetentionPolicy::default(), 10)
+            .await
+            .expect("prune succeeds on an empty schema");
+        assert_eq!(report.deleted.len(), 8);
+        assert!(report.deleted.iter().all(|(_, count)| *count == 0));
+    }
 }

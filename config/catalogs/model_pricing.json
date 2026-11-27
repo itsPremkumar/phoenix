@@ -1,0 +1,51 @@
+{
+  "_comment": "Config-driven pricing/free markers for phoenix-core::cost. Rules are evaluated in order; first match wins. Values mirror the catalog's public pricing metadata, not code heuristics.",
+  "fallback": {
+    "input_per_million": 3.0,
+    "output_per_million": 15.0,
+    "cache_read_per_million": 3.0
+  },
+  "families": [
+    {
+      "contains": "claude-opus",
+      "cost": { "input_per_million": 15.0, "output_per_million": 75.0, "cache_read_per_million": 1.5 }
+    },
+    {
+      "contains": "claude-sonnet",
+      "cost": { "input_per_million": 3.0, "output_per_million": 15.0, "cache_read_per_million": 0.3 }
+    },
+    {
+      "contains": "claude-haiku",
+      "cost": { "input_per_million": 0.8, "output_per_million": 4.0, "cache_read_per_million": 0.08 }
+    },
+    {
+      "contains": "gpt-5",
+      "cost": { "input_per_million": 1.25, "output_per_million": 10.0, "cache_read_per_million": 0.125 }
+    },
+    {
+      "contains": "gpt-4o",
+      "cost": { "input_per_million": 2.5, "output_per_million": 10.0, "cache_read_per_million": 1.25 }
+    },
+    {
+      "contains": "o1",
+      "cost": { "input_per_million": 15.0, "output_per_million": 60.0, "cache_read_per_million": 7.5 }
+    },
+    {
+      "contains": "o3",
+      "cost": { "input_per_million": 15.0, "output_per_million": 60.0, "cache_read_per_million": 7.5 }
+    },
+    {
+      "contains": "o4",
+      "cost": { "input_per_million": 15.0, "output_per_million": 60.0, "cache_read_per_million": 7.5 }
+    },
+    {
+      "contains": "gpt-3.5",
+      "cost": { "input_per_million": 0.5, "output_per_million": 1.5, "cache_read_per_million": 0.5 }
+    },
+    {
+      "contains": "gemini",
+      "cost": { "input_per_million": 1.25, "output_per_million": 5.0, "cache_read_per_million": 0.3125 }
+    }
+  ],
+  "free_markers": ["ollama", "llama.cpp", "lmstudio", "lm-studio", ":free", "/free", "-local", "local-"]
+}

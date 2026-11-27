@@ -2,7 +2,7 @@
 
 import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Settings,
   Server,
@@ -41,7 +41,10 @@ import {
 import { fetchOpsStatus, fetchOpsVersion, fetchFeatures, FeatureFlags, fetchEvolutionIdentity, EvolutionIdentity } from "@/lib/workspace";
 import { probeAll, Probe } from "@/lib/system";
 import { applyDensity, applyThemeMode, isThemeMode } from "@/lib/theme";
-import { getServerPreference, saveServerPreference } from "@/lib/preferences";
+import {
+  readServerPreference,
+  writeServerPreference,
+} from "@/lib/preferences";
 import { clearLocalStore } from "@/lib/history-store";
 import { FALLBACK_LABELS, modelEffortLadder } from "@/lib/reasoning-effort";
 import { ModelCapabilityBadges } from "@/components/ModelCapabilityBadges";
@@ -207,50 +210,67 @@ export function SettingsSection({
    * blocked localStorage is disclosed rather than being reported as a success
    * the operator will never see reflected.
    */
-  const saveOperatorName = () => {
-    const ok = writeOperatorName(operatorDraft);
+  const saveOperatorName = async () => {
+    const requested = operatorDraft;
+    const ok = await writeOperatorName(requested);
     if (!ok) {
-      flash("Couldn't save your name — this browser is blocking local storage.");
+      setOperatorDraft(currentOperatorIdentity().name ?? "");
+      flash("Couldn't save your name — the backend did not confirm the write.");
       return;
     }
     setOperatorDraft(currentOperatorIdentity().name ?? "");
-    flash(operatorDraft.trim() ? "Name saved in this browser." : "Name cleared.");
+    flash(requested.trim() ? "Name saved." : "Name cleared.");
   };
 
-  const clearOperatorName = () => {
-    setOperatorDraft("");
-    const ok = writeOperatorName(null);
-    flash(ok ? "Name cleared." : "Couldn't clear your name — local storage is blocked.");
+  const clearOperatorName = async () => {
+    const ok = await writeOperatorName(null);
+    setOperatorDraft(currentOperatorIdentity().name ?? "");
+    flash(ok ? "Name cleared." : "Couldn't clear your name — the backend did not confirm the write.");
   };
-  const [streamSpeed, setStreamSpeed] = useState<string>("normal");
   const [compactDensity, setCompactDensity] = useState<boolean>(false);
-  const [codeHighlightTheme, setCodeHighlightTheme] = useState<string>("github-dark");
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Owned timer: a newer notice cancels the older one, and unmount cancels
+  // both so no setState lands on a removed tree.
+  const noticeTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
 
   const flash = (msg: string) => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 4000);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, 4000);
   };
 
-  // Load preferences from SurrealDB (`/api/preferences/*`).
+  // Load preferences from SurrealDB (`/api/preferences/*`). Reads are tri-state:
+  // a failed read keeps the current UI and names the reason instead of silently
+  // resetting theme, density or model to a default nobody chose.
   useEffect(() => {
     void Promise.all([
-      getServerPreference<{ mode?: string }>("ui.theme"),
-      getServerPreference<{ density?: string }>("ui.density"),
-      getServerPreference<{ selected_model?: string | null }>("composer.model"),
-    ]).then(([themePref, densityPref, modelPref]) => {
-      const storedTheme = themePref?.mode;
-      setThemeMode(isThemeMode(storedTheme) ? storedTheme : "system");
-      const compact = densityPref?.density === "compact";
-      setCompactDensity(compact);
-      // The checkbox used to flip while the layout stayed comfortable; apply
-      // the persisted density on load too.
-      applyDensity(compact ? "compact" : "comfortable");
-      if (modelPref?.selected_model) {
-        setSelectedModel(modelPref.selected_model);
-      }
+      readServerPreference<{ mode?: string }>("ui.theme"),
+      readServerPreference<{ density?: string }>("ui.density"),
+      readServerPreference<{ selected_model?: string | null }>("composer.model"),
+    ]).then(([theme, density, model]) => {
+      const reasons: string[] = [];
+      if (theme.ok && theme.value?.mode && isThemeMode(theme.value.mode)) {
+        setThemeMode(theme.value.mode);
+      } else if (!theme.ok) reasons.push(`theme: ${theme.reason}`);
+      if (density.ok && density.value?.density) {
+        const compact = density.value.density === "compact";
+        setCompactDensity(compact);
+        // The checkbox used to flip while the layout stayed comfortable; apply
+        // the persisted density on load too.
+        applyDensity(compact ? "compact" : "comfortable");
+      } else if (!density.ok) reasons.push(`density: ${density.reason}`);
+      if (model.ok && model.value?.selected_model) {
+        setSelectedModel(model.value.selected_model);
+      } else if (!model.ok) reasons.push(`model: ${model.reason}`);
+      if (reasons.length > 0) setError(`Could not read preferences (${reasons.join("; ")}). Current settings kept.`);
     });
   }, []);
 
@@ -270,26 +290,59 @@ export function SettingsSection({
     };
   }, []);
 
-  const handleThemeChange = (mode: string) => {
+  const handleThemeChange = async (mode: string) => {
     const nextMode = isThemeMode(mode) ? mode : "system";
+    const previous = themeMode;
     setThemeMode(nextMode);
-    void saveServerPreference("ui.theme", { mode: nextMode });
+    applyThemeMode(nextMode);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("phoenix:theme-changed", { detail: { mode: nextMode } }));
     }
-    applyThemeMode(nextMode);
-    flash(`Theme switched to ${nextMode === "system" ? "System (match OS)" : `${nextMode} mode`}.`);
+    try {
+      await writeServerPreference("ui.theme", { mode: nextMode }, () => {
+        setThemeMode(previous);
+        applyThemeMode(isThemeMode(previous) ? previous : "system");
+        window.dispatchEvent(new CustomEvent("phoenix:theme-changed", { detail: { mode: previous } }));
+      });
+      flash(`Theme switched to ${nextMode === "system" ? "System (match OS)" : `${nextMode} mode`}.`);
+    } catch {
+      flash(`Theme could not be saved. Kept ${previous}.`);
+    }
   };
 
-  const handleDensityChange = (compact: boolean) => {
+  const handleDensityChange = async (compact: boolean) => {
+    const previous = compactDensity;
     setCompactDensity(compact);
     const mode = compact ? "compact" : "comfortable";
     applyDensity(mode);
-    void saveServerPreference("ui.density", { density: mode });
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("phoenix:density-changed", { detail: { mode } }));
+    try {
+      await writeServerPreference("ui.density", { density: mode }, () => {
+        setCompactDensity(previous);
+        applyDensity(previous ? "compact" : "comfortable");
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("phoenix:density-changed", { detail: { mode } }));
+      }
+      flash(`Interface density set to ${compact ? "Compact" : "Comfortable"}.`);
+    } catch {
+      flash(`Density could not be saved. Kept ${previous ? "Compact" : "Comfortable"}.`);
     }
-    flash(`Interface density set to ${compact ? "Compact" : "Comfortable"}.`);
+  };
+
+  /** Optimistically select a model, then confirm it; roll back on rejection. */
+  const selectModel = async (id: string, label: string) => {
+    const previous = selectedModel;
+    setSelectedModel(id);
+    onModelChange?.(id);
+    try {
+      await writeServerPreference("composer.model", { selected_model: id }, () => {
+        setSelectedModel(previous);
+        onModelChange?.(previous);
+      });
+      flash(`Switched active model to ${label}.`);
+    } catch {
+      flash(`Model change could not be saved. Kept ${previous}.`);
+    }
   };
 
   const loadData = async () => {
@@ -818,12 +871,7 @@ export function SettingsSection({
                                 <button
                                   key={dm.id}
                                   type="button"
-                                  onClick={() => {
-                                    setSelectedModel(dm.id);
-                                    void saveServerPreference("composer.model", { selected_model: dm.id });
-                                    if (onModelChange) onModelChange(dm.id);
-                                    flash(`Switched active model to ${dm.name}`);
-                                  }}
+                                  onClick={() => void selectModel(dm.id, dm.name)}
                                   className={`text-[10px] px-2 py-0.5 rounded-md font-mono transition-colors border ${
                                     isThisModelSelected
                                       ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
@@ -1049,10 +1097,14 @@ export function SettingsSection({
                       api_key: customApiKey.trim() || "ollama",
                     });
                     const targetId = customModelId.trim();
-                    flash(`✅ Added custom model ${targetId}!`);
+                    const previousModel = selectedModel;
                     setSelectedModel(targetId);
-                    void saveServerPreference("composer.model", { selected_model: targetId });
-                    if (onModelChange) onModelChange(targetId);
+                    onModelChange?.(targetId);
+                    await writeServerPreference("composer.model", { selected_model: targetId }, () => {
+                      setSelectedModel(previousModel);
+                      onModelChange?.(previousModel);
+                    });
+                    flash(`✅ Added custom model ${targetId}!`);
                     setCustomModelId("");
                     setCustomDisplayName("");
                     await loadData();
@@ -1175,12 +1227,7 @@ export function SettingsSection({
                         key={m.id}
                         selected={isSelected}
                         ariaLabel={`Select model ${m.name}`}
-                        onSelect={() => {
-                          setSelectedModel(m.id);
-                          void saveServerPreference("composer.model", { selected_model: m.id });
-                          if (onModelChange) onModelChange(m.id);
-                          flash(`Switched primary model to ${m.name}`);
-                        }}
+                        onSelect={() => void selectModel(m.id, m.name)}
                         // This card was a `<div onClick>`, which is not a
                         // control: not focusable, absent from the tab order,
                         // and not activatable with Enter or Space. Choosing the

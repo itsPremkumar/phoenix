@@ -171,6 +171,48 @@ impl EvolutionConfig {
                 "max_concurrent_jobs must be at least one".into(),
             ));
         }
+        // `default-chat` is a session/thread naming token, not a model id. It
+        // was shipped as eval_model and failed on the first model call; refuse
+        // it here so the misconfiguration is reported at load/run start.
+        for (role, model) in [
+            ("optimizer", &self.optimizer_model),
+            ("eval", &self.eval_model),
+            ("judge", &self.judge_model),
+        ] {
+            if model.trim() == "default-chat" {
+                return Err(EvolutionError::Config(format!(
+                    "evolution.{role}_model is `default-chat`, which is not a configured model id"
+                )));
+            }
+            if model.chars().any(char::is_whitespace) {
+                return Err(EvolutionError::Config(format!(
+                    "evolution.{role}_model must be a single model id"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate every resolved model id against the configured model catalog.
+    /// Callers should invoke this at config load and again at run start so an
+    /// unconfigured id fails before any model call is attempted.
+    pub fn validate_model_ids(&self, configured: &[String]) -> Result<()> {
+        for (role, model) in [
+            ("optimizer", self.optimizer_model()),
+            ("eval", &self.eval_model),
+            ("judge", self.judge_model()),
+        ] {
+            if model.trim().is_empty() {
+                return Err(EvolutionError::Config(format!(
+                    "evolution.{role}_model is not configured"
+                )));
+            }
+            if !configured.iter().any(|id| id.as_str() == model) {
+                return Err(EvolutionError::Config(format!(
+                    "evolution.{role}_model `{model}` is not in the configured model catalog"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -230,6 +272,32 @@ mod tests {
     #[test]
     fn the_default_configuration_is_valid() {
         assert!(EvolutionConfig::default().validate().is_ok());
+    }
+
+    #[test]
+    fn an_unconfigured_placeholder_model_is_refused_at_validation() {
+        let config = EvolutionConfig {
+            eval_model: "default-chat".into(),
+            ..Default::default()
+        };
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("default-chat"), "{error}");
+    }
+
+    #[test]
+    fn every_resolved_model_id_must_exist_in_the_catalog() {
+        let config = EvolutionConfig {
+            eval_model: "eval-model".into(),
+            ..Default::default()
+        };
+        let catalog = ["eval-model".to_string()];
+        config.validate_model_ids(&catalog).unwrap();
+        assert!(config.validate_model_ids(&[]).is_err());
+        let missing = EvolutionConfig {
+            eval_model: "not-configured".into(),
+            ..Default::default()
+        };
+        assert!(missing.validate_model_ids(&catalog).is_err());
     }
 
     #[test]

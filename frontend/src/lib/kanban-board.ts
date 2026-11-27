@@ -167,10 +167,12 @@ export function loadCards(): Card[] {
 /** Hydrate the Kanban card store from SurrealDB `operator_pref` (`ui.kanban_cards`). */
 export async function hydrateKanbanCards(): Promise<Card[]> {
   try {
-    const { getServerPreference } = await import("./preferences");
-    const pref = await getServerPreference<{ cards?: Card[] }>(KANBAN_PREF_NS);
-    if (pref && Array.isArray(pref.cards)) {
-      inMemoryCards = pref.cards.slice(0, MAX_CARDS);
+    const { readServerPreference } = await import("./preferences");
+    const result = await readServerPreference<{ cards?: Card[] }>(KANBAN_PREF_NS);
+    // A failed read keeps the existing board; it is not an empty board.
+    if (!result.ok) return loadCards();
+    if (result.value && Array.isArray(result.value.cards)) {
+      inMemoryCards = result.value.cards.slice(0, MAX_CARDS);
     }
   } catch {
     // Keep existing in-memory state when server is unreachable.
@@ -179,9 +181,13 @@ export async function hydrateKanbanCards(): Promise<Card[]> {
 }
 
 function write(cards: Card[]): void {
+  const previous = inMemoryCards;
   inMemoryCards = cards.slice(0, MAX_CARDS);
   void import("./preferences")
-    .then(({ saveServerPreference }) => saveServerPreference(KANBAN_PREF_NS, { cards: inMemoryCards }))
+    .then(({ writeServerPreference }) =>
+      writeServerPreference(KANBAN_PREF_NS, { cards: inMemoryCards }, () => {
+        inMemoryCards = previous;
+      }))
     .catch(() => {});
 }
 
@@ -207,9 +213,13 @@ export function deleteCard(id: string): Card[] {
 }
 
 export function clearBoard(): void {
+  const previous = inMemoryCards;
   inMemoryCards = [];
   void import("./preferences")
-    .then(({ saveServerPreference }) => saveServerPreference(KANBAN_PREF_NS, { cards: [] }))
+    .then(({ writeServerPreference }) =>
+      writeServerPreference(KANBAN_PREF_NS, { cards: [] }, () => {
+        inMemoryCards = previous;
+      }))
     .catch(() => {});
 }
 

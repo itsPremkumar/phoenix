@@ -1,9 +1,24 @@
 #!/usr/bin/env bash
 # One-line binary installer for Phoenix on macOS and Linux.
-# Usage: curl -fsSL https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.sh | sh
+# Usage: PHOENIX_REPO_SLUG=owner/repo sh -c "$(curl -fsSL <raw-installer-url>)"
+# The repository slug comes from config/repo.json (source checkout) or the
+# PHOENIX_REPO_SLUG override (curl-piped installs); it is never embedded here.
 set -euo pipefail
 
-REPO="itsPremkumar/phoenix"
+REPO="${PHOENIX_REPO_SLUG:-}"
+if [ -z "$REPO" ]; then
+  for candidate in "config/repo.json" "$(cd "$(dirname "$0")" && pwd)/config/repo.json"; do
+    if [ -f "$candidate" ]; then
+      REPO="$(grep -o '"slug"[[:space:]]*:[[:space:]]*"[^"]*"' "$candidate" |
+        head -n 1 | sed 's/.*"slug"[[:space:]]*:[[:space:]]*"//; s/"$//')"
+      break
+    fi
+  done
+fi
+if [ -z "$REPO" ]; then
+  echo "Phoenix repository slug is unknown. Set PHOENIX_REPO_SLUG to owner/repo (e.g. your fork)." >&2
+  exit 1
+fi
 INSTALL_DIR="${PHOENIX_INSTALL_DIR:-${HOME}/.local/bin}"
 CONFIG_DIR="${PHOENIX_CONFIG_DIR:-${HOME}/.config/phoenix}"
 # Bootstrap defaults only; operators can override without editing the script.

@@ -10,7 +10,9 @@ pub mod migrations;
 
 pub const EMBEDDING_DIMENSION: usize = 384;
 
-pub const SCHEMA_REVISION: u32 = 1;
+/// Bumped whenever a migration changes on-disk layout. Backups carry this
+/// revision so a restore can reject data from a newer schema.
+pub const SCHEMA_REVISION: u32 = 2;
 
 pub const MEMORY_TABLE: &str = "memory_item";
 pub const MEMORY_VECTOR_TABLE: &str = "memory_vector";

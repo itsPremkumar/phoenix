@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use phoenix_config::Config;
 
-const DATABASE_VERSION: &str = "4.0.1";
+// The version comes from config/versions.json through the shared resolver.
+// There is deliberately no second version literal in this module.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -50,12 +51,13 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         return Err("managed local SurrealDB runs unauthenticated on loopback; remove database.surreal credentials or configure database.surreal.endpoint to use an external authenticated server".into());
     }
 
-    let executable = match find_surreal_executable() {
+    let version = phoenix_config::versions::surrealdb_version();
+    let executable = match find_surreal_executable(version) {
         Some(executable) => executable,
-        None if std::env::var_os("PHOENIX_SURREAL_INSTALLER").is_some() => install_surrealdb()?,
-        None => return Err("SurrealDB is not installed. Install it with `iwr https://windows.surrealdb.com -useb | iex`, then restart Phoenix.".into()),
+        None if std::env::var_os("PHOENIX_SURREAL_INSTALLER").is_some() => install_surrealdb(version)?,
+        None => return Err(format!("SurrealDB {version} is not installed. Install it with `iwr https://windows.surrealdb.com -useb | iex`, then restart Phoenix.").into()),
     };
-    verify_version(&executable)?;
+    verify_version(&executable, version)?;
 
     std::fs::create_dir_all(&data_path)?;
     let port = reserve_loopback_port()?;
@@ -124,7 +126,14 @@ fn command_prefix(executable: &Path) -> Vec<&'static str> {
     }
 }
 
-fn find_surreal_executable() -> Option<PathBuf> {
+/// Versioned component directory used by the SurrealDB Windows installer.
+fn surreal_component_path(base: &Path, version: &str) -> PathBuf {
+    base.join(".surrealdb/components/db")
+        .join(version)
+        .join("surreal-db.exe")
+}
+
+fn find_surreal_executable(version: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(path);
     }
@@ -143,18 +152,19 @@ fn find_surreal_executable() -> Option<PathBuf> {
     [
         std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
         std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
-        std::env::var_os("USERPROFILE").map(|p| {
-            PathBuf::from(p).join(".surrealdb/components/db/4.0.1/surreal-db.exe")
-        }),
+        std::env::var_os("USERPROFILE").map(|p| surreal_component_path(Path::new(&p), version)),
     ].into_iter().flatten().find(|path| path.is_file())
 }
 
-fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let installer = std::env::var_os("PHOENIX_SURREAL_INSTALLER").map(PathBuf::from)
         .filter(|path| path.is_file())
         .ok_or("bundled SurrealDB installer is unavailable")?;
     #[cfg(not(windows))]
-    return Err("automatic SurrealDB installation is currently supported only on Windows".into());
+    {
+        let _ = (installer, version);
+        return Err("automatic SurrealDB installation is currently supported only on Windows".into());
+    }
     #[cfg(windows)]
     {
         // creation_flags is provided by CommandExt and is only available
@@ -163,17 +173,17 @@ fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
 
         let status = Command::new("powershell.exe")
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(installer).arg("-Version").arg(DATABASE_VERSION)
+            .arg(installer).arg("-Version").arg(version)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW).status()?;
         if !status.success() {
             return Err(format!("SurrealDB installer failed ({status})").into());
         }
-        find_surreal_executable().ok_or_else(|| "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found".into())
+        find_surreal_executable(version).ok_or_else(|| "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found".into())
     }
 }
 
-fn verify_version(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn verify_version(executable: &Path, required_version: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut command = Command::new(executable);
     command.args(command_prefix(executable));
     command.arg("--version");
@@ -184,8 +194,8 @@ fn verify_version(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let output = command.output()?;
     let version = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !version.contains(DATABASE_VERSION) {
-        return Err(format!("SurrealDB {DATABASE_VERSION} is required; found {}", version.trim()).into());
+    if !output.status.success() || !version.contains(required_version) {
+        return Err(format!("SurrealDB {required_version} is required; found {}", version.trim()).into());
     }
     Ok(())
 }
@@ -220,6 +230,19 @@ mod tests {
             .err()
             .expect("managed local sidecar must reject credentials");
         assert!(err.to_string().contains("unauthenticated"));
+    }
+
+    #[test]
+    fn the_discovered_component_path_uses_the_configured_version() {
+        let path = surreal_component_path(Path::new("/home/operator"), "9.8.7");
+        let expected = Path::new("/home/operator")
+            .join(".surrealdb")
+            .join("components")
+            .join("db")
+            .join("9.8.7")
+            .join("surreal-db.exe");
+        assert_eq!(path, expected);
+        assert!(!phoenix_config::versions::surrealdb_version().is_empty());
     }
 
     #[test]

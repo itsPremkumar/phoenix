@@ -364,3 +364,41 @@ reviewed source is not the binary actually running.
 
 **Remediation:** see `PRODUCTION_REMEDIATION_PLAN.md` for the dependency-ordered wave plan,
 per-finding fix designs, regression tests, gates, build-install gate and 30–90 day soak protocol.
+
+---
+
+## 7. Implementation pass (7 parallel agents, 2026-11-27)
+
+All seven implementation agents completed. Parent integrated cross-scope patches (serve.rs usage
+sink + persistence + owner literals, model fallbacks, frontend missing-dist path, CLI feature
+defaults, eval model, catch-up grace, probe port/token placeholders, installer slug, seed marker,
+transaction retry ownership fix). Status by domain:
+
+| Domain | Fixed | Partial / deferred |
+|---|---|---|
+| Service lifecycle | AUTO-03, SL-01/02/03/04/05/06/08/13/14/15/16, HC-09 | SL-07 (SYSTEM task implemented; out-of-box scope still user), SL-11 (documented not gated), SL-12 (supervisor side; sidecar marker pending) |
+| Honesty / selfheal | AL-01/02/03/04/07/08/09, AUTO-04, DL-01/02/03/04 | AL-05/AL-06 (typed nullable usage/cost; honest flags added), DL-05 (confidence defaults) |
+| Plugins | PA-02/03/04/05/06/07/08/13 | PA-01 (automation card path), PA-09/10/11 (cross-scope), PA-14 (docs/report) |
+| Storage | S-01/02/04/06/10/11/14/15/18, S-17 (parent) | S-03/07/08/09/12/13/16/19 (owner-scoped call sites, quiesced export, durable counters wired partially) |
+| Hardcoding | HC-01/02/05/06/07/08/12/13/14/15/18, HC-04/16 (parent) | HC-03/10/11/17 (duplicate resolvers, some allowlisted literals) |
+| Frontend | FE-02/03/04/05/06/07/08/09/10/11/12/14, FE-01 (parent) | FE-13 (documented boundary; 401 preference not implemented) |
+| Autonomy | AUTO-01/02/05/06/08/09/11/12/13/14/17/19, AUTO-10 (parent config) | AUTO-15 (needs policy-gated auto-review), AUTO-16 (evolution scheduler), AUTO-18 (parent: grace applied) |
+
+**Validation after integration:** frontend `tsc` exit 0, 3145/3145 unit tests pass;
+`cargo check -p phoenix-cli -j 1` **exit 0** (6m 46s) after parent fixed 12 agent-introduced
+compile errors (transaction ownership, `Debug` derive, moved values, nested `Option`s, `PathBuf`
+formatting, missing `serde_json` dep, stale `maybe_review_completed_turn` signature, launcher
+`Option`s, borrow-after-move in static-file handler). Endpoint/parity drift checks exit 0,
+
+`git diff --check` clean. A `cargo build -p phoenix-cli -j 1` is now running so the reviewed
+source can actually be installed and run. G-H remains FAIL until that build+install succeeds.
+
+**AI-agent behavior checks (installed binary):** default/alias/override turns, web_extract,
+natural-language `tool_search`, resume, and SSE transcript render all returned correct results
+with exit 0. Remaining source-side gaps (usage nullable types, partial owner scoping) are in the
+new binary currently building, not in this installed one.
+
+**Remaining honest blockers:** the build/install gate, a handful of partial owner-scope call sites,
+nullable usage/cost types, SYSTEM-scope default decision, and the 30–90 day soak. This pass did
+**not** convert all 114 findings to fixed; it materially reduced the P0/P1 set and must be
+re-audited after central validation.

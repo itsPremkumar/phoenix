@@ -64,6 +64,7 @@ impl SelfHealDetector for TextRepetitionDetector {
             inject: Some(
                 "Your previous response repeated itself. Answer once, concisely, and stop.".to_string(),
             ),
+            attempt: 0,
         })
     }
 }

@@ -21,7 +21,10 @@ use phoenix_company::{
     ApexDirective, CompanyPluginRepository, CompanyRole, CompanySpec, Department, Employment,
     ReleaseTracker,
 };
-use phoenix_kanban::{BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard};
+use phoenix_kanban::{
+    services::{CardPatch, KanbanService},
+    BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
+};
 use phoenix_messages::{ChatMessage, GroupRoom, RoomMode};
 use phoenix_plugin_sdk::{
     PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginCategory, PluginContext, PluginManifest,
@@ -321,6 +324,10 @@ pub struct CompanyWorkspace {
     profiles: Mutex<Option<Arc<phoenix_bot::BotService>>>,
     project_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>>,
     kanban_repo: Mutex<Option<Arc<dyn phoenix_kanban::KanbanRepository>>>,
+    /// The canonical card write path. Board operations go through this service
+    /// (and therefore through `SurrealKanbanStore`) instead of mutating a
+    /// second, in-memory card store (PA-01).
+    kanban_service: Mutex<Option<Arc<KanbanService>>>,
     group_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>>,
     message_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>>,
 }
@@ -341,6 +348,7 @@ impl CompanyWorkspace {
             profiles: Mutex::new(None),
             project_repo: Mutex::new(None),
             kanban_repo: Mutex::new(None),
+            kanban_service: Mutex::new(None),
             group_repo: Mutex::new(None),
             message_repo: Mutex::new(None),
         }
@@ -357,7 +365,24 @@ impl CompanyWorkspace {
 
     pub fn with_kanban(&self, repo: Arc<dyn phoenix_kanban::KanbanRepository>) -> &Self {
         let mut slot = self.kanban_repo.lock().unwrap_or_else(|error| error.into_inner());
-        *slot = Some(repo);
+        *slot = Some(repo.clone());
+        let mut service = self
+            .kanban_service
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if service.is_none() {
+            *service = Some(Arc::new(KanbanService::new(repo)));
+        }
+        self
+    }
+
+    /// Adopt the host's canonical `KanbanService` so workspace tools and the
+    /// Kanban API operate on exactly the same service instance (PA-01).
+    pub fn with_kanban_service(&self, service: Arc<KanbanService>) -> &Self {
+        *self
+            .kanban_service
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(service);
         self
     }
 
@@ -383,6 +408,20 @@ impl CompanyWorkspace {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
+    }
+
+    fn kanban_service(&self) -> Option<Arc<KanbanService>> {
+        self.kanban_service
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn kanban_error(error: phoenix_core::PhoenixError) -> WorkspaceError {
+        match error {
+            phoenix_core::PhoenixError::NotFound { id, .. } => WorkspaceError::UnknownCard(id),
+            other => WorkspaceError::Storage(other.to_string()),
+        }
     }
 
     fn group_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>> {
@@ -499,6 +538,9 @@ impl CompanyWorkspace {
             .map_err(|error| WorkspaceError::Storage(error.to_string()))
     }
 
+    /// The Kanban store is the single source of truth for cards. Seed it from
+    /// a freshly provisioned local board only when it has no cards yet, then
+    /// replace the in-memory projection with what the store actually holds.
     pub async fn sync_board_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let Some(repo) = self.kanban_repo() else {
             return Ok(());
@@ -509,39 +551,30 @@ impl CompanyWorkspace {
             .await
             .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
 
-        let to_push: Vec<KanbanCard> = {
-            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            let local_cards = state
-                .boards
-                .get(company_id)
-                .map(|board| board.cards.as_slice())
-                .unwrap_or(&[]);
-            local_cards
-                .iter()
-                .filter(|card| !store_cards.iter().any(|remote| remote.id == card.id))
-                .cloned()
-                .collect()
-        };
-        for card in &to_push {
-            self.sync_card_row(company_id, card).await?;
+        if store_cards.is_empty() {
+            let to_push: Vec<KanbanCard> = {
+                let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                state
+                    .boards
+                    .get(company_id)
+                    .map(|board| board.cards.clone())
+                    .unwrap_or_default()
+            };
+            for card in &to_push {
+                self.sync_card_row(company_id, card).await?;
+            }
         }
 
+        let authoritative = repo
+            .list_cards(&board_id, None, None)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            if let Some(board) = state.boards.get_mut(company_id) {
-                for mut remote in store_cards {
-                    if remote.company_id.is_none() {
-                        remote.company_id = Some(company_id.to_string());
-                    }
-                    if let Some(local) = board.cards.iter_mut().find(|c| c.id == remote.id) {
-                        if remote.updated_at > local.updated_at {
-                            *local = remote;
-                        }
-                    } else {
-                        board.cards.push(remote);
-                    }
-                }
-            }
+            let board = state.boards.entry(company_id.to_string()).or_insert_with(|| {
+                KanbanBoard::new(board_id.clone(), company_id.to_string())
+            });
+            board.cards = authoritative;
         }
         self.recalculate_workload(company_id);
         Ok(())
@@ -1338,7 +1371,7 @@ impl CompanyWorkspace {
         Ok(self.board(company_id, project)?.metrics())
     }
 
-    pub fn create_card(
+    pub async fn create_card(
         &self,
         company_id: &str,
         request: NewCard,
@@ -1347,67 +1380,105 @@ impl CompanyWorkspace {
         if title.is_empty() {
             return Err(WorkspaceError::Invalid("card title is empty".into()));
         }
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let bots = state
-            .bots
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        if let Some(assignee) = &request.assignee {
-            if !bots.iter().any(|bot| &bot.id == assignee) {
-                return Err(WorkspaceError::UnknownBot(assignee.clone()));
-            }
-        }
-        if let Some(project_id) = &request.project_id {
-            let owned = state
-                .projects
-                .get(company_id)
-                .map(|projects| projects.iter().any(|project| &project.id == project_id))
-                .unwrap_or(false);
-            if !owned {
-                return Err(WorkspaceError::ForeignResource {
-                    resource: "project",
-                    id: project_id.clone(),
-                    company: company_id.to_string(),
-                });
-            }
-        }
-        let sequence = {
-            state.sequence += 1;
-            state.sequence
-        };
         let status = if request.status.trim().is_empty() {
             CardStatus::Backlog
         } else {
             CardStatus::parse(&request.status)
         };
-        if let Some(limits) = state.wip.get(company_id) {
-            if let Some(limit) = limits.get(status.as_str()) {
-                if status != CardStatus::Done {
-                    let current = state
-                        .boards
-                        .get(company_id)
-                        .map(|board| {
-                            board
-                                .cards
-                                .iter()
-                                .filter(|card| card.status == status)
-                                .count()
-                        })
-                        .unwrap_or(0);
-                    if current >= *limit {
-                        return Err(WorkspaceError::WipLimit {
-                            column: status.as_str().to_string(),
-                            limit: *limit,
-                        });
-                    }
-                }
-            }
-        }
         let priority = if request.priority.trim().is_empty() {
             CardPriority::Medium
         } else {
             CardPriority::parse(&request.priority)
+        };
+        let project_name = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let bots = state
+                .bots
+                .get(company_id)
+                .cloned()
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            if let Some(assignee) = &request.assignee {
+                if !bots.iter().any(|bot| &bot.id == assignee) {
+                    return Err(WorkspaceError::UnknownBot(assignee.clone()));
+                }
+            }
+            if let Some(project_id) = &request.project_id {
+                let owned = state
+                    .projects
+                    .get(company_id)
+                    .map(|projects| projects.iter().any(|project| &project.id == project_id))
+                    .unwrap_or(false);
+                if !owned {
+                    return Err(WorkspaceError::ForeignResource {
+                        resource: "project",
+                        id: project_id.clone(),
+                        company: company_id.to_string(),
+                    });
+                }
+            }
+            if let Some(limits) = state.wip.get(company_id) {
+                if let Some(limit) = limits.get(status.as_str()) {
+                    if status != CardStatus::Done {
+                        let current = state
+                            .boards
+                            .get(company_id)
+                            .map(|board| {
+                                board
+                                    .cards
+                                    .iter()
+                                    .filter(|card| card.status == status)
+                                    .count()
+                            })
+                            .unwrap_or(0);
+                        if current >= *limit {
+                            return Err(WorkspaceError::WipLimit {
+                                column: status.as_str().to_string(),
+                                limit: *limit,
+                            });
+                        }
+                    }
+                }
+            }
+            state
+                .projects
+                .get(company_id)
+                .and_then(|projects| projects.iter().find(|project| Some(&project.id) == request.project_id.as_ref()))
+                .map(|project| project.name.clone())
+        };
+
+        if let Some(service) = self.kanban_service() {
+            let card = service
+                .create_card_scoped(
+                    &phoenix_kanban::storage::surrealdb::company_board(company_id),
+                    &title,
+                    request.description.clone(),
+                    Some(status),
+                    request.assignee.clone(),
+                    Some(priority),
+                    request.project_id.clone(),
+                    project_name,
+                    Some(company_id.to_string()),
+                    SYSTEM,
+                )
+                .await
+                .map_err(Self::kanban_error)?;
+            self.sync_board_with_store(company_id).await?;
+            self.push_audit(
+                company_id,
+                SYSTEM,
+                "card.created",
+                &card.id,
+                Some(card.status.as_str().to_string()),
+            );
+            return Ok(card);
+        }
+
+        // No store is configured (unit tests / standalone workspace): the
+        // projection itself is the only store available.
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
         };
         let mut card = KanbanCard::new(format!("card-{sequence}"), title, status);
         card.company_id = Some(company_id.to_string());
@@ -1426,7 +1497,7 @@ impl CompanyWorkspace {
         Ok(card)
     }
 
-    pub fn move_card(
+    pub async fn move_card(
         &self,
         company_id: &str,
         card_id: &str,
@@ -1477,6 +1548,40 @@ impl CompanyWorkspace {
                 }
             }
         }
+        if let Some(service) = self.kanban_service() {
+            let moved = service
+                .move_card(
+                    &phoenix_kanban::storage::surrealdb::company_board(company_id),
+                    card_id,
+                    status.clone(),
+                    Some("moved from the workspace board".into()),
+                    SYSTEM,
+                )
+                .await
+                .map_err(Self::kanban_error)?;
+            self.sync_board_with_store(company_id).await?;
+            self.push_audit(
+                company_id,
+                SYSTEM,
+                "card.moved",
+                &moved.id,
+                Some(status.as_str().to_string()),
+            );
+            self.emit(
+                company_id,
+                Event::CardMoved {
+                    card: moved.id.clone(),
+                    status: status.as_str().to_string(),
+                    actor: SYSTEM.to_string(),
+                },
+                EventContext {
+                    card: Some(moved.id.clone()),
+                    actor: Some(SYSTEM.to_string()),
+                    ..EventContext::default()
+                },
+            );
+            return Ok(moved);
+        }
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let board = state
             .boards
@@ -1517,21 +1622,41 @@ impl CompanyWorkspace {
         Ok(moved)
     }
 
-    pub fn assign_card(
+    pub async fn assign_card(
         &self,
         company_id: &str,
         card_id: &str,
         bot_id: &str,
     ) -> Result<KanbanCard, WorkspaceError> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let owns_bot = state
-            .bots
-            .get(company_id)
-            .map(|bots| bots.iter().any(|bot| bot.id == bot_id))
-            .unwrap_or(false);
-        if !owns_bot {
-            return Err(WorkspaceError::UnknownBot(bot_id.to_string()));
+        {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let owns_bot = state
+                .bots
+                .get(company_id)
+                .map(|bots| bots.iter().any(|bot| bot.id == bot_id))
+                .unwrap_or(false);
+            if !owns_bot {
+                return Err(WorkspaceError::UnknownBot(bot_id.to_string()));
+            }
         }
+        if let Some(service) = self.kanban_service() {
+            let assigned = service
+                .update_card(
+                    &phoenix_kanban::storage::surrealdb::company_board(company_id),
+                    card_id,
+                    CardPatch {
+                        assignee: Some(Some(bot_id.to_string())),
+                        ..CardPatch::default()
+                    },
+                    SYSTEM,
+                )
+                .await
+                .map_err(Self::kanban_error)?;
+            self.sync_board_with_store(company_id).await?;
+            self.push_audit(company_id, SYSTEM, "card.assigned", card_id, Some(bot_id.to_string()));
+            return Ok(assigned);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let board = state
             .boards
             .get_mut(company_id)
@@ -2236,6 +2361,14 @@ impl PhoenixPlugin for WorkspacePlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        // When the canonical Kanban plugin is part of the composition, share
+        // its exact service instance so workspace and Kanban APIs write to one
+        // store. Standalone hosts keep the store-backed service installed by
+        // `with_store` (PA-01).
+        if let Ok(service) = context.service::<KanbanService>(phoenix_kanban::KanbanPlugin::SERVICE)
+        {
+            self.workspace.with_kanban_service(service);
+        }
         context
             .register_service(WORKSPACE_SERVICE, self.workspace.clone())
             .map_err(|error| error.to_string())?;
@@ -2539,17 +2672,10 @@ impl WorkspaceTool {
                             .unwrap_or_default()
                             .to_string(),
                     },
-                ) {
-                    Ok(card) => {
-                        if let Err(error) = self
-                            .workspace
-                            .sync_card_row(&resolved.company_id, &card)
-                            .await
-                        {
-                            return ToolOutput::error(error.to_string());
-                        }
-                        Ok(json!({"card": card}))
-                    }
+                )
+                .await
+                {
+                    Ok(card) => Ok(json!({"card": card})),
                     Err(error) => Err(error),
                 }
             }
@@ -2569,6 +2695,7 @@ impl WorkspaceTool {
                 match self
                     .workspace
                     .assign_card(&resolved.company_id, card, bot)
+                    .await
                 {
                     Ok(card) => Ok(json!({"card": card})),
                     Err(error) => Err(error),
@@ -2587,7 +2714,11 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
-                match self.workspace.handoff(&resolved.company_id, "agent", card, bot) {
+                match self
+                    .workspace
+                    .handoff(&resolved.company_id, "agent", card, bot)
+                    .await
+                {
                     Ok(card) => Ok(json!({"card": card})),
                     Err(error) => Err(error),
                 }
@@ -2622,6 +2753,13 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
+                if let Err(error) = self
+                    .workspace
+                    .sync_board_with_store(&resolved.company_id)
+                    .await
+                {
+                    return ToolOutput::error(error.to_string());
+                }
                 match self.workspace.cards_for_bot(&resolved.company_id, bot) {
                     Ok(cards) => Ok(json!({"cards": cards})),
                     Err(error) => Err(error),
@@ -2641,21 +2779,12 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
-                match self.workspace.move_card(
-                    &resolved.company_id,
-                    card,
-                    CardStatus::parse(status),
-                ) {
-                    Ok(card) => {
-                        if let Err(error) = self
-                            .workspace
-                            .sync_card_row(&resolved.company_id, &card)
-                            .await
-                        {
-                            return ToolOutput::error(error.to_string());
-                        }
-                        Ok(json!({"card": card}))
-                    }
+                match self
+                    .workspace
+                    .move_card(&resolved.company_id, card, CardStatus::parse(status))
+                    .await
+                {
+                    Ok(card) => Ok(json!({"card": card})),
                     Err(error) => Err(error),
                 }
             }
@@ -3128,7 +3257,7 @@ impl CompanyWorkspace {
         Ok(limits)
     }
 
-    pub fn link_cards(
+    pub async fn link_cards(
         &self,
         company_id: &str,
         actor: &str,
@@ -3137,6 +3266,31 @@ impl CompanyWorkspace {
     ) -> Result<KanbanCard, WorkspaceError> {
         if card_id == blocker_id {
             return Err(WorkspaceError::Invalid("a card cannot block itself".into()));
+        }
+        if let Some(service) = self.kanban_service() {
+            let existing = service.get_card(card_id).await.map_err(Self::kanban_error)?;
+            let mut dependencies = existing.dependencies.clone();
+            if !dependencies.iter().any(|entry| entry == blocker_id) {
+                dependencies.push(blocker_id.to_string());
+            }
+            let linked = service
+                .set_dependencies(
+                    &phoenix_kanban::storage::surrealdb::company_board(company_id),
+                    card_id,
+                    dependencies,
+                    actor,
+                )
+                .await
+                .map_err(Self::kanban_error)?;
+            self.sync_board_with_store(company_id).await?;
+            self.push_audit(
+                company_id,
+                actor,
+                "card.linked",
+                card_id,
+                Some(blocker_id.to_string()),
+            );
+            return Ok(linked);
         }
         let linked = {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -3190,13 +3344,48 @@ impl CompanyWorkspace {
             .collect())
     }
 
-    pub fn handoff(
+    pub async fn handoff(
         &self,
         company_id: &str,
         actor: &str,
         card_id: &str,
         to_bot: &str,
     ) -> Result<KanbanCard, WorkspaceError> {
+        {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let owns_bot = state
+                .bots
+                .get(company_id)
+                .map(|bots| bots.iter().any(|bot| bot.id == to_bot))
+                .unwrap_or(false);
+            if !owns_bot {
+                return Err(WorkspaceError::UnknownBot(to_bot.to_string()));
+            }
+        }
+        if let Some(service) = self.kanban_service() {
+            let card = service
+                .update_card(
+                    &phoenix_kanban::storage::surrealdb::company_board(company_id),
+                    card_id,
+                    CardPatch {
+                        assignee: Some(Some(to_bot.to_string())),
+                        comment: Some(format!("Handed off to {to_bot}.")),
+                        ..CardPatch::default()
+                    },
+                    actor,
+                )
+                .await
+                .map_err(Self::kanban_error)?;
+            self.sync_board_with_store(company_id).await?;
+            self.push_audit(
+                company_id,
+                actor,
+                "card.handoff",
+                card_id,
+                Some(to_bot.to_string()),
+            );
+            return Ok(card);
+        }
         let card = {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             let owns_bot = state
@@ -3558,5 +3747,102 @@ impl CompanyWorkspace {
             None,
         );
         Ok(company)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provision_request() -> ProvisionRequest {
+        ProvisionRequest {
+            name: "QA Consolidation Shop".into(),
+            blueprint: "software_agency".into(),
+            tagline: None,
+            autonomy_tier: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_card_is_readable_via_kanban_and_survives_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace.db")).unwrap();
+
+        let plugin = WorkspacePlugin::with_store(store.clone(), None);
+        let workspace = plugin.workspace();
+        let company = workspace.provision(provision_request()).await.unwrap();
+        let created = workspace
+            .create_card(
+                &company.company_id,
+                NewCard {
+                    title: "QA consolidated card".into(),
+                    description: None,
+                    project_id: None,
+                    assignee: None,
+                    status: "backlog".into(),
+                    priority: "medium".into(),
+                },
+            )
+            .await
+            .expect("the workspace creates the card through the Kanban service");
+
+        // The Kanban service is the single source of truth: the card is
+        // immediately visible through it.
+        let kanban = workspace.kanban_service().expect("a store-backed service");
+        let board_id = phoenix_kanban::storage::surrealdb::company_board(&company.company_id);
+        let from_kanban = kanban
+            .list_cards(&board_id, None, None)
+            .await
+            .expect("cards are readable via the Kanban API");
+        assert!(from_kanban.iter().any(|card| card.id == created.id));
+
+        // A fresh workspace over the same store models a restart. Its board
+        // projection is rebuilt from the store, not from a second RAM store.
+        let restarted = WorkspacePlugin::with_store(store, None);
+        let restarted_workspace = restarted.workspace();
+        restarted_workspace.restore().await.unwrap();
+        restarted_workspace
+            .sync_board_with_store(&company.company_id)
+            .await
+            .unwrap();
+        let board = restarted_workspace.board(&company.company_id, None).unwrap();
+        assert!(
+            board.cards.iter().any(|card| card.id == created.id),
+            "the card persists across a restart"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_moved_workspace_card_is_visible_via_the_kanban_service() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-move.db"))
+                .unwrap();
+        let plugin = WorkspacePlugin::with_store(store, None);
+        let workspace = plugin.workspace();
+        let company = workspace.provision(provision_request()).await.unwrap();
+        let created = workspace
+            .create_card(
+                &company.company_id,
+                NewCard {
+                    title: "QA move".into(),
+                    description: None,
+                    project_id: None,
+                    assignee: None,
+                    status: "backlog".into(),
+                    priority: "medium".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let moved = workspace
+            .move_card(&company.company_id, &created.id, CardStatus::InProgress)
+            .await
+            .unwrap();
+        assert_eq!(moved.status, CardStatus::InProgress);
+        let kanban = workspace.kanban_service().unwrap();
+        let persisted = kanban.get_card(&created.id).await.unwrap();
+        assert_eq!(persisted.status, CardStatus::InProgress);
     }
 }

@@ -8,6 +8,8 @@ pub enum ServiceManager {
     SystemdSystem,
     Launchd,
     WindowsTaskScheduler,
+    /// A session-0 task that starts at boot without an interactive logon.
+    WindowsOnStartTask,
     Container,
     Manual,
 }
@@ -19,6 +21,7 @@ impl ServiceManager {
             ServiceManager::SystemdSystem => "systemd-system",
             ServiceManager::Launchd => "launchd",
             ServiceManager::WindowsTaskScheduler => "windows-task-scheduler",
+            ServiceManager::WindowsOnStartTask => "windows-onstart-task",
             ServiceManager::Container => "container",
             ServiceManager::Manual => "manual",
         }
@@ -26,7 +29,12 @@ impl ServiceManager {
 
     pub fn detect(scope: ServiceScope) -> Self {
         if cfg!(target_os = "windows") {
-            return ServiceManager::WindowsTaskScheduler;
+            return match scope {
+                // System scope is the only way to survive a reboot without an
+                // interactive logon (SL-07). It runs in session 0 as SYSTEM.
+                ServiceScope::System => ServiceManager::WindowsOnStartTask,
+                ServiceScope::User => ServiceManager::WindowsTaskScheduler,
+            };
         }
         if cfg!(target_os = "macos") {
             return ServiceManager::Launchd;
@@ -46,6 +54,7 @@ pub struct ServiceSpec {
     pub environment: Vec<(String, String)>,
     pub restart_policy: RestartPolicy,
     pub restart_seconds: u64,
+    pub scope: ServiceScope,
     pub user: Option<String>,
     pub label: String,
     pub log_dir: Option<PathBuf>,
@@ -68,6 +77,7 @@ pub fn render(manager: ServiceManager, spec: &ServiceSpec) -> Registration {
         ServiceManager::SystemdSystem => render_systemd(spec, true),
         ServiceManager::Launchd => render_launchd(spec),
         ServiceManager::WindowsTaskScheduler => render_task_scheduler(spec),
+        ServiceManager::WindowsOnStartTask => render_task_scheduler_onstart(spec),
         ServiceManager::Container => render_container(spec),
         ServiceManager::Manual => Registration {
             manager,
@@ -218,6 +228,9 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     ));
     contents.push_str("\n");
     contents.push_str("The scheduled task starts the supervisor at every logon.\n");
+    contents.push_str("PREREQUISITE: this user-scope task needs an interactive logon; after a reboot\n");
+    contents.push_str("Phoenix stays down until someone logs on. Install with --system (or set\n");
+    contents.push_str("service.scope = \"system\") for a session-0 ONSTART task that needs no login.\n");
     contents.push_str("To start it now:\n");
     contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
     contents.push_str("\nTo remove it:\n");
@@ -229,6 +242,34 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
         command: Some(task_command),
         activation: "run the `schtasks` command above from an elevated prompt".to_string(),
         removal: "run `schtasks /Delete /TN \"<the task name>\" /F`".to_string(),
+    }
+}
+
+/// A boot-time, session-0 registration. This avoids the interactive-logon
+/// prerequisite of the ONLOGON task (SL-07). Output and state go to the
+/// canonical system home pinned in the launcher by `windows_task_launcher`.
+fn render_task_scheduler_onstart(spec: &ServiceSpec) -> Registration {
+    let task_command = windows_task_command(spec);
+    let mut contents = String::new();
+    contents.push_str(&format!(
+        "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONSTART /RU SYSTEM /RL HIGHEST /F\n",
+        spec.label, task_command
+    ));
+    contents.push_str("\n");
+    contents.push_str("The task starts the supervisor at boot in session 0 as SYSTEM;\n");
+    contents.push_str("no interactive logon is required. The tray is a separate, per-user\n");
+    contents.push_str("registration and is optional for headless operation.\n");
+    contents.push_str("\nTo start it now:\n");
+    contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
+    contents.push_str("\nTo remove it:\n");
+    contents.push_str(&format!("schtasks /Delete /TN \"{}\" /F\n", spec.label));
+    Registration {
+        manager: ServiceManager::WindowsOnStartTask,
+        path: PathBuf::new(),
+        contents,
+        command: Some(task_command),
+        activation: "run the `schtasks` command above from an elevated prompt".to_string(),
+        removal: format!("run `schtasks /Delete /TN \"{}\" /F`", spec.label),
     }
 }
 
@@ -249,6 +290,16 @@ pub fn windows_task_command(spec: &ServiceSpec) -> String {
 
 pub fn windows_task_launcher(spec: &ServiceSpec) -> String {
     let mut script = String::from("@echo off\r\n");
+    if spec.scope == ServiceScope::System {
+        if let Some(home) = system_state_home() {
+            // SYSTEM's APPDATA is not the operator's; pin one canonical state
+            // home so logs, journal and pid files are shared and writable.
+            script.push_str(&format!(
+                "set \"PHOENIX_HOME={}\"\r\n",
+                cmd_literal(&home.display().to_string())
+            ));
+        }
+    }
     for (key, value) in &spec.environment {
         script.push_str(&format!("set \"{key}={}\"\r\n", cmd_literal(value)));
     }
@@ -277,11 +328,20 @@ fn cmd_literal(value: &str) -> String {
 pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 
 pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
+    render_task_scheduler_watchdog_for(spec)
+}
+
+pub fn render_task_scheduler_watchdog_for(spec: &ServiceSpec) -> Registration {
     let task_command = windows_task_command(spec);
+    let privileges = if spec.scope == ServiceScope::System {
+        "/RU SYSTEM /RL HIGHEST"
+    } else {
+        "/RL LIMITED"
+    };
     let mut contents = String::new();
     contents.push_str(&format!(
-        "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 /RL LIMITED /F\n",
-        spec.label, task_command
+        "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 {} /F\n",
+        spec.label, task_command, privileges
     ));
     contents.push_str("\n");
     contents.push_str("The scheduled task runs one watchdog pass every minute.\n");
@@ -374,6 +434,10 @@ pub fn launchd_dir() -> PathBuf {
     PathBuf::from("Library/LaunchAgents")
 }
 
+pub fn system_state_home() -> Option<PathBuf> {
+    std::env::var_os("ProgramData").map(|root| PathBuf::from(root).join("phoenix"))
+}
+
 pub fn windows_startup_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         return PathBuf::from(appdata)
@@ -420,6 +484,7 @@ mod tests {
             )],
             restart_policy: RestartPolicy::Always,
             restart_seconds: 5,
+            scope: ServiceScope::User,
             user: None,
             label: label.to_string(),
             log_dir: None,
@@ -461,6 +526,41 @@ mod tests {
             windows_task_command(&plain),
             r#""C:\phoenix\phoenix.exe" service run"#
         );
+    }
+
+    #[test]
+    fn the_user_task_states_its_interactive_logon_prerequisite() {
+        let registration = render_task_scheduler(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        assert!(
+            registration.contents.contains("ONLOGON"),
+            "the user task still uses ONLOGON: {}",
+            registration.contents
+        );
+        assert!(
+            registration.contents.contains("PREREQUISITE"),
+            "the logon prerequisite must be explicit: {}",
+            registration.contents
+        );
+    }
+
+    #[test]
+    fn the_system_scope_renders_a_session_zero_onstart_task() {
+        let mut system = spec(vec!["service", "run"], "com.phoenix.agent");
+        system.scope = ServiceScope::System;
+        let registration = render(ServiceManager::WindowsOnStartTask, &system);
+        assert_eq!(registration.manager, ServiceManager::WindowsOnStartTask);
+        assert!(
+            registration.contents.contains("/SC ONSTART /RU SYSTEM"),
+            "the boot task must not need a login: {}",
+            registration.contents
+        );
+        if system_state_home().is_some() {
+            assert!(
+                windows_task_launcher(&system).contains("set \"PHOENIX_HOME="),
+                "system scope must pin its state home: {}",
+                windows_task_launcher(&system)
+            );
+        }
     }
 
     #[test]

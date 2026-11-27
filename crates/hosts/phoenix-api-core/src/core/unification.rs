@@ -56,6 +56,19 @@ fn repo(state: &AppState) -> &phoenix_storage_surrealdb::SurrealUnificationRepos
     &state.store.repositories().unification
 }
 
+/// Keep the Unavailable -> 501 mapping in one place: an operation that has no
+/// typed implementation is not a server fault and must never surface as a 500.
+fn error_response(error: phoenix_core::PhoenixError) -> Response {
+    if matches!(&error, phoenix_core::PhoenixError::Unavailable(_)) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({"detail": error.public_message(), "unimplemented": true})),
+        )
+            .into_response();
+    }
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+}
+
 #[derive(Debug, Deserialize)]
 struct PutPreferenceBody {
     #[serde(default)]
@@ -66,7 +79,7 @@ async fn list_preferences(State(state): State<AppState>, principal: Principal) -
     let owner = owner_of(&principal);
     match repo(&state).list_operator_prefs(&owner).await {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -82,7 +95,7 @@ async fn get_preference(
         // probes many namespaces at startup). Return a successful null result
         // instead of a 404 so the client does not log spurious API errors.
         Ok(None) => Json(json!({ "ok": true, "data": null })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -106,7 +119,7 @@ async fn put_preference(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -118,7 +131,7 @@ async fn delete_preference(
     let owner = owner_of(&principal);
     match repo(&state).delete_operator_pref(&owner, &namespace).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -135,7 +148,7 @@ async fn list_cursors(
     let owner = owner_of(&principal);
     match repo(&state).list_read_cursors(&owner, &channel).await {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -151,7 +164,7 @@ async fn put_cursor(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -172,7 +185,7 @@ async fn get_soul(
     match repo(&state).get_soul_doc(&owner, &kind, &scope_id).await {
         Ok(Some(item)) => Json(json!({ "ok": true, "data": item })).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "soul document not found"),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -191,7 +204,7 @@ async fn put_soul(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -223,7 +236,7 @@ async fn query_prompt_history(
     };
     match result {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -241,7 +254,7 @@ async fn append_prompt_history(
         .await
     {
         Ok(item) => (StatusCode::CREATED, Json(json!({ "ok": true, "data": item }))).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -286,7 +299,7 @@ async fn list_skill_docs(
         .await
     {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -303,7 +316,7 @@ async fn search_skill_docs(
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
     match repo(&state).search_skills_hybrid(&owner, q, limit).await {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -327,7 +340,7 @@ async fn put_skill_doc(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -345,7 +358,7 @@ async fn get_prompt_template(
     match repo(&state).get_prompt_template(&owner, &kind, &name).await {
         Ok(Some(item)) => Json(json!({ "ok": true, "data": item })).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "template not found"),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -361,7 +374,7 @@ async fn put_prompt_template(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -388,7 +401,7 @@ async fn search_recipes(
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
     match repo(&state).search_recipes_bm25(&owner, q, limit).await {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -411,7 +424,7 @@ async fn put_recipe(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -449,7 +462,7 @@ async fn list_learning_entries(
         .await
     {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -471,7 +484,7 @@ async fn upsert_learning_entry(
         .await
     {
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -492,7 +505,7 @@ async fn get_roaming_node(
                 .into_response()
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "roaming node not found"),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -508,7 +521,7 @@ async fn put_roaming_node(
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -524,7 +537,7 @@ async fn put_workflow_gate(
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -540,7 +553,7 @@ async fn put_lane_state(
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 
@@ -610,7 +623,7 @@ impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
 async fn list_audit_events(State(state): State<AppState>) -> Response {
     match repo(&state).list_audit_events().await {
         Ok(rows) => Json(json!({ "ok": true, "data": rows })).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+        Err(err) => error_response(err),
     }
 }
 

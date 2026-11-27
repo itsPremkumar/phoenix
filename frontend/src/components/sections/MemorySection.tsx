@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import {
@@ -380,10 +381,7 @@ export function MemorySection() {
   const [bundleImportReport, setBundleImportReport] = useState<SubstrateImportReport | null>(null);
   const [bundleDryRun, setBundleDryRun] = useState(true);
 
-  const flash = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(null), 4500);
-  };
+  const { flash } = useNoticeTimer(setNotice, 4500);
 
   const loadWorking = async () => {
     try {

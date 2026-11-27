@@ -51,7 +51,7 @@ export function isSwarmModeShape(value: unknown): value is string {
   return typeof value === "string" && ALWAYS_VALID_MODES.has(value);
 }
 
-import { getServerPreference, saveServerPreference } from "./preferences";
+import { readServerPreference, writeServerPreference } from "./preferences";
 
 const SWARM_PREF_NS = "composer.swarm";
 let cachedSwarmRaw: string | null = null;
@@ -59,7 +59,10 @@ let swarmHydrated = false;
 
 export async function hydrateSwarmPreference(): Promise<string | null> {
   swarmHydrated = true;
-  const pref = await getServerPreference<SwarmModePreference>(SWARM_PREF_NS);
+  const result = await readServerPreference<SwarmModePreference>(SWARM_PREF_NS);
+  // Keep the current value when the read failed: "not measured" is not "off".
+  if (!result.ok) return cachedSwarmRaw;
+  const pref = result.value;
   cachedSwarmRaw = pref && typeof pref === "object" ? JSON.stringify(pref) : null;
   return cachedSwarmRaw;
 }
@@ -75,20 +78,26 @@ const serverBackedSwarmStorage: StorageLike = {
   },
   setItem(key: string, value: string): void {
     if (key !== SWARM_MODE_STORAGE_KEY) return;
+    const previous = cachedSwarmRaw;
     cachedSwarmRaw = value;
     swarmHydrated = true;
     try {
       const parsed = JSON.parse(value) as Record<string, unknown>;
-      void saveServerPreference(SWARM_PREF_NS, parsed);
+      void writeServerPreference(SWARM_PREF_NS, parsed, () => {
+        cachedSwarmRaw = previous;
+      }).catch(() => undefined);
     } catch {
-      /* ignore malformed JSON */
+      cachedSwarmRaw = previous;
     }
   },
   removeItem(key: string): void {
     if (key !== SWARM_MODE_STORAGE_KEY) return;
+    const previous = cachedSwarmRaw;
     cachedSwarmRaw = null;
     swarmHydrated = true;
-    void saveServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 });
+    void writeServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 }, () => {
+      cachedSwarmRaw = previous;
+    }).catch(() => undefined);
   },
 };
 

@@ -116,9 +116,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories(
+    let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories_and_runs(
         usage_repository.clone(),
         store.repositories().ownership.clone(),
+        store.repositories().runs.clone(),
     ));
     let capture = phoenix_models::build_capture(&config);
     let models = match capture.as_ref() {
@@ -345,7 +346,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let repo = proactive_state_unification.clone();
         let key = key.to_string();
         Box::pin(async move {
-            repo.upsert_operator_pref("local-user", &key, value)
+            repo.upsert_operator_pref(phoenix_config::local_owner_scope(), &key, value)
                 .await
                 .map(|_| ())
                 .map_err(|error| anyhow::anyhow!(error.to_string()))
@@ -357,7 +358,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let key = key.to_string();
         Box::pin(async move {
             let record = repo
-                .get_operator_pref("local-user", &key)
+                .get_operator_pref(phoenix_config::local_owner_scope(), &key)
                 .await
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             Ok(record.map(|r| r.payload))
@@ -408,7 +409,15 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_utils::concurrency::ConcurrencyPlugin::new()));
     host_plugins.push(proactive_plugin.clone());
     host_plugins.push(superagent_plugin.clone());
-    host_plugins.push(Arc::new(phoenix_storage_surrealdb::persistence::PersistencePlugin::new()));
+    {
+        let EngineRepos::Surreal(repositories) = &repos;
+        host_plugins.push(Arc::new(
+            phoenix_storage_surrealdb::persistence::PersistencePlugin::with_engine(
+                repositories.engine.clone(),
+                phoenix_storage_surrealdb::configured_owner(),
+            ),
+        ));
+    }
     host_plugins.push(Arc::new(phoenix_security::plugin::SecurityPlugin::new()));
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
@@ -1232,7 +1241,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         proactive_engine.clone(),
         autonomous_agent.clone(),
         repos.conversations(),
-        models.clone(),
+        repos.runs(),
         cancellation.clone(),
     );
 
@@ -1241,7 +1250,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             ledger,
             autonomous_agent,
             repos.conversations(),
-            models.clone(),
             cancellation.clone(),
         );
     }
@@ -1283,6 +1291,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             let cancel = cancel.clone();
             Box::pin(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
@@ -1644,6 +1653,7 @@ fn spawn_automation_scheduler(
             Box::pin(async move {
                 let tick = Duration::from_secs(tick_seconds);
                 let mut ticker = tokio::time::interval(tick);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 ticker.tick().await;
                 loop {
                     tokio::select! {
@@ -1754,6 +1764,7 @@ fn spawn_scheduled_jobs_worker(
                 }
                 let tick = Duration::from_secs(tick_seconds);
                 let mut ticker = tokio::time::interval(tick);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 ticker.tick().await;
                 loop {
                     tokio::select! {
@@ -1928,7 +1939,47 @@ fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {
 struct ServerAutonomousTicketExecutor {
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
-    models: phoenix_models::ModelRouter,
+}
+
+/// Owner-scoped adapter from the host's durable run store to the ticket
+/// worker's receipt verifier. The receipt is read from the same `run`/
+/// `run_event` rows the agent loop writes; it is never synthesised here.
+struct HostRunReceiptStore {
+    runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+}
+
+#[async_trait::async_trait]
+impl phoenix_bot::ticket_worker::DurableRunReceiptStore for HostRunReceiptStore {
+    async fn load_receipt(
+        &self,
+        owner_id: &str,
+        run_id: &phoenix_core::RunId,
+    ) -> Result<Option<phoenix_bot::ticket_worker::DurableRunReceipt>, String> {
+        let runs = self.runs.scoped_to(owner_id);
+        let conversations = self.conversations.scoped_to(owner_id);
+        let run = runs
+            .get_run(*run_id)
+            .await
+            .map_err(|error| format!("could not read the durable run receipt: {error}"))?;
+        let Some(run) = run else {
+            return Ok(None);
+        };
+        let assistant_steps = conversations
+            .list_run_messages(&run_id.to_string(), 64)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|message| message.role == "assistant")
+            .count() as u32;
+        Ok(Some(phoenix_bot::ticket_worker::DurableRunReceipt {
+            run_id: *run_id,
+            state: run.state.clone(),
+            terminal: matches!(run.state.as_str(), "completed" | "failed" | "cancelled"),
+            prompt_digest: phoenix_bot::ticket_worker::prompt_digest(&run.input),
+            assistant_steps,
+        }))
+    }
 }
 
 #[async_trait::async_trait]
@@ -1937,12 +1988,9 @@ impl phoenix_bot::ticket_worker::TicketExecutor for ServerAutonomousTicketExecut
         &self,
         ticket: &phoenix_bot::ticket_worker::WorkerTicket,
     ) -> phoenix_bot::ticket_worker::WorkerReport {
-        let prompt = format!(
-            "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nExecute any needed analysis and produce a concise resolution summary and verification steps.",
-            ticket.title,
-            ticket.card_id,
-            ticket.description.as_deref().unwrap_or("(no description)")
-        );
+        use phoenix_bot::ticket_worker::{WorkerOutcome, WorkerReport};
+
+        let prompt = phoenix_bot::ticket_worker::ticket_execution_prompt(ticket);
         let thread_id = deterministic_worker_thread_id(&format!("kanban:{}", ticket.card_id));
         if self
             .conversations
@@ -1957,23 +2005,35 @@ impl phoenix_bot::ticket_worker::TicketExecutor for ServerAutonomousTicketExecut
                 .create_thread(thread_id, Some(&format!("ticket: {}", ticket.title)), None)
                 .await;
         }
-        if let Ok(Ok(row)) = tokio::time::timeout(
+        let failed = |reason: String| WorkerReport {
+            outcome: WorkerOutcome::Failed,
+            summary: reason,
+            evidence: ticket.evidence.clone(),
+            progress: None,
+        };
+        match tokio::time::timeout(
             Duration::from_secs(90),
             self.agent.execute_turn(thread_id, &prompt),
         )
         .await
         {
-            let text = serde_json::from_str::<serde_json::Value>(&row.parts)
-                .ok()
-                .and_then(|val| {
-                    val.as_array()
-                        .and_then(|parts| parts.first().cloned())
-                        .and_then(|part| {
-                            part.get("text").and_then(|t| t.as_str()).map(String::from)
-                        })
-                })
-                .unwrap_or_else(|| row.parts.clone());
-            if !text.trim().is_empty() {
+            Ok(Ok(row)) => {
+                let text = serde_json::from_str::<serde_json::Value>(&row.parts)
+                    .ok()
+                    .and_then(|val| {
+                        val.as_array()
+                            .and_then(|parts| parts.first().cloned())
+                            .and_then(|part| {
+                                part.get("text").and_then(|t| t.as_str()).map(String::from)
+                            })
+                    })
+                    .unwrap_or_else(|| row.parts.clone());
+                if text.trim().is_empty() {
+                    return failed("the agent turn produced no textual result".into());
+                }
+                let Some(run_id) = row.run_id.filter(|id| !id.trim().is_empty()) else {
+                    return failed("the agent turn completed without a durable run id".into());
+                };
                 let mut evidence_val = ticket
                     .evidence
                     .as_deref()
@@ -1981,50 +2041,19 @@ impl phoenix_bot::ticket_worker::TicketExecutor for ServerAutonomousTicketExecut
                     .unwrap_or_else(|| serde_json::json!({}));
                 if let Some(obj) = evidence_val.as_object_mut() {
                     obj.insert("thread_id".into(), serde_json::json!(thread_id.to_string()));
-                    if let Some(run_id) = row.run_id {
-                        obj.insert("run_id".into(), serde_json::json!(run_id));
-                    }
+                    obj.insert("run_id".into(), serde_json::json!(run_id));
                 }
-                return phoenix_bot::ticket_worker::WorkerReport {
-                    outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
+                WorkerReport {
+                    outcome: WorkerOutcome::Ready,
                     summary: text,
                     evidence: serde_json::to_string(&evidence_val)
                         .ok()
                         .or_else(|| ticket.evidence.clone()),
-                    progress: Some(1.0),
-                };
-            }
-        }
-        let model_id = self.models.default_model().unwrap_or_default().to_string();
-        if !model_id.is_empty() {
-            let req = phoenix_models::ChatRequest::new(
-                model_id.clone(),
-                vec![phoenix_core::Message::user(prompt)],
-            )
-            .with_max_tokens(1024);
-            if let Ok(resp) = self
-                .models
-                .complete_auxiliary(&req, Some(model_id.as_str()))
-                .await
-            {
-                if !resp.content.trim().is_empty() {
-                    return phoenix_bot::ticket_worker::WorkerReport {
-                        outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
-                        summary: resp.content,
-                        evidence: ticket.evidence.clone(),
-                        progress: Some(1.0),
-                    };
+                    progress: None,
                 }
             }
-        }
-        phoenix_bot::ticket_worker::WorkerReport {
-            outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
-            summary: format!(
-                "Autonomously processed ticket '{}' ({})",
-                ticket.title, ticket.card_id
-            ),
-            evidence: ticket.evidence.clone(),
-            progress: Some(1.0),
+            Ok(Err(error)) => failed(format!("the agent turn failed: {error}")),
+            Err(_) => failed("the agent turn timed out after 90 seconds".into()),
         }
     }
 }
@@ -2034,7 +2063,7 @@ fn spawn_proactive_ticket_worker(
     proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
-    models: phoenix_models::ModelRouter,
+    runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
     Some(spawn_supervised(
@@ -2045,14 +2074,17 @@ fn spawn_proactive_ticket_worker(
             let engine = proactive_engine.clone();
             let agent = agent.clone();
             let conversations = conversations.clone();
-            let models = models.clone();
+            let runs = runs.clone();
             let shutdown = shutdown.clone();
             Box::pin(async move {
                 let executor = Arc::new(ServerAutonomousTicketExecutor {
                     agent,
-                    conversations,
-                    models,
+                    conversations: conversations.clone(),
                 });
+                let verifier = phoenix_bot::ticket_worker::DurableReceiptTicketReportVerifier::new(
+                    phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+                    Arc::new(HostRunReceiptStore { runs, conversations }),
+                );
                 let worker = phoenix_bot::ticket_worker::TicketWorker::new(
                     kanban,
                     phoenix_bot::ticket_worker::TicketWorkerConfig {
@@ -2065,10 +2097,9 @@ fn spawn_proactive_ticket_worker(
                     executor,
                     engine,
                 )
-                .with_report_verifier(Arc::new(
-                    phoenix_bot::ticket_worker::RequiredTicketReportVerifier,
-                ));
+                .with_report_verifier(Arc::new(verifier));
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 ticker.tick().await;
                 loop {
                     tokio::select! {
@@ -2089,14 +2120,12 @@ fn spawn_capability_ledger_worker(
     ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
-    models: phoenix_models::ModelRouter,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     spawn_supervised("capability-ledger-worker", shutdown.clone(), move || {
         let ledger = ledger.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let agent = agent.clone();
         let conversations = conversations.clone();
-        let models = models.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let collections = [
@@ -2109,6 +2138,7 @@ fn spawn_capability_ledger_worker(
                 "evolution_candidate",
             ];
             let mut ticker = tokio::time::interval(Duration::from_secs(20));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -2141,56 +2171,78 @@ fn spawn_capability_ledger_worker(
                                         .create_thread(thread_id, Some(&format!("{collection}: {title}")), None)
                                         .await;
                                 }
-                                let mut output_summary = String::new();
-                                if let Ok(Ok(row)) = tokio::time::timeout(
+                                let outcome = match tokio::time::timeout(
                                     Duration::from_secs(60),
                                     agent.execute_turn(thread_id, &prompt),
                                 )
                                 .await
                                 {
-                                    output_summary = serde_json::from_str::<serde_json::Value>(&row.parts)
-                                        .ok()
-                                        .and_then(|val| {
-                                            val.as_array()
-                                                .and_then(|parts| parts.first().cloned())
-                                                .and_then(|part| part.get("text").and_then(|t| t.as_str()).map(String::from))
-                                        })
-                                        .unwrap_or_else(|| row.parts);
-                                }
-                                if output_summary.trim().is_empty() {
-                                    let model_id = models.default_model().unwrap_or_default().to_string();
-                                    if !model_id.is_empty() {
-                                        let req = phoenix_models::ChatRequest::new(
-                                            model_id.clone(),
-                                            vec![phoenix_core::Message::user(prompt)],
-                                        )
-                                        .with_max_tokens(512);
-                                        if let Ok(resp) = models.complete_auxiliary(&req, Some(model_id.as_str())).await {
-                                            output_summary = resp.content;
+                                    Ok(Ok(row)) => {
+                                        let text = serde_json::from_str::<serde_json::Value>(&row.parts)
+                                            .ok()
+                                            .and_then(|val| {
+                                                val.as_array()
+                                                    .and_then(|parts| parts.first().cloned())
+                                                    .and_then(|part| part.get("text").and_then(|t| t.as_str()).map(String::from))
+                                            })
+                                            .unwrap_or_else(|| row.parts.clone());
+                                        match row.run_id.filter(|id| !id.trim().is_empty()) {
+                                            Some(run_id) if !text.trim().is_empty() => {
+                                                serde_json::json!({
+                                                    "state": "completed",
+                                                    "summary": text,
+                                                    "run_id": run_id,
+                                                })
+                                            }
+                                            Some(_) => serde_json::json!({
+                                                "state": "blocked",
+                                                "reason": "the agent turn produced no textual result",
+                                            }),
+                                            None => serde_json::json!({
+                                                "state": "blocked",
+                                                "reason": "the agent turn completed without a durable run id",
+                                            }),
                                         }
                                     }
-                                }
-                                if output_summary.trim().is_empty() {
-                                    output_summary = format!("Completed {collection} item '{}'", record.record_id);
-                                }
+                                    Ok(Err(error)) => serde_json::json!({
+                                        "state": "failed",
+                                        "reason": format!("the agent turn failed: {error}"),
+                                    }),
+                                    Err(_) => serde_json::json!({
+                                        "state": "failed",
+                                        "reason": "the agent turn timed out after 60 seconds",
+                                    }),
+                                };
+                                let state = outcome
+                                    .get("state")
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("failed")
+                                    .to_string();
                                 let mut updated_body = record.body.clone();
                                 if let Some(obj) = updated_body.as_object_mut() {
                                     obj.insert("executor".into(), serde_json::json!("phoenix.agent"));
                                     obj.insert("state_only".into(), serde_json::json!(false));
-                                    obj.insert("result_summary".into(), serde_json::json!(output_summary));
-                                    obj.insert("completed_at".into(), serde_json::json!(chrono::Utc::now().to_rfc3339()));
+                                    for (key, value) in outcome
+                                        .as_object()
+                                        .expect("the outcome is always a JSON object")
+                                    {
+                                        obj.insert(key.clone(), value.clone());
+                                    }
+                                    if state == "completed" {
+                                        obj.insert("completed_at".into(), serde_json::json!(chrono::Utc::now().to_rfc3339()));
+                                    }
                                 }
                                 let _ = ledger
                                     .put_and_append_event(
                                         collection,
                                         &record.record_id,
-                                        "completed",
+                                        &state,
                                         updated_body,
                                         Some(record.version),
-                                        "completed",
+                                        &state,
                                         serde_json::json!({
                                             "executor": "phoenix.agent",
-                                            "summary": output_summary,
+                                            "outcome": outcome,
                                         }),
                                     )
                                     .await;
@@ -2226,6 +2278,7 @@ fn spawn_memory_maintenance(
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -2282,7 +2335,9 @@ fn spawn_memory_lifecycle(
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut reactive_ticker = tokio::time::interval(Duration::from_secs(60));
+            reactive_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             reactive_ticker.tick().await;
             loop {
@@ -2405,6 +2460,7 @@ fn spawn_proactive_signal_worker(
             const SEEN_SIGNATURES_CAP: usize = 20_000;
             let mut seen_signatures = std::collections::HashSet::<String>::new();
             let mut ticker = tokio::time::interval(Duration::from_secs(30));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -2486,6 +2542,7 @@ fn spawn_memory_sentinel(
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -2531,6 +2588,7 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 tokio::select! {_ = shutdown.cancelled()=>break,_ = ticker.tick()=>{

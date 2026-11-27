@@ -1,14 +1,12 @@
 use crate::AuditReadRepository;
-use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
+use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome, Result};
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct AuditRecorder {
     repository: Arc<dyn AuditReadRepository>,
     owner_id: String,
-    sequence: Arc<AtomicI64>,
 }
 
 impl AuditRecorder {
@@ -25,25 +23,34 @@ impl AuditRecorder {
         Self {
             repository,
             owner_id: owner_id.into(),
-            sequence: Arc::new(AtomicI64::new(0)),
         }
     }
     pub fn scoped_to(&self, owner_id: &str) -> Self {
         Self {
             repository: self.repository.clone(),
             owner_id: owner_id.to_string(),
-            sequence: self.sequence.clone(),
         }
     }
-    fn next_sequence(&self) -> i64 {
-        self.sequence.fetch_add(1, Ordering::Relaxed) + 1
+    /// A zero `source_sequence` means "allocate from the durable counter".
+    /// The recorder deliberately keeps no process-local counter: after a
+    /// restart an atomic would replay `(source_id, seq)` keys that the UNIQUE
+    /// index silently drops. The repository allocates the next value in the
+    /// same transaction as the row (S-06).
+    pub async fn record_checked(&self, event: AuditEvent) -> Result<i64> {
+        self.repository.append(&self.owner_id, &event).await
     }
-    pub async fn record(&self, mut event: AuditEvent) {
-        if event.source_sequence == 0 {
-            event.source_sequence = self.next_sequence();
-        }
-        if let Err(error) = self.repository.append(&self.owner_id, &event).await {
-            tracing :: warn ! (kind = event . kind . as_str () , action = % event . action , source_id = % event . source_id , source_sequence = event . source_sequence , % error , "audit event could not be persisted");
+    pub async fn record(&self, event: AuditEvent) {
+        let kind = event.kind.as_str().to_string();
+        let source_id = event.source_id.clone();
+        let source_sequence = event.source_sequence;
+        if let Err(error) = self.record_checked(event).await {
+            tracing::warn!(
+                %kind,
+                %source_id,
+                source_sequence,
+                %error,
+                "audit event could not be persisted"
+            );
         }
     }
     pub async fn run_started(&self, run_id: &str, agent_id: Option<String>) {

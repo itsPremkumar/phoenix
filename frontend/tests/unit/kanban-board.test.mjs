@@ -34,7 +34,11 @@ function compile(name, deps) {
 // kanban.ts -> ./http stub; kanban-board.ts -> the compiled kanban.ts.
 const apiClientUrl = compile("api-client", {});
 const httpStub = compile("http", { "api-client": apiClientUrl });
-const kanbanUrl = compile("kanban", { http: httpStub });
+// The SSE lifecycle helper is inert here: this suite never subscribes.
+const sseChannelStub = `data:text/javascript;base64,${Buffer.from(
+  "export function subscribeSseChannel() { return () => {}; }",
+).toString("base64")}`;
+const kanbanUrl = compile("kanban", { http: httpStub, "sse-channel": sseChannelStub });
 const board = await import(compile("kanban-board", { kanban: kanbanUrl }));
 
 const serverTask = (id, over = {}) => ({

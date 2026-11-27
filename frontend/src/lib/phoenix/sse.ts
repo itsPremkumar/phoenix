@@ -31,6 +31,8 @@ interface StreamState {
   started: boolean;
   /** True once the run reached its terminal frame. */
   ended: boolean;
+  /** At most one disclosure per stream; repeated bad frames do not spam it. */
+  gapEmitted: boolean;
 }
 
 /** One frame the reducer reads. */
@@ -107,6 +109,7 @@ export function translateRunStream(
     nextEventId: 0,
     started: false,
     ended: false,
+    gapEmitted: false,
   };
   // A frame can be split across two byte chunks, and a multi-byte character
   // can straddle the boundary, so the text is decoded as a stream and the
@@ -149,13 +152,17 @@ export function translateRunStream(
 /** One runtime frame, already split out of the byte stream. */
 interface UpstreamFrame {
   data: unknown;
+  /** A frame the runtime wrote but this relay could not read. */
+  malformed?: boolean;
+  reason?: string;
 }
 
 /**
  * Split one complete block of the runtime's stream into frames.
  *
  * The runtime writes `data:` lines separated by a blank line. A comment line
- * is the keep-alive and carries nothing; a frame that is not JSON is dropped.
+ * is the keep-alive and carries nothing; a frame that is not JSON is marked
+ * malformed so the relay can disclose the gap instead of silently losing it.
  */
 function decodeUpstreamFrames(block: string): UpstreamFrame[] {
   const trimmed = block.trim();
@@ -170,17 +177,35 @@ function decodeUpstreamFrames(block: string): UpstreamFrame[] {
   try {
     return [{ data: JSON.parse(raw) }];
   } catch {
-    // A frame the relay cannot read is dropped. The run's own terminal frame
-    // still closes the stream, so a dropped frame degrades the transcript
-    // rather than hanging it.
-    return [];
+    // Do not pretend the transcript is complete. The reducer's `gap` frame is
+    // the honest vocabulary for "a frame arrived that we could not read".
+    return [{ data: null, malformed: true, reason: "Malformed runtime frame (not JSON)." }];
   }
 }
 
 /** The reducer's frames for one runtime frame. */
 function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string): GatewayFrame[] {
   const payload = frame.data;
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return [];
+  const unreadable = frame.malformed
+    ? frame.reason ?? "Malformed runtime frame."
+    : payload === null || typeof payload !== "object" || Array.isArray(payload)
+      ? "Runtime frame was not a JSON object."
+      : null;
+  if (unreadable) {
+    // A terminal run has already reported its outcome; a trailing bad frame
+    // cannot reopen it, but it is still logged by the disclosure frame when
+    // the run was in flight.
+    if (state.ended || state.gapEmitted) return [];
+    state.gapEmitted = true;
+    return [{
+      event: "gap",
+      data: {
+        ...(state.runId ? { run_id: state.runId } : {}),
+        reason: unreadable,
+        thread_id: threadId,
+      },
+    }];
+  }
   const event = payload as Record<string, unknown>;
   const type = typeof event.type === "string" ? event.type : "";
   const runId = typeof event.run_id === "string" ? event.run_id : "";

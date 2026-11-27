@@ -64,6 +64,8 @@ pub enum HostError {
     DependencyCycle { plugin: String },
     #[error("the catalog entry could not be verified before launch: {0}")]
     CatalogVerification(#[from] crate::CatalogError),
+    #[error("the plugin `{0}` was not verified against the catalog and cannot be mounted")]
+    UnverifiedMount(String),
     #[error("the plugin `{0}` failed: {1}")]
     Failed(String, String),
 }
@@ -696,11 +698,32 @@ impl std::fmt::Debug for HostedPlugin {
 pub struct ExternalPluginHost {
     plugins: Vec<HostedPlugin>,
     failed_plugins: Vec<crate::PluginStatus>,
+    /// Ids whose tree passed SHA-256 catalog verification in this host.
+    verified_ids: std::collections::BTreeSet<String>,
+    /// When set, only catalog-verified plugins may be mounted. Host startup
+    /// enables this so the old unverified discovery path fails closed (PA-03).
+    catalog_required: bool,
+}
+
+impl Drop for ExternalPluginHost {
+    fn drop(&mut self) {
+        // Last-resort cleanup: process-backed plugins must not be left running
+        // if a caller forgets to call `shutdown()` explicitly (PA-03).
+        self.shutdown();
+    }
 }
 
 impl ExternalPluginHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Refuse any plugin that has not been verified against the SHA-256
+    /// catalog. Production startup calls this before mounting so the legacy
+    /// discovery-only mount path cannot launch unverified code (PA-03).
+    pub fn require_verified_mounts(&mut self) -> &mut Self {
+        self.catalog_required = true;
+        self
     }
 
     pub fn mount(&mut self, manifest: ExternalPluginManifest) -> Result<(), HostError> {
@@ -769,7 +792,69 @@ impl ExternalPluginHost {
                 return Err(error);
             }
         };
+        // Only mark the id after verification and a successful process start.
+        self.verified_ids.insert(plugin_id.to_string());
         self.try_mount_plugin(plugin)
+    }
+
+    /// Mount every pinned plugin in the catalog, in dependency order. Any
+    /// entry that cannot be verified is recorded as a failure and surfaced to
+    /// the caller; no discovered-but-unpinned plugin is ever launched.
+    pub fn mount_all_verified(
+        &mut self,
+        catalog: &crate::Catalog,
+        plugin_root: &Path,
+    ) -> Vec<HostError> {
+        let mut errors = Vec::new();
+        let mut verified = BTreeMap::new();
+        for id in catalog.plugins.keys() {
+            match catalog.verify_installed(plugin_root, id) {
+                Ok(entry) => {
+                    verified.insert(id.clone(), entry);
+                }
+                Err(error) => {
+                    let error = HostError::CatalogVerification(error);
+                    self.record_plugin_failure(id.clone(), error.to_string());
+                    errors.push(error);
+                }
+            }
+        }
+
+        let pending = verified
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.manifest.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let active = self
+            .plugins
+            .iter()
+            .map(|plugin| plugin.manifest.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        let previously_failed = self
+            .failed_plugins
+            .iter()
+            .map(|status| {
+                (
+                    status.id.clone(),
+                    status
+                        .failure_reason
+                        .clone()
+                        .unwrap_or_else(|| "startup failed without a recorded cause".into()),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let (order, failures) = external_activation_plan(&pending, &active, &previously_failed);
+        for (id, error) in failures {
+            self.record_plugin_failure(id, error.to_string());
+            errors.push(error);
+        }
+        for id in order {
+            if verified.contains_key(&id) {
+                if let Err(error) = self.mount_verified(catalog, plugin_root, &id) {
+                    errors.push(error);
+                }
+            }
+        }
+        errors
     }
 
     pub fn mount_all_in(
@@ -927,6 +1012,12 @@ impl ExternalPluginHost {
     }
 
     pub fn try_mount_plugin(&mut self, plugin: HostedPlugin) -> Result<(), HostError> {
+        if self.catalog_required && !self.verified_ids.contains(&plugin.manifest.id) {
+            let error = HostError::UnverifiedMount(plugin.manifest.id.clone());
+            plugin.shutdown();
+            self.record_plugin_failure(plugin.manifest.id.clone(), error.to_string());
+            return Err(error);
+        }
         if let Err(error) = self.ensure_plugin_id_available(&plugin.manifest.id) {
             plugin.shutdown();
             return Err(error);
@@ -1938,6 +2029,20 @@ mod tests {
             HostError::CatalogVerification(crate::CatalogError::PinMismatch { .. })
         ));
         assert!(host.plugins().is_empty());
+    }
+
+    #[test]
+    fn an_unverified_plugin_mount_fails_closed_when_the_catalog_is_required() {
+        let mut host = ExternalPluginHost::new();
+        host.require_verified_mounts();
+        let plugin = HostedPlugin::with_transport(manifest(), Box::new(FakeTransport::new("demo")))
+            .unwrap();
+        let error = host.try_mount_plugin(plugin).unwrap_err();
+        assert!(matches!(error, HostError::UnverifiedMount(id) if id == "demo"));
+        assert!(host.plugins().is_empty());
+        assert!(host.statuses().iter().any(|status| {
+            status.id == "demo" && status.failure_reason.as_deref().is_some_and(|reason| reason.contains("not verified"))
+        }));
     }
 
     #[test]

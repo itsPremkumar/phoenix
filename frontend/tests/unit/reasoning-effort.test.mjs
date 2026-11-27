@@ -418,7 +418,7 @@ test("a model switch re-resolves the effort instead of carrying a dead rung acro
 });
 
 test("a stored effort is only restored when the serving model declares that rung", () => {
-  assert.match(chatView, /reconcileEffortForModel\(savedEffort, target\)/);
+  assert.match(chatView, /reconcileEffortForModel\(savedEffort,/);
   // A rung that no longer applies must be cleared in SurrealDB preferences.
   assert.match(
     chatView,

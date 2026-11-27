@@ -1,4 +1,5 @@
 "use client";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 // SentinelSection — the autonomous repair loop, finally readable.
 //
@@ -65,10 +66,7 @@ export function SentinelSection() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const flash = useCallback((message: string) => {
-    setNotice(message);
-    window.setTimeout(() => setNotice(null), 9000);
-  }, []);
+  const { flash } = useNoticeTimer(setNotice, 9000);
 
   return (
     <Section

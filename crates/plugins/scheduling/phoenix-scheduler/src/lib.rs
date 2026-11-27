@@ -171,7 +171,21 @@ impl Scheduler {
     }
 
     pub async fn claim_due(&self, now: DateTime<Utc>) -> Result<Vec<ClaimedOccurrence>> {
-        let due = self.due_jobs(now).await?;
+        let grace = chrono::Duration::seconds(self.config.catch_up_grace_seconds.max(0));
+        let due = self
+            .due_jobs(now)
+            .await?
+            .into_iter()
+            .filter(|job| {
+                if !self.config.catch_up_missed {
+                    return true;
+                }
+                job.next_run_at
+                    .parse::<DateTime<Utc>>()
+                    .map(|at| now.signed_duration_since(at) <= grace)
+                    .unwrap_or(true)
+            })
+            .collect::<Vec<_>>();
         let mut claimed = Vec::new();
         for job in due {
             let Some(next) = self.next_occurrence(&job, now) else {

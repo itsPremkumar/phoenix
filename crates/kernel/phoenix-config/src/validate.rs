@@ -70,10 +70,69 @@ pub fn validate_endpoints_json(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Keys that must be present in `config/owner.json`.
+const OWNER_KEYS: [&str; 4] = [
+    "local_owner_scope",
+    "legacy_owner",
+    "owner_role",
+    "session_cookie",
+];
+
+/// Validate the raw contents of `config/owner.json`.
+///
+/// This mirrors the resolver in `owner.rs`: missing keys, blank values and a
+/// local scope equal to the legacy scope are all configuration errors.
+pub fn validate_owner_json(raw: &str) -> Result<(), String> {
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|error| format!("invalid owner JSON: {error}"))?;
+    let object = parsed
+        .as_object()
+        .ok_or_else(|| "owner config must be a JSON object".to_string())?;
+    for key in OWNER_KEYS {
+        let value = object
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing or non-string owner key `{key}`"))?;
+        if value.trim().is_empty() {
+            return Err(format!("owner key `{key}` must not be empty"));
+        }
+    }
+    if object["local_owner_scope"] == object["legacy_owner"] {
+        return Err(
+            "owner.local_owner_scope and owner.legacy_owner must differ in config/owner.json"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Map};
+
+    #[test]
+    fn accepts_valid_owner_json() {
+        let raw = r#"{
+            "local_owner_scope": "team-a",
+            "legacy_owner": "__legacy__",
+            "owner_role": "owner",
+            "session_cookie": "phoenix_session"
+        }"#;
+        assert!(validate_owner_json(raw).is_ok());
+    }
+
+    #[test]
+    fn rejects_owner_json_with_equal_scopes() {
+        let raw = r#"{
+            "local_owner_scope": "same",
+            "legacy_owner": "same",
+            "owner_role": "owner",
+            "session_cookie": "phoenix_session"
+        }"#;
+        let error = validate_owner_json(raw).expect_err("equal scopes must fail");
+        assert!(error.contains("config/owner.json"), "{error}");
+    }
 
     fn valid_value() -> Value {
         json!({

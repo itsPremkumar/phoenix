@@ -583,6 +583,25 @@ pub struct WorkerSummary {
     pub tasks_awaiting_verification: u64,
     pub tasks_cancelled: u64,
     pub attempts_failed: u64,
+    pub claim_errors: u64,
+}
+
+const CLAIM_BACKOFF_FLOOR_MS: u64 = 50;
+const CLAIM_BACKOFF_CEILING_MS: u64 = 30_000;
+
+/// Bounded, deterministic backoff for a transient task-claim failure. It never
+/// exceeds the poll interval (capped) so a failing database cannot turn the
+/// worker into a hot loop, and it never grows without bound.
+fn bounded_claim_backoff(failures: u64, poll_interval: Duration) -> Duration {
+    let shift = failures.saturating_sub(1).min(9);
+    let base = CLAIM_BACKOFF_FLOOR_MS.saturating_mul(1_u64 << shift);
+    let ceiling = poll_interval
+        .as_millis()
+        .clamp(
+            u128::from(CLAIM_BACKOFF_FLOOR_MS),
+            u128::from(CLAIM_BACKOFF_CEILING_MS),
+        ) as u64;
+    Duration::from_millis(base.min(ceiling))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -600,6 +619,9 @@ pub struct TaskScheduler {
     lease_duration: Duration,
     guardian: Option<std::sync::Arc<dyn GuardianReviewer>>,
     collaboration: CollaborationMode,
+    /// Test-only injection point for a transient `claim_next_task` failure.
+    #[cfg(test)]
+    pub(crate) claim_failures: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl TaskScheduler {
@@ -619,6 +641,8 @@ impl TaskScheduler {
             lease_duration,
             guardian: None,
             collaboration: CollaborationMode::default(),
+            #[cfg(test)]
+            claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
 
@@ -642,6 +666,8 @@ impl TaskScheduler {
             lease_duration,
             guardian: None,
             collaboration: CollaborationMode::default(),
+            #[cfg(test)]
+            claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
 
@@ -664,6 +690,20 @@ impl TaskScheduler {
     }
 
     pub async fn claim(&self, worker_id: &str) -> Result<Option<TaskClaim>> {
+        #[cfg(test)]
+        if self
+            .claim_failures
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |remaining| remaining.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(PhoenixError::Storage(
+                "injected transient claim_next_task failure".into(),
+            ));
+        }
         self.tasks
             .claim_next_task(
                 worker_id,
@@ -796,28 +836,42 @@ impl TaskScheduler {
             ));
         }
 
+        // Workers own a child token: a transient claim error must never cancel
+        // the parent token (which would also stop the HTTP server and every
+        // other worker). Only an external shutdown stops this loop.
+        let worker_shutdown = shutdown.child_token();
         let mut tasks = JoinSet::new();
         let mut summary = WorkerSummary::default();
         let mut poll = tokio::time::interval(poll_interval);
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
-            while !shutdown.is_cancelled() && tasks.len() < self.max_concurrency {
+            while !worker_shutdown.is_cancelled() && tasks.len() < self.max_concurrency {
                 match self.claim(&worker_id).await {
                     Err(error) => {
-                        shutdown.cancel();
-                        while let Some(result) = tasks.join_next().await {
-                            if let Err(join_error) = result {
-                                tracing::error!(worker_id, %join_error, "worker task failed while draining after claim error");
-                            }
+                        summary.claim_errors = summary.claim_errors.saturating_add(1);
+                        let backoff = bounded_claim_backoff(summary.claim_errors, poll_interval);
+                        // Structured audit log: the error class is explicit and
+                        // this worker stays alive after a transient DB error.
+                        tracing::warn!(
+                            worker_id,
+                            error_class = "transient_task_claim_failure",
+                            claim_errors = summary.claim_errors,
+                            backoff_ms = backoff.as_millis(),
+                            %error,
+                            "task claim failed; backing off without cancelling the server"
+                        );
+                        tokio::select! {
+                            _ = worker_shutdown.cancelled() => break,
+                            _ = tokio::time::sleep(backoff) => {}
                         }
-                        return Err(error);
+                        break;
                     }
                     Ok(Some(claim)) => {
                         summary.claims_started = summary.claims_started.saturating_add(1);
                         let scheduler = self.clone();
                         let worker = worker_id.clone();
-                        let task_shutdown = shutdown.child_token();
+                        let task_shutdown = worker_shutdown.child_token();
                         let executor = executor.clone();
                         tasks.spawn(async move {
                             scheduler
@@ -829,17 +883,17 @@ impl TaskScheduler {
                 }
             }
 
-            if shutdown.is_cancelled() {
+            if worker_shutdown.is_cancelled() {
                 break;
             }
             if tasks.is_empty() {
                 tokio::select! {
-                    _ = shutdown.cancelled() => break,
+                    _ = worker_shutdown.cancelled() => break,
                     _ = poll.tick() => {}
                 }
             } else {
                 tokio::select! {
-                    _ = shutdown.cancelled() => break,
+                    _ = worker_shutdown.cancelled() => break,
                     _ = poll.tick() => {},
                     result = tasks.join_next() => {
                         match result {
@@ -2259,5 +2313,98 @@ mod tests {
             description.contains("UPSTREAM-SURREAL-MARKER"),
             "injected repository prerequisite result missing: {description}"
         );
+    }
+
+    #[test]
+    fn claim_backoff_grows_but_never_exceeds_bounds() {
+        let poll = Duration::from_millis(25);
+        let first = bounded_claim_backoff(1, poll);
+        let second = bounded_claim_backoff(2, poll);
+        let late = bounded_claim_backoff(10_000, poll);
+        assert!(first >= Duration::from_millis(CLAIM_BACKOFF_FLOOR_MS));
+        assert!(second > first);
+        assert!(late <= Duration::from_millis(CLAIM_BACKOFF_CEILING_MS));
+        assert!(late <= poll);
+    }
+
+    #[tokio::test]
+    async fn a_transient_claim_error_does_not_cancel_the_global_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("transient-claim.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Claim recovery test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Verified task".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: Some("title matches".into()),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+        let mut scheduler =
+            TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
+        scheduler.claim_failures =
+            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "claim-recovery-worker",
+                    Duration::from_millis(25),
+                    shutdown,
+                    Arc::new(TestVerifiedExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "completed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the worker must claim and finish the task after one transient error");
+        assert!(!stop.is_cancelled(), "a transient claim error must not stop the server");
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+        assert_eq!(summary.claim_errors, 1);
+        assert_eq!(summary.tasks_completed, 1);
     }
 }

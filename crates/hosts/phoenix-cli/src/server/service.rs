@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -6,12 +7,13 @@ use anyhow::{Context, Result};
 use phoenix_config::{Config, RestartPolicy, ServiceScope};
 use phoenix_supervisor::journal::SupervisorJournal;
 use phoenix_supervisor::service::{
-    render, render_task_scheduler_watchdog, windows_task_launcher, write_registration,
+    render, render_task_scheduler_watchdog_for, windows_task_launcher, write_registration,
     Registration, ServiceManager, ServiceSpec, WINDOWS_WATCHDOG_TASK,
 };
 use phoenix_supervisor::state::{
-    clear_heartbeat, heartbeat_is_stale, process_identity, process_is_alive, process_is_phoenix,
-    request_stop, stop_requested, PidRecord, ProcessIdentity, ServicePaths,
+    clear_heartbeat, heartbeat_is_stale, load_scope, process_identity, process_is_alive,
+    process_is_phoenix, process_is_stale, request_stop, save_scope, stop_request_ttl,
+    stop_requested, PidRecord, ProcessIdentity, ServicePaths,
 };
 use phoenix_supervisor::{
     HealthProbe, HealthState, ServiceReport, ServiceState, Supervisor, SupervisorConfig,
@@ -187,6 +189,9 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     refresh_windows_path();
     let program = std::env::current_exe().context("the Phoenix program could not be located")?;
     let mut service = config.service.clone();
+    // `service.enabled` gates automatic boot/logon activation. An explicit
+    // `service run` invocation is itself the operator's decision, so it is not
+    // suppressed; status/install print the distinction (SL-11).
     service.enabled = true;
     if no_restart {
         service.restart_policy = RestartPolicy::Never;
@@ -236,9 +241,12 @@ fn installed_path(paths: &ServicePaths) -> PathBuf {
 
 fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
     let source = std::env::current_exe().context("the Phoenix program could not be located")?;
-    let target = installed_path(paths);
+    install_binary(&source, &installed_path(paths))
+}
+
+fn install_binary(source: &std::path::Path, target: &std::path::Path) -> Result<PathBuf> {
     if source == target {
-        return Ok(target);
+        return Ok(target.to_path_buf());
     }
     let bin_dir = target
         .parent()
@@ -250,39 +258,40 @@ fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
             bin_dir.display()
         )
     })?;
-    match std::fs::copy(&source, &target) {
-        Ok(_) => Ok(target),
-        Err(_) if target.exists() => {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_secs())
-                .unwrap_or_default();
-            let alternate = bin_dir.join(format!(
-                "phoenix-{stamp}{}",
-                if cfg!(windows) { ".exe" } else { "" }
-            ));
-            std::fs::copy(&source, &alternate).with_context(|| {
-                format!(
-                    "the program could not be installed at {}",
-                    alternate.display()
-                )
-            })?;
-            if let Ok(entries) = std::fs::read_dir(&bin_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let replaces = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with("phoenix"));
-                    if replaces && path != alternate {
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-            }
-            Ok(alternate)
+    // Stage a versioned copy next to the canonical path, then swap it in with
+    // a rename on the same filesystem. The old binary is kept as
+    // `phoenix.previous` for rollback. We never delete unrelated `phoenix*`
+    // files: a registered task could still point at them (SL-08).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let extension = if cfg!(windows) { ".exe" } else { "" };
+    let staged = bin_dir.join(format!(
+        "phoenix-{}-{stamp}{extension}",
+        phoenix_core::VERSION
+    ));
+    std::fs::copy(source, &staged)
+        .with_context(|| format!("the program could not be staged at {}", staged.display()))?;
+    let previous = bin_dir.join(format!("phoenix.previous{extension}"));
+    if target.is_file() {
+        let _ = std::fs::remove_file(&previous);
+        if let Err(error) = std::fs::rename(&target, &previous) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(error).context("the previous install could not be kept for rollback");
         }
-        Err(error) => Err(error)
-            .with_context(|| format!("the program could not be installed at {}", target.display())),
+    }
+    match std::fs::rename(&staged, &target) {
+        Ok(()) => Ok(target.to_path_buf()),
+        Err(error) => {
+            if previous.is_file() {
+                let _ = std::fs::rename(&previous, &target);
+            }
+            let _ = std::fs::remove_file(&staged);
+            Err(error).with_context(|| {
+                format!("the program could not be installed at {}", target.display())
+            })
+        }
     }
 }
 
@@ -292,6 +301,10 @@ fn scope_of(system: bool) -> ServiceScope {
     } else {
         ServiceScope::User
     }
+}
+
+fn persisted_system(config: &Config, paths: &ServicePaths) -> bool {
+    load_scope(paths).unwrap_or(config.service.scope) == ServiceScope::System
 }
 
 fn registration(config: &Config, system: bool) -> Result<Registration> {
@@ -310,23 +323,35 @@ fn registration_for(
         program,
         vec!["service".to_string(), "run".to_string()],
         SUPERVISOR_TASK,
+        system,
     );
     let registration = render(manager, &spec);
     Ok((spec, registration))
 }
 
-fn watchdog_registration_for(config: &Config, program: PathBuf) -> (ServiceSpec, Registration) {
+fn watchdog_registration_for(
+    config: &Config,
+    program: PathBuf,
+    system: bool,
+) -> (ServiceSpec, Registration) {
     let spec = service_spec(
         config,
         program,
         vec!["service".to_string(), "ensure".to_string()],
         WINDOWS_WATCHDOG_TASK,
+        system,
     );
-    let registration = render_task_scheduler_watchdog(&spec);
+    let registration = render_task_scheduler_watchdog_for(&spec);
     (spec, registration)
 }
 
-fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &str) -> ServiceSpec {
+fn service_spec(
+    config: &Config,
+    program: PathBuf,
+    args: Vec<String>,
+    label: &str,
+    system: bool,
+) -> ServiceSpec {
     let paths = service_paths(config);
     let mut spec = ServiceSpec {
         program,
@@ -335,6 +360,7 @@ fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &st
         environment: config_environment(),
         restart_policy: config.service.restart_policy,
         restart_seconds: config.service.backoff_max_ms / 1000,
+        scope: scope_of(system),
         user: None,
         label: label.to_string(),
         log_dir: Some(paths.log_dir.clone()),
@@ -404,13 +430,16 @@ fn configuration_directory() -> std::path::PathBuf {
 fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load()?;
     let paths = service_paths(&config);
+    // An explicit `--system` wins; otherwise the configured scope is used and
+    // persisted so later start/stop/status calls manage the same registration.
+    let system = system || config.service.scope == ServiceScope::System;
     let program = if print_only {
         installed_path(&paths)
     } else {
         install_program(&paths)?
     };
     let (spec, registration) = registration_for(&config, system, program.clone())?;
-    let (watchdog_spec, watchdog) = watchdog_registration_for(&config, program.clone());
+    let (watchdog_spec, watchdog) = watchdog_registration_for(&config, program.clone(), system);
     if print_only {
         println!("# {}", registration.manager.as_str());
         if !registration.path.as_os_str().is_empty() {
@@ -442,6 +471,15 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
         )
     })?;
     write_task_launcher(&spec)?;
+    save_scope(&paths, scope_of(system)).context("the service scope could not be persisted")?;
+    if !config.service.enabled {
+        // SL-11: the default is `false`. Explain what it means instead of
+        // silently overriding it: explicit commands still work, automatic
+        // activation at logon/boot is what the knob suppresses.
+        println!(
+            "note: service.enabled is false in phoenix.toml; explicit `phoenix service` commands still work"
+        );
+    }
     println!("installed the program at {}", program.display());
     if registration.path.as_os_str().is_empty() {
         println!(
@@ -459,7 +497,7 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     // task or tray autostart must not prevent the primary service from being
     // activated. The supervisor itself restarts the agent.
     if cfg!(windows) {
-        match install_watchdog(&config, &program) {
+        match install_watchdog(&config, &program, system) {
             Ok(()) => println!("registered the {WINDOWS_WATCHDOG_TASK} watchdog task"),
             Err(error) => eprintln!("warning: the watchdog task was not registered: {error}"),
         }
@@ -494,54 +532,75 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
         return Ok(0);
     }
     activate(&registration, true)?;
+    // SL-14: after activation, only the launchers referenced by the active
+    // tasks are valid. Older digest-named copies are dead weight and can point
+    // at a deleted binary.
+    let mut keep: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(launcher) = spec.launcher.clone() {
+        keep.push(launcher);
+    }
+    if let Some(launcher) = watchdog_spec.launcher.clone() {
+        keep.push(launcher);
+    }
+    prune_stale_launchers(&paths, &keep);
     println!("the service is registered and starting");
     Ok(0)
 }
 
 fn remove_task_launchers(paths: &ServicePaths) {
+    prune_stale_launchers(paths, &[]);
+}
+
+fn prune_stale_launchers(paths: &ServicePaths, keep: &[PathBuf]) {
     let Ok(entries) = std::fs::read_dir(&paths.service_dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("com-phoenix-") && name.ends_with(".cmd") {
+        if name.starts_with("com-phoenix-")
+            && name.ends_with(".cmd")
+            && !keep.iter().any(|path| path == &entry.path())
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
 }
 
-fn install_watchdog(config: &Config, program: &std::path::Path) -> Result<()> {
+fn install_watchdog(config: &Config, program: &std::path::Path, system: bool) -> Result<()> {
     if !cfg!(windows) {
         return Ok(());
     }
-    let (spec, registration) = watchdog_registration_for(config, program.to_path_buf());
+    let (spec, registration) = watchdog_registration_for(config, program.to_path_buf(), system);
     write_task_launcher(&spec)?;
     let command = registration
         .command
         .as_deref()
         .context("the watchdog registration has no command")?;
-    run_tool(
-        "schtasks",
-        &[
-            "/Create",
-            "/TN",
-            WINDOWS_WATCHDOG_TASK,
-            "/TR",
-            command,
-            "/SC",
-            "MINUTE",
-            "/MO",
-            "1",
-            "/RL",
-            "LIMITED",
-            "/F",
-        ],
-    )
+    let mut arguments = vec![
+        "/Create",
+        "/TN",
+        WINDOWS_WATCHDOG_TASK,
+        "/TR",
+        command,
+        "/SC",
+        "MINUTE",
+        "/MO",
+        "1",
+    ];
+    if system {
+        arguments.extend_from_slice(&["/RU", "SYSTEM", "/RL", "HIGHEST"]);
+    } else {
+        arguments.extend_from_slice(&["/RL", "LIMITED"]);
+    }
+    arguments.push("/F");
+    run_tool("schtasks", &arguments)
 }
 
 fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
+    let paths = service_paths(&config);
+    let system = system || persisted_system(&config, &paths);
     let registration = registration(&config, system)?;
     if !registration.path.as_os_str().is_empty() {
         match phoenix_supervisor::service::remove_registration(&registration.path) {
@@ -589,7 +648,8 @@ async fn start() -> Result<i32> {
     } else {
         install_program(&paths)?
     };
-    let (spec, registration) = registration_for(&config, false, program)?;
+    let system = persisted_system(&config, &paths);
+    let (spec, registration) = registration_for(&config, system, program)?;
     write_task_launcher(&spec)?;
     if let Some(store) = store_server(&config)? {
         let _ = store.ensure_running().await;
@@ -597,7 +657,7 @@ async fn start() -> Result<i32> {
     activate(&registration, true)?;
     if cfg!(windows) {
         if !watchdog_registered() {
-            if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path()) {
+            if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path(), system) {
                 eprintln!("warning: the watchdog task could not be registered: {error}");
             }
         }
@@ -614,18 +674,19 @@ async fn stop() -> Result<i32> {
         println!("the service is not running");
         return Ok(0);
     };
-    if !process_is_alive(record.pid) {
+    if process_is_stale(record.pid) {
         println!("the service is not running; the stale pid file was left alone");
         PidRecord::remove(&paths.pid_file);
         return Ok(0);
     }
-    phoenix_supervisor::state::request_stop(&paths)
-        .context("the stop request could not be written")?;
-    let registration = registration(&config, false)?;
+    // SL-15: the request names the supervisor that wrote it and carries a
+    // timestamp, so a died-mid-stop supervisor cannot latch a permanent stop.
+    request_stop(&paths, Some(record.pid)).context("the stop request could not be written")?;
+    let registration = registration(&config, persisted_system(&config, &paths))?;
     stop_registration(&registration);
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     while std::time::Instant::now() < deadline {
-        if !process_is_alive(record.pid) {
+        if process_is_stale(record.pid) {
             println!("the service stopped");
             return Ok(0);
         }
@@ -633,6 +694,17 @@ async fn stop() -> Result<i32> {
     }
     eprintln!("the service did not stop in time; asking the operating system to stop it");
     stop_registration(&registration);
+    if process_is_phoenix(record.pid)
+        && phoenix_supervisor::process::force_kill_pid(record.pid).is_ok()
+        && wait_for_exit(record.pid, Duration::from_secs(10)).await
+    {
+        println!("the service was force-stopped after its grace period");
+        return Ok(0);
+    }
+    eprintln!(
+        "the service at pid {} is still running; its state is unknown",
+        record.pid
+    );
     Ok(1)
 }
 
@@ -665,6 +737,22 @@ async fn status(json: bool) -> Result<i32> {
             ));
         }
     }
+    if let Ok((store, _)) = crate::ops::exec::open_store(&config, false).await {
+        if let Ok(active) = store.kill_switch_active().await {
+            report.autopilot_suppressed = Some(active);
+            if active {
+                report.notes.push(
+                    "the fleet kill switch is engaged; autopilot ticks are suppressed".to_string(),
+                );
+            }
+        }
+    }
+    if !config.service.enabled {
+        report.notes.push(
+            "service.enabled is false; explicit lifecycle commands still work, automatic boot/logon start is disabled"
+                .to_string(),
+        );
+    }
     if let Ok(probe) = health_probe(&config) {
         let health = probe.probe().await;
         report.health = Some(health);
@@ -691,14 +779,36 @@ fn logs(lines: usize) -> Result<i32> {
     }
     for file in files {
         println!("===== {} =====", file.display());
-        let contents = std::fs::read_to_string(&file).unwrap_or_default();
-        let all: Vec<&str> = contents.lines().collect();
-        let start = all.len().saturating_sub(lines);
-        for line in &all[start..] {
-            println!("{line}");
+        // SL-16: stream through a BufReader and keep only the requested tail,
+        // never loading a multi-megabyte log into a String first.
+        match tail_lines(&file, lines) {
+            Ok(tail) => {
+                for line in tail {
+                    println!("{line}");
+                }
+            }
+            Err(error) => eprintln!("could not read {}: {error}", file.display()),
         }
     }
     Ok(0)
+}
+
+fn tail_lines(path: &Path, lines: usize) -> std::io::Result<Vec<String>> {
+    use std::io::{BufRead, BufReader};
+
+    let mut tail = VecDeque::with_capacity(lines.min(4096));
+    if lines == 0 {
+        return Ok(Vec::new());
+    }
+    let file = std::fs::File::open(path)?;
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if tail.len() == lines {
+            tail.pop_front();
+        }
+        tail.push_back(line);
+    }
+    Ok(tail.into())
 }
 
 async fn ensure() -> Result<i32> {
@@ -711,7 +821,10 @@ async fn ensure() -> Result<i32> {
     };
     let paths = service_paths(&config);
 
-    if stop_requested(&paths) {
+    if stop_requested(
+        &paths,
+        stop_request_ttl(config.service.shutdown_grace_seconds),
+    ) {
         tracing::info!("a stop was requested; the watchdog is standing down");
         return Ok(0);
     }
@@ -730,10 +843,11 @@ async fn ensure() -> Result<i32> {
     let mut supervisor_repair = true;
     let journal = SupervisorJournal::load(&paths.journal_file).journal;
     if let Some(crash_loop) = &journal.crash_loop {
-        let age = chrono::Utc::now().signed_duration_since(crash_loop.detected_at);
-        let cooldown = chrono::Duration::seconds(crash_loop_cooldown(&config).as_secs() as i64);
-        if age < cooldown {
-            let remaining = (cooldown - age).num_seconds().max(0);
+        // SL-04/05: both sides read the same persisted deadline. A healthy
+        // probe may mark `recovered_at`, but it must not shorten this window.
+        let deadline = crash_loop.cooldown_deadline(crash_loop_cooldown(&config).as_secs());
+        let remaining = deadline.signed_duration_since(chrono::Utc::now()).num_seconds();
+        if remaining > 0 {
             tracing::info!(
                 remaining_seconds = remaining,
                 "the service is in a crash-loop cooldown; the watchdog is standing down"
@@ -746,12 +860,9 @@ async fn ensure() -> Result<i32> {
 
     if supervisor_repair {
         let (record, _) = PidRecord::load(&paths.pid_file);
-        let running = record.as_ref().filter(|record| {
-            !matches!(
-                process_identity(record.pid),
-                ProcessIdentity::Gone | ProcessIdentity::Other
-            )
-        });
+        let running = record
+            .as_ref()
+            .filter(|record| process_is_alive(record.pid));
         match running {
             Some(record) => {
                 if heartbeat_is_stale(&paths, hung_threshold(&config)) {
@@ -770,7 +881,7 @@ async fn ensure() -> Result<i32> {
                             return Ok(1);
                         }
                     }
-                    let _ = request_stop(&paths);
+                    let _ = request_stop(&paths, Some(record.pid));
                     let grace = Duration::from_secs(
                         config
                             .service
@@ -989,28 +1100,43 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
                 &["load", "-w", &registration.path.display().to_string()],
             )?;
         }
-        ServiceManager::WindowsTaskScheduler => {
+        ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask => {
             let command = registration
                 .command
                 .clone()
                 .context("the task registration has no command")?;
-            run_tool(
-                "schtasks",
-                &[
-                    "/Create",
-                    "/TN",
-                    SUPERVISOR_TASK,
-                    "/TR",
-                    &command,
-                    "/SC",
-                    "ONLOGON",
-                    "/RL",
-                    "LIMITED",
-                    "/F",
-                ],
-            )?;
+            let onstart = registration.manager == ServiceManager::WindowsOnStartTask;
+            if !onstart {
+                eprintln!(
+                    "warning: this user task starts only after an interactive logon; use --system for boot-time operation"
+                );
+            }
+            let mut arguments = vec![
+                "/Create",
+                "/TN",
+                SUPERVISOR_TASK,
+                "/TR",
+                command.as_str(),
+                "/SC",
+                if onstart { "ONSTART" } else { "ONLOGON" },
+            ];
+            if onstart {
+                arguments.extend_from_slice(&["/RU", "SYSTEM", "/RL", "HIGHEST"]);
+            } else {
+                arguments.extend_from_slice(&["/RL", "LIMITED"]);
+            }
+            arguments.push("/F");
+            run_tool("schtasks", &arguments)?;
             if start {
-                run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK])?;
+                if onstart {
+                    // Starting a SYSTEM task from an unelevated shell can be
+                    // refused; the task will still start at the next boot.
+                    if let Err(error) = run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK]) {
+                        eprintln!("warning: the boot task was registered but could not be started now: {error}");
+                    }
+                } else {
+                    run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK])?;
+                }
             }
         }
         ServiceManager::Container => {
@@ -1035,7 +1161,7 @@ fn stop_registration(registration: &Registration) {
         ServiceManager::Launchd => {
             let _ = run_tool("launchctl", &["stop", "com.phoenix.agent"]);
         }
-        ServiceManager::WindowsTaskScheduler => {
+        ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask => {
             let _ = run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK]);
         }
         ServiceManager::Container | ServiceManager::Manual => {}
@@ -1056,7 +1182,7 @@ fn deactivate(registration: &Registration) {
                 &["unload", "-w", &registration.path.display().to_string()],
             );
         }
-        ServiceManager::WindowsTaskScheduler => {
+        ServiceManager::WindowsTaskScheduler | ServiceManager::WindowsOnStartTask => {
             let _ = run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK]);
         }
         ServiceManager::Container | ServiceManager::Manual => {}
@@ -1082,18 +1208,28 @@ pub(crate) fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
 
 #[derive(Clone)]
 pub struct TeeWriter {
-    file: Option<std::sync::Arc<parking_lot::Mutex<std::fs::File>>>,
+    /// SL-02: the supervisor log goes through a size-gated rotating writer so
+    /// it cannot grow without bound across months of unattended operation.
+    file: Option<
+        std::sync::Arc<parking_lot::Mutex<phoenix_supervisor::logs::RotatingWriter>>,
+    >,
 }
 
 impl TeeWriter {
     pub fn with_file(path: &std::path::Path) -> Self {
-        let file = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent),
-            _ => Ok(()),
-        }
-        .and_then(|()| phoenix_supervisor::logs::open_for_append(path));
-        let file = match file {
-            Ok(file) => Some(std::sync::Arc::new(parking_lot::Mutex::new(file))),
+        let (max_bytes, max_files) = Config::load()
+            .map(|config| (config.service.log_max_bytes, config.service.log_max_files))
+            .unwrap_or_else(|_| {
+                let defaults = phoenix_config::ServiceConfig::default();
+                (defaults.log_max_bytes, defaults.log_max_files)
+            });
+        let log = phoenix_supervisor::logs::RotatingLog::new(
+            path.to_path_buf(),
+            max_bytes,
+            max_files,
+        );
+        let file = match phoenix_supervisor::logs::RotatingWriter::open(log) {
+            Ok(writer) => Some(std::sync::Arc::new(parking_lot::Mutex::new(writer))),
             Err(error) => {
                 eprintln!(
                     "the supervisor log at {} could not be opened: {error}",
@@ -1156,5 +1292,53 @@ mod tests {
         assert!(registry_path_entries("").is_empty());
         assert!(registry_path_entries("HKEY_CURRENT_USER\\Environment\r\n").is_empty());
         assert!(registry_path_entries("    Path    REG_DWORD    0x1\r\n").is_empty());
+    }
+
+    #[test]
+    fn installing_keeps_the_canonical_path_and_the_previous_binary() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let target = bin.join("phoenix");
+        let source = dir.path().join("source");
+        std::fs::write(&target, "old").expect("old binary");
+        std::fs::write(&source, "new").expect("new binary");
+        let extra = bin.join("phoenix_alt");
+        std::fs::write(&extra, "unrelated").expect("unrelated binary");
+
+        let installed = install_binary(&source, &target).expect("install");
+        assert_eq!(installed.as_path(), target.as_path(), "tasks must keep pointing at one path");
+        assert_eq!(std::fs::read_to_string(&target).expect("read"), "new");
+        assert_eq!(
+            std::fs::read_to_string(bin.join("phoenix.previous")).expect("previous"),
+            "old"
+        );
+        assert!(extra.is_file(), "unrelated phoenix files must be preserved");
+        assert!(
+            std::fs::read_dir(&bin)
+                .expect("entries")
+                .flatten()
+                .all(|entry| !entry.file_name().to_string_lossy().starts_with("phoenix-")),
+            "the staged copy was renamed, not left behind"
+        );
+    }
+
+    #[test]
+    fn tail_lines_reads_a_bounded_tail() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("supervisor.log");
+        std::fs::write(&path, "a\nb\nc\nd\ne\n").expect("write");
+        assert_eq!(tail_lines(&path, 2).expect("tail"), vec!["d", "e"]);
+        assert!(tail_lines(&path, 0).expect("zero tail").is_empty());
+    }
+
+    #[test]
+    fn the_installed_scope_is_the_one_loaded_back() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let paths = ServicePaths::new(dir.path().to_path_buf());
+        paths.ensure_directories().expect("directories");
+        assert_eq!(persisted_system(&Config::default(), &paths), false);
+        save_scope(&paths, ServiceScope::System).expect("save");
+        assert_eq!(persisted_system(&Config::default(), &paths), true);
     }
 }
