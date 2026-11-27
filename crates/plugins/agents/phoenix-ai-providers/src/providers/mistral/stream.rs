@@ -499,6 +499,7 @@ impl MistralStreamState {
                 .and_then(Value::as_u64)
                 .filter(|total| *total > 0)
                 .unwrap_or(input.saturating_add(completion));
+            output.usage.usage_reported = true;
             calculate_cost(model, &mut output.usage, None);
         }
 
@@ -845,6 +846,7 @@ mod tests {
                 input: 10,
                 output: 5,
                 total_tokens: 15,
+                usage_reported: true,
                 ..Usage::default()
             }
         );

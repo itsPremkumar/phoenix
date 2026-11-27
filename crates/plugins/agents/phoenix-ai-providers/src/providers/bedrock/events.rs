@@ -412,6 +412,7 @@ fn handle_metadata(
             .and_then(Value::as_u64)
             .filter(|total| *total > 0)
             .unwrap_or(output.usage.input.saturating_add(output.usage.output));
+        output.usage.usage_reported = true;
         calculate_cost(model, &mut output.usage, None);
     }
 }
@@ -460,6 +461,7 @@ mod tests {
                 input: 10,
                 output: 5,
                 total_tokens: 15,
+                usage_reported: true,
                 ..Usage::default()
             }
         );
@@ -559,6 +561,7 @@ mod tests {
                 input: 12,
                 output: 7,
                 total_tokens: 19,
+                usage_reported: true,
                 ..Usage::default()
             }
         );
@@ -578,6 +581,7 @@ mod tests {
                 input: 3,
                 cache_read: 40,
                 total_tokens: 3,
+                usage_reported: true,
                 ..Usage::default()
             }
         );

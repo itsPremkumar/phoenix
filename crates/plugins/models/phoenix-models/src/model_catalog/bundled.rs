@@ -65,7 +65,8 @@ pub fn load_bundled_models(asset: &str, templates: &PinnedTemplates) -> Option<V
     for model in catalog.models {
         if model.provider != "phoenix-inference"
             || model.api != "openai-completions"
-            || model.base_url != crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL
+            || model.base_url.as_str()
+                != crate::model_catalog::phoenix_inference::phoenix_inference_base_url().as_str()
             || is_private_phoenix_inference_model_id(&model.id)
         {
             continue;

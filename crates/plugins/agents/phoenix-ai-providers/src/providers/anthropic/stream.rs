@@ -294,6 +294,7 @@ async fn run_stream(
                             output.usage.cache_write = get("cache_creation_input_tokens");
                             output.usage.total_tokens =
                                 crate::types::usage_total_tokens(&output.usage);
+                            output.usage.usage_reported = true;
                             if cache_control.is_some() && uses_anthropic_cache_pricing {
                                 let creation = message
                                     .get("cache_creation")
@@ -590,6 +591,7 @@ async fn run_stream(
                             if let Some(cache_write) = get("cache_creation_input_tokens") {
                                 output.usage.cache_write = cache_write;
                             }
+                            output.usage.usage_reported = true;
                             if cache_control.is_some() && uses_anthropic_cache_pricing {
                                 if let Some(creation) = usage
                                     .get("cache_creation")
@@ -614,6 +616,7 @@ async fn run_stream(
                             }
                             output.usage.total_tokens =
                                 crate::types::usage_total_tokens(&output.usage);
+                            output.usage.usage_reported = true;
                             recalculate_cost(model, output, cache_write_cost);
                         }
                     }

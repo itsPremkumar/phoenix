@@ -280,6 +280,7 @@ impl GoogleStreamState {
                 cache_write: 0,
                 total_tokens,
                 cost: UsageCost::default(),
+                usage_reported: true,
             };
             calculate_cost(model, &mut output.usage, None);
         }

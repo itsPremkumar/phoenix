@@ -6,8 +6,8 @@ use crate::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use crate::model_catalog::fetch::{CatalogFetcher, MODEL_CATALOG_URL};
 use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
 use crate::model_catalog::phoenix_inference::{
-    merge_phoenix_inference_models, PhoenixInferenceCatalog, PhoenixInferenceCredentials,
-    PHOENIX_INFERENCE_BASE_URL,
+    merge_phoenix_inference_models, phoenix_inference_base_url, PhoenixInferenceCatalog,
+    PhoenixInferenceCredentials,
 };
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -63,7 +63,7 @@ impl ModelCatalog {
             models_dir,
             None,
             MODEL_CATALOG_URL,
-            PHOENIX_INFERENCE_BASE_URL,
+            &phoenix_inference_base_url(),
         )
     }
 
@@ -73,7 +73,7 @@ impl ModelCatalog {
             models_dir,
             bundled_dir,
             MODEL_CATALOG_URL,
-            PHOENIX_INFERENCE_BASE_URL,
+            &phoenix_inference_base_url(),
         )
     }
 

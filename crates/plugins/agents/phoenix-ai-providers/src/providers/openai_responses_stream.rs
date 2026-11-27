@@ -791,6 +791,7 @@ impl<'a> ResponsesStreamProcessor<'a> {
                         cache_write: 0,
                         total_tokens,
                         cost: UsageCost::default(),
+                        usage_reported: true,
                     };
                 }
                 calculate_cost(self.model, &mut self.output.usage, None);
