@@ -155,6 +155,17 @@ concurrency = 4
 # u64
 heartbeat_seconds = 30
 
+# AUTO-15: bounded auto-review of tasks parked in `verifying`. The sweep only
+# considers tasks that explicitly opt in with a low-risk `auto_review` marker.
+# bool
+auto_review_enabled = true
+
+# u64 (seconds; validated as 60..=86400)
+auto_review_min_age_secs = 900
+
+# u32 (validated as <= 10)
+auto_review_max_attempts = 2
+
 # bool
 browser_headless = true
 

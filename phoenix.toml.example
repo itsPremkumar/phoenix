@@ -382,6 +382,19 @@ max_delegation_depth = 2
 # approval requests, so fewer calls reach the operator.
 # guardian = false
 
+# AUTO-15: bounded auto-review of tasks parked in `verifying` after a failed
+# acceptance. Enabling the sweep never widens eligibility by itself: a task is
+# reviewed only if its report carries an explicit, low-risk marker:
+#   {"auto_review": {"eligible": true, "risk": "low"}}
+# The sweep is driven by the local subagent worker, so it runs while
+# enable_subagents = true.
+# auto_review_enabled = true
+# Minimum age of the park event before a task may be auto-reviewed, in seconds.
+# Accepted range: 60..=86400.
+# auto_review_min_age_secs = 900
+# Maximum auto-review attempts for one task. Accepted range: 0..=10.
+# auto_review_max_attempts = 2
+
 # Terminal interface theme and key bindings.
 # [orchestrator.tui]
 # theme = "default"     # default | mono | night

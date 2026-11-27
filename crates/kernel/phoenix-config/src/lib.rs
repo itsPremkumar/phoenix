@@ -2287,6 +2287,20 @@ impl Config {
                 message: "must be between 0 and 4".into(),
             });
         }
+        // AUTO-15: mirror the bounds enforced again by AutoReviewConfig::validate
+        // in the orchestrator so a bad operator value fails at config load.
+        if !(60..=86_400).contains(&self.orchestrator.auto_review_min_age_secs) {
+            errs.push(ValidationError {
+                path: "orchestrator.auto_review_min_age_secs".into(),
+                message: "must be between 60 and 86400 seconds".into(),
+            });
+        }
+        if self.orchestrator.auto_review_max_attempts > 10 {
+            errs.push(ValidationError {
+                path: "orchestrator.auto_review_max_attempts".into(),
+                message: "must not exceed 10".into(),
+            });
+        }
         if self.orchestrator.verification_recipes.len() > 64 {
             errs.push(ValidationError {
                 path: "orchestrator.verification_recipes".into(),
@@ -6020,6 +6034,17 @@ pub struct OrchestratorConfig {
     pub collaboration: String,
     #[serde(default)]
     pub guardian: bool,
+    /// AUTO-15: operator switch for the bounded auto-review sweep of tasks
+    /// parked in `verifying`. This only enables the sweep; each task must still
+    /// carry the explicit, low-risk `auto_review` evidence marker to be eligible.
+    #[serde(default = "default_auto_review_enabled")]
+    pub auto_review_enabled: bool,
+    /// AUTO-15: minimum age, in seconds, of the park event before auto-review.
+    #[serde(default = "default_auto_review_min_age_secs")]
+    pub auto_review_min_age_secs: u64,
+    /// AUTO-15: maximum auto-review attempts per task.
+    #[serde(default = "default_auto_review_max_attempts")]
+    pub auto_review_max_attempts: u32,
     #[serde(default)]
     pub verification_recipes: Vec<VerificationRecipeConfig>,
     #[serde(default)]
@@ -6250,10 +6275,25 @@ impl Default for OrchestratorConfig {
             delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
+            auto_review_enabled: default_auto_review_enabled(),
+            auto_review_min_age_secs: default_auto_review_min_age_secs(),
+            auto_review_max_attempts: default_auto_review_max_attempts(),
             verification_recipes: Vec::new(),
             tui: TuiConfig::default(),
         }
     }
+}
+
+fn default_auto_review_enabled() -> bool {
+    crate::defaults::configured("defaults.auto_review_enabled", true)
+}
+
+fn default_auto_review_min_age_secs() -> u64 {
+    crate::defaults::configured("defaults.auto_review_min_age_secs", 900)
+}
+
+fn default_auto_review_max_attempts() -> u32 {
+    crate::defaults::configured("defaults.auto_review_max_attempts", 2)
 }
 
 fn default_verification_timeout_ms() -> u64 {
@@ -7124,6 +7164,53 @@ api_token = "a-long-test-token-value"
             .iter()
             .any(|error| error.path == "orchestrator.max_delegation_depth"));
     }
+
+    #[test]
+    fn auto_review_operator_defaults_and_bounds_are_validated() {
+        let defaults = Config::default();
+        assert!(defaults.orchestrator.auto_review_enabled);
+        assert_eq!(defaults.orchestrator.auto_review_min_age_secs, 900);
+        assert_eq!(defaults.orchestrator.auto_review_max_attempts, 2);
+        assert!(defaults
+            .validate()
+            .iter()
+            .all(|error| !error.path.starts_with("orchestrator.auto_review")));
+
+        let parsed: Config = toml::from_str(
+            r#"[orchestrator]
+auto_review_enabled = false
+auto_review_min_age_secs = 60
+auto_review_max_attempts = 10
+"#,
+        )
+        .unwrap();
+        assert!(!parsed.orchestrator.auto_review_enabled);
+        assert_eq!(parsed.orchestrator.auto_review_min_age_secs, 60);
+        assert_eq!(parsed.orchestrator.auto_review_max_attempts, 10);
+        assert!(parsed
+            .validate()
+            .iter()
+            .all(|error| !error.path.starts_with("orchestrator.auto_review")));
+
+        let mut too_young = Config::default();
+        too_young.orchestrator.auto_review_min_age_secs = 59;
+        assert!(too_young
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.auto_review_min_age_secs"));
+        too_young.orchestrator.auto_review_min_age_secs = 86_401;
+        assert!(too_young
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.auto_review_min_age_secs"));
+        let mut too_many = Config::default();
+        too_many.orchestrator.auto_review_max_attempts = 11;
+        assert!(too_many
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.auto_review_max_attempts"));
+    }
+
     #[test]
     fn agent_execution_limits_are_validated() {
         let mut invalid_steps = Config::default();

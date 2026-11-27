@@ -20,6 +20,16 @@ fn is_health_route(path: &str) -> bool {
     HEALTH_ROUTES.contains(&path)
 }
 
+/// AUTO-15: translate the operator-facing `[orchestrator]` keys into the
+/// policy-gated auto-review config. Task-level opt-in is still required.
+fn configured_auto_review(config: &Config) -> phoenix_orchestrator::AutoReviewConfig {
+    phoenix_orchestrator::AutoReviewConfig {
+        enabled: config.orchestrator.auto_review_enabled,
+        min_age_secs: config.orchestrator.auto_review_min_age_secs,
+        max_attempts: config.orchestrator.auto_review_max_attempts,
+    }
+}
+
 async fn health_signal_layer(
     State(engine): State<Option<Arc<phoenix_orchestrator::goal_engine::GoalEngine>>>,
     request: axum::extract::Request,
@@ -493,7 +503,21 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
     host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
     host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::new()));
-    host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
+    // AUTO-16: bind a real service to the plugin-namespaced evolution router.
+    // Without it the plugin intentionally answers generations/summary with 501
+    // rather than inventing zero counts.
+    let evolution_config = phoenix_evolution::EvolutionConfig::from(&config.evolution);
+    evolution_config
+        .validate()
+        .map_err(|error| format!("evolution configuration is invalid: {error}"))?;
+    let evolution_service = Arc::new(phoenix_evolution::EvolutionService::new(
+        phoenix_evolution::CandidateRegistry::new(store.repositories().evolution.clone()),
+        evolution_config,
+        Some(models.clone()),
+    ));
+    host_plugins.push(Arc::new(
+        phoenix_evolution::EvolutionPlugin::new().with_service(evolution_service),
+    ));
     let bot_directory = Arc::new(phoenix_bot::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_bot::BotDirectoryPlugin::new(
         bot_directory,
@@ -996,7 +1020,14 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             task_repository.clone(),
             config.orchestrator.max_concurrency,
             Duration::from_secs(300),
-        )?;
+        )?
+        .with_auto_review(configured_auto_review(&config))?;
+        tracing::info!(
+            enabled = config.orchestrator.auto_review_enabled,
+            min_age_secs = config.orchestrator.auto_review_min_age_secs,
+            max_attempts = config.orchestrator.auto_review_max_attempts,
+            "auto-review sweep configured for policy-gated tasks"
+        );
         let collaboration =
             phoenix_orchestrator::CollaborationMode::parse(&config.orchestrator.collaboration)
                 .map_err(|error| error.to_string())?;
@@ -3074,6 +3105,38 @@ mod health_signal_tests {
             .await
             .expect("body");
         assert_eq!(&bytes[..], b"not json");
+    }
+}
+
+#[cfg(test)]
+mod auto_review_wiring_tests {
+    use super::*;
+
+    #[test]
+    fn operator_keys_are_forwarded_to_the_scheduler_policy() {
+        let config = Config::default();
+        let policy = configured_auto_review(&config);
+        assert!(policy.enabled);
+        assert_eq!(policy.min_age_secs, 900);
+        assert_eq!(policy.max_attempts, 2);
+        assert!(policy.validate().is_ok());
+
+        let mut overridden = Config::default();
+        overridden.orchestrator.auto_review_enabled = false;
+        overridden.orchestrator.auto_review_min_age_secs = 60;
+        overridden.orchestrator.auto_review_max_attempts = 10;
+        let policy = configured_auto_review(&overridden);
+        assert!(!policy.enabled);
+        assert_eq!(policy.min_age_secs, 60);
+        assert_eq!(policy.max_attempts, 10);
+        assert!(policy.validate().is_ok());
+
+        let mut invalid = Config::default();
+        invalid.orchestrator.auto_review_min_age_secs = 59;
+        assert!(configured_auto_review(&invalid).validate().is_err());
+        let mut invalid = Config::default();
+        invalid.orchestrator.auto_review_max_attempts = 11;
+        assert!(configured_auto_review(&invalid).validate().is_err());
     }
 }
 

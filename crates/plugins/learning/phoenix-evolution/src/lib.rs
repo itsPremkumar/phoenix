@@ -1,5 +1,7 @@
 #![allow(unused_mut, dead_code)]
 
+use std::sync::Arc;
+
 pub mod avo;
 pub mod bundles;
 pub mod candidate;
@@ -26,14 +28,33 @@ pub mod trace;
 
 pub use router::create_router;
 
+/// AUTO-16: the plugin serves honest generation counts only when a host binds
+/// a real service. With no service it keeps the 501 stub rather than fabricating
+/// zero-valued generation statistics.
 #[derive(Default)]
-pub struct EvolutionPlugin;
+pub struct EvolutionPlugin {
+    service: Option<Arc<EvolutionService>>,
+}
 
 impl EvolutionPlugin {
     pub const ID: &'static str = "phoenix.evolution.core";
 
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Bind the service backing this plugin's namespaced routes.
+    pub fn with_service(mut self, service: Arc<EvolutionService>) -> Self {
+        self.service = Some(service);
+        self
+    }
+
+    /// Router registered under `/api/plugins/{ID}/v1`.
+    fn route_router(&self) -> axum::Router {
+        match &self.service {
+            Some(service) => crate::create_router_with_service(service.clone()),
+            None => crate::create_router(),
+        }
     }
 }
 
@@ -66,7 +87,7 @@ impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
-                crate::create_router(),
+                self.route_router(),
             )
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "evolution plugin activated");
@@ -112,3 +133,41 @@ pub use self_tuning::{
 pub use service::{ApprovalResult, EvolutionService, PromotionResult, RollbackResult};
 pub use skill::{SkillDocument, SkillParseError};
 pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use crate::registry::CandidateRegistry;
+    use phoenix_storage_surrealdb::Store;
+    use tempfile::tempdir;
+
+    fn test_service(directory: &tempfile::TempDir) -> Arc<EvolutionService> {
+        let store = Arc::new(Store::new(&directory.path().join("plugin.db")).unwrap());
+        Arc::new(EvolutionService::new(
+            CandidateRegistry::new(store),
+            EvolutionConfig::default(),
+            None,
+        ))
+    }
+
+    #[test]
+    fn an_unbound_plugin_keeps_the_fail_closed_router() {
+        let plugin = EvolutionPlugin::new();
+        assert!(plugin.service.is_none());
+        // The unbound router exists and is intentionally not backed by a service.
+        let _router = plugin.route_router();
+    }
+
+    #[test]
+    fn with_service_binds_the_router_to_a_real_service() {
+        let directory = tempdir().unwrap();
+        let service = test_service(&directory);
+        let plugin = EvolutionPlugin::new().with_service(service.clone());
+        let bound = plugin
+            .service
+            .as_ref()
+            .expect("with_service must bind the supplied service");
+        assert!(Arc::ptr_eq(bound, &service));
+        let _router = plugin.route_router();
+    }
+}
