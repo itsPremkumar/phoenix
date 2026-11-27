@@ -18,6 +18,27 @@ use crate::error::{SurrealError, SurrealResult};
 pub struct BackupRowCounts {
     #[serde(default)]
     pub tables: BTreeMap<String, u64>,
+    /// Present in manifests that explicitly recorded counts, even when the
+    /// datastore had no tables. Distinguishes "captured zero tables" from a
+    /// legacy manifest that carries no counts at all. Older manifests omit it
+    /// and deserialize with `false`.
+    #[serde(default)]
+    pub captured: bool,
+}
+
+/// How much data attestation a backup actually carries.
+///
+/// A versioned manifest without row counts is *unattested*: identity checks
+/// still apply, but no row comparison happened. Callers must not present such
+/// a restore as verified just because the operation succeeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowCountAttestation {
+    /// The manifest carries counts and they matched the restored datastore.
+    Verified,
+    /// The manifest predates row counts, so no data comparison was possible.
+    Unattested,
+    /// Counts are present in the manifest but no restore has been checked yet.
+    Counted,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +53,9 @@ pub struct Backup {
     pub database: String,
     pub owner: String,
     pub row_counts: BackupRowCounts,
+    /// Attestation state carried by this manifest. `verify_backup` reports
+    /// `Unattested` for legacy manifests instead of implying verification.
+    pub attestation: RowCountAttestation,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -129,7 +153,14 @@ async fn capture_row_counts(engine: &SurrealEngine) -> SurrealResult<BackupRowCo
         .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?;
     let tables = match info.get("tables") {
         surrealdb::types::Value::Object(tables) => tables.clone(),
-        _ => return Ok(BackupRowCounts::default()),
+        // No tables is still a captured (empty) attestation, not a legacy
+        // manifest with missing counts.
+        _ => {
+            return Ok(BackupRowCounts {
+                captured: true,
+                ..BackupRowCounts::default()
+            })
+        }
     };
     let mut snapshot = BTreeMap::new();
     for name in tables.clone().into_iter().map(|(name, _)| name) {
@@ -150,18 +181,35 @@ async fn capture_row_counts(engine: &SurrealEngine) -> SurrealResult<BackupRowCo
             .unwrap_or(0);
         snapshot.insert(name.clone(), total);
     }
-    Ok(BackupRowCounts { tables: snapshot })
+    Ok(BackupRowCounts {
+        tables: snapshot,
+        captured: true,
+    })
+}
+
+/// The attestation a manifest can offer before a restore is attempted.
+/// Counts written by the current build carry `captured = true`; older
+/// versioned manifests still have usable counts whenever `tables` is non-empty.
+fn attestation_from_counts(counts: &BackupRowCounts) -> RowCountAttestation {
+    if counts.captured || !counts.tables.is_empty() {
+        RowCountAttestation::Counted
+    } else {
+        RowCountAttestation::Unattested
+    }
 }
 
 /// A restore that imports an empty (or different) datastore must not be
 /// reported healthy just because the checksum and engine marker are present.
+/// Returns the resulting attestation state so callers can tell a verified
+/// restore from a legacy, unverifiable one.
 fn verify_row_counts(
     expected: &BackupRowCounts,
     actual: &BackupRowCounts,
-) -> SurrealResult<()> {
-    if expected.tables.is_empty() {
-        // Legacy backups carry no attestation; identity checks still apply.
-        return Ok(());
+) -> SurrealResult<RowCountAttestation> {
+    if !expected.captured && expected.tables.is_empty() {
+        // Legacy backups carry no attestation; identity checks still apply,
+        // but this is explicitly *not* a verified data comparison.
+        return Ok(RowCountAttestation::Unattested);
     }
     let mut problems = Vec::new();
     for (table, count) in &expected.tables {
@@ -181,7 +229,7 @@ fn verify_row_counts(
         }
     }
     if problems.is_empty() {
-        Ok(())
+        Ok(RowCountAttestation::Verified)
     } else {
         Err(SurrealError::Backup(format!(
             "restored data does not match the backup manifest: {}",
@@ -267,6 +315,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
         database: backup_manifest.database,
         owner: backup_manifest.owner,
         row_counts,
+        attestation: RowCountAttestation::Counted,
     })
 }
 
@@ -403,6 +452,8 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         )));
     }
 
+    let row_counts = parsed.6;
+    let attestation = attestation_from_counts(&row_counts);
     Ok(Backup {
         snapshot,
         manifest,
@@ -411,7 +462,8 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         namespace: parsed.3,
         database: parsed.4,
         owner: parsed.5,
-        row_counts: parsed.6,
+        row_counts,
+        attestation,
     })
 }
 
@@ -471,14 +523,39 @@ pub fn refuse_active_target(target: &SurrealConfig) -> SurrealResult<()> {
     Ok(())
 }
 
+/// Restore a backup. Compatibility wrapper for callers that only need the
+/// engine; use `restore_backup_with_attestation` when the data attestation
+/// state matters.
 pub async fn restore_backup(
     directory: &Path,
     target: &SurrealConfig,
 ) -> SurrealResult<SurrealEngine> {
+    let (engine, _, _) = restore_backup_detailed(directory, target).await?;
+    Ok(engine)
+}
+
+/// Restore a backup and surface whether the imported data was actually
+/// attested. A legacy manifest still restores, but reports `Unattested`
+/// instead of being silently treated as verified.
+pub async fn restore_backup_with_attestation(
+    directory: &Path,
+    target: &SurrealConfig,
+) -> SurrealResult<(SurrealEngine, RowCountAttestation)> {
+    let (engine, _, attestation) = restore_backup_detailed(directory, target).await?;
+    Ok((engine, attestation))
+}
+
+/// Full restore result: engine, validated manifest metadata and the data
+/// attestation state. The manifest metadata is reused when a staged restore is
+/// re-verified immediately before being published.
+pub async fn restore_backup_detailed(
+    directory: &Path,
+    target: &SurrealConfig,
+) -> SurrealResult<(SurrealEngine, Backup, RowCountAttestation)> {
     let directory = directory.to_path_buf();
     let target = target.clone();
     let verify_target = target.clone();
-    let backup = tokio::task::spawn_blocking(move || {
+    let mut backup = tokio::task::spawn_blocking(move || {
         verify_backup_for_target(&directory, &verify_target)
     })
         .await
@@ -496,7 +573,8 @@ pub async fn restore_backup(
     // rows. A wrong-namespace/owner snapshot that imports as an empty store
     // must never reach health_check with a green result.
     let restored_counts = capture_row_counts(&engine).await?;
-    verify_row_counts(&backup.row_counts, &restored_counts)?;
+    let attestation = verify_row_counts(&backup.row_counts, &restored_counts)?;
+    backup.attestation = attestation;
     if engine.namespace() != backup.namespace || engine.database() != backup.database {
         return Err(SurrealError::Backup(format!(
             "restored datastore identity mismatch: imported into {}/{} but the manifest is {}/{}",
@@ -517,7 +595,18 @@ pub async fn restore_backup(
     engine.apply_schema().await?;
     engine.write_marker().await?;
     engine.health_check().await?;
-    Ok(engine)
+    Ok((engine, backup, attestation))
+}
+
+/// Identity and row counts a staged datastore must still match at switch time.
+/// Captured from the validated backup so the final rename can re-check the
+/// staged store instead of trusting a plan made seconds earlier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedStoreExpectation {
+    pub namespace: String,
+    pub database: String,
+    pub owner: String,
+    pub row_counts: BackupRowCounts,
 }
 
 /// Deterministic plan for swapping a validated, staged restore into the
@@ -529,6 +618,9 @@ pub struct ActiveStoreSwitch {
     pub active: PathBuf,
     pub quarantined: PathBuf,
     pub receipt: PathBuf,
+    /// `None` for a raw filesystem-only switch; the validated restore flow
+    /// fills this in so `switch_active_store` can re-verify before renaming.
+    pub expected: Option<StagedStoreExpectation>,
 }
 
 fn absolute_lexical(path: &Path) -> PathBuf {
@@ -581,13 +673,80 @@ pub fn plan_active_store_switch(active: &Path, staged: &Path) -> SurrealResult<A
         active: active.to_path_buf(),
         quarantined,
         receipt,
+        expected: None,
     })
+}
+
+/// Re-open the staged datastore without mutating its schema and re-check its
+/// identity and row counts against the validated backup. Called immediately
+/// before the rename so a staged store swapped or edited after planning is
+/// refused instead of published.
+async fn verify_staged_store(
+    plan: &ActiveStoreSwitch,
+    expected: &StagedStoreExpectation,
+) -> SurrealResult<()> {
+    let config = SurrealConfig {
+        endpoint: SurrealEndpoint::Local {
+            path: plan.staged.clone(),
+        },
+        namespace: expected.namespace.clone(),
+        database: expected.database.clone(),
+        username: None,
+        password: None,
+    };
+    let engine = SurrealEngine::open_for_verification(&config).await.map_err(|error| {
+        SurrealError::Backup(format!(
+            "cannot reopen the staged restore `{}` for final verification: {error}",
+            plan.staged.display()
+        ))
+    })?;
+    let verification = async {
+        if engine.namespace() != expected.namespace || engine.database() != expected.database {
+            return Err(SurrealError::Backup(format!(
+                "staged restore identity changed: expected {}/{} but found {}/{}",
+                expected.namespace,
+                expected.database,
+                engine.namespace(),
+                engine.database()
+            )));
+        }
+        if crate::engine::configured_owner() != expected.owner {
+            return Err(SurrealError::Backup(format!(
+                "staged restore owner changed: configured owner `{}` does not match `{}`",
+                crate::engine::configured_owner(),
+                expected.owner
+            )));
+        }
+        if engine.read_marker().await?.as_deref() != Some("surrealdb") {
+            return Err(SurrealError::Backup(
+                "the staged restore lost its Phoenix SurrealDB engine marker".into(),
+            ));
+        }
+        let actual = capture_row_counts(&engine).await?;
+        // For an unattested manifest this reports `Unattested` without a row
+        // comparison; identity and marker checks above still apply.
+        let _state = verify_row_counts(&expected.row_counts, &actual)?;
+        Ok(())
+    }
+    .await;
+    let shutdown = engine.shutdown().await;
+    verification?;
+    shutdown?;
+    Ok(())
 }
 
 /// Atomically rename the staged store into the active location, keeping the
 /// previous store as a quarantine directory. A failed publish rolls the swap
 /// back so the old datastore remains the active one.
-pub fn switch_active_store(plan: &ActiveStoreSwitch) -> SurrealResult<()> {
+///
+/// When the plan carries expectations from a validated restore, identity and
+/// row counts are re-checked *immediately* before the first rename. This
+/// closes the planning-to-rename TOCTOU window: a staged store that changed
+/// after planning is refused without touching the active datastore.
+pub async fn switch_active_store(plan: &ActiveStoreSwitch) -> SurrealResult<()> {
+    if let Some(expected) = &plan.expected {
+        verify_staged_store(plan, expected).await?;
+    }
     std::fs::rename(&plan.active, &plan.quarantined).map_err(|error| {
         SurrealError::Backup(format!(
             "cannot quarantine the active datastore `{}` (is the Phoenix service still running?): {error}",
@@ -657,13 +816,21 @@ pub async fn restore_backup_and_activate(
                 .into(),
         ));
     }
-    let engine = restore_backup(directory, target).await?;
+    let (engine, backup, _attestation) = restore_backup_detailed(directory, target).await?;
     engine.shutdown().await?;
     drop(engine);
     // Only now does the staged directory exist and the validated restore can
     // be swapped in. The active path was captured before any mutation.
-    let plan = plan_active_store_switch(active, &staged)?;
-    switch_active_store(&plan)?;
+    let mut plan = plan_active_store_switch(active, &staged)?;
+    // Carry the validated identity/counts into the switch so it can re-check
+    // the staged store right before renaming it over the active one.
+    plan.expected = Some(StagedStoreExpectation {
+        namespace: backup.namespace.clone(),
+        database: backup.database.clone(),
+        owner: backup.owner.clone(),
+        row_counts: backup.row_counts.clone(),
+    });
+    switch_active_store(&plan).await?;
     Ok(plan)
 }
 
@@ -996,6 +1163,7 @@ mod tests {
                 ("audit_event".to_string(), 7_u64),
                 ("thread".to_string(), 2_u64),
             ]),
+            captured: true,
         };
         assert!(verify_row_counts(&expected, &BackupRowCounts::default()).is_err());
         let empty_thread = BackupRowCounts {
@@ -1003,6 +1171,7 @@ mod tests {
                 ("audit_event".to_string(), 7_u64),
                 ("thread".to_string(), 0_u64),
             ]),
+            captured: true,
         };
         let error = verify_row_counts(&expected, &empty_thread)
             .unwrap_err()
@@ -1014,13 +1183,91 @@ mod tests {
                 ("thread".to_string(), 2_u64),
                 ("foreign_table".to_string(), 99_u64),
             ]),
+            captured: true,
         };
         assert!(verify_row_counts(&expected, &extra).is_err());
-        assert!(verify_row_counts(&expected, &expected).is_ok());
+        assert_eq!(
+            verify_row_counts(&expected, &expected).unwrap(),
+            RowCountAttestation::Verified
+        );
     }
 
     #[test]
-    fn active_store_switch_refuses_same_path_and_keeps_a_quarantine_and_receipt() {
+    fn legacy_counts_are_unattested_and_captured_empty_counts_are_verified() {
+        // A manifest without row counts is visibly unattested rather than
+        // silently passing data verification.
+        let legacy = BackupRowCounts::default();
+        assert_eq!(
+            attestation_from_counts(&legacy),
+            RowCountAttestation::Unattested
+        );
+        assert_eq!(
+            verify_row_counts(&legacy, &BackupRowCounts::default()).unwrap(),
+            RowCountAttestation::Unattested
+        );
+
+        // An explicitly captured empty datastore still attests that nothing
+        // unexpected was imported.
+        let captured_empty = BackupRowCounts {
+            captured: true,
+            ..BackupRowCounts::default()
+        };
+        assert_eq!(
+            attestation_from_counts(&captured_empty),
+            RowCountAttestation::Counted
+        );
+        assert_eq!(
+            verify_row_counts(&captured_empty, &BackupRowCounts::default()).unwrap(),
+            RowCountAttestation::Verified
+        );
+        let unexpected = BackupRowCounts {
+            tables: BTreeMap::from([("stray".to_string(), 1_u64)]),
+            captured: true,
+        };
+        assert!(verify_row_counts(&captured_empty, &unexpected).is_err());
+    }
+
+    #[test]
+    fn verification_reports_attestation_state_for_versioned_and_legacy_manifests() {
+        let data = b"surreal snapshot";
+        let checksum = format!("{:x}", Sha256::digest(data));
+        let manifest = |counts: &BackupRowCounts| {
+            serde_json::to_string(&BackupManifest {
+                version: MANIFEST_VERSION,
+                snapshot: SNAPSHOT_NAME.to_string(),
+                namespace: "phoenix".to_string(),
+                database: "phoenix".to_string(),
+                owner: crate::engine::configured_owner(),
+                schema_revision: crate::schema::SCHEMA_REVISION,
+                bytes: data.len() as u64,
+                checksum: checksum.clone(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                row_counts: counts.clone(),
+            })
+            .expect("serialize manifest")
+        };
+
+        let legacy = fixture(&manifest(&BackupRowCounts::default()), data);
+        assert_eq!(
+            verify_backup(&legacy).unwrap().attestation,
+            RowCountAttestation::Unattested
+        );
+        remove_fixture(&legacy);
+
+        let counted = BackupRowCounts {
+            tables: BTreeMap::from([("thread".to_string(), 3_u64)]),
+            captured: true,
+        };
+        let current = fixture(&manifest(&counted), data);
+        assert_eq!(
+            verify_backup(&current).unwrap().attestation,
+            RowCountAttestation::Counted
+        );
+        remove_fixture(&current);
+    }
+
+    #[tokio::test]
+    async fn active_store_switch_refuses_same_path_and_keeps_a_quarantine_and_receipt() {
         let root = tempfile::tempdir().unwrap();
         let active = root.path().join("active-store");
         let staged = root.path().join("staged-store");
@@ -1031,13 +1278,51 @@ mod tests {
 
         assert!(plan_active_store_switch(&active, &active).is_err());
         let plan = plan_active_store_switch(&active, &staged).unwrap();
-        switch_active_store(&plan).unwrap();
+        switch_active_store(&plan).await.unwrap();
         assert_eq!(std::fs::read(active.join("new")).unwrap(), b"restored data");
         assert_eq!(
             std::fs::read(plan.quarantined.join("old")).unwrap(),
             b"old data"
         );
         assert!(plan.receipt.is_file());
+    }
+
+    #[tokio::test]
+    async fn active_store_switch_revalidates_the_staged_store_before_renaming() {
+        let root = tempfile::tempdir().unwrap();
+        let active = root.path().join("active-store");
+        let staged = root.path().join("staged-store");
+        std::fs::create_dir(&active).unwrap();
+        std::fs::write(active.join("keep"), b"active data").unwrap();
+
+        let config = SurrealConfig {
+            endpoint: SurrealEndpoint::Local {
+                path: staged.clone(),
+            },
+            ..SurrealConfig::default()
+        };
+        let engine = SurrealEngine::open(&config).await.expect("stage a store");
+        engine.shutdown().await.expect("close the staged store");
+        drop(engine);
+
+        let mut plan = plan_active_store_switch(&active, &staged).unwrap();
+        plan.expected = Some(StagedStoreExpectation {
+            namespace: config.namespace.clone(),
+            database: config.database.clone(),
+            owner: crate::engine::configured_owner(),
+            row_counts: BackupRowCounts {
+                tables: BTreeMap::from([("missing_table".to_string(), 9_u64)]),
+                captured: true,
+            },
+        });
+        let error = switch_active_store(&plan).await.unwrap_err().to_string();
+        assert!(
+            error.contains("manifest") || error.contains("staged restore"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(active.join("keep")).unwrap(), b"active data");
+        assert!(staged.is_dir());
+        assert!(!plan.quarantined.exists());
     }
 
     #[tokio::test]

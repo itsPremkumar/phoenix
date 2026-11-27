@@ -306,6 +306,13 @@ impl SurrealEngine {
         Ok(engine)
     }
 
+    /// Open an existing datastore without applying migrations or writing
+    /// markers. Intended for read-only verification, e.g. re-checking a staged
+    /// restore immediately before it is published as the active store.
+    pub async fn open_for_verification(config: &SurrealConfig) -> SurrealResult<Self> {
+        Self::open_uninitialized(config).await
+    }
+
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
         if let crate::config::SurrealEndpoint::Local { path } = &config.endpoint {
             if let Some(parent) = path
@@ -995,8 +1002,9 @@ impl SurrealEngine {
     {
         let client: Db = (*self.db).clone();
         // `body` is FnOnce, so it runs exactly once. Bounded retry with jitter
-        // covers the two points where SurrealDB can report a transaction
-        // conflict without re-running any writes (begin/commit).
+        // covers `begin` conflicts only; `commit` consumes the transaction and
+        // cannot be replayed. Callers that need commit conflicts retried must
+        // use `transaction_with_retry`, which takes a body factory.
         let mut attempt = 1;
         let mut transaction = loop {
             // `begin` consumes the handle; clone per attempt so retry is possible.
@@ -1031,6 +1039,64 @@ impl SurrealEngine {
         }
     }
 
+    /// Run a transaction with bounded retry at *both* conflict points.
+    ///
+    /// `make_body` is a factory because `commit` consumes the transaction: a
+    /// retry must begin a fresh transaction and re-run the body. Only errors
+    /// classified as retryable conflicts are retried; validation errors (bad
+    /// statements, type/constraint failures) are returned immediately so a
+    /// deterministic failure is never replayed.
+    pub async fn transaction_with_retry<F, B, T>(&self, make_body: F) -> SurrealResult<T>
+    where
+        F: Fn() -> B,
+        B: for<'a> FnOnce(
+                &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
+            > + Send,
+    {
+        let client: Db = (*self.db).clone();
+        let mut attempt = 1;
+        loop {
+            let mut transaction = match client.clone().begin().await {
+                Ok(transaction) => transaction,
+                Err(error) => {
+                    if !is_retryable_conflict(&error.to_string())
+                        || attempt >= MAX_CONFLICT_ATTEMPTS
+                    {
+                        return Err(SurrealError::Transaction(format!(
+                            "cannot begin after {attempt} attempt(s): {error}"
+                        )));
+                    }
+                    tokio::time::sleep(conflict_retry_delay(attempt)).await;
+                    attempt += 1;
+                    continue;
+                }
+            };
+            let body = make_body();
+            match body(&mut transaction).await {
+                Ok(value) => match transaction.commit().await {
+                    Ok(_) => return Ok(value),
+                    Err(error) => {
+                        if !is_retryable_conflict(&error.to_string())
+                            || attempt >= MAX_CONFLICT_ATTEMPTS
+                        {
+                            return Err(SurrealError::Transaction(format!(
+                                "cannot commit after {attempt} attempt(s): {error}"
+                            )));
+                        }
+                        tokio::time::sleep(conflict_retry_delay(attempt)).await;
+                        attempt += 1;
+                    }
+                },
+                Err(error) => {
+                    let _ = transaction.cancel().await;
+                    return Err(error);
+                }
+            }
+        }
+    }
+
     /// Establish a durable recovery point in SurrealDB.
     ///
     /// SurrealDB has no SQLite-style WAL checkpoint statement: its storage
@@ -1043,27 +1109,31 @@ impl SurrealEngine {
         let id = surrealdb::types::RecordId::new("engine_checkpoint", "last");
         let at = epoch_millis_string();
         let row: CheckpointRow = self
-            .transaction(move |transaction| {
-                Box::pin(async move {
-                    let mut response = transaction
-                        .query("UPSERT $id SET key = 'last', sequence = IF sequence = NONE THEN 1 ELSE sequence + 1 END, checkpointed_at = $at RETURN AFTER;")
-                        .bind(("id", value(id.clone())))
-                        .bind(("at", value(at.clone())))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
+            .transaction_with_retry(move || {
+                let id = id.clone();
+                let at = at.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query("UPSERT $id SET key = 'last', sequence = IF sequence = NONE THEN 1 ELSE sequence + 1 END, checkpointed_at = $at RETURN AFTER;")
+                            .bind(("id", value(id.clone())))
+                            .bind(("at", value(at.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot write the checkpoint record: {error}"))
+                            })?;
+                        let rows: Vec<CheckpointRow> = response.take(0).map_err(|error| {
+                            SurrealError::Query(format!("cannot decode the checkpoint record: {error}"))
                         })?;
-                    let rows: Vec<CheckpointRow> = response.take(0).map_err(|error| {
-                        SurrealError::Query(format!("cannot decode the checkpoint record: {error}"))
-                    })?;
-                    rows.into_iter().next().ok_or_else(|| {
-                        SurrealError::Record("checkpoint write returned no record".into())
+                        rows.into_iter().next().ok_or_else(|| {
+                            SurrealError::Record("checkpoint write returned no record".into())
+                        })
                     })
-                })
+                }
             })
             .await?;
         Ok(CheckpointReport {
@@ -1410,5 +1480,72 @@ mod tests {
             .expect("prune succeeds on an empty schema");
         assert_eq!(report.deleted.len(), 8);
         assert!(report.deleted.iter().all(|(_, count)| *count == 0));
+    }
+
+    #[test]
+    fn conflict_classification_excludes_validation_errors() {
+        assert!(is_retryable_conflict("Write conflict: can be retried"));
+        assert!(is_retryable_conflict("Transaction conflict"));
+        assert!(is_retryable_conflict("too many concurrent transactions"));
+        assert!(!is_retryable_conflict("Found field 'x' with incorrect type"));
+        assert!(!is_retryable_conflict("There was a problem with the database"));
+        assert!(!is_retryable_conflict("syntax error"));
+    }
+
+    #[tokio::test]
+    async fn transaction_with_retry_commits_and_never_replays_validation_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let value: i64 = engine
+            .transaction_with_retry(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query("RETURN 7;")
+                            .await
+                            .map_err(|error| SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(error.to_string()))?;
+                        response
+                            .take::<Vec<i64>>(0)
+                            .map_err(|error| SurrealError::Record(error.to_string()))?
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| SurrealError::Record("no value returned".into()))
+                    })
+                }
+            })
+            .await
+            .expect("retryable transaction commits");
+        assert_eq!(value, 7);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        let failed_attempts = Arc::new(AtomicUsize::new(0));
+        let counter = failed_attempts.clone();
+        let error = engine
+            .transaction_with_retry(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                |_transaction| {
+                    Box::pin(async move {
+                        Err::<(), SurrealError>(SurrealError::Query(
+                            "deliberate validation error".into(),
+                        ))
+                    })
+                }
+            })
+            .await
+            .expect_err("validation errors are returned");
+        assert!(error.to_string().contains("deliberate validation error"), "{error}");
+        assert_eq!(
+            failed_attempts.load(Ordering::SeqCst),
+            1,
+            "a deterministic validation error must never be retried"
+        );
     }
 }

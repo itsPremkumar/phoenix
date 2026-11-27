@@ -26,9 +26,33 @@ impl CommitBatch {
             && self.entries.is_empty()
             && self.doc_inits.is_empty()
             && self.doc_sets.is_empty()
+            && self.doc_history.is_empty()
             && self.tasks.is_empty()
             && self.submissions.is_empty()
             && self.memos.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_history_only_batch_is_not_empty() {
+        let mut batch = CommitBatch::default();
+        assert!(batch.is_empty());
+
+        batch.doc_history.push(DocumentHistoryRow {
+            conversation_id: "conversation-1".into(),
+            kind: "rewindable_doc".into(),
+            version: 2,
+            seq: 7,
+            data: serde_json::json!({"version": 2}),
+        });
+        assert!(
+            !batch.is_empty(),
+            "a rewindable document history row is a real write"
+        );
     }
 }
 
