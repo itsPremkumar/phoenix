@@ -361,3 +361,6 @@ reviewed source is not the binary actually running.
    (SL-07). Without it, "months without human involvement" is impossible across reboots.
 
 **Signed off:** no (audit date 2026-11-27). Re-audit required after the above.
+
+**Remediation:** see `PRODUCTION_REMEDIATION_PLAN.md` for the dependency-ordered wave plan,
+per-finding fix designs, regression tests, gates, build-install gate and 30–90 day soak protocol.
