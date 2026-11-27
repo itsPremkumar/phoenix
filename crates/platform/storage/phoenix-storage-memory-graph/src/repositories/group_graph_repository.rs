@@ -440,6 +440,9 @@ impl SurrealGroupGraphRepository {
 
 #[async_trait]
 impl GroupGraphRepository for SurrealGroupGraphRepository {
+    /// Owner-scoped name lookup. Request handlers must use this variant; the
+    /// unscoped `get_group_by_name` is an installation-level footgun because
+    /// group names are not globally unique across owners (S-08).
     async fn get_group_by_name_for_owner(
         &self,
         name: &str,
@@ -475,6 +478,9 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
+    /// Installation-level lookup only. Never use this on a request path with a
+    /// principal: it matches a name across every owner. Use
+    /// `get_group_by_name_for_owner` for tenant-scoped callers.
     async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
         let rows: Vec<GroupRecord> = self
             .engine
@@ -1695,5 +1701,53 @@ mod tests {
             .relay_group_message("m1", "p3", "p1", 2)
             .await
             .is_err());
+    }
+
+    /// S-08 regression: a group name shared by two owners must resolve to the
+    /// caller's own group only; the global lookup is not a substitute.
+    #[tokio::test]
+    async fn owner_scoped_name_lookup_never_returns_another_owners_group() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        for (id, owner) in [("alice-room", "owner-a"), ("bob-room", "owner-b")] {
+            let row = GroupRecord {
+                id: RecordId::new("phoenix_group", id),
+                record_id: id.to_owned(),
+                name: "shared-room".into(),
+                parent_id: None,
+                project_id: None,
+                description: None,
+                state: "active".into(),
+                policy: "{}".into(),
+                owner_id: Some(owner.to_owned()),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: None,
+                archived_at: None,
+            };
+            let _: Option<GroupRecord> = engine
+                .db()
+                .create(RecordId::new("phoenix_group", id))
+                .content(row)
+                .await
+                .unwrap();
+        }
+
+        let alice = repository
+            .get_group_by_name_for_owner("shared-room", "owner-a")
+            .await
+            .unwrap()
+            .expect("owner-a group");
+        assert_eq!(alice.id, "alice-room");
+        let bob = repository
+            .get_group_by_name_for_owner("shared-room", "owner-b")
+            .await
+            .unwrap()
+            .expect("owner-b group");
+        assert_eq!(bob.id, "bob-room");
+        assert!(repository
+            .get_group_by_name_for_owner("shared-room", "owner-c")
+            .await
+            .unwrap()
+            .is_none());
     }
 }

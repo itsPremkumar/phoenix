@@ -186,6 +186,8 @@ pub struct Signal {
     pub summary: String,
     #[serde(default)]
     pub detail: String,
+    /// Explicit owner label. `ProactiveEngine::set_owner` uses this to reject
+    /// signals belonging to another tenant before they become cards.
     #[serde(default)]
     pub owner_id: Option<String>,
     pub occurred_at: String,
@@ -317,6 +319,14 @@ mod tests {
         assert!(!SignalKind::SecurityAlert.autonomous_eligible());
         assert!(!SignalKind::GoalDiscrepancy.autonomous_eligible());
         assert!(!SignalKind::AnomalyDetected.autonomous_eligible());
+    }
+
+    #[test]
+    fn owner_is_optional_and_can_be_attached_explicitly() {
+        let ownerless = Signal::new(SignalKind::RunFailed, "sig-ownerless", "failed");
+        assert_eq!(ownerless.owner_id, None);
+        let owned = ownerless.with_owner("owner-a");
+        assert_eq!(owned.owner_id.as_deref(), Some("owner-a"));
     }
 
     #[test]

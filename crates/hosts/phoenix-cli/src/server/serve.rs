@@ -662,6 +662,14 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await
     .map_err(|error| error.to_string())?;
+    // Cross-tenant guard: this host serves one configured owner, so the
+    // proactive engine must reject signals explicitly labeled for others.
+    // Set after the plugin host is built, before any signal worker ticks.
+    if let Some(proactive_engine) = proactive_plugin.engine().await {
+        proactive_engine
+            .set_owner(phoenix_storage_surrealdb::configured_owner())
+            .await;
+    }
     let graph = if config.graph.enabled {
         let service = plugin_host.service::<phoenix_graph_engine::GraphEngine>(
             phoenix_graph_engine::GraphPlugin::SERVICE,

@@ -175,6 +175,10 @@ pub struct ProactiveEngine {
     dispatcher: RwLock<Option<Arc<dyn CardDispatcher>>>,
     event_sink: RwLock<Option<EventSink>>,
     workspace_id: RwLock<String>,
+    /// Owner this engine produces cards for. `None` keeps legacy single-owner
+    /// behavior; `Some(owner)` rejects signals explicitly labeled for anyone
+    /// else before they can reach the inbox (cross-tenant card leak).
+    owner_id: RwLock<Option<String>>,
     // Durable learned state (trust + sensitivity). Injected by the host so
     // months of feedback survive process restarts.
     state_store: RwLock<Option<crate::persistence::StateStore>>,
@@ -234,6 +238,7 @@ impl ProactiveEngine {
             dispatcher: RwLock::new(None),
             event_sink: RwLock::new(None),
             workspace_id: RwLock::new("local".to_string()),
+            owner_id: RwLock::new(None),
             state_store: RwLock::new(None),
             state_loader: RwLock::new(None),
         }
@@ -332,6 +337,21 @@ impl ProactiveEngine {
 
     pub async fn set_workspace_id(&self, workspace_id: impl Into<String>) {
         *self.workspace_id.write().await = workspace_id.into();
+    }
+
+    /// Bind this engine to one owner. Signals carrying a different explicit
+    /// `owner_id` are dropped in `tick_full`. Ownerless signals are internal
+    /// to the engine and remain eligible.
+    pub async fn set_owner(&self, owner_id: impl Into<String>) {
+        *self.owner_id.write().await = Some(owner_id.into());
+    }
+
+    pub async fn clear_owner(&self) {
+        *self.owner_id.write().await = None;
+    }
+
+    pub async fn owner(&self) -> Option<String> {
+        self.owner_id.read().await.clone()
     }
 
     pub async fn register_trigger(
@@ -479,6 +499,19 @@ impl ProactiveEngine {
         }
 
         let mut signals = input.signals;
+        // Owner isolation: a signal explicitly labeled for another owner must
+        // never produce a card in this engine's inbox. Ownerless signals are
+        // generated inside the engine for its own owner; with no configured
+        // owner the legacy single-owner behavior is preserved unchanged.
+        let configured_owner = self.owner_id.read().await.clone();
+        if let Some(expected) = configured_owner.as_deref() {
+            signals.retain(|signal| {
+                signal
+                    .owner_id
+                    .as_ref()
+                    .is_none_or(|owner| owner == expected)
+            });
+        }
         if cfg.anomaly_enabled && self.is_running() {
             let mut detector = self.anomaly.write().await;
             for (metric, value) in input.metrics.named() {
@@ -1343,6 +1376,32 @@ mod tests {
         assert_eq!(card.score_version, crate::arbitration::SCORE_VERSION);
         assert!(!card.evidence.is_empty());
         assert!(!report.no_action_needed);
+    }
+
+    #[tokio::test]
+    async fn tick_full_drops_signals_labeled_for_another_owner() {
+        let engine = engine();
+        engine.set_owner("owner-a").await;
+        assert_eq!(engine.owner().await.as_deref(), Some("owner-a"));
+
+        let foreign = failed_run("run-failed:foreign").with_owner("owner-b");
+        let report = engine.tick(vec![foreign]).await;
+        assert_eq!(report.summary.signals_evaluated, 0);
+        assert_eq!(report.summary.suggestions_created, 0);
+        assert!(engine.inbox_handle().list_pending().await.is_empty());
+
+        let own = failed_run("run-failed:own").with_owner("owner-a");
+        let report = engine.tick(vec![own]).await;
+        assert_eq!(report.summary.suggestions_created, 1);
+        assert_eq!(engine.inbox_handle().list_pending().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unbound_engine_keeps_single_owner_behavior() {
+        let engine = engine();
+        let foreign = failed_run("run-failed:legacy").with_owner("owner-b");
+        let report = engine.tick(vec![foreign]).await;
+        assert_eq!(report.summary.suggestions_created, 1);
     }
 
     #[tokio::test]

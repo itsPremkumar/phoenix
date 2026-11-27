@@ -502,6 +502,14 @@ impl FromRequestParts<AppState> for ScopedAppState {
         let owner = memory_owner_for_principal(&principal);
         let mut scoped = state.clone();
         scoped.memory = state.memory.for_owner(&owner);
+        // The facade store supports owner scoping; handlers using
+        // `ScopedAppState` must not see another tenant's rows through it.
+        // Installation-level callers keep using the original `AppState`.
+        scoped.store = state.store.scoped_to(&owner);
+        // `GroupGraphRepository` has no `scoped_to` in its trait (see
+        // contracts/group_graph_repository.rs) and `Repositories::scoped_to`
+        // clones it unchanged, so endpoint lookups must use the explicit
+        // `get_group_by_name_for_owner` / `*_for_owner` variants instead.
         if let Some(repository) = state.swarm_repository.as_ref() {
             scoped.swarm_repository = Some(repository.scoped_to(&owner));
         }
@@ -1460,4 +1468,28 @@ macro_rules! require_ledger {
             Err(response) => return response,
         };
     };
+}
+
+#[cfg(test)]
+mod scoped_state_tests {
+    /// `ScopedAppState` derives its owner from the principal and applies it via
+    /// `Store::scoped_to`. Verify the facade scoping primitive it relies on:
+    /// a scoped store changes owner without mutating the installation-level
+    /// store that other callers keep using.
+    #[tokio::test]
+    async fn store_scoping_is_facade_supported_and_non_mutating() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open in-memory repositories");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let scoped = store.scoped_to("tenant-b");
+        assert_eq!(scoped.owner_id(), "tenant-b");
+        assert_eq!(
+            store.owner_id(),
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            "installation-level callers keep the original unscoped store"
+        );
+    }
 }

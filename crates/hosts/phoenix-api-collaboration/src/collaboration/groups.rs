@@ -1364,7 +1364,13 @@ async fn forward_message(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(target_name) = target {
-        if let Ok(Some(target_group)) = state.groups().get_group_by_name(&target_name).await {
+        // Secondary name lookup: keep the forward target inside the caller's
+        // owner scope instead of resolving a same-named group from another tenant.
+        if let Ok(Some(target_group)) = state
+            .groups()
+            .get_group_by_name_for_owner(&target_name, &owner)
+            .await
+        {
             let copy = GroupMessageRow {
                 id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
                 group_id: target_group.id.clone(),
@@ -1924,15 +1930,23 @@ async fn reorder_links(
 async fn create_link(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    principal: Principal,
     Json(body): Json<CreateLink>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
     let (target_id, is_url) = match body.target.as_deref().filter(|t| !t.trim().is_empty()) {
         Some(t) => {
-            let Some(target) = state.groups().get_group_by_name(t.trim()).await.ok().flatten() else {
+            let Some(target) = state
+                .groups()
+                .get_group_by_name_for_owner(t.trim(), &owner)
+                .await
+                .ok()
+                .flatten()
+            else {
                 return api_error(StatusCode::NOT_FOUND, "the target group not found");
             };
             if target.id == group.id {
@@ -2162,8 +2176,10 @@ async fn clone_group(
 async fn move_group(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
@@ -2174,7 +2190,11 @@ async fn move_group(
         .map(str::to_string);
     let parent_id = match parent.as_deref() {
         Some(parent_name) if !parent_name.is_empty() => {
-            match state.groups().get_group_by_name(parent_name).await {
+            match state
+                .groups()
+                .get_group_by_name_for_owner(parent_name, &owner)
+                .await
+            {
                 Ok(Some(parent)) => Some(parent.id),
                 Ok(None) => return api_error(StatusCode::NOT_FOUND, "the parent group not found"),
                 Err(error) => {
@@ -2376,7 +2396,12 @@ async fn search(
     Json(json!({"data": data})).into_response()
 }
 
-async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn preview_mentions(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let text = body
         .get("content")
         .or_else(|| body.get("text"))
@@ -2415,7 +2440,12 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
 
     let mut next_speakers = mentioned.clone();
     if next_speakers.is_empty() && !room_name.is_empty() {
-        if let Ok(Some(grp)) = state.groups().get_group_by_name(room_name).await {
+        // Secondary room lookup must not leak a same-named room from another owner.
+        if let Ok(Some(grp)) = state
+            .groups()
+            .get_group_by_name_for_owner(room_name, &owner)
+            .await
+        {
             if let Ok(members) = state.groups().list_group_members(&grp.id).await {
                 if let Some(first) = members.first() {
                     next_speakers.push(first.bot_name.clone());
