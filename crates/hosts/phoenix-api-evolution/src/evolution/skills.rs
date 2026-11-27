@@ -110,7 +110,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn require_skills_permission(
-    State(state): State<AppState>,
+    axum::Extension(state): axum::Extension<AppState>,
     principal: phoenix_security::identity::Principal,
     request: Request,
     next: Next,

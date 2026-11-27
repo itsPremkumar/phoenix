@@ -762,7 +762,11 @@ pub fn router_with_extras(
         graph: extras.graph,
         workflow_executor: extras.workflow_executor.clone(),
     };
-    let app = app.with_state(app_state.clone());
+    // `from_fn` middlewares cannot extract `State<T>`; publish the resolved
+    // state as a request extension so route-layer RBAC guards can read it.
+    let app = app
+        .with_state(app_state.clone())
+        .layer(axum::Extension(app_state.clone()));
     routes::parity::peer_discovery::start_responder(app_state.clone());
     routes::parity::peer_discovery::start_mdns(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
