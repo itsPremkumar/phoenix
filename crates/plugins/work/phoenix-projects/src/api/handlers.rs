@@ -44,6 +44,15 @@ fn default_role() -> String {
     "worker".to_string()
 }
 
+/// Resolve the operator owner through the single canonical resolver
+/// (`config/owner.json` plus the `PHOENIX_LOCAL_OWNER_SCOPE` override).
+///
+/// A compile-time owner literal here would silently point at the
+/// wrong owner on any install that customises the owner scope (HC-03).
+fn local_owner() -> String {
+    phoenix_storage_surrealdb::configured_owner()
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LeaveRequest {
     pub bot_name: String,
@@ -100,7 +109,7 @@ pub async fn list_projects(
 ) -> Response {
     match state
         .service
-        .list_projects("local-user", query.status.as_deref())
+        .list_projects(&local_owner(), query.status.as_deref())
         .await
     {
         Ok(projects) => Json(json!({
@@ -123,7 +132,7 @@ pub async fn create_project(
     match state
         .service
         .create_project_in(
-            "local-user",
+            &local_owner(),
             &body.name,
             &body.instructions,
             body.presentation,
@@ -145,7 +154,7 @@ pub async fn get_project(
     State(state): State<ProjectsApiState>,
     Path(project_id): Path<String>,
 ) -> Response {
-    match state.service.get_project("local-user", &project_id).await {
+    match state.service.get_project(&local_owner(), &project_id).await {
         Ok(project) => Json(project).into_response(),
         Err(_) => (
             StatusCode::NOT_FOUND,
@@ -162,7 +171,7 @@ pub async fn patch_project(
 ) -> Response {
     match state
         .service
-        .patch_project("local-user", &project_id, patch)
+        .patch_project(&local_owner(), &project_id, patch)
         .await
     {
         Ok(project) => Json(project).into_response(),
@@ -180,7 +189,7 @@ pub async fn archive_project(
 ) -> Response {
     match state
         .service
-        .archive_project("local-user", &project_id)
+        .archive_project(&local_owner(), &project_id)
         .await
     {
         Ok(project) => Json(project).into_response(),
@@ -198,7 +207,7 @@ pub async fn restore_project(
 ) -> Response {
     match state
         .service
-        .restore_project("local-user", &project_id)
+        .restore_project(&local_owner(), &project_id)
         .await
     {
         Ok(project) => Json(project).into_response(),
@@ -216,7 +225,7 @@ pub async fn delete_project(
 ) -> Response {
     match state
         .service
-        .delete_project("local-user", &project_id)
+        .delete_project(&local_owner(), &project_id)
         .await
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
@@ -236,7 +245,7 @@ pub async fn join_project(
     match state
         .service
         .join(
-            "local-user",
+            &local_owner(),
             &project_id,
             &body.bot_name,
             &body.role_in_project,
@@ -403,5 +412,27 @@ pub async fn release_lock(
             Json(json!({"error": "Lock not found"})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static OWNER_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn project_handlers_resolve_the_configured_owner() {
+        let _guard = OWNER_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        std::env::set_var("PHOENIX_LOCAL_OWNER_SCOPE", "qa_projects_owner");
+        let resolved = local_owner();
+        std::env::remove_var("PHOENIX_LOCAL_OWNER_SCOPE");
+        assert_eq!(
+            resolved, "qa_projects_owner",
+            "handlers must use the resolver, not a compile-time owner literal"
+        );
     }
 }

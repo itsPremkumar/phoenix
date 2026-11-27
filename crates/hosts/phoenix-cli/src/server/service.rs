@@ -636,7 +636,7 @@ fn install(explicit_system: bool, no_start: bool, print_only: bool, with_tray: b
         keep.push(launcher);
     }
     prune_stale_launchers(&paths, &keep);
-    println!("the service is registered and starting");
+    println!("{}", activation_summary(registration.manager));
     Ok(0)
 }
 
@@ -774,7 +774,7 @@ async fn start() -> Result<i32> {
             }
         }
     }
-    println!("the service is starting");
+    println!("{}", activation_summary(registration.manager));
     Ok(0)
 }
 
@@ -1201,6 +1201,20 @@ fn health_probe(config: &Config) -> Result<HealthProbe> {
     .map_err(|error| anyhow::anyhow!(error))
 }
 
+/// `Container` and `Manual` managers only print activation instructions: they
+/// never start a process. Callers must not report "starting" for those hosts.
+fn activation_starts_service(manager: ServiceManager) -> bool {
+    !matches!(manager, ServiceManager::Container | ServiceManager::Manual)
+}
+
+fn activation_summary(manager: ServiceManager) -> &'static str {
+    if activation_starts_service(manager) {
+        "the service is registered and starting"
+    } else {
+        "the service is registered but this host does not start it automatically; follow the activation instructions printed above"
+    }
+}
+
 fn activate(registration: &Registration, start: bool) -> Result<()> {
     match registration.manager {
         ServiceManager::SystemdUser => {
@@ -1500,5 +1514,29 @@ mod tests {
         assert!(explanation.contains("service.autostart=false"));
         assert!(explanation.contains("PHOENIX_SERVICE_FORCE=1"));
         assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn manual_managers_do_not_report_a_service_as_starting() {
+        for manager in [
+            ServiceManager::SystemdUser,
+            ServiceManager::SystemdSystem,
+            ServiceManager::Launchd,
+            ServiceManager::WindowsTaskScheduler,
+            ServiceManager::WindowsOnStartTask,
+        ] {
+            assert!(activation_starts_service(manager), "{manager:?}");
+            assert_eq!(
+                activation_summary(manager),
+                "the service is registered and starting"
+            );
+        }
+        for manager in [ServiceManager::Container, ServiceManager::Manual] {
+            assert!(!activation_starts_service(manager), "{manager:?}");
+            assert!(
+                activation_summary(manager).contains("does not start it automatically"),
+                "{manager:?}"
+            );
+        }
     }
 }

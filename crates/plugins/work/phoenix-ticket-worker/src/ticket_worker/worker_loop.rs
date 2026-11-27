@@ -125,8 +125,11 @@ impl TicketWorker {
             .await
             .map_err(|e| e.to_string())?;
 
-        if claimed.assignee.is_none() {
-            let _ = self
+        if !Self::claim_is_ours(&claimed, &self.config.bot_name) {
+            // Another worker may have moved the same card between the list and
+            // the move. Confirm ownership with a real write and re-read; a lost
+            // race must not execute a second agent turn for the same card.
+            let updated = self
                 .kanban
                 .update_card(
                     &self.config.board_id,
@@ -137,10 +140,19 @@ impl TicketWorker {
                     },
                     &self.config.bot_name,
                 )
-                .await;
+                .await
+                .map_err(|error| error.to_string())?;
+            if !Self::claim_is_ours(&updated, &self.config.bot_name) {
+                return Ok(None);
+            }
+            return Ok(Some(updated));
         }
 
         Ok(Some(claimed))
+    }
+
+    fn claim_is_ours(card: &KanbanCard, bot: &str) -> bool {
+        card.assignee.as_deref() == Some(bot)
     }
 
     pub async fn work_next(&self) -> Result<bool, String> {
@@ -322,5 +334,19 @@ impl TicketWorker {
             }
         }
         SignalKind::Custom
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_is_only_ours_when_the_store_names_our_bot() {
+        let mut card = KanbanCard::new("card-1".into(), "task".into(), CardStatus::InProgress);
+        assert!(!TicketWorker::claim_is_ours(&card, "phoenix-worker"));
+        card.assignee = Some("phoenix-worker".into());
+        assert!(TicketWorker::claim_is_ours(&card, "phoenix-worker"));
+        assert!(!TicketWorker::claim_is_ours(&card, "other-worker"));
     }
 }

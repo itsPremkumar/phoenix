@@ -481,7 +481,7 @@ impl CompanyWorkspace {
             constitution: "{}".to_string(),
             phase: "execution".to_string(),
             state: state_str.to_string(),
-            owner_id: Some(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()),
+            owner_id: Some(phoenix_storage_surrealdb::configured_owner()),
             created_at: project.created_at.to_rfc3339(),
             updated_at: Some(Utc::now().to_rfc3339()),
             archived_at: None,
@@ -599,6 +599,19 @@ impl CompanyWorkspace {
         Ok(())
     }
 
+    /// Refresh the in-memory board projection after an authoritative Kanban
+    /// write. A failed projection refresh must not turn a successful store
+    /// write into an error: the caller would retry and create a duplicate card.
+    pub(crate) async fn refresh_board_projection(&self, company_id: &str) {
+        if let Err(error) = self.sync_board_with_store(company_id).await {
+            tracing::warn!(
+                company = company_id,
+                %error,
+                "board projection refresh failed after a successful Kanban write"
+            );
+        }
+    }
+
     fn company_group_name(company_id: &str, room_name: &str) -> String {
         format!("company:{company_id}:{room_name}")
     }
@@ -610,8 +623,8 @@ impl CompanyWorkspace {
         room: &GroupRoom,
     ) -> Result<phoenix_storage_surrealdb::groups::GroupRow, WorkspaceError> {
         let group_name = Self::company_group_name(company_id, &room.name);
-        let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
-        let existing = match groups.get_group_by_name_for_owner(&group_name, owner).await {
+        let owner = phoenix_storage_surrealdb::configured_owner();
+        let existing = match groups.get_group_by_name_for_owner(&group_name, &owner).await {
             Ok(Some(row)) => Some(row),
             Ok(None) => groups
                 .get_group_by_name(&group_name)
@@ -1481,7 +1494,7 @@ impl CompanyWorkspace {
                 )
                 .await
                 .map_err(Self::kanban_error)?;
-            self.sync_board_with_store(company_id).await?;
+            self.refresh_board_projection(company_id).await;
             self.push_audit(
                 company_id,
                 SYSTEM,
@@ -1578,7 +1591,7 @@ impl CompanyWorkspace {
                 )
                 .await
                 .map_err(Self::kanban_error)?;
-            self.sync_board_with_store(company_id).await?;
+            self.refresh_board_projection(company_id).await;
             self.push_audit(
                 company_id,
                 SYSTEM,
@@ -1671,7 +1684,7 @@ impl CompanyWorkspace {
                 )
                 .await
                 .map_err(Self::kanban_error)?;
-            self.sync_board_with_store(company_id).await?;
+            self.refresh_board_projection(company_id).await;
             self.push_audit(company_id, SYSTEM, "card.assigned", card_id, Some(bot_id.to_string()));
             return Ok(assigned);
         }
@@ -2325,18 +2338,14 @@ impl WorkspacePlugin {
     ) -> Self {
         let repository = Arc::new(InMemoryCompanyRepository::new());
         let workspace = Arc::new(CompanyWorkspace::new(repository));
-        let project_repo = phoenix_storage_surrealdb::ProjectRepository::scoped_to(
-            &store,
-            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-        );
+        let owner = phoenix_storage_surrealdb::configured_owner();
+        let project_repo = phoenix_storage_surrealdb::ProjectRepository::scoped_to(&store, &owner);
         workspace.with_projects(project_repo);
         let kanban_repo = Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
         workspace.with_kanban(kanban_repo);
         let repos = store.repositories();
         let group_repo = repos.group_graph.clone();
-        let message_repo = repos
-            .agent_messages
-            .scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let message_repo = repos.agent_messages.scoped_to(&owner);
         workspace.with_groups(group_repo, message_repo);
         workspace.attach_store(Arc::new(persistence::KvSnapshotStore::new(store)));
         if let Some(bots) = bots {
@@ -2405,10 +2414,14 @@ impl PhoenixPlugin for WorkspacePlugin {
             )
             .map_err(|error| error.to_string())?;
         if self.workspace.has_store() {
-            match self.workspace.restore().await {
-                Ok(loaded) => tracing::info!(plugin = Self::ID, loaded, "workspace restored"),
-                Err(error) => tracing::warn!(plugin = Self::ID, %error, "workspace restore failed"),
-            }
+            // A store that cannot be read must fail activation. Starting with an
+            // empty in-memory board after a failed restore makes later writes
+            // look healthy while the durable state is silently divergent.
+            let loaded = self.workspace.restore().await.map_err(|error| {
+                tracing::error!(plugin = Self::ID, %error, "workspace restore failed");
+                format!("workspace restore failed: {error}")
+            })?;
+            tracing::info!(plugin = Self::ID, loaded, "workspace restored");
         }
         Ok(())
     }
@@ -3127,17 +3140,20 @@ impl CompanyWorkspace {
     ) {
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            state
-                .audit
-                .entry(company_id.to_string())
-                .or_default()
-                .push(AuditEntry {
-                    at: Utc::now(),
-                    actor: actor.to_string(),
-                    action: action.to_string(),
-                    subject: subject.to_string(),
-                    detail,
-                });
+            let entries = state.audit.entry(company_id.to_string()).or_default();
+            entries.push(AuditEntry {
+                at: Utc::now(),
+                actor: actor.to_string(),
+                action: action.to_string(),
+                subject: subject.to_string(),
+                detail,
+            });
+            // Bound the RAM ring as well as its snapshot: an unattended
+            // workspace records an entry per action and must not grow forever.
+            if entries.len() > crate::persistence::MAX_AUDIT_ENTRIES {
+                let excess = entries.len() - crate::persistence::MAX_AUDIT_ENTRIES;
+                entries.drain(..excess);
+            }
         }
         self.autosave(company_id);
     }
@@ -3443,7 +3459,7 @@ impl CompanyWorkspace {
                 )
                 .await
                 .map_err(Self::kanban_error)?;
-            self.sync_board_with_store(company_id).await?;
+            self.refresh_board_projection(company_id).await;
             self.push_audit(
                 company_id,
                 actor,
@@ -3537,7 +3553,7 @@ impl CompanyWorkspace {
                 )
                 .await
                 .map_err(Self::kanban_error)?;
-            self.sync_board_with_store(company_id).await?;
+            self.refresh_board_projection(company_id).await;
             self.push_audit(
                 company_id,
                 actor,
@@ -4073,5 +4089,80 @@ mod tests {
             board.cards.iter().any(|card| card.id == automation_card.id),
             "the restarted board projection is rebuilt from the persistent store"
         );
+    }
+
+    struct FailingProjectionRepo;
+
+    #[async_trait::async_trait]
+    impl phoenix_kanban::KanbanRepository for FailingProjectionRepo {
+        async fn get_board(&self, _board_id: &str) -> phoenix_core::Result<KanbanBoard> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn list_cards(
+            &self,
+            _board_id: &str,
+            _status: Option<&str>,
+            _assignee: Option<&str>,
+        ) -> phoenix_core::Result<Vec<KanbanCard>> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn get_card(&self, _card_id: &str) -> phoenix_core::Result<Option<KanbanCard>> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn save_card(&self, _board_id: &str, _card: &KanbanCard) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn delete_card(&self, _card_id: &str) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn log_event(&self, _event: &phoenix_kanban::BoardEvent) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+
+        async fn list_events(&self, _limit: usize) -> phoenix_core::Result<Vec<phoenix_kanban::BoardEvent>> {
+            Err(phoenix_core::PhoenixError::Storage("projection read failed".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_projection_refresh_failure_does_not_report_a_written_card_as_failed() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-projection.db"))
+                .unwrap();
+        let plugin = WorkspacePlugin::with_store(store, None);
+        let workspace = plugin.workspace();
+        let company = workspace.provision(provision_request()).await.unwrap();
+
+        // The authoritative service still uses the real store; only the
+        // projection refresh is broken.
+        workspace.with_kanban(Arc::new(FailingProjectionRepo));
+        let created = workspace
+            .create_card(
+                &company.company_id,
+                NewCard {
+                    title: "QA projection failure".into(),
+                    description: None,
+                    project_id: None,
+                    assignee: None,
+                    status: "backlog".into(),
+                    priority: "medium".into(),
+                },
+            )
+            .await
+            .expect("the persistent Kanban write succeeded");
+        let persisted = workspace
+            .kanban_service()
+            .unwrap()
+            .get_card(&created.id)
+            .await
+            .unwrap()
+            .expect("the card exists in the canonical store");
+        assert_eq!(persisted.id, created.id);
     }
 }
