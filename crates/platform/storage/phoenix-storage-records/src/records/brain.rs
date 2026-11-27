@@ -20,7 +20,7 @@ pub struct BrainProposalRow {
     pub diff: Option<String>,
     pub rationale: String,
     pub evidence_refs: String,
-    pub confidence: f64,
+    pub confidence: Option<f64>,
     pub status: String,
     pub created_at: String,
     pub decided_at: Option<String>,

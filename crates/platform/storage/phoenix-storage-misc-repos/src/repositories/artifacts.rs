@@ -52,7 +52,7 @@ struct BrainProposalRecord {
     diff: Option<String>,
     rationale: String,
     evidence_refs: String,
-    confidence: f64,
+    confidence: Option<f64>,
     status: String,
     created_at: Datetime,
     decided_at: Option<Datetime>,
@@ -347,12 +347,14 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 "a brain proposal needs a rationale".into(),
             ));
         }
-        if !proposal.confidence.is_finite() {
-            return Err(PhoenixError::Invalid(
-                "a brain proposal confidence must be finite".into(),
-            ));
+        if let Some(value) = proposal.confidence {
+            if !value.is_finite() {
+                return Err(PhoenixError::Invalid(
+                    "a brain proposal confidence must be finite".into(),
+                ));
+            }
         }
-        let confidence = proposal.confidence.clamp(0.0, 1.0);
+        let confidence = proposal.confidence.map(|value| value.clamp(0.0, 1.0));
         let evidence_refs = serde_json::to_string(&proposal.evidence_refs)?;
         let id = phoenix_core::EventId::new().to_string();
         let owner = self.owner_id.clone();
@@ -369,7 +371,7 @@ impl ArtifactRepository for SurrealArtifactRepository {
                     ("diff", crate::engine::optional(proposal.diff.clone())),
                     ("rationale", value(proposal.rationale.clone())),
                     ("refs", value(evidence_refs)),
-                    ("confidence", value(confidence)),
+                    ("confidence", crate::engine::optional(confidence)),
                 ],
             )
             .await

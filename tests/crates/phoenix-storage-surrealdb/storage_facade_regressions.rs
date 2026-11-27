@@ -44,7 +44,7 @@ async fn brain_files_and_proposals_are_persistent_and_owner_scoped() {
             diff: None,
             rationale: "improve the agent identity".into(),
             evidence_refs: vec!["eval-1".into()],
-            confidence: 0.9,
+            confidence: Some(0.9),
         })
         .await
         .expect("create brain proposal");
