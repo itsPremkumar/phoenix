@@ -83,7 +83,7 @@ Every line must end in `[x]` before the project can be called "fully working".
 | B5 | `--ephemeral` | [!] | QA-130: `Unsupported scheme: memory` (stale binary) |
 | B6 | Streaming + tool frames | [x] | CLI JSON shows incremental text/tool frames; browser turn rendered assistant `QA_SSE_OK` in transcript with no JS errors |
 | B7 | Resume / fork / review | [x] | 3 threads created, runs persisted |
-| B8 | Usage/cost honest | [x] | 45 requests, 524738/6506 tokens, `cost_micros:0` (free models) |
+| B8 | Usage/cost honest | [~] | **Downgraded by full-codebase audit (AL-05/AL-06)**: missing usage is coerced to 0 tokens / `cost_micros:0`; unpriced usage looks free. Live probes still returned plausible values, but code does not support the claim |
 | B9 | Compact / budget / cancel | [~] | compact 200; budget/cancel not exercised |
 
 ### C — TOOLS, PERMISSIONS & SAFETY
