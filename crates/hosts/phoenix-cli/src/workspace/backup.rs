@@ -82,6 +82,12 @@ async fn restore_surreal(config: &Config, backup: &Path, activate: bool) -> Resu
                      database name and switch configuration manually for a remote target"
                 ));
             }
+            SurrealEndpoint::Memory => {
+                return Err(anyhow::anyhow!(
+                    "--activate requires a persistent local datastore; an in-memory endpoint \
+                     cannot be switched or verified across restarts"
+                ));
+            }
         };
         let switched =
             phoenix_storage_surrealdb::backup::restore_backup_and_activate(backup, &surreal, &active)
