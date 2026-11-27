@@ -31,9 +31,10 @@ fn the_defaults_are_a_service_that_comes_back() {
     );
     assert_eq!(
         service.scope,
-        ServiceScope::User,
-        "the default needs no privileges"
+        ServiceScope::System,
+        "SL-07: the default survives a reboot without an interactive logon"
     );
+    assert!(service.enabled, "SL-11: the lifecycle gate is on by default");
     assert!(service.max_restarts > 0, "the restart bound is not zero");
     assert!(service.backoff_max_ms >= service.backoff_base_ms);
     assert!(service.health_check_failure_threshold > 0);
