@@ -48,3 +48,19 @@ file:line and minimal-fix plans in `PRODUCTION_READINESS_PLAN.md` and
 Finish the in-progress debug build, install it, restart the service, re-seed,
 and re-verify. That makes all ~185 committed fixes live and the app stable.
 Then tackle the architectural items in the order in the readiness plan.
+
+## Auth boundary and plugin reachability (2026-11-27)
+
+- The browser shell (HTML/JS/CSS: `/`, `/bots/*`, `/assets/*`) is intentionally
+  unauthenticated. It is static code and carries **no operator data**; the
+  HttpOnly session cookie is verified only by `/api/*` handlers.
+- With auth enabled, an unknown `/api/*` path now returns **401** when no valid
+  credential is presented. Known routes keep their own 401/403/404 semantics,
+  and a credentialed caller still gets 404 for a genuinely unknown path. The
+  guard is in `crates/hosts/phoenix-api/src/lib.rs` and uses a response marker
+  so a legitimate 404 from a known handler is never rewritten.
+- "No duplicate plugins" is now checked architecturally as well as by byte
+  hash: `scripts/qa-plugin-reachability.ps1` writes
+  `config/qa/plugin-reachability.json` and runs as a blocking CI check. A
+  registered plugin with no `activate()` contribution reaching a runtime seam
+  or call site is a failure even if no function body is duplicated.

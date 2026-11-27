@@ -62,6 +62,14 @@ jobs:
         shell: pwsh
         run: ./scripts/check-endpoint-drift.ps1
 
+      - name: Plugin reachability — registered plugins must have consumers (blocking)
+        # PA-14: byte-hash duplicate scans cannot see a registered plugin whose
+        # activate() contribution is never consumed. This is a source-only
+        # check (no build), and it writes config/qa/plugin-reachability.json.
+        # No -ReportOnly and no continue-on-error: a dead plugin fails the job.
+        shell: pwsh
+        run: ./scripts/qa-plugin-reachability.ps1
+
       - name: Report parity mirror drift (non-blocking)
         shell: pwsh
         run: ./scripts/check-parity-drift.ps1 -ReportOnly

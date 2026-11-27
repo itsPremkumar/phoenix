@@ -347,7 +347,9 @@ mod router_adapter {
         }
 
         fn from_chat_response(response: ChatResponse) -> LlmResponse {
-            let usage: &Usage = &response.usage;
+            // A provider that omits usage must not be reported as zero tokens.
+            let usage_reported = response.usage.is_some();
+            let usage: Usage = response.usage.unwrap_or_default();
             LlmResponse {
                 content: response.content,
                 tool_calls: response
@@ -365,6 +367,7 @@ mod router_adapter {
                     total_tokens: usage.total_tokens(),
                     cached_tokens: usage.cached_input_tokens.unwrap_or(0),
                     reasoning_tokens: usage.reasoning_tokens.unwrap_or(0),
+                    usage_reported,
                 },
                 finish_reason: format!("{:?}", response.finish_reason),
                 model: response.model,

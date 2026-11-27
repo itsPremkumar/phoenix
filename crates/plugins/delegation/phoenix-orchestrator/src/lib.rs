@@ -1613,7 +1613,7 @@ mod tests {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 finish_reason: FinishReason::Stop,
-                usage: Usage::default(),
+                usage: Some(Usage::default()),
                 model: "delayed-model".into(),
                 latency_ms: 6000,
                 raw_finish: None,
@@ -1661,10 +1661,10 @@ mod tests {
                 tool_calls: vec![ToolCall::new("not_registered", serde_json::json!({}))],
                 reasoning_content: None,
                 finish_reason: FinishReason::ToolCalls,
-                usage: Usage {
+                usage: Some(Usage {
                     input_tokens: if call == 0 { 30 } else { 15 },
                     ..Default::default()
-                },
+                }),
                 model: "meter-model".into(),
                 latency_ms: 1,
                 raw_finish: None,

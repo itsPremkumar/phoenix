@@ -161,7 +161,7 @@ mod tests {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 finish_reason: FinishReason::Stop,
-                usage: Usage::default(),
+                usage: Some(Usage::default()),
                 model: request.model.clone(),
                 latency_ms: 0,
                 raw_finish: None,

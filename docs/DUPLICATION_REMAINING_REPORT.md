@@ -81,3 +81,32 @@ spawn → `AssistantMessage` init → `run_stream` → match Done/Err → `recor
 ## Recommendation
 
 Highest value / lowest risk, in order: **#1** (ledger macro, ~800 lines), **#2** (timestamp helper, consistency), **#4** (copy_tree), **#8** (permission forwarders). **#3** and **#6** need careful parameterization; **#5** has an observable-JSON trap. None should be applied while a build/check is in flight — each source change invalidates fingerprints.
+
+---
+
+## PA-14 addendum — architectural reachability, not just byte hashes (2026-11-27)
+
+The analysis above still uses normalized text (whole-function or sliding-window
+hash) as its main lens. That lens cannot answer "is this registered feature
+ever consumed?" Two implementations can be textually distinct yet both live,
+or textually unique yet completely dead. Byte-hash equality is neither
+necessary nor sufficient for architectural duplication.
+
+`scripts/qa-plugin-reachability.ps1` adds the missing axis. It parses source
+rather than comparing bytes:
+
+1. `PluginSet` registration sites (host composition, CLI, API) -> plugin type;
+2. `PhoenixPlugin::activate()` on that type -> `register_service`,
+   `register_tool`, `register_required_route` contributions;
+3. contributions -> runtime consumers (`ToolRegistry`, `PluginContext::service`,
+   `register_plugin_routes`) and explicit Rust/frontend/config call sites.
+
+Test-only code (`#[cfg(test)]`, `tests/`, `examples/`, `benches/`) is excluded.
+The generated report is `config/qa/plugin-reachability.json`; CI runs the
+script as a **blocking** check (no `-ReportOnly`), so a registered plugin with
+zero reachable consumers fails the build. Registrations that cannot be resolved
+statically (dynamic factories, declarative manifests) are listed in the report
+under `unresolved_registration_sites` for manual review rather than being
+counted as passes. This does not replace the block-level duplicate findings
+above — it complements them with a question hashing cannot ask, and it makes
+"no duplicates" a claim about reachability as well as bytes.

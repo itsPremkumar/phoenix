@@ -351,7 +351,7 @@ mod tests {
             tool_calls: Vec::new(),
             reasoning_content: None,
             finish_reason: phoenix_core::FinishReason::Stop,
-            usage: phoenix_core::Usage::default(),
+            usage: Some(phoenix_core::Usage::default()),
             model: "mock-model".into(),
             latency_ms: 1,
             raw_finish: None,

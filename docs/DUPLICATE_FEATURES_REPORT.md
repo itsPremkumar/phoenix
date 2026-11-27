@@ -61,3 +61,34 @@ Script: .tmp/final_dup_sweep.py - 2,799 files, 49,123 production items across 5 
 once: merged (F1/F4/F8/F9 + the 2026-11-12 set), layered-by-design (spec definitions),
 distinct-by-contract (slug/duration/ANSI/coerce families), or dormant-staged (orphaned
 crates inventoried in CRATE_GROUP_REVIEW.md).
+
+---
+
+## PA-14 addendum — architectural reachability (2026-11-27)
+
+The "zero duplicate features" conclusion above is scoped to **byte-identical
+logic**. Hashing two function bodies cannot tell whether a `PluginSet`
+registration ever reaches an API route, a tool call site or a service lookup.
+A plugin whose `activate()` only logs, or one that is never mounted at all, is
+invisible to a hash scan. A second, independent check now covers that gap:
+
+- Script: `scripts/qa-plugin-reachability.ps1`
+- Machine report: `config/qa/plugin-reachability.json` (generated; do not hand-edit)
+- CI: blocking step in `.github/workflows/production-verification.yml` (no
+  `continue-on-error`, no `-ReportOnly`).
+
+The checker walks `PluginSet` registration sites -> `PhoenixPlugin::activate()`
+-> `register_service` / `register_tool` / `register_required_route` -> runtime
+seams (`ToolRegistry`, `PluginContext::service`, `register_plugin_routes`) and
+explicit call sites in Rust, frontend and config. `#[cfg(test)]` modules,
+`tests/`, `examples/` and `benches/` are excluded so a test-only reference
+cannot make a dead production plugin look alive. A registered plugin with zero
+reachable consumers fails the job. Registration sites whose plugin type cannot
+be resolved statically (dynamic factories, declarative manifests) are listed in
+the report as `unresolved_registration_sites` for manual review; they are not
+silently treated as successful consumer checks.
+
+"Zero byte-identical duplicates" and "zero unreachable registered plugins" are
+therefore two separate claims; both must hold before the duplication gate is
+green. Known architectural duplication (two card stores, etc.) remains tracked
+in `DUPLICATION_REMAINING_REPORT.md` and is not disproved by function hashing.

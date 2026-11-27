@@ -1,0 +1,476 @@
+﻿# PA-14: architectural plugin reachability check.
+#
+# Byte-hash duplicate scans only see identical function bodies. They cannot see
+# a plugin that is registered and "activated" but whose registrations have no
+# consumer, or a plugin that is never registered at all. This checker walks the
+# real composition chain in source:
+#
+#   PluginSet registration site -> PhoenixPlugin::activate() ->
+#   register_service / register_tool / register_required_route ->
+#   runtime seam or explicit API/tool/service call site
+#
+# It emits config/qa/plugin-reachability.json and exits non-zero when any
+# plugin definition has zero reachable consumers. `#[cfg(test)]` modules,
+# tests/, examples/ and benches/ are excluded so a test-only consumer cannot
+# make a dead production plugin look alive.
+#
+# Non-destructive: only writes the report JSON.
+param(
+    [string]$Root,
+    [switch]$ReportOnly
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not $Root) {
+    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
+}
+$Root = (Resolve-Path -LiteralPath $Root).Path
+
+$constPattern     = '(?m)(?:pub\s+)?const\s+(\w+)\s*:\s*&(?:\s*''static\s*)?str\s*=\s*"([^"]+)"'
+$implPattern      = '(?m)^impl[^\r\n]*\bPhoenixPlugin\s+for\s+(\w+)[^\r\n]*\{'
+$activatePattern  = '(?m)async\s+fn\s+activate\s*\([^)]*\)[^{]*\{'
+$toolImplPattern  = '(?ms)impl[^\r\n]*\bPhoenixTool\s+for\s+(\w+)[^\r\n]*\{(?<body>.*?)^\}'
+$stringPattern    = '"([^"]+)"'
+$maxEvidence      = 8
+
+function Get-RelativePath([string]$full) {
+    return $full.Substring($Root.Length + 1).Replace('\', '/')
+}
+
+# Remove `#[cfg(test)]`-gated modules/impls/functions. A plain file exclusion
+# is not enough: many plugin crates keep their only consumer in a unit test,
+# which must not count as production reachability. One compiled regex per file
+# (instead of a per-line PowerShell loop) keeps the whole scan CI-friendly.
+$testCodePattern = '(?ms)^#\s*\[cfg\(test\)\][^\r\n]*\r?\n(?:(?:pub\s+)?(?:async\s+)?(?:mod|impl|fn)\s+[^\r\n]*\{\r?\n)(?:(?!^\}).)*?^\}'
+$testCodeRegex = [regex]::new($testCodePattern, [System.Text.RegularExpressions.RegexOptions]::Compiled)
+
+function Get-ProductionText([string]$full) {
+    $raw = Get-Content -LiteralPath $full -Raw
+    if (-not $raw) { return '' }
+    return $testCodeRegex.Replace($raw, '')
+}
+
+# Return the text from an opening brace to its matching closing brace,
+# skipping over quoted strings so braces in format strings do not unbalance it.
+function Get-BracedBlock([string]$text, [int]$openIndex) {
+    $depth = 0
+    for ($i = $openIndex; $i -lt $text.Length; $i++) {
+        $c = $text[$i]
+        if ($c -eq '"') {
+            $i++
+            while ($i -lt $text.Length) {
+                if ($text[$i] -eq '\') { $i += 2; continue }
+                if ($text[$i] -eq '"') { break }
+                $i++
+            }
+            continue
+        }
+        if ($c -eq '{') { $depth++ }
+        elseif ($c -eq '}') {
+            $depth--
+            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
+        }
+    }
+    return ''
+}
+
+function Resolve-Artifact([string]$expression, [hashtable]$constants) {
+    $value = $expression.Trim()
+    $string = [regex]::Match($value, $stringPattern)
+    if ($string.Success) { return $string.Groups[1].Value }
+    $ident = [regex]::Match($value, '(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*$')
+    if ($ident.Success -and $constants.ContainsKey($ident.Groups[1].Value)) {
+        return $constants[$ident.Groups[1].Value]
+    }
+    return $null
+}
+
+# Return the text from an opening parenthesis to its matching close, so a
+# registration is resolved from its own arguments, not from unrelated code
+# that happens to sit nearby.
+function Get-ParenBlock([string]$text, [int]$openIndex) {
+    $depth = 0
+    for ($i = $openIndex; $i -lt $text.Length; $i++) {
+        $c = $text[$i]
+        if ($c -eq '"') {
+            $i++
+            while ($i -lt $text.Length) {
+                if ($text[$i] -eq '\') { $i += 2; continue }
+                if ($text[$i] -eq '"') { break }
+                $i++
+            }
+            continue
+        }
+        if ($c -eq '(') { $depth++ }
+        elseif ($c -eq ')') {
+            $depth--
+            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
+        }
+    }
+    return ''
+}
+
+function Get-CratePrefix([string]$relativePath) {
+    $marker = '/src/'
+    $at = $relativePath.IndexOf($marker)
+    if ($at -lt 0) { return ($relativePath -replace '/[^/]+$', '') }
+    return $relativePath.Substring(0, $at)
+}
+
+# ------------------------------------------------------------------ sources
+$rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
+    Where-Object { $_.FullName -notmatch '\\(tests?|examples|benches)(\\|$)' })
+
+$rustSources = @()
+foreach ($file in $rustFiles) {
+    $rustSources += [pscustomobject]@{
+        Rel  = Get-RelativePath $file.FullName
+        Full = $file.FullName
+        Text = Get-ProductionText $file.FullName
+    }
+}
+
+# Frontend and config call sites are real consumers of plugin HTTP surfaces.
+$callSiteSources = @()
+foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) {
+    foreach ($dir in @((Join-Path $Root 'frontend/src'), (Join-Path $Root 'config'))) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $pattern) {
+            $callSiteSources += [pscustomobject]@{
+                Rel  = Get-RelativePath $file.FullName
+                Full = $file.FullName
+                Text = Get-Content -LiteralPath $file.FullName -Raw
+            }
+        }
+    }
+}
+
+# Tool names live in `PhoenixTool::spec()`, often in a sibling file of the
+# crate. Resolve the whole workspace once instead of rescanning per plugin.
+$toolNameByType = @{}
+foreach ($source in $rustSources) {
+    foreach ($match in [regex]::Matches($source.Text, $toolImplPattern)) {
+        $typeName = $match.Groups[1].Value
+        if ($toolNameByType.ContainsKey($typeName)) { continue }
+        $spec = [regex]::Match($match.Groups['body'].Value, 'ToolSpec::new\(\s*"([^"]+)"')
+        if ($spec.Success) { $toolNameByType[$typeName] = $spec.Groups[1].Value }
+    }
+}
+
+# --------------------------------------------------------- plugin definitions
+$definitions = @{}
+foreach ($source in $rustSources) {
+    $constants = @{}
+    foreach ($match in [regex]::Matches($source.Text, $constPattern)) {
+        $constants[$match.Groups[1].Value] = $match.Groups[2].Value
+    }
+
+    foreach ($match in [regex]::Matches($source.Text, $implPattern)) {
+        $typeName = $match.Groups[1].Value
+        $open = $match.Index + $match.Length - 1
+        $implBody = Get-BracedBlock $source.Text $open
+        if (-not $implBody) { continue }
+
+        $id = $null
+        foreach ($definition in [regex]::Matches($source.Text, $constPattern)) {
+            if ($definition.Groups[1].Value -eq 'ID') {
+                $id = $definition.Groups[2].Value
+                break
+            }
+        }
+        # IDs are often built through a const or a qualified const rather than
+        # a literal, and the manifest is built in the inherent impl (`new()`),
+        # not in the PhoenixPlugin impl. Check both scopes.
+        $manifestScopes = @($implBody)
+        $inherent = [regex]::Match($source.Text, '(?m)^impl\s+' + [regex]::Escape($typeName) + '\s*\{')
+        if ($inherent.Success) {
+            $inherentBody = Get-BracedBlock $source.Text ($inherent.Index + $inherent.Length - 1)
+            if ($inherentBody) { $manifestScopes += $inherentBody }
+        }
+        foreach ($scope in $manifestScopes) {
+            if ($id) { break }
+            $manifestCall = [regex]::Match($scope, 'PluginManifest::new\s*\(')
+            if (-not $manifestCall.Success) { continue }
+            $parenAt = $scope.IndexOf('(', $manifestCall.Index)
+            $call = Get-ParenBlock $scope $parenAt
+            $firstArg = [regex]::Match($call, '\(\s*([^,)]+)')
+            if ($firstArg.Success) { $id = Resolve-Artifact $firstArg.Groups[1].Value $constants }
+        }
+        if (-not $id) { continue }
+
+        $services = [System.Collections.Generic.List[string]]::new()
+        $tools = [System.Collections.Generic.List[string]]::new()
+        $routes = [System.Collections.Generic.List[string]]::new()
+        $toolTypes = [System.Collections.Generic.List[string]]::new()
+
+        $activate = [regex]::Match($implBody, $activatePattern)
+        $activateBody = ''
+        if ($activate.Success) {
+            $activateBody = Get-BracedBlock $implBody ($activate.Index + $activate.Length - 1)
+        }
+
+        foreach ($call in [regex]::Matches($activateBody, 'register_service\s*\(([^,;)]*)')) {
+            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
+            if ($artifact) { $services.Add($artifact) }
+        }
+        foreach ($call in [regex]::Matches($activateBody, 'register_required_route\s*\(([^;]*)\)')) {
+            $artifact = Resolve-Artifact $call.Groups[1].Value $constants
+            if ($artifact) { $routes.Add(($artifact -replace '\{\}', $id)) }
+        }
+        foreach ($call in [regex]::Matches($activateBody, 'register_tool\s*\(([^;]*)')) {
+            $typeMatch = [regex]::Match($call.Groups[1].Value, 'Arc::new\s*\(\s*([A-Za-z_]\w*)')
+            if (-not $typeMatch.Success) { continue }
+            $toolTypes.Add($typeMatch.Groups[1].Value)
+            if ($toolNameByType.ContainsKey($typeMatch.Groups[1].Value)) {
+                $tools.Add($toolNameByType[$typeMatch.Groups[1].Value])
+            }
+        }
+
+        if (-not $definitions.ContainsKey($typeName)) {
+            $definitions[$typeName] = [pscustomobject]@{
+                Id        = $id
+                Type      = $typeName
+                File      = $source.Rel
+                Line      = ($source.Text.Substring(0, $match.Index).Split("`n").Count)
+                Crate     = Get-CratePrefix $source.Rel
+                Services  = @($services | Select-Object -Unique)
+                Tools     = @($tools | Select-Object -Unique)
+                ToolTypes = @($toolTypes | Select-Object -Unique)
+                Routes    = @($routes | Select-Object -Unique)
+            }
+        }
+    }
+}
+
+# --------------------------------------------------- PluginSet registrations
+$registrations = @{}       # type name -> list of "file:line"
+$unresolved = @()
+$registrationPattern = '(?m)(?:add_builtin_plugin|add_builtin_tool_plugin|add_shared_family_plugin)\s*\(|(?:\b(?:linked_plugins|plugins|plugin_set|set)\s*\.\s*register\s*\()'
+$knownTypes = @($definitions.Keys)
+
+foreach ($source in $rustSources) {
+    $lines = $source.Text.Split("`n")
+    foreach ($match in [regex]::Matches($source.Text, $registrationPattern)) {
+        $line = $source.Text.Substring(0, $match.Index).Split("`n").Count
+        if ($lines[$line - 1] -match '^\s*(pub\s+)?fn\s+') { continue }
+
+        # Resolve from the call's own arguments. A nearest-name window would
+        # attribute unrelated plugins in the same function to the wrong type.
+        $open = $match.Index + $match.Length - 1
+        $callText = if ($source.Text[$open] -eq '(') { Get-ParenBlock $source.Text $open } else { '' }
+        $bestType = $null
+        $bestLength = 0
+        foreach ($typeName in $knownTypes) {
+            if ($typeName.Length -le $bestLength) { continue }
+            if ([regex]::IsMatch($callText, '(?<![\w])' + [regex]::Escape($typeName) + '(?![\w])')) {
+                $bestType = $typeName
+                $bestLength = $typeName.Length
+            }
+        }
+
+        # `register(plugin)` or `register(Arc::new(plugin))`: resolve the
+        # variable from its nearest binding/loop in the preceding lines.
+        if (-not $bestType) {
+            $from = [Math]::Max(0, $match.Index - 600)
+            $prefix = $source.Text.Substring($from, $match.Index - $from)
+            $bestDistance = [int]::MaxValue
+            foreach ($typeName in $knownTypes) {
+                $found = [regex]::Matches($prefix, '(?<![\w])' + [regex]::Escape($typeName) + '(?![\w])')
+                if ($found.Count -gt 0) {
+                    $hit = $found[$found.Count - 1]
+                    $distance = $match.Index - ($from + $hit.Index)
+                    if ($distance -lt $bestDistance) {
+                        $bestDistance = $distance
+                        $bestType = $typeName
+                    }
+                }
+            }
+        }
+
+        $where = "$($source.Rel):$line"
+        if ($bestType) {
+            if (-not $registrations.ContainsKey($bestType)) { $registrations[$bestType] = @() }
+            $registrations[$bestType] += $where
+        }
+        else {
+            $unresolved += $where
+        }
+    }
+
+    # Required-plugin declarations are registrations too (PluginSet::require).
+    foreach ($match in [regex]::Matches($source.Text, '(?:\b(?:linked_plugins|plugins|plugin_set|set)\s*\.\s*require\s*\(\s*"([^"]+)")')) {
+        $id = $match.Groups[1].Value
+        foreach ($typeName in $knownTypes) {
+            if ($definitions[$typeName].Id -eq $id) {
+                if (-not $registrations.ContainsKey($typeName)) { $registrations[$typeName] = @() }
+                $registrations[$typeName] += "$($source.Rel):$($source.Text.Substring(0, $match.Index).Split("`n").Count)"
+            }
+        }
+    }
+}
+
+# ------------------------------------------------------------ runtime seams
+$allRustText = ($rustSources | ForEach-Object { $_.Text }) -join "`n"
+$seams = [ordered]@{
+    tool_registry  = ($allRustText -match 'register_tool') -and ($allRustText -match 'ToolRegistry')
+    service_lookup = ($allRustText -match '\.service(?:::)?\s*[(<]') -and ($allRustText -match 'fn service')
+    route_mounting = ($allRustText -match 'register_plugin_routes') -and ($allRustText -match 'route_contributions')
+}
+
+# ------------------------------------------------- explicit consumer call sites
+# The (file x artifact) search is millions of IndexOf calls. Doing that in
+# PowerShell is prohibitively slow, so the hot loop lives in a tiny compiled
+# helper; the policy (what counts as a consumer) stays in this script.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+public static class PhoenixReachabilityScan
+{
+    public static List<string[]> Scan(string[] paths, string[] texts, string[] artifacts)
+    {
+        var hits = new List<string[]>();
+        for (int i = 0; i < texts.Length; i++)
+        {
+            string text = texts[i] ?? "";
+            for (int j = 0; j < artifacts.Length; j++)
+            {
+                int at = text.IndexOf(artifacts[j], StringComparison.Ordinal);
+                if (at < 0) continue;
+                int line = 1;
+                for (int k = 0; k < at; k++) if (text[k] == '\n') line++;
+                hits.Add(new string[] { paths[i], artifacts[j], line.ToString() });
+            }
+        }
+        return hits;
+    }
+}
+'@ -ErrorAction Stop
+
+$artifactOwners = @{}
+foreach ($typeName in $knownTypes) {
+    $definition = $definitions[$typeName]
+    # Type names appear at registration sites, not at consumer call sites;
+    # counting them would make mounting look like consumption.
+    $artifacts = @()
+    $artifacts += $definition.Id
+    $artifacts += $definition.Services
+    $artifacts += $definition.Tools
+    $artifacts += $definition.Routes
+    foreach ($artifact in ($artifacts | Where-Object { $_ -and $_.Length -ge 4 } | Select-Object -Unique)) {
+        if (-not $artifactOwners.ContainsKey($artifact)) { $artifactOwners[$artifact] = @() }
+        $artifactOwners[$artifact] += $typeName
+    }
+}
+
+$consumerByType = @{}
+foreach ($typeName in $knownTypes) {
+    $consumerByType[$typeName] = [System.Collections.Generic.List[object]]::new()
+}
+
+$corpus = @($rustSources) + @($callSiteSources)
+if ($corpus.Count -gt 0 -and $artifactOwners.Count -gt 0) {
+    $paths = [string[]]@($corpus | ForEach-Object { $_.Rel })
+    $texts = [string[]]@($corpus | ForEach-Object { [string]$_.Text })
+    $artifactNames = [string[]]@($artifactOwners.Keys)
+    $hits = [PhoenixReachabilityScan]::Scan($paths, $texts, $artifactNames)
+    $crateByPath = @{}
+    foreach ($entry in $corpus) { $crateByPath[$entry.Rel] = Get-CratePrefix $entry.Rel }
+
+    foreach ($hit in $hits) {
+        $artifact = $hit[1]
+        if (-not $artifactOwners.ContainsKey($artifact)) { continue }
+        foreach ($owner in $artifactOwners[$artifact]) {
+            if ($crateByPath[$hit[0]] -eq $definitions[$owner].Crate) { continue }
+            $bucket = $consumerByType[$owner]
+            if ($bucket.Count -ge $maxEvidence) { continue }
+            $bucket.Add([pscustomobject]@{
+                kind     = 'explicit'
+                artifact = $artifact
+                path     = $hit[0]
+                line     = [int]$hit[2]
+            })
+        }
+    }
+}
+
+# ------------------------------------------------------------- reachability
+$plugins = @()
+$unreachable = @()
+
+foreach ($typeName in ($knownTypes | Sort-Object)) {
+    $definition = $definitions[$typeName]
+    $registeredAt = @()
+    if ($registrations.ContainsKey($typeName)) { $registeredAt = @($registrations[$typeName] | Select-Object -Unique) }
+
+    $consumers = $consumerByType[$typeName]
+    $hasContribution = ($definition.Services.Count + $definition.Tools.Count + $definition.Routes.Count) -gt 0
+    if ($definition.Tools.Count -gt 0 -and $seams.tool_registry) {
+        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'tool_registry'; path = 'phoenix-tools/ToolRegistry'; line = 0 })
+    }
+    if ($definition.Services.Count -gt 0 -and $seams.service_lookup) {
+        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'PluginContext::service'; path = 'phoenix-plugin-sdk/context.rs'; line = 0 })
+    }
+    if ($definition.Routes.Count -gt 0 -and $seams.route_mounting) {
+        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'register_plugin_routes'; path = 'phoenix-api/plugin.rs'; line = 0 })
+    }
+
+    $reachable = $consumers.Count -gt 0
+    $plugins += [pscustomobject][ordered]@{
+        id               = $definition.Id
+        type             = $definition.Type
+        definition       = "$($definition.File):$($definition.Line)"
+        registered_at    = $registeredAt
+        registered       = $registeredAt.Count -gt 0
+        contributions    = [pscustomobject][ordered]@{
+            services = $definition.Services
+            tools    = $definition.Tools
+            routes   = $definition.Routes
+        }
+        has_contribution = $hasContribution
+        consumers        = @($consumers | Select-Object -First $maxEvidence)
+        consumer_count   = $consumers.Count
+        reachable        = $reachable
+    }
+    if (-not $reachable) {
+        $unreachable += "$($definition.Id) ($($definition.Type))"
+    }
+}
+
+$report = [ordered]@{
+    schema_version = 1
+    checker        = 'scripts/qa-plugin-reachability.ps1'
+    generated_utc  = [DateTime]::UtcNow.ToString('o')
+    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> runtime seam or explicit call site; test-only code excluded'
+    summary = [ordered]@{
+        rust_files_scanned        = $rustSources.Count
+        plugin_definitions        = $definitions.Count
+        registered_plugins        = @($plugins | Where-Object { $_.registered }).Count
+        reachable_plugins         = @($plugins | Where-Object { $_.reachable }).Count
+        unreachable_plugins       = $unreachable.Count
+        unresolved_registrations  = $unresolved.Count
+    }
+    runtime_seams = $seams
+    unreachable   = @($unreachable)
+    unresolved_registration_sites = @($unresolved | Select-Object -Unique)
+    plugins       = @($plugins)
+}
+
+$reportDir = Join-Path $Root 'config/qa'
+if (-not (Test-Path -LiteralPath $reportDir)) {
+    New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+}
+$reportPath = Join-Path $reportDir 'plugin-reachability.json'
+$report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding utf8
+
+Write-Host "Plugin reachability: $($report.summary.registered_plugins) registered, $($report.summary.reachable_plugins) reachable, $($unreachable.Count) unreachable, $($unresolved.Count) unresolved registration site(s)"
+foreach ($name in $unreachable) { Write-Host "  UNREACHABLE  $name" }
+if ($unresolved.Count -gt 0) {
+    Write-Host '  Unresolved registration sites (manual review, not a hard failure):'
+    foreach ($site in ($unresolved | Select-Object -Unique)) { Write-Host "    $site" }
+}
+Write-Host "  Report: $(Get-RelativePath $reportPath)"
+
+if ($ReportOnly) { exit 0 }
+if ($unreachable.Count -gt 0) { exit 1 }
+exit 0

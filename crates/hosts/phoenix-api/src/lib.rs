@@ -333,7 +333,7 @@ pub fn router_with_extras(
             let middleware_ownership = middleware_ownership.clone();
             let middleware_origin_policy = middleware_origin_policy.clone();
             async move {
-                authenticate(
+                let mut response = authenticate(
                     headers,
                     request,
                     next,
@@ -344,7 +344,13 @@ pub fn router_with_extras(
                     middleware_tickets,
                     middleware_origin_policy,
                 )
-                .await
+                .await;
+                // FE-13: mark every response the API auth layer handled. The
+                // static-shell fallback is installed *after* this layer, so
+                // the marker is what lets the fallback guard tell an unknown
+                // `/api/*` apart from a known route that legitimately 404s.
+                response.extensions_mut().insert(ApiAuthChecked);
+                response
             }
         })
     };
@@ -537,6 +543,37 @@ pub fn router_with_extras(
         // may not exist. Serve an explicit diagnostic instead.
         frontend::attach_missing(app, frontend_path)
     };
+    // FE-13: the shell is attached after the auth layer, so its fallback is
+    // NOT wrapped by it. Without this guard an unknown `/api/*` path would be
+    // answered with an anonymous 404 and leak nothing about the auth boundary
+    // (or worse, look like a public endpoint). Re-apply the same credential
+    // policy to `/api/*` responses the auth layer did not handle. The shell
+    // itself is deliberately left unauthenticated: HTML/JS/CSS carry no
+    // operator data; the HttpOnly session cookie is verified by `/api/*`.
+    let app = app.layer({
+        let guard_auth = auth_for_middleware.clone();
+        let guard_token = api_token
+            .as_ref()
+            .map(|token| token.expose().to_string())
+            .unwrap_or_default();
+        middleware::from_fn(
+            move |headers: HeaderMap, request: Request, next: Next| {
+                let guard_auth = guard_auth.clone();
+                let guard_token = guard_token.clone();
+                async move {
+                    reject_unauthenticated_api_fallback(
+                        headers,
+                        request,
+                        next,
+                        guard_auth,
+                        auth_enabled,
+                        guard_token,
+                    )
+                    .await
+                }
+            },
+        )
+    });
     let app = app.layer(middleware::from_fn(security_headers));
     let app_state = AppState {
         store: store.clone(),
@@ -1038,6 +1075,196 @@ mod plugin_route_seam_e2e_tests {
             phoenix_plugins::PluginState::Failed
         );
     }
+}
+
+#[cfg(test)]
+mod fe13_api_fallback_auth_tests {
+    use super::*;
+    use axum::{http::StatusCode, Router};
+    use std::path::Path;
+    use tower::ServiceExt;
+
+    const API_TOKEN: &str = "fe13-fallback-token";
+
+    /// Build the router the way the host does: static shell attached AFTER
+    /// the auth layer, so the shell owns the fallback for unknown routes.
+    async fn application(auth_enabled: bool, extras: Extras) -> (Router, tempfile::TempDir) {
+        let mut config = phoenix_config::Config::default();
+        config.auth.enabled = auth_enabled;
+        config.server.api_token = auth_enabled.then(|| phoenix_security::Secret::new(API_TOKEN));
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let models = phoenix_models::build_router(&config, None, None).unwrap();
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = crate::router_with_extras(
+            store,
+            config,
+            models,
+            tools,
+            Vec::new(),
+            Extras {
+                identity_repository: Some(repositories.identity),
+                ownership_repository: Some(repositories.ownership),
+                health_repository: Some(repositories.health),
+                ..extras
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>phoenix shell</html>").unwrap();
+        let app = frontend::attach(app, Path::new(dir.path()));
+        (app, dir)
+    }
+
+    async fn get(app: &Router, path: &str, bearer: Option<&str>) -> axum::response::Response {
+        let mut request = axum::http::Request::get(path);
+        if let Some(bearer) = bearer {
+            request = request.header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {bearer}"),
+            );
+        }
+        app.clone()
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn unknown_api_paths_require_auth_but_the_shell_does_not() {
+        let (app, _dir) = application(true, Extras::default()).await;
+
+        let unauthorized = get(&app, "/api/definitely/not/a/route", None).await;
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            unauthorized.headers()[axum::http::header::WWW_AUTHENTICATE],
+            "Bearer"
+        );
+
+        // A credentialed caller still learns the path does not exist.
+        assert_eq!(
+            get(&app, "/api/definitely/not/a/route", Some(API_TOKEN))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(get(&app, "/api", None).await.status(), StatusCode::UNAUTHORIZED);
+
+        // The shell carries no operator data and stays unauthenticated.
+        let shell = get(&app, "/", None).await;
+        assert_eq!(shell.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(shell.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("phoenix shell"));
+    }
+
+    #[tokio::test]
+    async fn a_known_route_that_returns_404_is_not_rewritten_to_401() {
+        let mut extras = Extras::default();
+        extras
+            .register_plugin_routes(
+                PluginApiRoutes::new(
+                    "phoenix.test.fe13",
+                    "/api/plugins/phoenix.test.fe13/v1",
+                    Router::new().route(
+                        "/missing",
+                        axum::routing::get(|| async { StatusCode::NOT_FOUND }),
+                    ),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let (app, _dir) = application(true, extras).await;
+
+        // The contributed surface passed through the API auth layer, so its
+        // legitimate 404 must survive the fallback guard.
+        assert_eq!(
+            get(
+                &app,
+                "/api/plugins/phoenix.test.fe13/v1/missing",
+                Some(API_TOKEN)
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        // Unknown neighbours of that namespace are still auth-gated.
+        assert_eq!(
+            get(
+                &app,
+                "/api/plugins/phoenix.test.fe13/v1/unregistered",
+                None
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn with_auth_off_unknown_api_paths_stay_404() {
+        let (app, _dir) = application(false, Extras::default()).await;
+        assert_eq!(
+            get(&app, "/api/definitely/not/a/route", None)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+/// FE-13: response marker inserted by the `/api/*` auth layer. Its absence on
+/// an `/api/*` 404/503 means the request reached the unauthenticated
+/// static-shell fallback, i.e. the path is unknown rather than a known handler
+/// legitimately answering "not found".
+#[derive(Clone, Copy, Debug)]
+struct ApiAuthChecked;
+
+/// FE-13: do not let an unauthenticated caller probe the API surface through
+/// the static fallback's 404. Only responses that bypassed the API auth layer
+/// are rewritten; known `/api/*` routes keep their own 401/403/404 semantics.
+async fn reject_unauthenticated_api_fallback(
+    headers: HeaderMap,
+    request: Request,
+    next: Next,
+    auth: AuthService,
+    auth_enabled: bool,
+    static_token: String,
+) -> Response {
+    let path = request.uri().path().to_owned();
+    let is_api = path == "/api" || path.starts_with("/api/");
+    let mut response = next.run(request).await;
+    if !is_api
+        || (!auth_enabled && static_token.is_empty())
+        || response.extensions().get::<ApiAuthChecked>().is_some()
+        || !matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE
+        )
+    {
+        return response;
+    }
+    let cookies = parse_cookies(&headers);
+    let authenticated = auth
+        .resolve(&headers, &cookies)
+        .await
+        .is_ok_and(|principal| principal.is_authenticated());
+    if authenticated {
+        return response;
+    }
+    let detail = if auth_enabled {
+        "authentication required"
+    } else {
+        "valid bearer token required"
+    };
+    let mut error = api_error(StatusCode::UNAUTHORIZED, detail);
+    error.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        axum::http::HeaderValue::from_static("Bearer"),
+    );
+    error
 }
 
 async fn authenticate(

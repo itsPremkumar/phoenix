@@ -132,6 +132,9 @@ pub struct UsageSnapshot {
     pub total_tokens: u64,
     pub cached_tokens: u64,
     pub reasoning_tokens: u64,
+    /// False when the provider omitted usage; the numbers above are then
+    /// placeholders, not a measured zero.
+    pub usage_reported: bool,
 }
 
 impl UsageSnapshot {
@@ -141,6 +144,7 @@ impl UsageSnapshot {
         self.total_tokens += other.total_tokens;
         self.cached_tokens += other.cached_tokens;
         self.reasoning_tokens += other.reasoning_tokens;
+        self.usage_reported |= other.usage_reported;
     }
 }
 

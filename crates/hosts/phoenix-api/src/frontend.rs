@@ -43,9 +43,9 @@ fn is_hashed_asset(path: &str) -> bool {
 
 /// The static shell (HTML, JS, CSS) is intentionally unauthenticated: it holds
 /// no operator data and the HttpOnly session cookie is checked by the `/api/*`
-/// routes. Unknown `/api/*` paths therefore stay 404/503 here rather than being
-/// served the shell. Operators must document this boundary; see the report for
-/// the documentation change this needs outside this crate.
+/// routes. Unknown `/api/*` paths are auth-gated by the host fallback guard in
+/// `lib.rs` (401 without credentials when auth is on); a credentialed caller
+/// still receives this fallback's 404/503.
 pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     directory: &Path,
