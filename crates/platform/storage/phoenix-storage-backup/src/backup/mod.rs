@@ -128,8 +128,9 @@ async fn capture_row_counts(engine: &SurrealEngine) -> SurrealResult<BackupRowCo
         .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?
         .take(0)
         .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?;
-    let Some(surrealdb::types::Value::Object(tables)) = info.get("tables") else {
-        return Ok(BackupRowCounts::default());
+    let tables = match info.get("tables") {
+        surrealdb::types::Value::Object(tables) => tables.clone(),
+        _ => return Ok(BackupRowCounts::default()),
     };
     let mut snapshot = BTreeMap::new();
     for name in tables.clone().into_iter().map(|(name, _)| name) {
