@@ -620,8 +620,11 @@ impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
     }
 }
 
-async fn list_audit_events(State(state): State<AppState>) -> Response {
-    match repo(&state).list_audit_events().await {
+/// S-07: the audit feed is tenant-scoped by the authenticated principal; a
+/// caller must never see another owner's unification audit rows.
+async fn list_audit_events(State(state): State<AppState>, principal: Principal) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state).list_audit_events_for_owner(&owner).await {
         Ok(rows) => Json(json!({ "ok": true, "data": rows })).into_response(),
         Err(err) => error_response(err),
     }
@@ -808,4 +811,17 @@ pub async fn wire_surreal_adapters(
     phoenix_models::model_catalog::cache::set_model_catalog_cache_backend(std::sync::Arc::new(
         SurrealModelCatalogCacheBackend::new(unification.clone(), owner_id, handle),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unification_audit_owner_is_derived_from_the_principal() {
+        // S-07: the audit handler must not fall back to a hard-coded owner.
+        let principal = Principal::local_operator();
+        assert_eq!(owner_of(&principal), principal.id.to_string());
+        assert_ne!(owner_of(&principal), "local-user");
+    }
 }
