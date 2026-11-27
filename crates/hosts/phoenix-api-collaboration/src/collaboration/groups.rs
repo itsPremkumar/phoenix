@@ -13,7 +13,7 @@ use phoenix_storage_surrealdb::{
     GroupPresenceRow, GroupRow, GroupRuleRow,
 };
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -371,7 +371,12 @@ async fn list_groups(
     }
 }
 
-async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGroup>) -> Response {
+async fn create_group(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<CreateGroup>,
+) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let name = body.name.trim();
     if name.is_empty() || name.len() > 128 {
         return api_error(
@@ -399,7 +404,7 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         description: body.description.clone(),
         state: "active".into(),
         policy: "{}".into(),
-        owner_id: None,
+        owner_id: Some(owner),
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
         archived_at: None,
@@ -1015,8 +1020,10 @@ async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) 
 async fn edit_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
     Json(body): Json<EditMessage>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
@@ -1028,17 +1035,27 @@ async fn edit_message(
             "edited message content must not be empty",
         );
     }
-    let existing = match state.groups().get_group_message(&message_id).await {
+    // No bot identity is supplied by this request: `None` keeps the owner
+    // check without inventing a group member.
+    let existing = match state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, None)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => message,
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
     match state
         .groups()
-        .update_group_message_content(&existing.id, content)
+        .update_group_message_content_for_owner(&existing.id, content, &owner, None)
         .await
     {
-        Ok(true) => match state.groups().get_group_message(&existing.id).await {
+        Ok(true) => match state
+            .groups()
+            .get_group_message_for_owner(&existing.id, &owner, None)
+            .await
+        {
             Ok(Some(message)) => {
                 crate::collaboration::live::publish_room_event(
                     &group.name,
@@ -1059,14 +1076,24 @@ async fn edit_message(
 async fn delete_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().get_group_message(&message_id).await {
+    match state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, None)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => {
-            match state.groups().delete_group_message(&message_id).await {
+            match state
+                .groups()
+                .delete_group_message_for_owner(&message_id, &owner, None)
+                .await
+            {
                 Ok(true) => {
                     crate::collaboration::live::publish_room_event(
                         &group.name,
@@ -1088,13 +1115,22 @@ async fn delete_message(
 async fn add_reaction(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
     Json(body): Json<Reaction>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().get_group_message(&message_id).await {
+    // Only a bot named by the caller is treated as an authenticated member;
+    // otherwise enforce owner scoping without claiming a membership.
+    let acting_bot = body.bot_name.as_deref();
+    match state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, acting_bot)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1119,30 +1155,44 @@ async fn add_reaction(
 async fn pin_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
-    set_pinned(&state, &name, &message_id, true).await
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    set_pinned(&state, &name, &message_id, true, &owner).await
 }
 
 async fn unpin_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
-    set_pinned(&state, &name, &message_id, false).await
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    set_pinned(&state, &name, &message_id, false, &owner).await
 }
 
-async fn set_pinned(state: &AppState, name: &str, message_id: &str, pinned: bool) -> Response {
+async fn set_pinned(
+    state: &AppState,
+    name: &str,
+    message_id: &str,
+    pinned: bool,
+    owner: &str,
+) -> Response {
     let group = match resolve(state, name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().get_group_message(message_id).await {
+    match state
+        .groups()
+        .get_group_message_for_owner(message_id, owner, None)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
     match state
         .groups()
-        .update_group_message(message_id, None, Some(pinned), None)
+        .update_group_message_for_owner(message_id, None, Some(pinned), None, owner, None)
         .await
     {
         Ok(true) => {
@@ -1162,12 +1212,18 @@ async fn set_pinned(state: &AppState, name: &str, message_id: &str, pinned: bool
 async fn mark_read(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().get_group_message(&message_id).await {
+    match state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, None)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1175,7 +1231,14 @@ async fn mark_read(
     let now = chrono::Utc::now().to_rfc3339();
     if let Err(error) = state
         .groups()
-        .update_group_message(&message_id, Some("read"), None, Some(Some(now.clone())))
+        .update_group_message_for_owner(
+            &message_id,
+            Some("read"),
+            None,
+            Some(Some(now.clone())),
+            &owner,
+            None,
+        )
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
@@ -1190,12 +1253,18 @@ async fn mark_read(
 async fn message_readers(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    if let Ok(Some(message)) = state.groups().get_group_message(&message_id).await {
+    if let Ok(Some(message)) = state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, None)
+        .await
+    {
         if message.group_id != group.id {
             return api_error(StatusCode::NOT_FOUND, "message not found");
         }
@@ -1235,15 +1304,17 @@ async fn message_thread(
 async fn forward_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
     let Some(original) = state
         .groups()
-        .get_group_message(&message_id)
+        .get_group_message_for_owner(&message_id, &owner, None)
         .await
         .ok()
         .flatten()
@@ -2816,8 +2887,10 @@ struct FromTemplateRequest {
 
 async fn create_from_template(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<FromTemplateRequest>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let template = ROOM_TEMPLATES
         .iter()
         .find(|template| template.key == body.template)
@@ -2853,7 +2926,7 @@ async fn create_from_template(
         description: Some(format!("[{key}] {description}")),
         state: "active".into(),
         policy: policy.to_string(),
-        owner_id: None,
+        owner_id: Some(owner),
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
         archived_at: None,
@@ -2958,12 +3031,18 @@ async fn escalate_room(
 async fn pin_message_link(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
+    principal: Principal,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
     };
-    let message = match state.groups().get_group_message(&message_id).await {
+    let message = match state
+        .groups()
+        .get_group_message_for_owner(&message_id, &owner, None)
+        .await
+    {
         Ok(Some(message)) if message.group_id == group.id => message,
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

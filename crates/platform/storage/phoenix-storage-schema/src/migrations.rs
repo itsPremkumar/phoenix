@@ -186,7 +186,7 @@ const SUBSTRATE_MIGRATION: MigrationFile = MigrationFile {
 };
 
 /// Base schema files, in `crate::schema::all_statements()` order.
-static MIGRATION_FILES: &[MigrationFile] = &[
+const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 1, name: "0001_base", content: include_str!("../../../../../config/migrations/0001_base.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 2, name: "0002_cognition", content: include_str!("../../../../../config/migrations/0002_cognition.surql"), kind: MigrationKind::Base },
     SUBSTRATE_MIGRATION,
@@ -214,7 +214,7 @@ static MIGRATION_FILES: &[MigrationFile] = &[
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
-static SERVER_PERMISSIONS_FILE: MigrationFile = MigrationFile {
+const SERVER_PERMISSIONS_FILE: MigrationFile = MigrationFile {
     version: 99,
     name: "0099_server_permissions",
     content: include_str!("../../../../../config/migrations/0099_server_permissions.surql"),
@@ -226,6 +226,36 @@ static SERVER_PERMISSIONS_FILE: MigrationFile = MigrationFile {
 /// The leading chunk is the file header comment and is discarded.
 fn split_statements(file: &'static str) -> impl Iterator<Item = &'static str> {
     file.split(STATEMENT_SEPARATOR).skip(1)
+}
+
+/// Highest base migration version embedded in this binary.
+///
+/// Backup compatibility (`schema::SCHEMA_REVISION`) is derived from this
+/// value so adding a migration always advances the revision; a separately
+/// maintained constant could silently lag behind on-disk layout changes.
+pub const fn latest_base_migration_version() -> u32 {
+    let mut latest = 0;
+    let mut index = 0;
+    while index < MIGRATION_FILES.len() {
+        let version = MIGRATION_FILES[index].version;
+        if version > latest {
+            latest = version;
+        }
+        index += 1;
+    }
+    latest
+}
+
+/// Statement groups from one embedded base migration, by version.
+///
+/// Used by legacy `execution_schema` consumers so their DDL comes from the
+/// same `.surql` file the migration runner applies.
+pub fn statements_for_version(version: u32) -> Vec<&'static str> {
+    MIGRATION_FILES
+        .iter()
+        .find(|file| file.version == version)
+        .map(|file| split_statements(file.content).collect())
+        .unwrap_or_default()
 }
 
 /// All base-schema DDL statement groups, in `all_statements()` order.
@@ -556,6 +586,25 @@ mod tests {
         }
         assert_eq!(migration_statements(), migration_statements());
         assert_eq!(server_permissions_statements(), server_permissions_statements());
+    }
+
+    #[test]
+    fn schema_revision_tracks_the_latest_embedded_migration() {
+        assert_eq!(
+            latest_base_migration_version(),
+            MIGRATION_FILES.iter().map(|file| file.version).max().unwrap()
+        );
+        assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
+    }
+
+    #[test]
+    fn statements_for_version_returns_only_the_requested_migration() {
+        let execution = statements_for_version(19);
+        assert_eq!(execution.len(), 2);
+        assert!(execution
+            .iter()
+            .any(|group| group.contains("DEFINE TABLE IF NOT EXISTS side_effect")));
+        assert!(statements_for_version(u32::MAX).is_empty());
     }
 
     #[test]

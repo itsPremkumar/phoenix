@@ -4,9 +4,30 @@
 # Scheduled operation (S-19): register this script in Task Scheduler with a
 # daily trigger and a service account that can read store.pass, e.g.
 #   schtasks /Create /TN "Phoenix Backup" /TR "powershell -NoProfile -File `"`C:\path\backup-db.ps1`"" /SC DAILY /ST 03:00 /RL HIGHEST
-# Keep a bounded rotation of OutputDir (for example, delete exports older
-# than 30 days) and perform a monthly restore drill into a QA namespace —
-# an untested backup is not a backup. Never restore into the active store.
+# Monitor the task's exit code and alert if the newest export in OutputDir is
+# older than 48 hours: a silent scheduler failure is indistinguishable from a
+# healthy backup until a restore is attempted.
+#
+# Rotation / retention (operator procedure — this script never deletes data):
+#   - Retain at most 30 daily exports and 12 monthly exports in OutputDir.
+#     Prune only exports older than the retention window, and only after
+#     `phoenix backup describe <export-dir>` succeeds; review every deletion
+#     (e.g. preview with `Remove-Item -WhatIf`) before executing it.
+#   - Keep at least one verified copy off-host and record its SHA-256
+#     (`Get-FileHash`) alongside the scheduled job's log so a restore can
+#     prove byte integrity, not just that a file exists.
+#
+# Restore drill (monthly — an untested backup is not a backup):
+#   1. Choose a verified export; check its manifest namespace/database/owner
+#      and reject a `schema_revision` newer than the restoring binary.
+#   2. Restore into a disposable QA namespace/database on a separate endpoint
+#      (or a throwaway local datastore path via `phoenix backup restore` with
+#      an isolated config). NEVER restore into the active store.
+#   3. Verify the drill: row counts for owner-scoped tables (audit_event,
+#      agent_message, task_event), a representative owner's data, and a clean
+#      `phoenix doctor` run against the restored copy.
+#   4. Record the date, export hash, manifest revision and verification result;
+#      remove the disposable QA store only after the report is filed.
 param(
   [string]$Endpoint = "",
   [string]$Namespace = "phoenix",

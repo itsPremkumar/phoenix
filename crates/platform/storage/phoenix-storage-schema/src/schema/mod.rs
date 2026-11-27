@@ -10,9 +10,13 @@ pub mod migrations;
 
 pub const EMBEDDING_DIMENSION: usize = 384;
 
-/// Bumped whenever a migration changes on-disk layout. Backups carry this
-/// revision so a restore can reject data from a newer schema.
-pub const SCHEMA_REVISION: u32 = 2;
+/// Backup-compatibility revision, derived from the embedded migration set.
+///
+/// Backups carry this revision so a restore can reject data from a newer
+/// schema. Deriving it from the highest base migration version means adding a
+/// layout-changing migration advances it automatically; it is never a second
+/// hand-maintained constant that can drift behind the DDL.
+pub const SCHEMA_REVISION: u32 = migrations::latest_base_migration_version();
 
 pub const MEMORY_TABLE: &str = "memory_item";
 pub const MEMORY_VECTOR_TABLE: &str = "memory_vector";

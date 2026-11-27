@@ -7,7 +7,7 @@ use phoenix_core::AuditKind;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -27,15 +27,20 @@ pub struct AuditQuery {
     pub recent: Option<bool>,
 }
 
-async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) -> Response {
+async fn list(
+    State(state): State<AppState>,
+    Query(query): Query<AuditQuery>,
+    principal: Principal,
+) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let kind = query.kind.as_deref().and_then(AuditKind::parse);
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let audit = state.audit_events();
     let rows = if query.recent.unwrap_or(false) {
-        audit.list_recent(limit).await
+        audit.list_recent_for_owner(&owner, limit).await
     } else {
         audit
-            .list_after(query.after.unwrap_or(0), limit, kind)
+            .list_after_for_owner(&owner, query.after.unwrap_or(0), limit, kind)
             .await
     };
     let rows = match rows {
@@ -43,7 +48,7 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
     let cursor = rows.last().map(|row| row.seq).unwrap_or(0);
-    let latest = match audit.latest_cursor().await {
+    let latest = match audit.latest_cursor_for_owner(&owner).await {
         Ok(latest) => latest,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -56,8 +61,13 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
     .into_response()
 }
 
-async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.audit_events().get(&id).await {
+async fn show(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    match state.audit_events().get_for_owner(&owner, &id).await {
         Ok(Some(row)) => Json(audit_json(&row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "audit event not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
