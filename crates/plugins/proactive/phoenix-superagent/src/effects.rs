@@ -306,6 +306,12 @@ impl Effects {
         let samples: Vec<EffectHealthSample> = self.store.select_effect_health_samples().await?;
         let mut by_kind: HashMap<String, EffectKindHealth> = HashMap::new();
         for sample in samples {
+            // Dead/done rows are terminal and retained for diagnosis. Their
+            // failure streak is historical, not a live problem; counting it
+            // marked a kind unhealthy forever after a single dead-letter.
+            if sample.state != "pending" && sample.state != "running" {
+                continue;
+            }
             let entry = by_kind
                 .entry(sample.kind.clone())
                 .or_insert_with(|| EffectKindHealth {
@@ -781,5 +787,45 @@ mod tests {
             .expect("kind health");
         assert_eq!(notice.max_consecutive_failures, 2);
         assert!(!notice.unhealthy, "unhealthy only after the third failure");
+    }
+
+    #[tokio::test]
+    async fn a_dead_lettered_effect_does_not_poison_live_health() {
+        let effects = test_effects().await;
+        effects
+            .enqueue("delivery", "msg:dead", json!({}))
+            .await
+            .unwrap();
+        let mut now = now_ms();
+        for _ in 0..EFFECT_DEAD_LETTER_FAILURES {
+            let row = effects
+                .claim("delivery", 1, now)
+                .await
+                .unwrap()
+                .remove(0);
+            now = now.saturating_add(DEFAULT_BACKOFF.delay_ms(row.attempts + 1));
+            effects
+                .fail(
+                    &row.key,
+                    row.generation,
+                    &EffectError::Retry("permanent".into()),
+                    now,
+                    DEFAULT_BACKOFF,
+                )
+                .await
+                .unwrap();
+        }
+        let stored = effects
+            .store()
+            .get_effect("msg:dead")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, EffectState::Dead);
+        let health = effects.health(now).await.unwrap();
+        assert!(
+            health.iter().all(|kind| !kind.unhealthy),
+            "a terminal dead-letter row is not a live health failure"
+        );
     }
 }

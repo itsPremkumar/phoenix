@@ -1,4 +1,5 @@
 use crate::feedback::SensitivityModel;
+use crate::mandate::AutonomyLevel;
 use crate::signal::{Severity, Signal, SignalKind, Strength};
 use chrono::Timelike;
 
@@ -125,6 +126,14 @@ pub struct ProactiveConfig {
     pub model_calls_per_tick_cap: u32,
     #[serde(default = "default_true")]
     pub trust_ladder_enabled: bool,
+    /// Explicit starting rung for kinds with no learned decisions yet. An
+    /// unattended install has no human to supply the 8+ accept decisions the
+    /// ladder needs, so without a configured bootstrap the `Act` verdict is
+    /// permanently demoted to `Ask`. This is an operator policy choice, never
+    /// an inferred measurement; once a kind has a learned level the operator's
+    /// real feedback (including a reject/demotion) always wins.
+    #[serde(default)]
+    pub bootstrap_autonomy: Option<AutonomyLevel>,
     #[serde(default = "default_true")]
     pub predictor_enabled: bool,
     #[serde(default = "default_true")]
@@ -162,6 +171,7 @@ impl Default for ProactiveConfig {
             digest_max_items: 5,
             model_calls_per_tick_cap: 3,
             trust_ladder_enabled: true,
+            bootstrap_autonomy: None,
             predictor_enabled: true,
             anomaly_enabled: true,
             routine_mining_enabled: true,
@@ -572,6 +582,7 @@ mod tests {
         assert_eq!(config.model_calls_per_tick_cap, 3);
         assert!(config.trust_ladder_enabled && config.predictor_enabled && config.anomaly_enabled);
         assert!(config.routine_mining_enabled && config.insights_enabled);
+        assert!(config.bootstrap_autonomy.is_none());
         assert_eq!(config.policy_version, 1);
         assert!(config.admission.is_empty());
     }

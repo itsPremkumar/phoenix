@@ -15,6 +15,7 @@ use crate::engine::{MetricSnapshot, ProactiveEngine, TickInput};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
 use crate::inbox::{SuggestionInbox, SuggestionStatus};
 use crate::judgment::ModelCall;
+use crate::mandate::AutonomyLevel;
 use crate::policy::ProactiveConfig;
 use crate::signal::SignalKind;
 
@@ -24,6 +25,10 @@ pub struct ProactivePluginSettings {
     pub enabled: bool,
     pub tick_seconds: u64,
     pub attention_budget: u32,
+    /// Operator-declared starting trust rung for kinds with no learned
+    /// decisions. Without it an unattended install never reaches `Act`.
+    #[serde(default)]
+    pub bootstrap_autonomy: Option<AutonomyLevel>,
 }
 
 impl Default for ProactivePluginSettings {
@@ -32,6 +37,7 @@ impl Default for ProactivePluginSettings {
             enabled: true,
             tick_seconds: 20,
             attention_budget: 12,
+            bootstrap_autonomy: None,
         }
     }
 }
@@ -168,6 +174,7 @@ impl PhoenixPlugin for ProactivePlugin {
         let settings = Self::validate(context.settings())?;
         let config = Arc::new(RwLock::new(ProactiveConfig {
             enabled: settings.enabled,
+            bootstrap_autonomy: settings.bootstrap_autonomy,
             ..ProactiveConfig::default()
         }));
         let inbox = Arc::new(SuggestionInbox::new());
@@ -229,7 +236,6 @@ impl PhoenixPlugin for ProactivePlugin {
 
         let loop_engine = Arc::clone(&engine);
         let cancellation = context.cancellation();
-        let enabled = settings.enabled;
         let tick_seconds = settings.tick_seconds.clamp(1, 3600);
         context
             .spawn_task(async move {
@@ -240,8 +246,10 @@ impl PhoenixPlugin for ProactivePlugin {
                     tokio::select! {
                         _ = cancellation.cancelled() => break,
                         _ = interval.tick() => {
-                            // `enabled=false` was read but never honoured: the
-                            // tick loop kept running once the plugin activated.
+                            // `enabled` is a live operator toggle: the config API
+                            // replaces ProactiveConfig in place, so freezing the
+                            // activation-time value made runtime disable a no-op.
+                            let enabled = loop_engine.config_handle().read().await.enabled;
                             if !enabled || !loop_engine.is_running() {
                                 continue;
                             }
@@ -280,6 +288,11 @@ impl PhoenixPlugin for ProactivePlugin {
             return Err("proactive engine is paused".to_string());
         }
         let config = active.config.read().await;
+        if !config.enabled {
+            // An intentionally paused plugin cannot advance last_tick_at; that
+            // is not staleness and must not page an operator.
+            return Ok(());
+        }
         let max_age = chrono::Duration::seconds((config.tick_seconds * 5).max(60) as i64);
         match status
             .last_tick_at
@@ -527,6 +540,13 @@ mod tests {
         assert!(ProactivePlugin::validate(&json!({"tick_seconds": 7200})).is_err());
         assert!(ProactivePlugin::validate(&json!({"attention_budget": 5000})).is_err());
         assert!(ProactivePlugin::validate(&json!({"unknown_field": true})).is_err());
+        let bootstrapped =
+            ProactivePlugin::validate(&json!({"bootstrap_autonomy": "L4BoundedExecute"}))
+                .expect("bootstrap setting is accepted from plugin config");
+        assert_eq!(
+            bootstrapped.bootstrap_autonomy,
+            Some(AutonomyLevel::L4BoundedExecute)
+        );
     }
 
     #[tokio::test]

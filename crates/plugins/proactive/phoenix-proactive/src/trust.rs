@@ -28,6 +28,15 @@ pub struct TrustLadder {
     levels: HashMap<String, AutonomyLevel>,
     #[serde(default)]
     events: Vec<TrustEvent>,
+    /// Last observed cumulative reject count per kind. Used to tell a *new*
+    /// reject from a historical one: sensitivity counters never decay, so
+    /// without this a single reject demoted the ladder on every later accept.
+    #[serde(default)]
+    last_rejected: HashMap<String, u32>,
+    /// Accepted count at the last observed reject; a kind must earn this many
+    /// fresh accepts again before it can be promoted back.
+    #[serde(default)]
+    accepted_at_last_reject: HashMap<String, u32>,
 }
 
 impl TrustLadder {
@@ -52,9 +61,26 @@ impl TrustLadder {
         if stats.total() < MIN_DECISIONS_FOR_PROMOTION {
             return None;
         }
-        let next = if stats.rejected > 0 && current > LADDER_FLOOR {
+        let key = kind.as_str().to_string();
+        let prior_rejected = self.last_rejected.get(&key).copied().unwrap_or(0);
+        let new_reject = stats.rejected > prior_rejected;
+        self.last_rejected.insert(key.clone(), stats.rejected);
+        if new_reject {
+            self.accepted_at_last_reject
+                .insert(key.clone(), stats.accepted);
+        }
+        let clean_accepts = stats
+            .accepted
+            .saturating_sub(self.accepted_at_last_reject.get(&key).copied().unwrap_or(0));
+        let next = if new_reject && current > LADDER_FLOOR {
+            // A fresh reject costs exactly one rung. Historical rejects must
+            // not keep firing on every subsequent decision.
             AutonomyLevel::from_level(current as u8 - 1)
-        } else if stats.accept_ratio() >= PROMOTION_ACCEPT_RATIO && stats.rejected == 0 {
+        } else if stats.accept_ratio() >= PROMOTION_ACCEPT_RATIO
+            && clean_accepts >= MIN_DECISIONS_FOR_PROMOTION
+        {
+            // A kind with old rejects can earn its way back with a fresh
+            // streak of clean accepts instead of being stuck at the floor.
             AutonomyLevel::from_level((current as u8 + 1).min(LADDER_CEILING as u8))
         } else {
             return None;
@@ -65,8 +91,8 @@ impl TrustLadder {
         }
         let reason = if next > current {
             format!(
-                "promoted: {} accepts / {} decisions, no rejects",
-                stats.accepted,
+                "promoted: {} clean accepts / {} decisions",
+                clean_accepts,
                 stats.total()
             )
         } else {
@@ -262,6 +288,79 @@ mod tests {
         assert_eq!(event.from, AutonomyLevel::L4BoundedExecute);
         assert_eq!(event.to, AutonomyLevel::L3Prepare);
         assert!(event.reason.contains("demoted"));
+    }
+
+    #[test]
+    fn one_reject_demotes_once_and_clean_accepts_can_earn_the_rung_back() {
+        let mut ladder = TrustLadder::default();
+        let mut sensitivity = sensitivity_with(SignalKind::RunFailed, 20, 0, 0);
+        assert_eq!(
+            ladder
+                .reevaluate(
+                    SignalKind::RunFailed,
+                    &sensitivity,
+                    AutonomyLevel::L5WorkflowMandate,
+                    chrono::Utc::now()
+                )
+                .unwrap()
+                .to,
+            AutonomyLevel::L3Prepare
+        );
+        assert_eq!(
+            ladder
+                .reevaluate(
+                    SignalKind::RunFailed,
+                    &sensitivity,
+                    AutonomyLevel::L5WorkflowMandate,
+                    chrono::Utc::now()
+                )
+                .unwrap()
+                .to,
+            AutonomyLevel::L4BoundedExecute
+        );
+
+        // A single newly observed reject costs one rung.
+        sensitivity = sensitivity_with(SignalKind::RunFailed, 20, 1, 0);
+        let demoted = ladder
+            .reevaluate(
+                SignalKind::RunFailed,
+                &sensitivity,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now(),
+            )
+            .unwrap();
+        assert_eq!(demoted.to, AutonomyLevel::L3Prepare);
+
+        // The historical reject must not keep demoting on every later decision.
+        for _ in 0..5 {
+            assert!(ladder
+                .reevaluate(
+                    SignalKind::RunFailed,
+                    &sensitivity,
+                    AutonomyLevel::L5WorkflowMandate,
+                    chrono::Utc::now(),
+                )
+                .is_none());
+        }
+        assert_eq!(
+            ladder.level_for(SignalKind::RunFailed, AutonomyLevel::L5WorkflowMandate),
+            AutonomyLevel::L3Prepare
+        );
+
+        // Eight fresh accepts restore the rung despite the old reject.
+        let recovered = sensitivity_with(SignalKind::RunFailed, 28, 1, 0);
+        assert_eq!(
+            ladder
+                .reevaluate(
+                    SignalKind::RunFailed,
+                    &recovered,
+                    AutonomyLevel::L5WorkflowMandate,
+                    chrono::Utc::now(),
+                )
+                .unwrap()
+                .to,
+            AutonomyLevel::L4BoundedExecute
+        );
     }
 
     #[test]

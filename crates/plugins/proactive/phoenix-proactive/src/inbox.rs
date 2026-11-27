@@ -6,6 +6,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+/// Hard cap on cards retained in memory. Long unattended runs must not grow
+/// the inbox without bound just because decided cards are kept for inspection.
+pub const MAX_RETAINED_CARDS: usize = 5_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionStatus {
@@ -145,6 +149,36 @@ impl SuggestionInbox {
             Some(expires) if card.status == SuggestionStatus::Pending => now <= expires,
             _ => true,
         });
+        // Decided/snoozed cards are never re-emitted, so they used to live for
+        // the whole process lifetime. Evict oldest terminal cards first, then
+        // (only if a burst still exceeds the cap) oldest pending cards.
+        if map.len() > MAX_RETAINED_CARDS {
+            let mut excess = map.len() - MAX_RETAINED_CARDS;
+            let mut terminal: Vec<(DateTime<Utc>, String)> = map
+                .values()
+                .filter(|card| card.status != SuggestionStatus::Pending)
+                .map(|card| (card.created_at, card.id.clone()))
+                .collect();
+            terminal.sort_by_key(|(created_at, _)| *created_at);
+            for (_, id) in terminal {
+                if excess == 0 {
+                    break;
+                }
+                map.remove(&id);
+                excess -= 1;
+            }
+            if excess > 0 {
+                let mut pending: Vec<(DateTime<Utc>, String)> = map
+                    .values()
+                    .filter(|card| card.status == SuggestionStatus::Pending)
+                    .map(|card| (card.created_at, card.id.clone()))
+                    .collect();
+                pending.sort_by_key(|(created_at, _)| *created_at);
+                for (_, id) in pending.into_iter().take(excess) {
+                    map.remove(&id);
+                }
+            }
+        }
         before - map.len()
     }
 
@@ -204,5 +238,18 @@ mod tests {
         assert_eq!(inbox.prune_expired(now).await, 1);
         let signatures = inbox.pending_signatures().await;
         assert_eq!(signatures, vec!["live-signature".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn decided_cards_cannot_grow_the_inbox_without_bound() {
+        let inbox = SuggestionInbox::new();
+        for i in 0..(MAX_RETAINED_CARDS + 20) {
+            let mut decided = card(&format!("decided-{i}"), &format!("sig-{i}"), None);
+            decided.status = SuggestionStatus::Executed;
+            decided.created_at = Utc::now() + chrono::Duration::seconds(i as i64);
+            inbox.push(decided).await;
+        }
+        assert!(inbox.prune_expired(Utc::now()).await >= 20);
+        assert_eq!(inbox.list_all().await.len(), MAX_RETAINED_CARDS);
     }
 }

@@ -555,6 +555,7 @@ impl PreparedInstance {
             let cancel = context.cancellation();
             context.spawn_task(async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(source.poll_seconds));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
@@ -579,6 +580,7 @@ impl PreparedInstance {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(
                     coord.pass_interval_secs(),
                 ));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => {
@@ -591,6 +593,12 @@ impl PreparedInstance {
                             let next = std::time::Duration::from_secs(coord.pass_interval_secs());
                             if interval.period() != next {
                                 interval = tokio::time::interval(next);
+                                // A freshly built interval defaults to Burst;
+                                // without this a re-armed pass loop storms on
+                                // every tick it missed while reconfiguring.
+                                interval.set_missed_tick_behavior(
+                                    tokio::time::MissedTickBehavior::Skip,
+                                );
                             }
                         }
                     }

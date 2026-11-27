@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-use crate::service::{RepositoryGoalsService, GOALS_SERVICE};
+use crate::service::{GoalsService, RepositoryGoalsService, GOALS_SERVICE};
 
 pub struct GoalsPlugin {
     manifest: PluginManifest,
@@ -56,6 +56,13 @@ impl PhoenixPlugin for GoalsPlugin {
     }
 
     async fn health_check(&self) -> Result<(), String> {
-        Ok(())
+        // An unconditional Ok made a dead storage backend look healthy to the
+        // plugin supervisor. One cheap bounded read is enough to prove the
+        // repository is reachable.
+        self.service
+            .goals(1)
+            .await
+            .map(|_| ())
+            .map_err(|error| format!("goals storage is unavailable: {error}"))
     }
 }

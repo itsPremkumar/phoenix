@@ -134,6 +134,10 @@ pub struct TickSummary {
 
 pub type EventSink = Arc<dyn Fn(&PhoenixEventEnvelope) + Send + Sync>;
 
+/// The dedup window is time-bounded, but a burst inside that window is not.
+/// Keep the list hard-bounded so a busy month cannot grow it without limit.
+const MAX_RECENT_SIGNATURES: usize = 20_000;
+
 pub struct ProactiveEngine {
     running: AtomicBool,
     kill_switch: AtomicBool,
@@ -745,6 +749,12 @@ impl ProactiveEngine {
             }
             let cutoff = now_utc - Duration::minutes(cfg.dedup_window_minutes as i64);
             recent.retain(|(_, at)| *at > cutoff);
+            if recent.len() > MAX_RECENT_SIGNATURES {
+                // Oldest entries are at the front; drop them so the newest
+                // signatures (the ones dedup actually needs) are retained.
+                let excess = recent.len() - MAX_RECENT_SIGNATURES;
+                recent.drain(0..excess);
+            }
         }
 
         let mut brief = None;
@@ -802,7 +812,23 @@ impl ProactiveEngine {
         if judgment.verdict == Verdict::Act {
             let kill_switch_eligible = signal.kind.autonomous_eligible();
             let ceiling = autonomy_ceiling(&cfg.autonomous_mode);
-            let trust_level = trust.level_for(signal.kind, ceiling);
+            // Trust gating is a config-controlled feature, not an implicit
+            // constant. When the ladder is disabled the mandate ceiling, the
+            // reversibility tier and the kill switch below are the gates.
+            let trust_level = if !cfg.trust_ladder_enabled {
+                ceiling
+            } else if trust.levels().contains_key(signal.kind.as_str()) {
+                // Real feedback exists: the operator's learned level (which a
+                // reject demotes to the floor) always wins over a bootstrap.
+                trust.level_for(signal.kind, ceiling)
+            } else {
+                // No learned decisions yet: an explicitly configured bootstrap
+                // is the starting rung. Without it the floor keeps `Act`
+                // permanently demoted to `Ask` in an unattended install.
+                cfg.bootstrap_autonomy
+                    .map(|level| level.min(ceiling))
+                    .unwrap_or_else(|| trust.level_for(signal.kind, ceiling))
+            };
             let tier = judgment.proposals.highest_tier();
             let mode_permits = cfg.autonomous_mode.permits(tier);
             if !kill_switch_eligible
@@ -1436,6 +1462,92 @@ mod tests {
         let sensitivity = engine.sensitivity_handle();
         let model = sensitivity.read().await;
         assert!(model.accept_probability(SignalKind::RunFailed) > 0.5);
+    }
+
+    fn act_judgment(signal: &Signal) -> Judgment {
+        let mut judgment = HeuristicJudge::judge(signal, &SensitivityModel::default(), 1);
+        judgment.verdict = Verdict::Act;
+        judgment
+    }
+
+    #[tokio::test]
+    async fn act_is_unreachable_on_a_fresh_install_without_a_bootstrap() {
+        let engine = engine();
+        let signal = failed_run("run-failed:fresh");
+        let cfg = engine.config_handle().read().await.clone();
+        let trust = engine.trust.read().await;
+        let triggers = engine.triggers.read().await;
+        let mut judgment = act_judgment(&signal);
+        ProactiveEngine::clamp_judgment(&mut judgment, &signal, &cfg, &None, &triggers, &trust);
+        assert_eq!(
+            judgment.verdict,
+            Verdict::Ask,
+            "the ladder floor must keep Act unreachable until trust is earned or bootstrapped"
+        );
+    }
+
+    #[tokio::test]
+    async fn configured_bootstrap_makes_act_reachable_without_human_decisions() {
+        let engine = engine();
+        engine.config_handle().write().await.bootstrap_autonomy =
+            Some(AutonomyLevel::L4BoundedExecute);
+        let signal = failed_run("run-failed:bootstrap");
+        let cfg = engine.config_handle().read().await.clone();
+        let trust = engine.trust.read().await;
+        let triggers = engine.triggers.read().await;
+        let mut judgment = act_judgment(&signal);
+        ProactiveEngine::clamp_judgment(&mut judgment, &signal, &cfg, &None, &triggers, &trust);
+        assert_eq!(judgment.verdict, Verdict::Act);
+    }
+
+    #[tokio::test]
+    async fn a_real_operator_reject_overrides_the_bootstrap() {
+        let engine = engine();
+        engine.config_handle().write().await.bootstrap_autonomy =
+            Some(AutonomyLevel::L4BoundedExecute);
+        engine
+            .trust
+            .write()
+            .await
+            .demote_to_floor(SignalKind::RunFailed, "operator reject", Utc::now());
+        let signal = failed_run("run-failed:rejected");
+        let cfg = engine.config_handle().read().await.clone();
+        let trust = engine.trust.read().await;
+        let triggers = engine.triggers.read().await;
+        let mut judgment = act_judgment(&signal);
+        ProactiveEngine::clamp_judgment(&mut judgment, &signal, &cfg, &None, &triggers, &trust);
+        assert_eq!(
+            judgment.verdict,
+            Verdict::Ask,
+            "learned feedback must beat the configured starting rung"
+        );
+    }
+
+    #[tokio::test]
+    async fn disabling_the_trust_ladder_removes_only_the_trust_gate() {
+        let engine = engine();
+        engine.config_handle().write().await.trust_ladder_enabled = false;
+        let signal = failed_run("run-failed:ladder-off");
+        let cfg = engine.config_handle().read().await.clone();
+        let trust = engine.trust.read().await;
+        let triggers = engine.triggers.read().await;
+        let mut judgment = act_judgment(&signal);
+        ProactiveEngine::clamp_judgment(&mut judgment, &signal, &cfg, &None, &triggers, &trust);
+        assert_eq!(judgment.verdict, Verdict::Act);
+
+        // The mandate ceiling still applies when the ladder is disabled.
+        engine.config_handle().write().await.autonomous_mode = AutonomousMode::Observe;
+        let observe_cfg = engine.config_handle().read().await.clone();
+        let mut observed = act_judgment(&signal);
+        ProactiveEngine::clamp_judgment(
+            &mut observed,
+            &signal,
+            &observe_cfg,
+            &None,
+            &triggers,
+            &trust,
+        );
+        assert_eq!(observed.verdict, Verdict::Ask);
     }
 
     #[tokio::test]

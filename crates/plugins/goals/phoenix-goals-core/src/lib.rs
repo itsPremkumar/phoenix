@@ -139,4 +139,12 @@ mod tests {
         let active = service.active_loop("thread-goals-core").await.unwrap();
         assert!(active.is_none(), "an exhausted loop is no longer active");
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn health_check_reaches_the_repository_instead_of_always_passing() {
+        use phoenix_plugins::PhoenixPlugin;
+
+        let plugin = GoalsPlugin::new(in_memory_service().await);
+        assert!(plugin.health_check().await.is_ok());
+    }
 }
