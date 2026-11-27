@@ -1,5 +1,6 @@
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -23,7 +24,13 @@ fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
         )
             .into_response();
     }
-    skills_error_response(error)
+    // A non-facade error is a real server/storage fault. Never recurse here:
+    // the previous unconditional self-call overflowed the stack and aborted
+    // the whole server on any ordinary storage error in a skills handler.
+    phoenix_api_kernel::api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &error.public_message(),
+    )
 }
 
 pub fn router() -> Router<AppState> {
@@ -96,6 +103,35 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/{skill_name}", get(get_skill).put(update_skill))
         .route("/api/skills/{skill_name}/pin", post(pin_skill))
         .route("/api/skills/{skill_name}/restore", post(restore_skill))
+        // Every write here (install, edit, delete, pin, promote, ...) mutates
+        // durable skill state. The API auth layer only checks identity, so a
+        // read-only `viewer` could otherwise call all of these endpoints.
+        .route_layer(middleware::from_fn(require_skills_permission))
+}
+
+async fn require_skills_permission(
+    State(state): State<AppState>,
+    principal: phoenix_security::identity::Principal,
+    request: Request,
+    next: Next,
+) -> Response {
+    let action = if matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    ) {
+        phoenix_security::identity::Action::Read
+    } else {
+        phoenix_security::identity::Action::Write
+    };
+    if let Err(response) = phoenix_api_kernel::require_permission(
+        &state,
+        &principal,
+        phoenix_security::identity::Resource::Skills,
+        action,
+    ) {
+        return response;
+    }
+    next.run(request).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -445,9 +481,10 @@ async fn install_skill(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    let mut revision_persisted = false;
     if let Some(text) = body.body.as_deref() {
         let version = state.skills().next_skill_version(name).await.unwrap_or(1);
-        let _ = state
+        if let Err(error) = state
             .skills()
             .insert_skill_revision(&SkillRevisionRow {
                 id: format!("srev_{}", phoenix_core::MemoryId::new().simple()),
@@ -458,13 +495,23 @@ async fn install_skill(
                 source: "install".into(),
                 created_at: chrono::Utc::now().to_rfc3339(),
             })
-            .await;
+            .await
+        {
+            // Previously this failure was discarded while the handler still
+            // answered `installed: true`, so the skill body silently vanished.
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("the skill was registered but its body could not be saved: {error}"),
+            );
+        }
+        revision_persisted = true;
     }
-    let _ = state
+    let tier_persisted = state
         .skills()
         .set_skill_tier(name, SkillTier::Candidate, Some("installed"))
-        .await;
-    let _ = state
+        .await
+        .is_ok();
+    let doc_indexed = state
         .store
         .repositories()
         .unification
@@ -477,10 +524,17 @@ async fn install_skill(
             "candidate",
             None,
         )
-        .await;
+        .await
+        .is_ok();
     (
         StatusCode::CREATED,
-        Json(json!({"name": name, "installed": true})),
+        Json(json!({
+            "name": name,
+            "installed": true,
+            "revision_persisted": revision_persisted,
+            "tier_persisted": tier_persisted,
+            "doc_indexed": doc_indexed,
+        })),
     )
         .into_response()
 }
@@ -1238,3 +1292,27 @@ fn curator_json(entry: &SkillCuratorRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_storage_error_maps_to_500_without_recursing() {
+        // Regression: a non-`Unavailable` error used to call
+        // `skills_error_response` again, overflowing the stack and aborting the
+        // whole server on an ordinary storage fault in any skills handler.
+        let response = skills_error_response(phoenix_core::PhoenixError::Storage(
+            "disk failed".to_string(),
+        ));
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn an_unavailable_facade_error_still_maps_to_501() {
+        let response = skills_error_response(phoenix_core::PhoenixError::Unavailable(
+            "no typed repository".to_string(),
+        ));
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+}

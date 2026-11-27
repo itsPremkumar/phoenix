@@ -30,7 +30,7 @@ pub use phoenix_api_kernel::workflow_executor;
 
 use axum::{
     extract::{FromRequestParts, Path, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive},
@@ -294,6 +294,12 @@ pub fn router_with_extras(
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let state_ownership_repository = ownership_repository.clone();
+    let group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> =
+        extras
+            .group_graph_repository
+            .clone()
+            .unwrap_or_else(|| store.repositories().group_graph.clone());
+    let middleware_group_repository = group_repository.clone();
     let memory_plugin_available = if plugin_statuses.is_empty() {
         true
     } else {
@@ -325,12 +331,14 @@ pub fn router_with_extras(
         let middleware_auth = auth_for_middleware.clone();
         let middleware_tickets = middleware_voice_tickets.clone();
         let middleware_ownership = ownership_repository.clone();
+        let middleware_groups = middleware_group_repository.clone();
         let middleware_origin_policy = browser_origin_policy.clone();
         middleware::from_fn(move |headers: HeaderMap, request, next: Next| {
             let static_token = static_token.clone();
             let middleware_auth = middleware_auth.clone();
             let middleware_tickets = middleware_tickets.clone();
             let middleware_ownership = middleware_ownership.clone();
+            let middleware_groups = middleware_groups.clone();
             let middleware_origin_policy = middleware_origin_policy.clone();
             async move {
                 let mut response = authenticate(
@@ -340,6 +348,7 @@ pub fn router_with_extras(
                     static_token.as_deref().unwrap_or_default(),
                     middleware_auth,
                     middleware_ownership,
+                    middleware_groups,
                     auth_enabled,
                     middleware_tickets,
                     middleware_origin_policy,
@@ -1274,6 +1283,7 @@ async fn authenticate(
     static_token: &str,
     auth: AuthService,
     ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
+    group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
     auth_enabled: bool,
     voice_tickets: routes::voice_session::VoiceTickets,
     browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
@@ -1375,11 +1385,88 @@ async fn authenticate(
                     );
                 }
             }
+
+            // Group routes are spread across several route crates and resolve
+            // rooms by name only. Without an owner check here, a tenant could
+            // read or mutate another tenant's room and its SSE stream.
+            let is_group_route = path == "/api/groups" || path.starts_with("/api/groups/");
+            if is_group_route {
+                // The room handlers do not call `require_permission` themselves,
+                // so a read-only principal could otherwise post messages and
+                // change room state.
+                let action = if matches!(
+                    *request.method(),
+                    Method::GET | Method::HEAD | Method::OPTIONS
+                ) {
+                    phoenix_security::identity::Action::Read
+                } else {
+                    phoenix_security::identity::Action::Write
+                };
+                if let Err(error) = auth.require(
+                    &principal,
+                    phoenix_security::identity::Permission::new(
+                        phoenix_security::identity::Resource::Groups,
+                        action,
+                    ),
+                ) {
+                    return api_error(
+                        StatusCode::FORBIDDEN,
+                        &format!(
+                            "groups:{action} permission is required: {}",
+                            error.public_message()
+                        ),
+                    );
+                }
+                if let Some(room) = group_name_from_path(&path) {
+                    let owner = memory_owner_for_principal(&principal);
+                    match group_repository.get_group_by_name_for_owner(room, &owner).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            // Rows written before owner scoping have no owner;
+                            // keep them readable instead of breaking installs.
+                            let legacy = group_repository
+                                .get_group_by_name(room)
+                                .await
+                                .ok()
+                                .flatten()
+                                .is_some_and(|group| group.owner_id.is_none());
+                            if !legacy {
+                                return api_error(StatusCode::NOT_FOUND, "group not found");
+                            }
+                        }
+                        Err(error) => {
+                            return api_error(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                &format!(
+                                    "group authorization is unavailable: {}",
+                                    error.public_message()
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// Extract the room name from the `/api/groups/{name}...` route family.
+/// Collection-level routes are not room scoped and must not be checked here.
+fn group_name_from_path(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/api/groups/")?;
+    let name = rest.split('/').next()?;
+    if name.is_empty()
+        || matches!(
+            name,
+            "tree" | "by-project" | "mentions" | "templates" | "from-template"
+        )
+    {
+        return None;
+    }
+    Some(name)
 }
 
 fn is_public_auth_route(path: &str) -> bool {

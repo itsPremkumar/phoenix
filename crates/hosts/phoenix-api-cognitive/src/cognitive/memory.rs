@@ -11,7 +11,7 @@ use phoenix_storage_surrealdb::{
     EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, WorkingRow,
 };
 
-use phoenix_api_kernel::{AppState, ScopedAppState};
+use phoenix_api_kernel::{memory_owner_for_principal, AppState, Principal, ScopedAppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -142,6 +142,7 @@ pub struct SubstrateQuery {
 
 async fn substrate_records(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Query(query): Query<SubstrateQuery>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -150,7 +151,7 @@ async fn substrate_records(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     match substrate
         .list_records(
@@ -177,6 +178,7 @@ async fn substrate_records(
 
 async fn substrate_record(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(record_id): Path<String>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -185,7 +187,7 @@ async fn substrate_record(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let record = match substrate.get_record(&owner, &record_id).await {
         Ok(record) => record,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -359,6 +361,7 @@ pub struct SubstrateRecallBody {
 
 async fn substrate_recall(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Json(body): Json<SubstrateRecallBody>,
 ) -> Response {
     use phoenix_memory::strategies::{
@@ -367,7 +370,7 @@ async fn substrate_recall(
     if body.query.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "query is required");
     }
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let mut query = RecallQuery::new(&owner, &body.query);
     query.workspace = body.workspace.unwrap_or_default();
     query.project = body.project.unwrap_or_default();
@@ -423,6 +426,7 @@ pub struct SubstrateRecallFeedbackBody {
 
 async fn substrate_recall_feedback(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Json(body): Json<SubstrateRecallFeedbackBody>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -431,7 +435,7 @@ async fn substrate_recall_feedback(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let hit_count = body.hit_count.unwrap_or(1);
     match phoenix_memory::strategies::record_strategy_feedback(
         &substrate,
@@ -486,6 +490,7 @@ pub struct SubstrateCorroborateBody {
 
 async fn substrate_corroborate(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(record_id): Path<String>,
     Json(body): Json<SubstrateCorroborateBody>,
 ) -> Response {
@@ -495,7 +500,7 @@ async fn substrate_corroborate(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let by_agent = body.by_agent.trim();
     if by_agent.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "by_agent is required");
@@ -574,6 +579,7 @@ pub struct BlackboardPostBody {
 
 async fn substrate_blackboard_read(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(section): Path<String>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -582,7 +588,9 @@ async fn substrate_blackboard_read(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    // `ScopedAppState` scopes `memory` but not `store`; using the store owner
+    // here would expose one tenant's blackboard to every authenticated caller.
+    let owner = memory_owner_for_principal(&principal);
     match substrate.blackboard_read(&owner, &section).await {
         Ok(raw_entries) => {
             let entries: Vec<_> = raw_entries
@@ -609,6 +617,7 @@ async fn substrate_blackboard_read(
 
 async fn substrate_blackboard_post(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(section): Path<String>,
     Json(body): Json<BlackboardPostBody>,
 ) -> Response {
@@ -618,7 +627,7 @@ async fn substrate_blackboard_post(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let by_agent = if body.by_agent.trim().is_empty() {
         "api"
     } else {
@@ -641,6 +650,7 @@ async fn substrate_blackboard_post(
 
 async fn substrate_blackboard_clear(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(section): Path<String>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -649,7 +659,7 @@ async fn substrate_blackboard_clear(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let job_substrate: phoenix_memory::lifecycle_jobs::Substrate = std::sync::Arc::new(
         phoenix_memory::lifecycle_jobs::bridge::EngineSubstrate::new(substrate, &owner),
     );
@@ -678,6 +688,7 @@ pub struct BlackboardStreamQuery {
 
 async fn substrate_blackboard_stream(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Path(section): Path<String>,
     Query(query): Query<BlackboardStreamQuery>,
 ) -> Response {
@@ -690,14 +701,23 @@ async fn substrate_blackboard_stream(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let follow = query.follow;
     let interval_ms = query.interval_ms.unwrap_or(1000).clamp(200, 10_000);
     let stream = async_stream::stream! {
-        let initial_entries: Vec<_> = substrate
-            .blackboard_read(&owner, &section)
-            .await
-            .unwrap_or_default()
+    'stream: {
+        // A failed read must never be reported as an empty blackboard: that is
+        // indistinguishable from "no entries" to the browser.
+        let initial_rows = match substrate.blackboard_read(&owner, &section).await {
+            Ok(rows) => rows,
+            Err(_) => {
+                yield Ok::<Event, Infallible>(Event::default().event("error").data(
+                    json!({"message": "the blackboard could not be read", "section": section}).to_string(),
+                ));
+                break 'stream;
+            }
+        };
+        let initial_entries: Vec<_> = initial_rows
             .into_iter()
             .filter(|entry| {
                 !entry
@@ -724,10 +744,16 @@ async fn substrate_blackboard_stream(
             ticker.tick().await;
             for _ in 0..120 {
                 ticker.tick().await;
-                let entries: Vec<_> = substrate
-                    .blackboard_read(&owner, &section)
-                    .await
-                    .unwrap_or_default()
+                let rows = match substrate.blackboard_read(&owner, &section).await {
+                    Ok(rows) => rows,
+                    Err(_) => {
+                        yield Ok::<Event, Infallible>(Event::default().event("error").data(
+                            json!({"message": "the blackboard could not be read", "section": section}).to_string(),
+                        ));
+                        break 'stream;
+                    }
+                };
+                let entries: Vec<_> = rows
                     .into_iter()
                     .filter(|entry| {
                         !entry
@@ -754,6 +780,7 @@ async fn substrate_blackboard_stream(
                 }
             }
         }
+    }
     };
     Sse::new(stream).into_response()
 }
@@ -808,9 +835,10 @@ pub struct LifecycleWatermarkQuery {
 
 async fn substrate_lifecycle_watermark(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Query(query): Query<LifecycleWatermarkQuery>,
 ) -> Response {
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let ws = query.workspace.as_deref().unwrap_or("default");
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
         std::sync::Arc::new(state.store.clone());
@@ -834,9 +862,10 @@ pub struct LifecycleRunBody {
 
 async fn substrate_lifecycle_run(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     body: Option<Json<LifecycleRunBody>>,
 ) -> Response {
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let ws = body
         .as_ref()
         .and_then(|b| b.workspace.as_deref())
@@ -973,6 +1002,7 @@ pub struct DueIntentionsQuery {
 
 async fn substrate_due_intentions(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Query(query): Query<DueIntentionsQuery>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -981,7 +1011,7 @@ async fn substrate_due_intentions(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let now = query.at.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     match substrate.due_intentions(&owner, &now).await {
         Ok(records) => Json(json!({
@@ -1005,6 +1035,7 @@ pub struct ParametricQuery {
 
 async fn substrate_parametric_list(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Query(query): Query<ParametricQuery>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -1013,7 +1044,7 @@ async fn substrate_parametric_list(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    let owner = state.store.owner_id().to_string();
+    let owner = memory_owner_for_principal(&principal);
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     match substrate.list_parametric_registry(&owner, limit).await {
         Ok(mut entries) => {
@@ -1033,6 +1064,7 @@ async fn substrate_parametric_list(
 
 async fn substrate_parametric_upsert(
     ScopedAppState(state): ScopedAppState,
+    principal: Principal,
     Json(mut row): Json<phoenix_storage_surrealdb::memory_substrate::ParametricRegistryRow>,
 ) -> Response {
     let Some(substrate) = state.memory.substrate() else {
@@ -1041,7 +1073,7 @@ async fn substrate_parametric_upsert(
             "the canonical memory substrate is unavailable on this backend",
         );
     };
-    row.owner = state.store.owner_id().to_string();
+    row.owner = memory_owner_for_principal(&principal);
     match substrate.upsert_parametric_registry(&row).await {
         Ok(id) => Json(json!({
             "record_id": id,

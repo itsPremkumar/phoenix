@@ -7,11 +7,12 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
+use phoenix_security::identity::{Action, Resource};
 use phoenix_security::PathJail;
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -37,6 +38,18 @@ fn oversized_path() -> Response {
         Json(json!({"error": format!("path exceeds {MAX_PATH_BYTES} bytes")})),
     )
         .into_response()
+}
+
+/// These routes expose arbitrary files inside the configured workspace roots.
+/// The API auth layer only establishes *who* is calling; it does not grant
+/// fine-grained permissions. Without this check a `viewer` (read-only role)
+/// could call `PUT /api/workspace/fs/write` and modify workspace files.
+fn require_fs_permission(
+    state: &AppState,
+    principal: &Principal,
+    action: Action,
+) -> Result<(), Response> {
+    phoenix_api_kernel::require_permission(state, principal, Resource::Projects, action)
 }
 
 fn jail_for(state: &AppState) -> Result<PathJail, Response> {
@@ -69,12 +82,19 @@ pub struct ListQuery {
 
 pub async fn list_dir(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<ListQuery>,
 ) -> Response {
+    if let Err(response) = require_fs_permission(&state, &principal, Action::Read) {
+        return response;
+    }
     let jail = match jail_for(&state) {
         Ok(jail) => jail,
         Err(response) => return response,
     };
+    if query.path.as_deref().is_some_and(path_too_long) {
+        return oversized_path();
+    }
     let requested: PathBuf = query
         .path
         .as_deref()
@@ -117,8 +137,12 @@ pub struct ValidateRequest {
 
 pub async fn validate_path(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<ValidateRequest>,
 ) -> Response {
+    if let Err(response) = require_fs_permission(&state, &principal, Action::Read) {
+        return response;
+    }
     if path_too_long(&body.path) {
         return oversized_path();
     }
@@ -158,8 +182,12 @@ pub struct ReadQuery {
 
 pub async fn read_file(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<ReadQuery>,
 ) -> Response {
+    if let Err(response) = require_fs_permission(&state, &principal, Action::Read) {
+        return response;
+    }
     if path_too_long(&query.path) {
         return oversized_path();
     }
@@ -191,8 +219,15 @@ pub struct WriteRequest {
 
 pub async fn write_file(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<WriteRequest>,
 ) -> Response {
+    if let Err(response) = require_fs_permission(&state, &principal, Action::Write) {
+        return response;
+    }
+    if path_too_long(&body.path) {
+        return oversized_path();
+    }
     if state.config.security.read_only {
         return (
             StatusCode::FORBIDDEN,
@@ -221,8 +256,15 @@ pub async fn write_file(
 
 pub async fn create_dir(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<WriteRequest>,
 ) -> Response {
+    if let Err(response) = require_fs_permission(&state, &principal, Action::Write) {
+        return response;
+    }
+    if path_too_long(&body.path) {
+        return oversized_path();
+    }
     if state.config.security.read_only {
         return (
             StatusCode::FORBIDDEN,

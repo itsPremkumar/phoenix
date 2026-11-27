@@ -9,7 +9,8 @@ use phoenix_apply_patch::hashline::{self, LineEdit};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
+use phoenix_security::identity::{Action, Resource};
 
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 
@@ -65,7 +66,19 @@ fn resolve(root: &Path, raw: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>) -> Response {
+async fn read_lines(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<ReadRequest>,
+) -> Response {
+    if let Err(response) = phoenix_api_kernel::require_permission(
+        &state,
+        &principal,
+        Resource::Projects,
+        Action::Read,
+    ) {
+        return response;
+    }
     let Some(root) = state.config.security.workspace_roots.first().cloned() else {
         return phoenix_api_kernel::api_error(
             StatusCode::CONFLICT,
@@ -105,7 +118,19 @@ async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>
     .into_response()
 }
 
-async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>) -> Response {
+async fn edit_lines(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<EditRequest>,
+) -> Response {
+    if let Err(response) = phoenix_api_kernel::require_permission(
+        &state,
+        &principal,
+        Resource::Projects,
+        Action::Write,
+    ) {
+        return response;
+    }
     if state.config.security.read_only {
         return phoenix_api_kernel::api_error(
             StatusCode::FORBIDDEN,

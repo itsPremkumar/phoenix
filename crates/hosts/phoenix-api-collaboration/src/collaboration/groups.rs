@@ -328,47 +328,59 @@ pub struct ActivityQuery {
 
 async fn list_groups(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<ListGroupsQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let parent = match query.parent.as_deref() {
-        Some(name) if !name.is_empty() => match state.groups().get_group_by_name(name).await {
+        Some(name) if !name.is_empty() => match state.groups().get_group_by_name_for_owner(name, &owner).await {
             Ok(Some(group)) => Some(group.id),
             Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
             Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },
         _ => None,
     };
-    match state.groups().list_groups(parent.as_deref(), limit).await {
-        Ok(groups) => {
-            let mut list = Vec::new();
-            for group in &groups {
-                let mut obj = group_json(group);
-                let members = state
-                    .groups()
-                    .list_group_members(&group.id)
-                    .await
-                    .unwrap_or_default();
-                let member_names = members
-                    .iter()
-                    .map(|m| m.bot_name.clone())
-                    .collect::<Vec<_>>();
-                if let Value::Object(ref mut map) = obj {
-                    map.insert("members".into(), json!(member_names));
-                    map.insert("status".into(), json!(group.state));
-                }
-                list.push(obj);
-            }
-            Json(json!({
-                "rooms": list.clone(),
-                "groups": list.clone(),
-                "data": list,
-                "count": list.len(),
-            }))
-            .into_response()
+    // `list_groups` has no owner-aware variant, so fetch this owner's rooms
+    // and apply the same root/child filter the repository used to apply.
+    let fetch = limit.saturating_mul(4).clamp(1, 10_000);
+    let groups = match state.groups().list_groups_for_owner(&owner, fetch).await {
+        Ok(groups) => groups,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let groups: Vec<_> = groups
+        .into_iter()
+        .filter(|group| match parent.as_deref() {
+            Some(id) => group.parent_id.as_deref() == Some(id),
+            None => group.parent_id.is_none(),
+        })
+        .take(limit)
+        .collect();
+    let mut list = Vec::new();
+    for group in &groups {
+        let mut obj = group_json(group);
+        let members = state
+            .groups()
+            .list_group_members(&group.id)
+            .await
+            .unwrap_or_default();
+        let member_names = members
+            .iter()
+            .map(|m| m.bot_name.clone())
+            .collect::<Vec<_>>();
+        if let Value::Object(ref mut map) = obj {
+            map.insert("members".into(), json!(member_names));
+            map.insert("status".into(), json!(group.state));
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        list.push(obj);
     }
+    Json(json!({
+        "rooms": list.clone(),
+        "groups": list.clone(),
+        "data": list,
+        "count": list.len(),
+    }))
+    .into_response()
 }
 
 async fn create_group(
