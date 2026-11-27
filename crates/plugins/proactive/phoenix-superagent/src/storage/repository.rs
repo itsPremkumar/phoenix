@@ -170,7 +170,7 @@ DEFINE FIELD IF NOT EXISTS provider ON TABLE superagent_cost TYPE option<string>
 DEFINE FIELD IF NOT EXISTS model ON TABLE superagent_cost TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS input_tokens ON TABLE superagent_cost TYPE int;
 DEFINE FIELD IF NOT EXISTS output_tokens ON TABLE superagent_cost TYPE int;
-DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE superagent_cost TYPE int;
+DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE superagent_cost TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS request_id ON TABLE superagent_cost TYPE string;
 DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_cost TYPE option<string>;
 DEFINE INDEX IF NOT EXISTS idx_cost_ticket ON TABLE superagent_cost COLUMNS ticket_id, at;
@@ -405,7 +405,13 @@ impl SuperagentRepository {
         self.engine
             .execute(COST_LEDGER_SURREAL_SCHEMA)
             .await
-            .map_err(|e| format!("failed to initialize the cost ledger schema: {e}"))
+            .map_err(|e| format!("failed to initialize the cost ledger schema: {e}"))?;
+        // Existing installs had a non-nullable cost column; make it nullable
+        // so unpriced observations can be stored as NONE (AL-06).
+        self.engine
+            .execute("DEFINE FIELD OVERWRITE cost_micros ON TABLE superagent_cost TYPE option<int>;")
+            .await
+            .map_err(|e| format!("failed to widen the cost ledger column: {e}"))
     }
 
     pub async fn upsert_source(&self, source: &Source) -> SuperagentResult<()> {

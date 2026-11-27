@@ -97,7 +97,8 @@ pub struct UsageRecordRow {
     pub tokens_out: i64,
     pub cached: Option<i64>,
     pub reasoning: Option<i64>,
-    pub cost_micros: i64,
+    /// `None` means pricing was unavailable, never a measured zero (AL-06).
+    pub cost_micros: Option<i64>,
     pub latency_ms: i64,
     pub ok: bool,
     pub error_kind: Option<String>,
@@ -2420,7 +2421,7 @@ impl SurrealCoreStore {
                         .bind(("tokens_out", value(record.output_tokens.max(0))))
                         .bind(("cached", optional(record.cached)))
                         .bind(("reasoning", optional(record.reasoning)))
-                        .bind(("cost_micros", value(record.cost_micros.max(0))))
+                        .bind(("cost_micros", optional(record.cost_micros)))
                         .bind(("latency_ms", value(record.latency_ms.max(0))))
                         .bind(("ok", value(record.ok)))
                         .bind(("error_kind", optional(record.error_kind.clone())))
@@ -2449,7 +2450,7 @@ impl SurrealCoreStore {
                                 "UPDATE $run SET model = IF $is_leaf AND $ok AND model = NONE THEN $model ELSE model END, \
                                  tokens_in = tokens_in + $tokens_in, \
                                  tokens_out = tokens_out + $tokens_out, \
-                                 cost_micros = cost_micros + $cost_micros, \
+                                 cost_micros = cost_micros + ($cost_micros ?? 0), \
                                  steps = steps + $steps, updated_at = time::now() \
                                  WHERE owner_id = $owner RETURN parent_run_id;",
                             )
@@ -2460,7 +2461,7 @@ impl SurrealCoreStore {
                             .bind(("model", value(record.model.clone())))
                             .bind(("tokens_in", value(record.input_tokens.max(0))))
                             .bind(("tokens_out", value(record.output_tokens.max(0))))
-                            .bind(("cost_micros", value(record.cost_micros.max(0))))
+                            .bind(("cost_micros", optional(record.cost_micros)))
                             .bind(("steps", value(steps)))
                             .await
                             .map_err(|error| {

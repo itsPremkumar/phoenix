@@ -66,6 +66,7 @@
                 cached_input_tokens: 2,
                 reasoning_output_tokens: 3,
                 cost_micros: 0,
+                cost_unknown: false,
             }),
         })
         .unwrap();
