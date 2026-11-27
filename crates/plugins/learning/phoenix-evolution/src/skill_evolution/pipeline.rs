@@ -170,8 +170,11 @@ struct BudgetUse {
 }
 
 impl BudgetUse {
-    fn add(&mut self, usage: Usage, config: &EvolutionConfig) -> Result<(), EvolutionError> {
-        self.usage.accumulate(&usage);
+    /// Providers may omit usage entirely (AL-05). For budget enforcement an
+    /// unreported stream contributes zero *measured* tokens; it is never a
+    /// claim that the call was free.
+    fn add(&mut self, usage: Option<Usage>, config: &EvolutionConfig) -> Result<(), EvolutionError> {
+        self.usage.accumulate(&usage.unwrap_or_default());
         let tokens = self.usage.total_tokens();
         if tokens > config.max_tokens {
             return Err(EvolutionError::TokenBudget(config.max_tokens));
@@ -586,7 +589,8 @@ async fn evaluate(
                 correctness: parsed.correctness,
                 procedure: parsed.procedure_following,
                 concise: parsed.conciseness,
-                tokens: task.usage.total_tokens() + judged.usage.total_tokens(),
+                tokens: task.usage.unwrap_or_default().total_tokens()
+                    + judged.usage.unwrap_or_default().total_tokens(),
                 latency: task.latency_ms + judged.latency_ms,
                 feedback: parsed.feedback.chars().take(600).collect(),
             });
@@ -620,7 +624,7 @@ impl SkillTaskExecutor for DirectTaskExecutor<'_> {
             .map_err(|error| error.to_string())?;
         Ok(TaskExecution {
             output: result.content,
-            usage: result.usage,
+            usage: result.usage.unwrap_or_default(),
             latency_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
         })
     }

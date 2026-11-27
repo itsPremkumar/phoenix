@@ -26,7 +26,7 @@ pub mod skill;
 pub mod skill_evolution;
 pub mod trace;
 
-pub use router::create_router;
+pub use router::{create_router, create_router_with_service};
 
 /// AUTO-16: the plugin serves honest generation counts only when a host binds
 /// a real service. With no service it keeps the 501 stub rather than fabricating
