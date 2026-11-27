@@ -200,7 +200,9 @@ impl PhoenixProposer {
                     continue;
                 }
             };
-            if let Some(usd) = response.usage.cost_usd() {
+            // Providers may omit usage entirely (AL-05); an unreported cost
+            // stays unknown and is not added as a fabricated zero.
+            if let Some(usd) = response.usage.as_ref().and_then(|usage| usage.cost_usd()) {
                 cost += usd;
             }
             steps += 1;
