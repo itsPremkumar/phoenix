@@ -1,3 +1,7 @@
+// NOTE: this file is not currently wired into any Cargo target: the
+// `phoenix-arch-tests` crate directory has no Cargo.toml or src/ and is not a
+// workspace member. The gates below do not run in `cargo test --workspace`
+// until that crate is restored (see PRODUCTION_READINESS_AUDIT.md, PA-14/G-E).
 use std::collections::BTreeMap;
 
 use phoenix_arch_tests::gates::{
@@ -204,19 +208,21 @@ fn g12_every_shared_name_has_a_decision() {
         "a shared type name has no decision: {undecided:?}"
     );
 
-    let baseline = gates::VocabularyBaseline {
-        names: findings
-            .iter()
-            .map(|finding| finding.name.clone())
-            .collect(),
-    };
+    // The old gate built its "expected" baseline from the *current* findings
+    // and then asserted that the recorded baseline contained them. Any
+    // decision could be silently revoked by deleting its baseline entry, and
+    // the freshly-built baseline was thrown away (`let _ = baseline;`).
+    // Compare the two sets exactly in both directions instead.
     let recorded = load_vocabulary_baseline();
-    let new_findings = gates::vocabulary_new_findings(&recorded, &findings);
-    assert!(
-        new_findings.is_empty(),
-        "a shared type name breaks its decision and is not in the baseline: {new_findings:?}"
+    let mut expected = recorded.names.clone();
+    expected.sort();
+    let mut actual: Vec<String> = findings.iter().map(|finding| finding.name.clone()).collect();
+    actual.sort();
+    assert_eq!(
+        expected, actual,
+        "the shared-vocabulary baseline is stale: a name was added, or a decision was \
+         revoked by removing its entry. Update g12-shared-vocabulary.json deliberately."
     );
-    let _ = baseline;
 }
 
 fn load_vocabulary_baseline() -> gates::VocabularyBaseline {

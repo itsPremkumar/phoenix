@@ -81,7 +81,7 @@ the HTTP routes and UI. Feature-gating is the right approach, not deletion.
 
 | Item | Current | Evidence | Risk |
 |---|---|---|---|
-| `boa_engine` feature `fuzz` | `Cargo.toml:238` `default-features = false, features = ["fuzz"]` | grep for fuzz-specific boa APIs found **none** in the compiled graph (only unrelated `fuzzy.rs` string-match helpers) | **LOW** — removing `"fuzz"` likely just drops fuzzing helpers; needs a compile to confirm. Would shrink LLVM work slightly |
+| `boa_engine` feature `fuzz` | `Cargo.toml:335` `default-features = false, features = ["fuzz"]` | **STALE FINDING — corrected 2026-11-28 (PA-12):** `crates/plugins/tools/phoenix-code-mode/src/javascript.rs:266` calls `.instructions_remaining(INSTRUCTION_LIMIT)`, a fuzz-gated Boa API. The original grep only searched for the word "fuzz" and missed the API name. | **DO NOT REMOVE** — removing `"fuzz"` breaks compilation of `phoenix-code-mode` (the instruction budget that bounds untrusted JS execution). Keep the feature; see audit PA-12. |
 | `surrealdb` features | `default-features = false, features = ["protocol-ws", "rustls"]` | already minimal; can't drop ws (config uses it) | none |
 | `phoenix-storage-surrealdb` `opt-level = 0` | profile override (already applied) | not a removal — a mitigation | none |
 
@@ -109,7 +109,7 @@ For **your current goal** (finish build12 and run Phoenix):
 For **future compile-time improvement** (after the binary works):
 1. `cargo check -p phoenix-cli` instead of `--workspace` for the edit loop (already
    in `dev-backend.ps1`).
-2. Remove `"fuzz"` from `boa_engine` features — low risk, small win (Tier 3).
+2. ~~Remove `"fuzz"` from `boa_engine` features — low risk, small win (Tier 3).~~ **RETRACTED (PA-12):** `javascript.rs:266` uses `.instructions_remaining()`, which requires the `fuzz` feature. Removing it would break the code-mode instruction budget.
 3. Split `compat/store.rs` into per-domain modules — biggest long-term win, but a
    real refactor with compile validation needed (§12 of BUILD_TIME_ANALYSIS.md).
 4. Feature-gate Code Mode / Boa behind a Cargo feature, default on — lets CI/offline

@@ -211,7 +211,7 @@ Every line must end in `[x]` before the project can be called "fully working".
 |---|---|---|---|
 | N1 | `cargo check -p phoenix-cli -j 1` | [x] | `CHECK_EXIT=0` (6m 46s) — all 7 agents' fixes + parent cross-scope patches compile |
 | N2 | Frontend `tsc --noEmit` + unit tests | [x] | TSC=0; `pnpm test` 3129/3129 pass, exit 0 |
-| N3 | Drift scripts | [x] | endpoint clean; parity split-crate check 30 re-exports / 0 unresolved |
+| N3 | Drift scripts | [~] | endpoint clean (large-file masking fixed; file-wide allowlists remain); parity 30 re-exports / 0 unresolved and now fails on drift even under `-ReportOnly`; plugin reachability gate now fails on 78 unreachable definitions + 12 unresolved sites |
 | N4 | Full build + install | [!] | QA-130, needs ≥16 GB |
 | N5 | Release build via `start.ps1` | [ ] | |
 | N6 | Frontend production build | [ ] | |
@@ -240,7 +240,7 @@ Every line must end in `[x]` before the project can be called "fully working".
 | QA-114 | Disjoint card stores | P2 | [ ] | canonical board migration |
 | QA-115 | Run deep link not consumed | P2 | [x] | canonical `#run-inspector/<thread>/<run>` hash parsed in `Home`, thread+run forwarded to `ChatView`/`RunInspectorSection`; browser-verified — requested run selected |
 | QA-116 | Notification prefs mismatch | P2 | [ ] | |
-| QA-117 | Parity drift false green | P1 | [x] | script now verifies split-crate re-exports, 0 unresolved |
+| QA-117 | Parity drift false green | P1 | [~] | script verifies split-crate re-exports (30/0), but CI ran it with `-ReportOnly`, whose old implementation could never fail; script now makes `-ReportOnly` display-only and requires non-stub modules. CI step still labelled "non-blocking" — out-of-scope fix noted in audit §8 |
 | QA-118 | Live tray host stale | P1 | [x] | regenerated from source + tray restarted |
 | QA-119 | Hard-coded literals in source/scripts | P1 | [~] | UI operator name fixed; tray/sidecar hosts use `ports::host()`; install/e2e/ladder scripts now honor `PHOENIX_URL`/host/port env; remaining Rust/TS backlog open |
 | QA-120 | Skills search 500 (KNN inside OR) | P1 | [x] | illegal KNN clause removed; cosine kept in projection. Known limitation: text-only candidate set until a two-query merge is implemented |
@@ -306,6 +306,7 @@ Every line must end in `[x]` before the project can be called "fully working".
 | 2026-11-27 | Final frontend suite | 3129/3129 pass, exit 0 (after deep-link changes) |
 | 2026-11-27 | Uncommitted code review | all 25 diff files reviewed; tray probe literals fixed; served index.html byte-identical to rebuilt frontend/dist; doctor storage.open ok |
 | 2026-11-27 | CLI matrix ×2 rounds (28 commands) | 26 exit 0; invalid model exit 1 (expected); `capabilities` exit 1 — deep probe has 240 s budget, needs longer timeout |
+| 2026-11-28 | Adversarial QA-gate re-check | reachability report was self-referential (85/85 reachable); after fix 7 reachable / 78 unreachable / 12 unresolved. Parity `-ReportOnly` could never fail; fixed. CRUD smoke passed on status 0 (server down); fixed. Arch gates are not wired into any Cargo target; BLOCKED. See audit §8 |
 
 ---
 
@@ -322,4 +323,8 @@ Every line must end in `[x]` before the project can be called "fully working".
 installed binary built from current source.
 
 **Current honest status:** core agent operational and browser-connected; several P0/P1
-source defects fixed but not yet live; full production readiness pending G0.
+source defects fixed but not yet live; full production readiness pending G0. QA-gate re-check
+(2026-11-28) found the plugin-reachability, parity and CRUD-smoke gates could pass on broken
+states; the first two are now tightened and the CRUD smoke is fixed, but the declarative arch
+gates never run (BLOCKED) and N3/A9 remain partial. No item may be upgraded to `[x]` on the
+strength of a report-only or self-referential gate.

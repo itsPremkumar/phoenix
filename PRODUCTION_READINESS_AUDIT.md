@@ -7,6 +7,12 @@
 duplication-free, lightweight, configuration-driven, and able to run for months without human
 involvement?
 
+> **Re-audit note (2026-11-28):** §3–§6 are the original findings and their `file:line` values
+> refer to commit `6981da3` (several are now stale). **§7 records the implementation pass;
+> §8 records the adversarial QA-gate re-check with current code evidence.** Where §7 and §8
+> disagree, §8 wins: several "FIXED" claims were made on the strength of gates that could not
+> fail. No full build/install evidence was found; G-H remains FAIL.
+
 ---
 
 ## 1. Executive summary
@@ -69,7 +75,7 @@ escalation), but log rotation, reboot activation and the WAL checkpoint stub bre
 |---|---|---|---|---|
 | SL-01 | **P1** | `recovery.rs:233-246`, `logs.rs:66-86`, `supervisor.rs:249` | `[L]` Logs rotated every 5 min with no size gate; the live `server.log` is renamed while the server holds it open, so only `.1..10` exist and current output is unreachable. | Size-gate rotation; never rotate the active writer's file. |
 | SL-07 | **P1** | `service.rs:992-1014` | `[L]` Task XML is `/SC ONLOGON /RL LIMITED`; nothing survives logoff/reboot without an interactive login. | Add a real Windows Service / `/SC ONSTART /RU SYSTEM` path, or document auto-logon as a hard prerequisite. |
-| SL-03 | P2 | `recovery.rs:211-231` | `[L]` Every 5 min the WAL checkpoint action fails: `execute_statement` is an unimplemented facade path; 50 MB WAL is never truncated. | Implement typed `checkpoint()` or remove the claim. |
+| SL-03 | P2 | `recovery.rs:289-318` (was 211-231) | `[L]` Every 5 min the WAL checkpoint action fails: `execute_statement` is an unimplemented facade path; 50 MB WAL is never truncated. | Implement typed `checkpoint()` or remove the claim. |
 | SL-04 | P2 | `supervisor.rs:396-404,450-458` | `[S]` Crash-loop engage latches kill switch and escalates, but no release path exists; repeats indefinitely. | Release after cooldown + healthy probe. |
 | SL-05 | P2 | `service.rs:869-871`, `supervisor.rs:539-551` | `[S]` Watchdog cooldown (600–3600 s) neutralized: supervisor clears `journal.crash_loop` after ≤60 s. | Single persisted cooldown owner. |
 | SL-06 | P2 | `state.rs:249-270`, `service.rs:617-620` | `[S]` PID reuse (`ProcessIdentity::Other`) reported as Running; `stop` waits 45 s and lies. | Treat Other as stale; unify identity predicate across stop/status/ensure. |
@@ -96,7 +102,7 @@ but as configured they need human decisions to bootstrap or settle work.
 
 | ID | Sev | file:line | Defect | Fix |
 |---|---|---|---|---|
-| AUTO-01 | **P0** | `serve.rs:2068-2070`, `ticket_worker/.../report_verification.rs:40-50` | Ticket worker claims cards but never runs an agent turn; `RequiredTicketReportVerifier::preflight()` always returns `Err`, so executor is never called. Cards go straight to `Blocked`. | Real durable-receipt verifier, or omit placeholder and mark unverified |
+| AUTO-01 | **P0** | `serve.rs:2032-2075` (was 2068-2070), `ticket_worker/.../report_verification.rs:69-129` (was 40-50) | Ticket worker claims cards but never runs an agent turn; `RequiredTicketReportVerifier::preflight()` always returns `Err`, so executor is never called. Cards go straight to `Blocked`. | Real durable-receipt verifier, or omit placeholder and mark unverified |
 | AUTO-02 | **P0** | `orchestrator/lib.rs:807-815` | One transient `claim_next_task` DB error calls global `shutdown.cancel()` — all workers AND the HTTP server stop; supervised restart cannot fire. | Child cancellation token; back off and continue |
 | AUTO-03 | **P0** | `supervisor.rs:396-404,450-458`, `goal_engine/mod.rs:168-176` | Crash loop engages fleet kill switch, never released; autopilot silently skips every tick indefinitely. | TTL/health-based auto-release with audit event |
 | AUTO-04 | **P1** | `phoenix-agent/lib.rs:32-54` vs `selfheal/` | Self-heal detectors (repetition, phantom tool, gaslighting, XML recovery) are **not declared as a module** — never run; unattended turns can spin to step cap. | `pub mod selfheal;` + invoke in turn loop |
@@ -147,7 +153,7 @@ functions, not single-source-of-truth.
 | PA-09 | Medium | `serve.rs:441-448`, `host-composition:584-591,703-713` | `MemoryService`, `Scheduler`, audit recorder constructed directly and again via plugin host. | Single construction path |
 | PA-10 | Medium | root `Cargo.toml:26-29` | `code-mode` (Boa), `computer`, `multimodal` default-ON — standard build ships all. | Default off, explicit opt-in features |
 | PA-11 | Medium-High | root `Cargo.toml:358` | `surrealdb` `kv-mem` enabled unconditionally even for ws-only deployments. | Move under `embedded-db` feature |
-| PA-12 | Low | `SAFE_TO_REMOVE_ANALYSIS.md:82-85` vs `javascript.rs:266` | Report says Boa `fuzz` safe to remove; source uses the fuzz-gated `instructions_remaining()`. | Do not remove; update doc |
+| PA-12 | Low | `docs/SAFE_TO_REMOVE_ANALYSIS.md:84` (was `SAFE_TO_REMOVE_ANALYSIS.md:82-85`) vs `javascript.rs:266`, `Cargo.toml:335` | Report says Boa `fuzz` safe to remove; source uses the fuzz-gated `instructions_remaining()`. | Do not remove; **doc corrected 2026-11-28** |
 | PA-13 | Medium | `host-composition:985-1099` | Plugin classification via hard-coded IDs and `id.split('.').nth(2)`; unmatched plugins silently skipped. | Declarative manifest-based mounting |
 | PA-14 | Low | duplicate-feature reports | Reports claim zero duplicates by hashing whole functions; blind to architectural duplication. | Add architectural reachability check |
 
@@ -377,10 +383,10 @@ transaction retry ownership fix). Status by domain:
 | Domain | Fixed | Partial / deferred |
 |---|---|---|
 | Service lifecycle | AUTO-03, SL-01/02/03/04/05/06/08/13/14/15/16, HC-09 | SL-07 (SYSTEM task implemented; out-of-box scope still user), SL-11 (documented not gated), SL-12 (supervisor side; sidecar marker pending) |
-| Honesty / selfheal | AL-01/02/03/04/07/08/09, AUTO-04, DL-01/02/03/04 | AL-05/AL-06 (typed nullable usage/cost; honest flags added), DL-05 (confidence defaults) |
-| Plugins | PA-02/03/04/05/06/07/08/13 | PA-01 (automation card path), PA-09/10/11 (cross-scope), PA-14 (docs/report) |
+| Honesty / selfheal | AL-02/03/05/06/07/08/09, AUTO-04, DL-01/02/03/04 | **AL-01 (honest 501 at `phoenix-api-evolution/src/evolution/harness.rs:68-82`, NOT a typed repo — corrected in §8)**, AL-04 (no deadline evidence found), DL-05 (confidence defaults) |
+| Plugins | PA-02/03/04/05/06/07/08/13 | PA-01 (automation card path), PA-09/10/11 (cross-scope), **PA-14 (checker was self-fulfilling; corrected in §8)** |
 | Storage | S-01/02/04/06/10/11/14/15/18, S-17 (parent) | S-03/07/08/09/12/13/16/19 (owner-scoped call sites, quiesced export, durable counters wired partially) |
-| Hardcoding | HC-01/02/05/06/07/08/12/13/14/15/18, HC-04/16 (parent) | HC-03/10/11/17 (duplicate resolvers, some allowlisted literals) |
+| Hardcoding | HC-01/02/05/06/07/08/12/13/14/15, HC-04/16 (parent) | HC-03/10/11/17 (duplicate resolvers, some allowlisted literals), **HC-18 (CI is blocking, but allowlists are file-wide and can still mask a new literal — corrected in §8)** |
 | Frontend | FE-02/03/04/05/06/07/08/09/10/11/12/14, FE-01 (parent) | FE-13 (documented boundary; 401 preference not implemented) |
 | Autonomy | AUTO-01/02/05/06/08/09/11/12/13/14/17/19, AUTO-10 (parent config) | AUTO-15 (needs policy-gated auto-review), AUTO-16 (evolution scheduler), AUTO-18 (parent: grace applied) |
 
@@ -390,8 +396,9 @@ compile errors (transaction ownership, `Debug` derive, moved values, nested `Opt
 formatting, missing `serde_json` dep, stale `maybe_review_completed_turn` signature, launcher
 `Option`s, borrow-after-move in static-file handler). Endpoint/parity drift checks exit 0,
 
-`git diff --check` clean. A `cargo build -p phoenix-cli -j 1` is now running so the reviewed
-source can actually be installed and run. G-H remains FAIL until that build+install succeeds.
+`git diff --check` clean. **Re-audit 2026-11-28:** no completed `cargo build`/install evidence was
+found in the repository or docs (the "now running" build was never recorded as finished), so
+G-H remains FAIL. Do not read the previous sentence as a completed gate.
 
 **AI-agent behavior checks (installed binary):** default/alias/override turns, web_extract,
 natural-language `tool_search`, resume, and SSE transcript render all returned correct results
@@ -402,3 +409,39 @@ new binary currently building, not in this installed one.
 nullable usage/cost types, SYSTEM-scope default decision, and the 30–90 day soak. This pass did
 **not** convert all 114 findings to fixed; it materially reduced the P0/P1 set and must be
 re-audited after central validation.
+
+---
+
+## 8. Adversarial QA-gate re-check (2026-11-28)
+
+Method: for each gate, ask "what would have to be true for this gate to pass while the product is
+broken?" Then reproduce from the checked-in evidence. Severity of a gate defect is at least the
+severity of the finding it was supposed to catch.
+
+| # | Gate | How it passed while broken | Fix / current state |
+|---|---|---|---|
+| 1 | PA-14 `scripts/qa-plugin-reachability.ps1` | The scanner scanned its **own output** (`config/qa/plugin-reachability.json`) as a config call-site source. Every plugin id appears in that report, so all 85 definitions had an "explicit consumer" pointing at their own report line: `85 reachable / 0 unreachable`. The three workspace-wide `runtime_seams` booleans also granted every plugin with any tool/service/route a free consumer. Unresolved registration sites were explicitly "not a hard failure". | **FIXED** (script only): report excluded at `scripts/qa-plugin-reachability.ps1:147-154`; seams are informational at `:431-444`; unresolved sites fail at `:480-487`. Re-running against a temp root now yields `18 registered, 7 reachable, 78 unreachable, 12 unresolved` and a non-zero exit. The gate is meaningful; the underlying dead-plugin debt (PA-05/PA-14) is **NOT fixed** — 78 plugin definitions have no real consumer. |
+| 2 | QA-117 `scripts/check-parity-drift.ps1` | CI runs `./scripts/check-parity-drift.ps1 -ReportOnly` (`.github/workflows/production-verification.yml:75`). The script used to `exit 0` whenever `-ReportOnly` was set (old `:59`), and split-crate mode only checked that a file *existed* — an emptied route module was "resolved". Zero re-exports also reported green. | **FIXED** (script only): `-ReportOnly` is now display-only and `-AllowDrift` is the explicit waiver (`:14-15`, `:90-96`); candidate modules must contain real Rust items (`:32-38`, `:52`, `:74`); zero re-exports fail (`:63`). Current tree: 30 re-exports / 0 unresolved, exit 0. The CI step name/comment still says "non-blocking" — see out-of-scope snippet below. |
+| 3 | QA CRUD smoke `scripts/qa-crud-smoke.ps1` | A refused connection produced `status=0` with an error that did not match `timeout`; `bug` was false, so the gate reported green against a **dead server**. Empty 200 bodies were recorded but never flagged despite the script's own contract. An empty/stale manifest meant zero requests and a green run. | **FIXED**: no-response, empty-JSON-body on 2xx writes, and empty manifests now fail (`:44-55`, `:79-83`). |
+| 4 | HC-18 `scripts/check-endpoint-drift.ps1` | Files over 2 MB were skipped entirely, so a planted literal in a large file was invisible. Allowlists are still **file-wide**: once a path is allowlisted, any number of new literals in that file pass; many entries are marked `cross-scope: … patch pending`, i.e. known live drift. | **PARTIAL**: large-file masking fixed (`:163-189`). File-wide allowlists remain — the gate still cannot distinguish the reviewed literal from a new one in the same file. CI itself is blocking (`hardcode-check.yml:63`, no `-ReportOnly`/`continue-on-error`), so the old "can never fail CI" claim is now false. |
+| 5 | Arch gates `tests/{crates,integration}/phoenix-arch-tests/gates.rs` | The gates assert declarative baselines, but `crates/kernel/phoenix-arch-tests/` contains only empty `baselines/`/`tests/` dirs: no `Cargo.toml`, no `src/`, and no workspace member. These files are never compiled or run. Of 841 tracked files under `tests/`, only two are wired into Cargo targets (`phoenix-storage-surrealdb/Cargo.toml:12-23`). `g12_every_shared_name_has_a_decision` also built its expected baseline from current findings and discarded it (`let _ = baseline;`), so deleting a decision from the recorded baseline could never fail. | **BLOCKED** (needs source/manifest outside this scope). Tautology corrected in-file (`tests/integration/phoenix-arch-tests/gates.rs:213-224`); both files now carry a "not wired" warning. Treat all claims of "engineering gates green" as unverified until the crate exists. |
+| 6 | AL-01 status in §7 | §7 listed AL-01 as FIXED. Current `crates/hosts/phoenix-api-evolution/src/evolution/harness.rs:68-82` returns `unimplemented_response(...)` for runs/selections/lessons — an honest 501, not the required typed repository. | **Corrected above:** AL-01 is PARTIAL (honest 501 only). No regression test for a real repo exists. |
+| 7 | PA-12 `docs/SAFE_TO_REMOVE_ANALYSIS.md` | Document said the Boa `fuzz` feature had no fuzz-specific API usage; `crates/plugins/tools/phoenix-code-mode/src/javascript.rs:266` calls `.instructions_remaining()` and `Cargo.toml:335` enables `fuzz`. | **FIXED** in doc (`docs/SAFE_TO_REMOVE_ANALYSIS.md:84`, `:112`). Removing `fuzz` would break the build. |
+
+**Negative controls (added):** `tests/qa-gates/gate_self_test.ps1` builds a throwaway parity tree with
+an empty route module and points the CRUD smoke at a closed loopback port, then asserts both gates
+exit non-zero and that the smoke reports the bug. Verified locally: 4/4 cases pass, so the two
+hardened gates are demonstrably capable of failing. The self-test is not yet wired into CI.
+
+**Out-of-scope snippets for the parent (not applied here):**
+- `.github/workflows/production-verification.yml:74-76` — rename the step from "Report parity mirror drift (non-blocking)" to "Assert parity route drift (blocking)" and drop `-ReportOnly` so the intent matches the new script behaviour. Current script text: `run: ./scripts/check-parity-drift.ps1 -ReportOnly`. Add a step running `powershell -ExecutionPolicy Bypass -File tests/qa-gates/gate_self_test.ps1` so a gate that has gone soft fails the job.
+- `Cargo.toml` / `crates/kernel/phoenix-arch-tests/` — add a `phoenix-arch-tests` workspace member with a `src/lib.rs` implementing the `boundaries`, `composition`, `sources`, `panics`, `affected` and `gates` modules imported by the two gates files, plus the empty baseline files they read. Without this, `cargo test --workspace` never runs these gates.
+- `tests/**` wiring — 839 of 841 tracked test files are inert; add `[[test]]` entries (as done for `phoenix-storage-surrealdb`) or `#[path]` includes only after each file is confirmed to compile against current APIs.
+- `scripts/check-endpoint-drift.ps1` allowlists — replace file-wide `Allow` regexes with exact `(file, literal)` pairs so a new literal in an allowlisted file fails; requires source fixes for the `cross-scope: … patch pending` entries first.
+- Regression coverage for AUTO-01/02/03 currently lives in source-inline `#[cfg(test)]` modules (`report_verification.rs:462-500`, `orchestrator/lib.rs:2263`, `supervisor.rs:790-830`), not in wired `tests/**` files. Add wired integration tests when the `tests/**` wiring above is restored.
+
+**Net result:** the three P0 product fixes are present in source, but the QA apparatus that claimed
+to protect them was largely decorative. After this pass the reachability and parity gates can fail,
+and the CRUD smoke can detect a down server; the dead arch-test suite, stale manifest freshness and
+file-wide hardcode allowlists remain open. G-A…G-H are unchanged: no completed build/install
+evidence, no soak, and 78 plugins with no consumer.

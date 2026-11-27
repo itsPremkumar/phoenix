@@ -7,6 +7,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
 Set-Location $root
 
+# Read the pins from the documented source of truth instead of duplicating
+# them in the checker: a versions.json edit must immediately change what the
+# gate looks for, not silently retire the old rule.
+$versionsFile = Join-Path $root 'config/versions.json'
+if (-not (Test-Path -LiteralPath $versionsFile)) { throw "Missing $versionsFile" }
+$versions = Get-Content -LiteralPath $versionsFile -Raw | ConvertFrom-Json
+$versionPins = @($versions.node, $versions.rust, $versions.pnpm, $versions.surrealdb) |
+  Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+  Sort-Object -Unique
+if ($versionPins.Count -lt 4) { throw 'config/versions.json must define node, rust, pnpm and surrealdb' }
+$versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Escape([string]$_) }) -join '|') + ')(?![\d.])'
+
 # HC-17: an entry in Allow is an exact, reviewed file — never a directory
 # wildcard. A literal planted anywhere else (including a new file under a
 # formerly allowlisted directory) now fails CI. The only directory-scoped
@@ -102,7 +114,7 @@ $patterns = @(
     '^tests/integration/phoenix-storage-surrealdb/owner_scope\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
-  [pscustomobject]@{ Name = 'tool-version'; Regex = '(?<![\d.])(?:4\.0\.1|24\.21\.0|1\.99\.1|11\.25\.0)(?![\d.])'; Message = 'hardcoded tool version; use config/versions.json'; Allow = @(
+  [pscustomobject]@{ Name = 'tool-version'; Regex = $versionRegex; Message = 'hardcoded tool version; use config/versions.json'; Allow = @(
     '^config/versions\.json$', '^crates/kernel/phoenix-config/src/versions\.rs$',
     '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/pnpm-lock\.yaml$', # generated lockfile
     '^Cargo\.toml$', # workspace dependency pin; bumped with versions.json by build tooling
@@ -145,7 +157,7 @@ $rules = @($patterns | ForEach-Object {
 # One native `git grep` pass finds candidate lines; PowerShell then decides
 # which ones are approved. Scanning every file with Select-String is an order
 # of magnitude slower on a large checkout.
-$extensions = @('*.rs','*.ts','*.tsx','*.js','*.mjs','*.json','*.toml','*.yml','*.yaml','*.ps1','*.sh','*.cs','*.xml')
+$extensions = @('*.rs','*.ts','*.tsx','*.js','*.mjs','*.json','*.toml','*.yml','*.yaml','*.ps1','*.sh','*.py','*.cs','*.xml')
 $combined = (($rules | ForEach-Object { $_.Regex.ToString() }) -join '|')
 $candidates = git grep -P -n -I -e $combined -- @extensions
 $violations = @()
@@ -157,16 +169,17 @@ foreach ($candidate in $candidates) {
   $lineNumber = 0
   if (-not [int]::TryParse($parts[1], [ref]$lineNumber)) { continue }
   $text = $parts[2]
-  # Generated catalog mirrors and lockfiles are data, not source; the config
-  # consistency job validates them instead.
-  if ((Get-Item -LiteralPath $file -ErrorAction SilentlyContinue).Length -gt 2MB) { continue }
+  # A large file is still scanned: skipping it meant any literal planted in a
+  # >2 MB file was invisible to this gate. Only the inline-test line cache is
+  # skipped for large files (see below), never the violation itself.
+  $isLarge = ((Get-Item -LiteralPath $file -ErrorAction SilentlyContinue).Length -gt 2MB)
   $trimmed = $text.TrimStart()
   if ($trimmed.StartsWith('//') -or $trimmed.StartsWith('*') -or $trimmed.StartsWith('#') -or $trimmed.StartsWith('--')) { continue }
 
   # Inline Rust test modules hold deliberate fixture values. Compute their
   # line numbers once per file and exclude them instead of allowlisting the
   # whole production file.
-  if ($file -match '\.rs$') {
+  if ($file -match '\.rs$' -and -not $isLarge) {
     if (-not $testLineCache.ContainsKey($file)) {
       $lines = [System.Collections.Generic.HashSet[int]]::new()
       $skipping = $false; $depth = 0; $opened = $false; $index = 0
@@ -185,7 +198,7 @@ foreach ($candidate in $candidates) {
       }
       $testLineCache[$file] = $lines
     }
-    if ($testLineCache[$file].Contains($lineNumber)) { continue }
+    if ($testLineCache.ContainsKey($file) -and $testLineCache[$file].Contains($lineNumber)) { continue }
   }
 
   foreach ($rule in $rules) {

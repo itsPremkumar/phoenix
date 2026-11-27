@@ -15,6 +15,15 @@
 # make a dead production plugin look alive.
 #
 # Non-destructive: only writes the report JSON.
+#
+# PA-14 (audit follow-up): the generated report used to be scanned as a call
+# site source. Every plugin id appears in that report, so every plugin had an
+# "explicit consumer" pointing at its own report entry and the gate could
+# never fail (85/85 reachable, 0 unreachable). The report is now excluded from
+# the consumer corpus, and runtime seams are reported as context only: a
+# workspace-wide "ToolRegistry exists" boolean is not evidence that a specific
+# plugin's tool is consumed. Unresolved registration sites are also a hard
+# failure — they are blind spots that can hide a dead plugin.
 param(
     [string]$Root,
     [switch]$ReportOnly
@@ -132,11 +141,17 @@ foreach ($file in $rustFiles) {
 }
 
 # Frontend and config call sites are real consumers of plugin HTTP surfaces.
+# The checker's own output is NOT a call site: it contains every plugin id and
+# would make the reachability test self-fulfilling (see header).
+$reportDir = Join-Path $Root 'config/qa'
+$reportPath = Join-Path $reportDir 'plugin-reachability.json'
+$reportFull = [System.IO.Path]::GetFullPath($reportPath)
 $callSiteSources = @()
 foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) {
     foreach ($dir in @((Join-Path $Root 'frontend/src'), (Join-Path $Root 'config'))) {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $pattern) {
+            if ([System.IO.Path]::GetFullPath($file.FullName) -eq $reportFull) { continue }
             $callSiteSources += [pscustomobject]@{
                 Rel  = Get-RelativePath $file.FullName
                 Full = $file.FullName
@@ -405,17 +420,15 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
 
     $consumers = $consumerByType[$typeName]
     $hasContribution = ($definition.Services.Count + $definition.Tools.Count + $definition.Routes.Count) -gt 0
-    if ($definition.Tools.Count -gt 0 -and $seams.tool_registry) {
-        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'tool_registry'; path = 'phoenix-tools/ToolRegistry'; line = 0 })
-    }
-    if ($definition.Services.Count -gt 0 -and $seams.service_lookup) {
-        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'PluginContext::service'; path = 'phoenix-plugin-sdk/context.rs'; line = 0 })
-    }
-    if ($definition.Routes.Count -gt 0 -and $seams.route_mounting) {
-        $consumers.Add([pscustomobject]@{ kind = 'runtime_seam'; artifact = 'register_plugin_routes'; path = 'phoenix-api/plugin.rs'; line = 0 })
-    }
+    # A workspace-wide seam is context, not per-plugin evidence. Counting it as
+    # a consumer made every plugin with any tool/service/route "reachable"
+    # regardless of whether anything ever called it.
+    $seamHints = @()
+    if ($definition.Tools.Count -gt 0 -and $seams.tool_registry) { $seamHints += 'tool_registry' }
+    if ($definition.Services.Count -gt 0 -and $seams.service_lookup) { $seamHints += 'service_lookup' }
+    if ($definition.Routes.Count -gt 0 -and $seams.route_mounting) { $seamHints += 'route_mounting' }
 
-    $reachable = $consumers.Count -gt 0
+    $reachable = ($consumers | Where-Object { $_.kind -eq 'explicit' }).Count -gt 0
     $plugins += [pscustomobject][ordered]@{
         id               = $definition.Id
         type             = $definition.Type
@@ -428,6 +441,7 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
             routes   = $definition.Routes
         }
         has_contribution = $hasContribution
+        runtime_seam_hints = @($seamHints)  # informational only; never counts as a consumer
         consumers        = @($consumers | Select-Object -First $maxEvidence)
         consumer_count   = $consumers.Count
         reachable        = $reachable
@@ -441,7 +455,7 @@ $report = [ordered]@{
     schema_version = 1
     checker        = 'scripts/qa-plugin-reachability.ps1'
     generated_utc  = [DateTime]::UtcNow.ToString('o')
-    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> runtime seam or explicit call site; test-only code excluded'
+    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded'
     summary = [ordered]@{
         rust_files_scanned        = $rustSources.Count
         plugin_definitions        = $definitions.Count
@@ -456,21 +470,19 @@ $report = [ordered]@{
     plugins       = @($plugins)
 }
 
-$reportDir = Join-Path $Root 'config/qa'
 if (-not (Test-Path -LiteralPath $reportDir)) {
     New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
 }
-$reportPath = Join-Path $reportDir 'plugin-reachability.json'
 $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding utf8
 
 Write-Host "Plugin reachability: $($report.summary.registered_plugins) registered, $($report.summary.reachable_plugins) reachable, $($unreachable.Count) unreachable, $($unresolved.Count) unresolved registration site(s)"
 foreach ($name in $unreachable) { Write-Host "  UNREACHABLE  $name" }
 if ($unresolved.Count -gt 0) {
-    Write-Host '  Unresolved registration sites (manual review, not a hard failure):'
+    Write-Host '  UNRESOLVED registration sites (the checker cannot see their plugin; hard failure):'
     foreach ($site in ($unresolved | Select-Object -Unique)) { Write-Host "    $site" }
 }
 Write-Host "  Report: $(Get-RelativePath $reportPath)"
 
 if ($ReportOnly) { exit 0 }
-if ($unreachable.Count -gt 0) { exit 1 }
+if ($unreachable.Count -gt 0 -or $unresolved.Count -gt 0) { exit 1 }
 exit 0

@@ -55,12 +55,12 @@ work must precede the rebuild so the installed binary contains the final configu
 | Task | Action | Evidence |
 |---|---|---|
 | W0-1 | Snapshot the baseline: `cargo check -p phoenix-cli -j 1`, `pnpm test`, doctor, API sweep, endpoint/parity drift, health—archive outputs under `config/qa/baseline/` | baseline archive |
-| W0-2 | Make `scripts/check-endpoint-drift.ps1` **blocking**: remove `-ReportOnly`/`continue-on-error` from `hardcode-check.yml`; add patterns for model ids, owner scope, versions, `itsPremkumar`, `0.0.0.0`, `:3001`, `:18181` (HC-18) | CI fails on a deliberately planted literal |
+| W0-2 | Make `scripts/check-endpoint-drift.ps1` **blocking**: remove `-ReportOnly`/`continue-on-error` from `hardcode-check.yml`; add patterns for model ids, owner scope, versions, `itsPremkumar`, `0.0.0.0`, `:3001`, `:18181` (HC-18) | CI fails on a deliberately planted literal — **PARTIAL 2026-11-28:** large-file skip fixed, but file-wide allowlists still suppress new literals in allowlisted files; see §15 |
 | W0-3 | Add a config-consistency doctor check: owner (`owner.json`) == DDL substitution tokens == runtime resolver; default model defined once; tool versions match `versions.json` | doctor reports zero drift |
 | W0-4 | Define a QA namespace/owner (`qa_prod_<date>`) and `--ephemeral` lane; document cleanup | script + README |
-| W0-5 | Add `test:e2e` to the release gate (FE-06) and a plugin reachability report (PA-14) | CI job list |
+| W0-5 | Add `test:e2e` to the release gate (FE-06) and a plugin reachability report (PA-14) | CI job list — **CORRECTED 2026-11-28:** the report scanned itself, so the gate could never fail; see §15 |
 
-**Gate G0:** baseline archived, drift gate demonstrably fails on a planted literal, config-consistency check green.
+**Gate G0:** baseline archived, drift gate demonstrably fails on a planted literal (including one planted **inside an allowlisted file** — not yet true), config-consistency check green.
 
 ---
 
@@ -311,3 +311,26 @@ Artifacts: daily `config/qa/soak/<date>.json` with metrics; final report appende
 
 **Only when every box is checked** may Phoenix be described as a full production-ready,
 always-on proactive AI agent. Until then: "core agent operational; production readiness in progress".
+
+---
+
+## 15. Gate-hardening addendum (2026-11-28)
+
+This addendum exists because the waves above were being marked green by gates that could not fail.
+It is a prerequisite for W0/G0, not a new wave.
+
+| Gate | Defect found | Disposition |
+|---|---|---|
+| PA-14 plugin reachability | Consumer corpus included `config/qa/plugin-reachability.json`, the checker's own output; every plugin id matched itself. Workspace-wide seam booleans granted free consumers; 12 unresolved registrations were non-failing. Result: 85/85 reachable, 0 unreachable. | **Fixed in `scripts/qa-plugin-reachability.ps1`** (self-report excluded, seams informational, unresolved fail). New baseline: 7 reachable, 78 unreachable, 12 unresolved → the gate fails and the plugin-composition wave (W4) has real work. |
+| QA-117 parity drift | CI step uses `-ReportOnly`; old script exited 0 unconditionally in that mode and only checked file existence in split-crate mode. | **Fixed in `scripts/check-parity-drift.ps1`**: `-ReportOnly` is display-only, stub/empty modules and zero re-exports fail. Parent must still rename the CI step (audit §8 snippet). |
+| CRUD smoke | `status=0` (connection refused / server down) was not a bug; empty 200 bodies were not flagged; empty manifest → zero requests, green run. | **Fixed in `scripts/qa-crud-smoke.ps1`**. |
+| HC-18 endpoint drift | Files >2 MB were skipped; allowlists are file-wide and contain `cross-scope: … patch pending` entries. | **Partial**: large-file skip removed; exact-literal allowlists still required (see audit §8 snippet). |
+| Arch gates G2–G12 | `tests/{crates,integration}/phoenix-arch-tests/gates.rs` are never compiled: no `phoenix-arch-tests` crate exists. `g12` also rebuilt its baseline from current findings. | **Blocked** outside this scope: restore the crate + baseline files, then the corrected exact-baseline assertion will run. Until then no "gates green" claim is valid. |
+
+**Negative controls:** `tests/qa-gates/gate_self_test.ps1` exercises the parity gate with an empty
+route module and the CRUD smoke against a closed loopback port, asserting non-zero exits (4/4
+local cases pass). WIRE THIS INTO CI in the workflow file (out of scope here).
+
+**Updated G0 requirement:** before Wave 1 starts, plant a literal in a source-of-truth-adjacent
+file **and** in an allowlisted file; both must fail the drift gate. Run the self-test above.
+Re-run plugin reachability; it must fail on the 78 unreachable definitions (W4 owns clearing them).

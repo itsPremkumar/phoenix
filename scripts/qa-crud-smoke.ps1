@@ -41,8 +41,19 @@ if ([string]::IsNullOrWhiteSpace($Base)) {
 }
 $Base = $Base.TrimEnd('/')
 
+if (-not (Test-Path -LiteralPath $Manifest)) {
+  throw "endpoint manifest not found: $Manifest"
+}
 $items = (Get-Content $Manifest -Raw | ConvertFrom-Json).endpoints
+if (-not $items -or @($items).Count -eq 0) {
+  # An empty/stale manifest used to make this gate pass without sending a
+  # single request. Fail closed.
+  throw "endpoint manifest $Manifest has no endpoints"
+}
 $writes = @($items | Where-Object { $_.method -in @('POST','PUT','PATCH','DELETE') -and $_.path -notmatch '\{' })
+if ($writes.Count -eq 0) {
+  throw "endpoint manifest $Manifest has no write endpoints; refusing to report a green smoke run"
+}
 "testing $($writes.Count) write endpoints..."
 
 $results = @()
@@ -60,9 +71,16 @@ foreach ($e in $writes) {
     if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode.value__ }
     $err = $_.Exception.Message.Substring(0, [math]::Min(120, $_.Exception.Message.Length))
   }
+  # A request that never received an HTTP response (status 0: connection
+  # refused, DNS/TLS failure, server down) used to be recorded as non-bug, so
+  # the smoke test could report success against a completely dead server.
+  # A 2xx with an empty body on a method that must return JSON is also a bug;
+  # the script's contract promises to flag "unexpected empty bodies".
+  $noResponse = ($status -eq 0)
+  $emptyJson = ($e.method -ne 'DELETE' -and $status -ge 200 -and $status -lt 300 -and $len -eq 0)
   $results += [pscustomobject]@{
     method=$e.method; path=$e.path; crate=$e.crate; status=$status; len=$len
-    bug=($status -ge 500 -or $err -match 'timeout|timed out'); error=$err
+    bug=($noResponse -or $emptyJson -or $status -ge 500 -or $err -match 'timeout|timed out|connection refused|could not connect|name resolution'); error=$err
   }
 }
 $bugs = @($results | Where-Object { $_.bug })
