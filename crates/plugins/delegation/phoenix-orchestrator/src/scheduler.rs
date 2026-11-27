@@ -171,13 +171,16 @@ async fn run_job(
         return Ok(());
     }
 
-    let next = schedule.next_after(now);
+    // Keep the re-arm timestamp for the outcome record too. Passing None to
+    // record_cron_run clears next_run_at and permanently hides the job from
+    // due_cron_jobs after its first run (QA-122).
+    let next_run_at = schedule.next_after(now).map(|at| at.to_rfc3339());
     update_cron_job(
         store,
         cron_repository,
         &job.id,
         CronJobUpdate {
-            next_run_at: Some(next.map(|at| at.to_rfc3339())),
+            next_run_at: Some(next_run_at.clone()),
             ..CronJobUpdate::default()
         },
     )
@@ -220,7 +223,7 @@ async fn run_job(
                 None,
                 "completed",
                 None,
-                None,
+                next_run_at.clone(),
             )
             .await?;
         }
@@ -233,7 +236,7 @@ async fn run_job(
                 None,
                 "failed",
                 Some(&error.to_string()),
-                None,
+                next_run_at,
             )
             .await?;
         }

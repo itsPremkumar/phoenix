@@ -2985,7 +2985,14 @@ async fn swarm_tasks(
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match repository.list_swarm_tasks(&swarm.id).await {
+    // Use the same view as /metrics and the swarm list: a planning swarm has
+    // no task_swarm relations yet, but its goal may already hold pending tasks.
+    // Reading only assigned rows made /tasks disagree with /metrics (QA-123).
+    let goal_id = match GoalId::from_str(&swarm.goal_id) {
+        Ok(goal_id) => goal_id,
+        Err(error) => return phoenix_error(phoenix_core::PhoenixError::Invalid(error.to_string())),
+    };
+    let tasks = match crate::workforce::swarm_view_tasks(&state, &principal, &swarm, goal_id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };

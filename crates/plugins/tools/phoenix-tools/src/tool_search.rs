@@ -192,29 +192,65 @@ pub fn plan(specs: &[ToolSpec], config: &ToolSearchConfig) -> ToolSearchPlan {
     ToolSearchPlan { visible, deferred }
 }
 
+fn query_tokens(value: &str) -> Vec<String> {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_ascii_lowercase())
+        .collect()
+}
+
 pub fn search(specs: &[ToolSpec], query: &str, limit: usize) -> Vec<ToolSpec> {
-    let needle = query.trim().to_lowercase();
+    let needle = query.trim().to_ascii_lowercase();
     if needle.is_empty() {
         return Vec::new();
     }
-    let mut exact = Vec::new();
-    let mut in_name = Vec::new();
-    let mut in_description = Vec::new();
-    for spec in specs {
-        let name = spec.name.to_lowercase();
+    let tokens = query_tokens(&needle);
+    let mut scored: Vec<(i32, usize, ToolSpec)> = Vec::new();
+    for (index, spec) in specs.iter().enumerate() {
+        let name = spec.name.to_ascii_lowercase();
+        let description = spec.description.to_ascii_lowercase();
+        let mut score = 0;
         if name == needle {
-            exact.push(spec.clone());
+            score += 1000;
         } else if name.contains(&needle) {
-            in_name.push(spec.clone());
-        } else if spec.description.to_lowercase().contains(&needle) {
-            in_description.push(spec.clone());
+            score += 500;
+        }
+        if description.contains(&needle) {
+            score += 200;
+        }
+        // Token overlap lets natural phrasing ("web search") resolve a
+        // snake_case tool name (web_search) and description words.
+        if !tokens.is_empty() {
+            let name_tokens = query_tokens(&name);
+            let description_tokens = query_tokens(&description);
+            let name_hits = tokens
+                .iter()
+                .filter(|token| name_tokens.iter().any(|name_token| name_token == *token))
+                .count();
+            let description_hits = tokens
+                .iter()
+                .filter(|token| description_tokens.iter().any(|word| word == *token))
+                .count();
+            if name_hits == tokens.len() {
+                score += 400;
+            } else if name_hits > 0 {
+                score += 100 * name_hits as i32;
+            }
+            if description_hits > 0 {
+                score += 20 * description_hits as i32;
+            }
+        }
+        if score > 0 {
+            scored.push((score, index, spec.clone()));
         }
     }
-    let mut results = exact;
-    results.append(&mut in_name);
-    results.append(&mut in_description);
-    results.truncate(limit);
-    results
+    scored.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
+    scored
+        .into_iter()
+        .map(|(_, _, spec)| spec)
+        .take(limit)
+        .collect()
 }
 
 pub fn describe(spec: &ToolSpec) -> Value {
@@ -303,6 +339,12 @@ mod tests {
         };
         let plan = plan(&catalogue(), &config);
         assert!(plan.is_active());
+    }
+
+    #[test]
+    fn natural_phrasing_finds_a_snake_case_tool() {
+        let results = search(&catalogue(), "web search", 4);
+        assert_eq!(results.first().map(|spec| spec.name.as_str()), Some("web_search"));
     }
 
     #[test]

@@ -4,8 +4,12 @@
 set -euo pipefail
 
 REPO="itsPremkumar/phoenix"
-INSTALL_DIR="${HOME}/.local/bin"
-CONFIG_DIR="${HOME}/.config/phoenix"
+INSTALL_DIR="${PHOENIX_INSTALL_DIR:-${HOME}/.local/bin}"
+CONFIG_DIR="${PHOENIX_CONFIG_DIR:-${HOME}/.config/phoenix}"
+# Bootstrap defaults only; operators can override without editing the script.
+PHOENIX_HOST="${PHOENIX_HOST:-127.0.0.1}"
+PHOENIX_PORT="${PHOENIX_PORT:-8181}"
+PHOENIX_URL="${PHOENIX_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"
@@ -51,12 +55,12 @@ echo "==> Installing & starting always-on self-healing service..."
 "${INSTALL_DIR}/phoenix" service install || true
 
 for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8181/api/health >/dev/null 2>&1; then
-    echo "Phoenix is running at http://127.0.0.1:8181"
+  if curl -fsS "${PHOENIX_URL}/api/health" >/dev/null 2>&1; then
+    echo "Phoenix is running at ${PHOENIX_URL}"
     if command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+      xdg-open "${PHOENIX_URL}" >/dev/null 2>&1 || true
     elif command -v open >/dev/null 2>&1; then
-      open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+      open "${PHOENIX_URL}" >/dev/null 2>&1 || true
     fi
     break
   fi

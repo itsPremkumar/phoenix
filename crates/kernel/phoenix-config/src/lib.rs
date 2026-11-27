@@ -1630,7 +1630,11 @@ impl Config {
                         };
                         return Err(ConfigError::Validation(vec![ValidationError {
                             path: "profiles".into(),
-                            message: format!("profile `{name}` does not exist; {hint}"),
+                            message: format!(
+                                "profile `{name}` does not exist; {hint}. \
+                                 If it is defined in llm.yaml, enable it with [llm] enabled = true \
+                                 or select it with PHOENIX_LLM_PROFILE"
+                            ),
                         }]));
                     }
                     Err((path, message)) => {

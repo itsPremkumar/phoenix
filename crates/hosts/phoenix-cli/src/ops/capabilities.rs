@@ -420,7 +420,7 @@ const TOOL_FAMILIES: &[(&str, &[&str])] = &[
     ("workspace", &["fs_stat", "fs_move", "text_hash", "time_now"]),
     ("session", &["session_search", "update_plan"]),
     ("skills", &["skill", "cronjob_manage"]),
-    ("agents", &["list_agents", "send_message"]),
+    ("agents", &["list_agents", "message_agent"]),
     ("research", &["deep_research"]),
     ("checkpoints", &["checkpoint"]),
     ("models", &["mixture", "council"]),

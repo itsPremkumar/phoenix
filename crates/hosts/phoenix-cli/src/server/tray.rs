@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -33,15 +34,20 @@ fn frontend_url() -> Result<String> {
         }
         return Ok(url.to_string());
     }
-    if std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], phoenix_config::ports::dev_ui_port())),
-        std::time::Duration::from_millis(200),
-    )
-    .is_ok()
+    if probe_address(phoenix_config::ports::dev_ui_port())
+        .and_then(|address| {
+            std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(200))
+                .ok()
+        })
+        .is_some()
     {
         return Ok(phoenix_config::ports::dev_ui_url());
     }
-    Ok(format!("http://127.0.0.1:{}", server_port()))
+    Ok(format!(
+        "http://{}:{}",
+        phoenix_config::ports::host(),
+        server_port()
+    ))
 }
 
 fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
@@ -58,6 +64,13 @@ fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
         }
     }
     std::env::current_dir().context("the Phoenix tray working directory could not be located")
+}
+
+fn probe_address(port: u16) -> Option<std::net::SocketAddr> {
+    (phoenix_config::ports::host(), port)
+        .to_socket_addrs()
+        .ok()?
+        .next()
 }
 
 fn server_port() -> u16 {
@@ -187,11 +200,11 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     if phoenix_supervisor::state::stop_requested(&paths) {
         return false;
     }
-    if std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_secs(1),
-    )
-    .is_ok()
+    if probe_address(port)
+        .and_then(|address| {
+            std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1)).ok()
+        })
+        .is_some()
     {
         return false;
     }
@@ -287,7 +300,10 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         .context("the PowerShell tray host could not be started")?;
 
     if !quiet {
-        println!("Phoenix tray host launched for http://127.0.0.1:{port}");
+        println!(
+            "Phoenix tray host launched for http://{}:{port}",
+            phoenix_config::ports::host()
+        );
         println!("  host script: {}", script.display());
         println!("  frontend: {ui_url}");
         println!("  tray log: {}", dir.join("stderr.log").display());
@@ -398,16 +414,20 @@ pub(crate) fn pid_alive() -> bool {
 fn health_summary(port: u16) -> String {
     use std::io::{BufRead, BufReader, Write};
 
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_secs(2),
-    ) else {
+    let Some(address) = probe_address(port) else {
+        return "not reachable".to_string();
+    };
+    let Ok(mut stream) =
+        std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2))
+    else {
         return "not reachable".to_string();
     };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
-    let request =
-        format!("GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let request = format!(
+        "GET /api/ready HTTP/1.1\r\nHost: {}:{port}\r\nConnection: close\r\n\r\n",
+        phoenix_config::ports::host()
+    );
     if stream.write_all(request.as_bytes()).is_err() {
         return "not reachable".to_string();
     }
@@ -436,15 +456,16 @@ fn open_ui() -> Result<()> {
 
 fn ensure_frontend(url: &str) -> Result<()> {
     let address = reqwest::Url::parse(url)?;
-    if !matches!(address.host_str(), Some("127.0.0.1" | "localhost")) {
+    let host = phoenix_config::ports::host();
+    if !matches!(address.host_str(), Some(value) if value == host || value == "localhost") {
         return Ok(());
     }
     let port = address.port_or_known_default().unwrap_or_else(phoenix_config::ports::dev_ui_port);
-    if std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_secs(1),
-    )
-    .is_ok()
+    if probe_address(port)
+        .and_then(|address| {
+            std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1)).ok()
+        })
+        .is_some()
     {
         return Ok(());
     }
@@ -464,11 +485,11 @@ fn ensure_frontend(url: &str) -> Result<()> {
     let port_arg = port.to_string();
     Command::new("node")
         .arg(&entry)
-        .args(["--host", "127.0.0.1", "--port", &port_arg])
+        .args(["--host", phoenix_config::ports::host(), "--port", &port_arg])
         .current_dir(&frontend)
         .env(
             "PHOENIX_API_URL",
-            format!("http://127.0.0.1:{}", server_port()),
+            format!("http://{}:{}", phoenix_config::ports::host(), server_port()),
         )
         .env("NODE_OPTIONS", "--max-old-space-size=512")
         .stdin(Stdio::null())

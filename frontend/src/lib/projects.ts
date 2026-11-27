@@ -691,7 +691,16 @@ export let PROJECT_TEMPLATES: ProjectTemplate[] = SEED_PROJECT_TEMPLATES.map(fro
 
 /** Replace the picker's templates with runtime data (e.g. a server/DB response). */
 export function setProjectTemplates(templates: ProjectTemplate[]): void {
-  PROJECT_TEMPLATES = Array.isArray(templates) ? [...templates] : SEED_PROJECT_TEMPLATES.map(fromSeed);
+  // Runtime/DB templates are untrusted data. Normalize the fields the picker
+  // dereferences unconditionally, otherwise a partial record crashes the view
+  // with "Cannot read properties of undefined (reading 'roles')".
+  PROJECT_TEMPLATES = Array.isArray(templates)
+    ? templates.map((template) => ({
+        ...template,
+        roles: Array.isArray(template?.roles) ? template.roles : [],
+        collaboration: template?.collaboration ?? ({} as ProjectTemplate["collaboration"]),
+      }))
+    : SEED_PROJECT_TEMPLATES.map(fromSeed);
 }
 
 /**

@@ -50,7 +50,16 @@ async fn list(State(state): State<AppState>, principal: crate::Principal) -> Res
             let data: Vec<serde_json::Value> = rows.iter().map(permission_json).collect();
             (StatusCode::OK, Json(json!({"data": data}))).into_response()
         }
-        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            // An unimplemented typed repository is a missing feature, not a
+            // server fault. Report it honestly so clients can distinguish it
+            // from a real failure.
+            if error.to_string().contains("not yet exposed by a typed repository") {
+                crate::api_error(StatusCode::NOT_IMPLEMENTED, &error.to_string())
+            } else {
+                crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            }
+        }
     }
 }
 

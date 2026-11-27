@@ -59,11 +59,14 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
 
     std::fs::create_dir_all(&data_path)?;
     let port = reserve_loopback_port()?;
-    let endpoint = format!("ws://127.0.0.1:{port}");
+    let endpoint = format!("ws://{}:{port}", phoenix_config::ports::host());
     let mut command = Command::new(&executable);
     command.args(command_prefix(&executable))
         .arg("start")
-        .env("SURREAL_BIND", format!("127.0.0.1:{port}"))
+        .env(
+            "SURREAL_BIND",
+            format!("{}:{port}", phoenix_config::ports::host()),
+        )
         .env("SURREAL_PATH", format!("surrealkv://{}", data_path.to_string_lossy().replace('\\', "/")))
         .env("SURREAL_UNAUTHENTICATED", "true")
         .env("SURREAL_LOG", "warn")
@@ -74,7 +77,7 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
-    let address: SocketAddr = format!("127.0.0.1:{port}").parse()?;
+    let address: SocketAddr = format!("{}:{port}", phoenix_config::ports::host()).parse()?;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
         if let Some(status) = child.try_wait()? {
@@ -103,7 +106,7 @@ pub fn start(_config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std
 }
 
 fn reserve_loopback_port() -> std::io::Result<u16> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let listener = TcpListener::bind((phoenix_config::ports::host(), 0))?;
     Ok(listener.local_addr()?.port())
 }
 

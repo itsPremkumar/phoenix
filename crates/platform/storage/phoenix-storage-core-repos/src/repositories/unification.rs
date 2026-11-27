@@ -276,7 +276,7 @@ impl SurrealUnificationRepository {
                   (IF embedding != NONE THEN vector::similarity::cosine(embedding, $q_vec) * 2.0 ELSE 0.0 END)) AS _hybrid \
                  FROM skill_doc \
                  WHERE owner_id = $owner_id \
-                   AND (name @1@ $q OR description @2@ $q OR body_md @3@ $q OR embedding <|5,40|> $q_vec) \
+                   AND (name @1@ $q OR description @2@ $q OR body_md @3@ $q) \
                  ORDER BY _hybrid DESC LIMIT $limit;",
             )
             .bind(("owner_id", value(owner_id)))

@@ -25,6 +25,20 @@ pub fn router() -> Router<AppState> {
         )
 }
 
+const MAX_PATH_BYTES: usize = 4096;
+
+fn path_too_long(path: &str) -> bool {
+    path.len() > MAX_PATH_BYTES
+}
+
+fn oversized_path() -> Response {
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        Json(json!({"error": format!("path exceeds {MAX_PATH_BYTES} bytes")})),
+    )
+        .into_response()
+}
+
 fn jail_for(state: &AppState) -> Result<PathJail, Response> {
     let roots = &state.config.security.workspace_roots;
     if roots.is_empty() {
@@ -105,6 +119,9 @@ pub async fn validate_path(
     State(state): State<AppState>,
     Json(body): Json<ValidateRequest>,
 ) -> Response {
+    if path_too_long(&body.path) {
+        return oversized_path();
+    }
     let jail = match jail_for(&state) {
         Ok(jail) => jail,
         Err(response) => return response,
@@ -143,6 +160,9 @@ pub async fn read_file(
     State(state): State<AppState>,
     Query(query): Query<ReadQuery>,
 ) -> Response {
+    if path_too_long(&query.path) {
+        return oversized_path();
+    }
     let jail = match jail_for(&state) {
         Ok(jail) => jail,
         Err(response) => return response,

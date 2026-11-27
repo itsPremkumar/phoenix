@@ -22,6 +22,9 @@ function candidateRoots(file, root) {
     roots.push(new URL(`phoenix-api-${area}/src/`, HOSTS_SOURCE));
   }
   roots.push(root, API_SOURCE, PARITY_SOURCE);
+  // Parity routes now live in phoenix-api/src/routes/parity after the split;
+  // older pins still name them as `routes/tail.rs` etc.
+  roots.push(new URL("phoenix-api/src/routes/parity/", HOSTS_SOURCE));
   try {
     for (const entry of readdirSync(HOSTS_SOURCE, { withFileTypes: true })) {
       if (entry.isDirectory() && /^phoenix-api(?:-[a-z0-9]+)+$/.test(entry.name)) {

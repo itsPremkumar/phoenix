@@ -290,7 +290,7 @@ export function WorkflowRunInspector(props: {
                   className={inputCls}
                   value={signalPayload}
                   onChange={(e) => setSignalPayload(e.target.value)}
-                  placeholder='{"approver":"prem"}'
+                  placeholder='{"approver":"operator"}'
                 />
               </Field>
             </div>

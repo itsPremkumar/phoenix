@@ -12,7 +12,13 @@ pub fn run(args: SkillsArgs) -> Result<()> {
         .map(|root| root.join(".phoenix").join("skills"));
     let library = SkillLibrary::new(user_root, project_root);
     match args.command {
-        SkillsSubcommand::List => println!("{}", serde_json::to_string_pretty(&library.list()?)?),
+        SkillsSubcommand::List => {
+            eprintln!(
+                "note: this lists locally installed user/project skills only; \
+                 `phoenix skills catalogue` lists bundled skills and the API lists custom skills"
+            );
+            println!("{}", serde_json::to_string_pretty(&library.list()?)?)
+        }
         SkillsSubcommand::Catalogue => {
             let catalogue: Vec<serde_json::Value> = phoenix_skills::bundled_skills()
                 .into_iter()

@@ -3791,10 +3791,24 @@ async fn create_subagent(
     }
 }
 
-async fn get_subagent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    match state.managed_subagents().get(&name).await {
+async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    let repository = state.managed_subagents();
+    match repository.get(&key).await {
         Ok(Some(subagent)) => Json(subagent_json(&subagent)).into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
+        Ok(None) => {
+            // The documented route accepts a subagent id; the repository is
+            // keyed by name. Resolve ids from the same list the UI uses.
+            match repository.list().await {
+                Ok(rows) => {
+                    if let Some(subagent) = rows.into_iter().find(|row| row.id == key) {
+                        Json(subagent_json(&subagent)).into_response()
+                    } else {
+                        api_error(StatusCode::NOT_FOUND, "subagent not found")
+                    }
+                }
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            }
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }

@@ -13,7 +13,7 @@ import test from "node:test";
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 
-const routes = read("../../../crates/hosts/phoenix-api/src/routes/integrations/phoenix_link.rs");
+const routes = read("../../../crates/hosts/phoenix-api-integrations/src/phoenix_link.rs");
 const client = read("../../src/lib/phoenix-link.ts");
 const section = read("../../src/components/sections/MessagesSection.tsx");
 const serve = read("../../../crates/hosts/phoenix-cli/src/server/serve.rs");

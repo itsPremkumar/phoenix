@@ -212,6 +212,15 @@ fn load_images(paths: &[PathBuf]) -> Result<Vec<phoenix_core::ContentPart>> {
 }
 
 fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
+    // Plan mode is a read-only posture, not just a UI label. Enforce it on the
+    // tool policy so write tools are unavailable for the whole turn.
+    if args.permission_mode == Some(phoenix_security::trust::SessionMode::Plan)
+        || (args.permission_mode.is_none()
+            && config.permissions_default_mode()
+                == Some(phoenix_security::trust::SessionMode::Plan))
+    {
+        config.security.read_only = true;
+    }
     if args.bypass_approvals_and_sandbox {
         eprintln!(
             "WARNING: --dangerously-bypass-approvals-and-sandbox disables approval prompts. \

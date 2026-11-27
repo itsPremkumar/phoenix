@@ -684,10 +684,18 @@ function isCompanyPanel(value: string | null): value is CompanyPanel {
 
 export default function ChatView({
   initialView,
-}: { initialView?: WorkspaceView } = {}) {
+  initialRunId,
+  initialThreadId,
+}: {
+  initialView?: WorkspaceView;
+  initialRunId?: string | null;
+  initialThreadId?: string | null;
+} = {}) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(true);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(
+    initialThreadId ?? null,
+  );
   // Async mutations may settle after the operator switches conversations.
   // Keep the committed render's selection available to those callbacks so they
   // can archive their result under the owning thread without repainting the
@@ -4021,7 +4029,7 @@ export default function ChatView({
               </Suspense>
             ) : view === "run-inspector" ? (
               <Suspense fallback={<SectionFallback />}>
-                <RunInspectorSection threadId={activeThreadId} />
+                <RunInspectorSection threadId={activeThreadId} runId={initialRunId} />
               </Suspense>
             ) : view === "files" ? (
               <Suspense fallback={<SectionFallback />}>

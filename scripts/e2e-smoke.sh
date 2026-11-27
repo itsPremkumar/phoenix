@@ -10,7 +10,7 @@
 # model provider; export the provider key first (e.g. OPENROUTER_API_KEY).
 set -euo pipefail
 
-BASE="${1:-http://127.0.0.1:8181}"
+BASE="${1:-${BASE:-${PHOENIX_URL:-http://127.0.0.1:8181}}}"
 PASS=0
 FAIL=0
 

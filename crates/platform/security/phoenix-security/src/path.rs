@@ -341,14 +341,10 @@ impl PathJail {
         &self,
         requested: &Path,
     ) -> Result<(Arc<Dir>, PathBuf), JailError> {
-        if requested.as_os_str().to_string_lossy().contains('\0') {
-            return Err(JailError::NulByte);
-        }
-        let absolute = if requested.is_absolute() {
-            normalise(requested)
-        } else {
-            normalise(&self.primary_root().join(requested))
-        };
+        // Use the same absolutise() path as the validate/filesystem APIs so the
+        // sensitive-file deny-list (.env, store.pass, *.pem, *.key, ...) cannot
+        // be bypassed by the capability-based read/write/list entry points.
+        let absolute = self.absolutise(requested)?;
         for (root, capability) in self.roots.iter().zip(&self.capabilities) {
             let Some(relative) = relative_under_root(&absolute, root) else {
                 continue;

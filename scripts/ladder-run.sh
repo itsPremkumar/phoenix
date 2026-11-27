@@ -3,7 +3,7 @@
 # free-tier rate limits. Prints the tool timeline + final assistant reply.
 # Usage: ./scripts/ladder-run.sh "TITLE" "PROMPT" [MAX_WAIT_SECS]
 set -uo pipefail
-BASE="${BASE:-http://127.0.0.1:8181}"
+BASE="${BASE:-${PHOENIX_URL:-http://127.0.0.1:8181}}"
 TITLE="$1"; PROMPT="$2"; MAXWAIT="${3:-300}"
 ATTEMPTS=5; GAP=75
 for i in $(seq 1 $ATTEMPTS); do
