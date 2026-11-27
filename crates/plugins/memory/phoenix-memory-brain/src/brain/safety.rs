@@ -97,7 +97,19 @@ pub fn write_brain_file(
     }
 
     let path = root.join(file_name);
-    let previous = std::fs::read_to_string(&path).ok();
+    // A missing file means "no previous version". Every other read failure
+    // (permissions, invalid UTF-8, a directory at the target path) must be an
+    // error: treating it as absence would silently discard a backup and report
+    // an overwrite as an ordinary first write.
+    let previous = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(SafetyError::Io(format!(
+                "the existing brain file {file_name:?} could not be read: {error}"
+            )))
+        }
+    };
     let previous_len = previous.as_ref().map(|text| text.len()).unwrap_or(0);
     let shrank = previous_len > content.len();
 
@@ -118,19 +130,14 @@ pub fn write_brain_file(
         None
     };
 
-    if crate::brain::is_surreal_soul_file(file_name) {
-        static MEMORY_SOULS: std::sync::OnceLock<
-            std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, String>>,
-        > = std::sync::OnceLock::new();
-        let store =
-            MEMORY_SOULS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-        if let Ok(mut guard) = store.lock() {
-            guard.insert(path.clone(), content.to_string());
-        }
-    } else {
-        std::fs::create_dir_all(root)?;
-        std::fs::write(&path, content)?;
-    }
+    // Every brain file write must be durable. A previous version stored
+    // SOUL.md/USER.md only in a process-local map and still returned Ok with a
+    // digest, while every read path (load_brain_file, render_core) reads from
+    // disk: the reported success and digest described bytes nobody could read
+    // and that vanished on restart. Write all brain files through the same
+    // durable path.
+    std::fs::create_dir_all(root)?;
+    std::fs::write(&path, content)?;
 
     if backup.is_some() {
         rotate_backups(
@@ -169,23 +176,24 @@ pub fn list_backups(root: &Path, name: &str) -> Vec<BackupRecord> {
     let Ok(entries) = std::fs::read_dir(&directory) else {
         return Vec::new();
     };
+    let prefix = format!("{name}.");
     let mut records: Vec<BackupRecord> = entries
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             let file_name = path.file_name()?.to_str()?.to_string();
-            if !file_name.starts_with(&format!("{name}.")) {
-                return None;
-            }
-            let created_at = file_name
-                .split('.')
-                .nth(1)
-                .and_then(|stamp| {
-                    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%3f").ok()
-                })
-                .map(|naive| naive.and_utc())
-                .unwrap_or_else(Utc::now);
-            let bytes = path.metadata().map(|meta| meta.len() as usize).unwrap_or(0);
+            let rest = file_name.strip_prefix(&prefix)?;
+            // Filenames are `{name}.{stamp}.bak`; `name` itself can contain a
+            // dot (SOUL.md), so splitting on '.' and taking segment 1 used to
+            // pick "md" and fall back to Utc::now() for every backup. That
+            // invented a fresh creation time and made age-based rotation
+            // impossible. An unparseable stamp is now excluded rather than
+            // assigned a fabricated timestamp.
+            let stamp = rest.strip_suffix(".bak")?;
+            let created_at = chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%3f")
+                .ok()?
+                .and_utc();
+            let bytes = path.metadata().ok()?.len() as usize;
             Some(BackupRecord {
                 name: name.to_string(),
                 path,
@@ -212,9 +220,8 @@ pub fn rotate_backups(
         .drain(..)
         .partition(|record| record.created_at < cutoff);
     for record in expired {
-        if std::fs::remove_file(&record.path).is_ok() {
-            removed += 1;
-        }
+        std::fs::remove_file(&record.path)?;
+        removed += 1;
     }
     records = kept;
 
@@ -222,9 +229,8 @@ pub fn rotate_backups(
         let Some(oldest) = records.pop() else {
             break;
         };
-        if std::fs::remove_file(&oldest.path).is_ok() {
-            removed += 1;
-        }
+        std::fs::remove_file(&oldest.path)?;
+        removed += 1;
     }
     Ok(removed)
 }
@@ -336,6 +342,72 @@ mod tests {
         let error = write_brain_file(&root, "../evil.md", "x", WriteOptions::default())
             .expect_err("the path must be refused");
         assert!(matches!(error, SafetyError::InvalidName(_)));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn soul_files_are_persisted_not_only_held_in_a_process_local_map() {
+        let root = temp_root();
+        let outcome = write_brain_file(&root, "SOUL.md", "Be direct.\n", WriteOptions::default())
+            .expect("the write must succeed");
+        assert_eq!(
+            fs::read_to_string(root.join("SOUL.md")).unwrap(),
+            "Be direct.\n"
+        );
+        assert_eq!(
+            crate::brain::load_brain_file(&root, "SOUL.md").unwrap(),
+            "Be direct.\n",
+            "the read path must see what the write reported"
+        );
+        assert_eq!(outcome.digest, crate::brain::content_digest("Be direct.\n"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_existing_file_that_cannot_be_read_is_an_error_not_an_absent_one() {
+        let root = temp_root();
+        fs::create_dir(root.join("CODE.md")).unwrap();
+        let error = write_brain_file(&root, "CODE.md", "replacement\n", WriteOptions::default())
+            .expect_err("an unreadable target must not be silently overwritten");
+        assert!(matches!(error, SafetyError::Io(_)));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_timestamps_come_from_the_filename_not_from_the_current_clock() {
+        let root = temp_root();
+        let directory = root.join(BACKUP_DIR);
+        fs::create_dir_all(&directory).unwrap();
+        let stamp = (Utc::now() - Duration::days(400)).format("%Y%m%dT%H%M%S%3f");
+        let old = directory.join(format!("SOUL.md.{stamp}.bak"));
+        fs::write(&old, "old").unwrap();
+        fs::write(directory.join("SOUL.md.not-a-stamp.bak"), "unknown").unwrap();
+
+        let backups = list_backups(&root, "SOUL.md");
+        assert_eq!(
+            backups.len(),
+            1,
+            "an unparseable stamp is unknown, not a freshly created backup"
+        );
+        assert_eq!(backups[0].path, old);
+        assert!(
+            backups[0].created_at < Utc::now() - Duration::days(300),
+            "the timestamp must come from the filename, not from the current clock"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn age_based_rotation_removes_a_genuinely_old_backup() {
+        let root = temp_root();
+        let directory = root.join(BACKUP_DIR);
+        fs::create_dir_all(&directory).unwrap();
+        let stamp = (Utc::now() - Duration::days(400)).format("%Y%m%dT%H%M%S%3f");
+        let old = directory.join(format!("CODE.md.{stamp}.bak"));
+        fs::write(&old, "old").unwrap();
+        let removed = rotate_backups(&root, "CODE.md", 5, 1).expect("rotation succeeds");
+        assert!(removed >= 1, "a year-old backup is expired");
+        assert!(!old.exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

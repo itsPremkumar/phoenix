@@ -621,7 +621,7 @@ mod tests {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 finish_reason: FinishReason::Stop,
-                usage: phoenix_core::Usage::default(),
+                usage: Some(phoenix_core::Usage::default()),
                 model: "test-model".to_string(),
                 latency_ms: 1,
                 raw_finish: None,

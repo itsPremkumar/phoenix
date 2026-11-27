@@ -281,14 +281,22 @@ impl AgentRunner {
             result = &mut execution => result,
             _ = tokio::time::sleep(Duration::from_secs(deadline_seconds)) => {
                 cancellation.cancel();
-                match tokio::time::timeout(Duration::from_secs(5), &mut execution).await {
-                    Ok(result) => result,
-                    Err(_) => {
-                        let _ = runner.runs().request_run_cancellation(run_id).await;
-                        let _ = runner.runs().transition_state(run_id, RunState::Cancelled, Some("host-scoped wall-clock budget expired")).await;
-                        Err(PhoenixError::Timeout("host-scoped wall-clock budget expired".into()))
+                // Give the in-flight turn a bounded chance to settle so no task
+                // is leaked, but never turn an expired budget into a successful
+                // turn: a late completion raced with the deadline is not
+                // evidence that the work finished within budget.
+                if tokio::time::timeout(Duration::from_secs(5), &mut execution)
+                    .await
+                    .is_err()
+                {
+                    if let Err(error) = runner.runs().request_run_cancellation(run_id).await {
+                        tracing::warn!(%error, %run_id, "a host-scoped cancellation request could not be recorded");
+                    }
+                    if let Err(error) = runner.runs().transition_state(run_id, RunState::Cancelled, Some("host-scoped wall-clock budget expired")).await {
+                        tracing::warn!(%error, %run_id, "a host-scoped timeout state transition could not be recorded");
                     }
                 }
+                Err(PhoenixError::Timeout("host-scoped wall-clock budget expired".into()))
             }
         }?;
         Ok(AgentTurnOutput {
@@ -398,7 +406,7 @@ mod tests {
                 } else {
                     FinishReason::Stop
                 },
-                usage: Usage::default(),
+                usage: Some(Usage::default()),
                 model: request.model.clone(),
                 latency_ms: 0,
                 raw_finish: None,
@@ -764,5 +772,19 @@ mod tests {
             .await
             .is_err());
         assert_eq!(provider.calls.load(Ordering::SeqCst), calls);
+    }
+
+    #[tokio::test]
+    async fn an_expired_host_scoped_deadline_never_reports_a_successful_turn() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("proof.txt"), "proof").unwrap();
+        let (mut runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        runner.config.agent.budget.max_wall_clock_secs = Some(0);
+        let request = request(&repositories, directory.path()).await;
+        let result = runner.execute_host_scoped_turn(request).await;
+        assert!(
+            result.is_err(),
+            "an expired wall-clock budget must not be reported as success: {result:?}"
+        );
     }
 }

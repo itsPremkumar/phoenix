@@ -163,8 +163,18 @@ impl MiddlewareStack {
 
     pub fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
         for middleware in &self.entries {
-            let decision = guard(|| middleware.on_tool_call(context, call), "on_tool_call");
-            if let Some(ToolGate::Deny(reason)) = decision {
+            let decision = match guard(|| middleware.on_tool_call(context, call), "on_tool_call") {
+                Some(decision) => decision,
+                None => {
+                    // An authorization check that panicked produced no decision.
+                    // Treating that as "allow" would widen permissions on a
+                    // fault; deny the call instead.
+                    return ToolGate::Deny(
+                        "an authorization middleware panicked; the tool call was denied".into(),
+                    );
+                }
+            };
+            if let ToolGate::Deny(reason) = decision {
                 return ToolGate::Deny(reason);
             }
         }
@@ -314,7 +324,7 @@ mod tests {
                 tool_calls: vec![],
                 reasoning_content: None,
                 finish_reason: FinishReason::Stop,
-                usage: Usage::default(),
+                usage: Some(Usage::default()),
                 model: "m".into(),
                 latency_ms: 0,
                 raw_finish: None,
@@ -354,12 +364,14 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_middleware_is_ignored_instead_of_aborting_the_run() {
+    fn a_panicking_authorization_middleware_fails_closed() {
         let stack = MiddlewareStack::new().with(Arc::new(Panicking));
-        assert_eq!(
-            stack.on_tool_call(&context(), &call("fs_read")),
-            ToolGate::Allow,
-            "a broken observer must not silently block a call"
+        assert!(
+            matches!(
+                stack.on_tool_call(&context(), &call("fs_read")),
+                ToolGate::Deny(_)
+            ),
+            "a check that panicked cannot authorize a tool call"
         );
     }
 

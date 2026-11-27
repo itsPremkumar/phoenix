@@ -127,17 +127,17 @@ impl AgentLoop for AgentRunner {
     }
 
     async fn execute_turn(&self, request: AgentTurnRequest) -> Result<AgentTurnOutput> {
-        let row = if request.attachments.is_empty() {
-            self.execute_turn(request.thread_id, &request.content)
-                .await?
-        } else {
-            self.execute_turn_with_attachments(
+        let cancellation = request
+            .cancellation
+            .unwrap_or_else(CancellationToken::new);
+        let row = self
+            .execute_turn_cancellable(
                 request.thread_id,
                 &request.content,
                 request.attachments,
+                cancellation,
             )
-            .await?
-        };
+            .await?;
         Ok(AgentTurnOutput {
             message_id: row.id,
             thread_id: row.thread_id,
@@ -147,21 +147,22 @@ impl AgentLoop for AgentRunner {
     }
 
     fn execute_turn_stream(&self, request: AgentTurnRequest) -> mpsc::Receiver<AgentStreamEvent> {
-        match (request.attachments.is_empty(), request.cancellation) {
-            (true, None) => self.execute_turn_stream(request.thread_id, request.content),
-            (true, Some(cancellation)) => self.execute_turn_stream_cancellable(
+        let cancellation = request
+            .cancellation
+            .unwrap_or_else(CancellationToken::new);
+        if request.attachments.is_empty() {
+            self.execute_turn_stream_cancellable(
                 request.thread_id,
                 request.content,
                 cancellation,
-            ),
-            (false, cancellation) => {
-                let _ = cancellation;
-                self.execute_turn_stream_with_attachments(
-                    request.thread_id,
-                    request.content,
-                    request.attachments,
-                )
-            }
+            )
+        } else {
+            self.execute_turn_stream_with_attachments_cancellable(
+                request.thread_id,
+                request.content,
+                request.attachments,
+                cancellation,
+            )
         }
     }
 

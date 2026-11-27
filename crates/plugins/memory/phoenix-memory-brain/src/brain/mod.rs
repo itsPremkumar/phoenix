@@ -68,6 +68,15 @@ impl BrainFile {
     pub fn read(&self) -> Result<String, BrainError> {
         read_brain_file(&self.path)
     }
+
+    /// Prompt assembly must disclose an unreadable directive instead of
+    /// silently dropping it: a missing policy looks identical to an empty one.
+    fn read_for_prompt(&self) -> String {
+        match self.read() {
+            Ok(body) => body.trim_end().to_string(),
+            Err(error) => format!("[{} could not be loaded: {error}]", self.name),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -369,19 +378,13 @@ pub fn render_core(context: &BrainContext) -> String {
 
     let mut parts: Vec<String> = Vec::new();
     for file in others {
-        if let Ok(body) = file.read() {
-            parts.push(format!("--- {} ---\n{}", file.name, body.trim_end()));
-        }
+        parts.push(format!("--- {} ---\n{}", file.name, file.read_for_prompt()));
     }
     if let Some(soul) = soul {
-        if let Ok(body) = soul.read() {
-            parts.push(format!("--- {} ---\n{}", soul.name, body.trim_end()));
-        }
+        parts.push(format!("--- {} ---\n{}", soul.name, soul.read_for_prompt()));
     }
     if let Some(agents) = agents {
-        if let Ok(body) = agents.read() {
-            parts.push(format!("--- {} ---\n{}", agents.name, body.trim_end()));
-        }
+        parts.push(format!("--- {} ---\n{}", agents.name, agents.read_for_prompt()));
     }
     parts.join("\n\n")
 }
@@ -409,9 +412,7 @@ pub fn build_prompt(
     head.push(BRAIN_PREAMBLE.trim_end().to_string());
 
     if let Some(user) = context.find("USER.md") {
-        if let Ok(body) = user.read() {
-            head.push(format!("--- {} ---\n{}", user.name, body.trim_end()));
-        }
+        head.push(format!("--- {} ---\n{}", user.name, user.read_for_prompt()));
     }
 
     let index = render_context_index(context);
@@ -763,6 +764,20 @@ mod tests {
             load_brain_file(&root, "NOPE.md"),
             Err(BrainError::NotFound(_))
         ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unreadable_core_file_is_disclosed_in_the_prompt() {
+        let root = temp_root();
+        fs::write(root.join("SOUL.md"), vec![b'a'; MAX_BRAIN_FILE_BYTES + 1]).unwrap();
+        let context = discover_default(&root);
+        let prompt = build_system_brain(&context, &RuntimeInfo::default(), "", "");
+        assert!(
+            prompt.contains("SOUL.md could not be loaded"),
+            "an oversized directive must not silently vanish from the prompt: {prompt:?}"
+        );
+        assert!(prompt.contains("262144-byte limit"));
         let _ = fs::remove_dir_all(&root);
     }
 

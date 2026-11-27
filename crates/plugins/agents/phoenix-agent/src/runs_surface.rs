@@ -114,7 +114,13 @@ pub fn run_tool_invocations_response(
 }
 
 fn event_json(event: EventRow) -> Value {
-    let payload = serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null);
+    // `Value::Null` would be indistinguishable from a valid JSON null payload.
+    // A corrupt durable payload is disclosed as such instead of being reported
+    // as a measured event body.
+    let payload = match serde_json::from_str::<Value>(&event.payload) {
+        Ok(payload) => payload,
+        Err(error) => json!({"unparseable": true, "error": error.to_string()}),
+    };
     json!({"id":event.id,"run_id":event.run_id,"seq":event.seq,"kind":event.kind,
         "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
 }
@@ -1340,6 +1346,22 @@ mod tests {
             body["data"][0]["latest_progress_at"],
             "2026-01-01T00:00:02Z"
         );
+    }
+
+    #[test]
+    fn a_corrupt_event_payload_is_disclosed_not_reported_as_null() {
+        let json = event_json(EventRow {
+            id: "evt_corrupt".to_string(),
+            run_id: "run_03".to_string(),
+            seq: 7,
+            kind: "tool.completed".to_string(),
+            severity: "info".to_string(),
+            message: "a tool call".to_string(),
+            payload: "{not json".to_string(),
+            created_at: "2026-01-01T00:00:03Z".to_string(),
+        });
+        assert_eq!(json["payload"]["unparseable"], json!(true));
+        assert!(json["payload"]["error"].as_str().is_some());
     }
 
     #[tokio::test]

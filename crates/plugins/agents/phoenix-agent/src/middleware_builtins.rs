@@ -73,6 +73,9 @@ impl AgentMiddleware for LoopDetectionMiddleware {
 pub struct TokenBudgetMiddleware {
     max_total_tokens: u64,
     used: Mutex<HashMap<String, u64>>,
+    /// Responses with no usage chunk are recorded as unknown observations,
+    /// never as a measured zero-token response.
+    unknown: Mutex<HashMap<String, usize>>,
 }
 
 impl TokenBudgetMiddleware {
@@ -80,6 +83,7 @@ impl TokenBudgetMiddleware {
         Self {
             max_total_tokens,
             used: Mutex::new(HashMap::new()),
+            unknown: Mutex::new(HashMap::new()),
         }
     }
 
@@ -99,6 +103,15 @@ impl TokenBudgetMiddleware {
             .copied()
             .unwrap_or(0)
     }
+
+    pub fn unknown_usage_samples(&self, run_id: &str) -> usize {
+        self.unknown
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(run_id)
+            .copied()
+            .unwrap_or(0)
+    }
 }
 
 impl AgentMiddleware for TokenBudgetMiddleware {
@@ -107,18 +120,24 @@ impl AgentMiddleware for TokenBudgetMiddleware {
         context: &MiddlewareContext,
         response: &phoenix_models::ChatResponse,
     ) {
-        // AL-05: unknown usage contributes no measured tokens; it is never
-        // coerced into a zero-token observation.
-        let tokens = response
-            .usage
-            .map(|usage| usage.input_tokens.saturating_add(usage.output_tokens))
-            .unwrap_or(0);
-        let mut used = self
-            .used
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let run_used = used.entry(context.run_id.clone()).or_default();
-        *run_used = run_used.saturating_add(tokens);
+        // AL-05: unknown usage contributes no measured tokens. It is counted
+        // separately as an unknown observation rather than coerced into a
+        // zero-token measurement.
+        if let Some(usage) = response.usage {
+            let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
+            let mut used = self
+                .used
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let run_used = used.entry(context.run_id.clone()).or_default();
+            *run_used = run_used.saturating_add(tokens);
+        } else {
+            let mut unknown = self
+                .unknown
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            *unknown.entry(context.run_id.clone()).or_default() += 1;
+        }
     }
 
     fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
@@ -135,6 +154,10 @@ impl AgentMiddleware for TokenBudgetMiddleware {
 
     fn on_run_finished(&self, context: &MiddlewareContext) {
         self.used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&context.run_id);
+        self.unknown
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .remove(&context.run_id);
@@ -391,6 +414,13 @@ mod tests {
         assert!(!response.usage_reported());
         middleware.on_model_response(&context(), &response);
         assert_eq!(middleware.used_tokens(), 0);
+        assert_eq!(
+            middleware.unknown_usage_samples("run_test"),
+            1,
+            "an unreported usage is an unknown observation, not a measured zero"
+        );
+        middleware.on_run_finished(&context());
+        assert_eq!(middleware.unknown_usage_samples("run_test"), 0);
     }
 
     #[test]
