@@ -2889,7 +2889,9 @@ impl AgentRunner {
             },
         };
         self.record_step_hierarchy(budget);
-        self.record_usage_hierarchy(budget, &response.usage);
+        if let Some(usage) = response.usage {
+            self.record_usage_hierarchy(budget, &usage);
+        }
         let (choice_id, reason) = parse_route_choice(&response.content)?;
         let bot = contenders
             .iter()
@@ -4345,7 +4347,9 @@ impl AgentRunner {
             response = self.models.complete_auxiliary(&request, Some(model_id)) => response?,
         };
         self.record_step_hierarchy(budget);
-        self.record_usage_hierarchy(budget, &response.usage);
+        if let Some(usage) = response.usage {
+            self.record_usage_hierarchy(budget, &usage);
+        }
         Ok(parse_review_answer(&response.content))
     }
 
@@ -7279,11 +7283,6 @@ impl AgentRunner {
                 }),
             )
             .await;
-            // AL-05: a stream may legitimately end without a usage chunk. In
-            // that case `Usage::default()` is a placeholder, not a measurement:
-            // carry the fact alongside the response so no surface reports
-            // "0 tokens / $0" as if it were observed.
-            let mut usage_reported = true;
             let mut response = if let Some(event_tx) = events.as_ref() {
                 let request_deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_secs(
@@ -7346,13 +7345,15 @@ impl AgentRunner {
                     .into_values()
                     .map(StreamToolCall::finish)
                     .collect::<Result<Vec<_>>>()?;
-                usage_reported = last_usage.is_some();
                 phoenix_models::ChatResponse {
                     content: text,
                     tool_calls: calls,
                     reasoning_content: None,
                     finish_reason,
-                    usage: last_usage.unwrap_or_default(),
+                    // AL-05: a stream that ends without a usage chunk leaves
+                    // usage unknown. `Usage::default()` would claim a measured
+                    // zero tokens / zero cost.
+                    usage: last_usage,
                     model: model_id.clone(),
                     latency_ms: 0,
                     raw_finish: None,
@@ -7376,6 +7377,11 @@ impl AgentRunner {
                 self.observe_route(run_id, &route_trace).await;
                 response
             };
+            // AL-05: derived from the provider payload for both the streamed
+            // and buffered paths — absent usage is explicitly "unknown".
+            let usage_reported = response.usage.is_some();
+            let reported_input_tokens = response.usage.map(|usage| usage.input_tokens);
+            let reported_output_tokens = response.usage.map(|usage| usage.output_tokens);
 
             // AUTO-04: inspect this response with every registered detector.
             // The action is computed in its own scope so the borrow of
@@ -7502,8 +7508,8 @@ impl AgentRunner {
                 response_kind,
                 tool_call_count = selected_tool_names.len(),
                 tool_names = ?selected_tool_names,
-                input_tokens = response.usage.input_tokens,
-                output_tokens = response.usage.output_tokens,
+                input_tokens = ?reported_input_tokens,
+                output_tokens = ?reported_output_tokens,
                 latency_ms = response.latency_ms,
                 "agent model response received"
             );
@@ -7520,8 +7526,8 @@ impl AgentRunner {
                     "tool_call_count": response.tool_calls.len(),
                     "finish_reason": format!("{:?}", response.finish_reason),
                     "raw_finish": response.raw_finish.as_deref(),
-                    "input_tokens": response.usage.input_tokens,
-                    "output_tokens": response.usage.output_tokens,
+                    "input_tokens": reported_input_tokens,
+                    "output_tokens": reported_output_tokens,
                     "latency_ms": response.latency_ms,
                     "usage_reported": usage_reported,
                 }),
@@ -7542,8 +7548,8 @@ impl AgentRunner {
             self.middleware
                 .on_model_response(&middleware_context, &response);
             self.record_step_hierarchy(&budget);
-            if usage_reported {
-                self.record_usage_hierarchy(&budget, &response.usage);
+            if let Some(usage) = response.usage {
+                self.record_usage_hierarchy(&budget, &usage);
             }
             for note in self.tools.run_hooks(
                 phoenix_hooks::HookEvent::PostModelRequest,
@@ -7552,8 +7558,9 @@ impl AgentRunner {
                     "model": model_id,
                     "step": step,
                     "usage": {
-                        "input_tokens": response.usage.input_tokens,
-                        "output_tokens": response.usage.output_tokens,
+                        "input_tokens": reported_input_tokens,
+                        "output_tokens": reported_output_tokens,
+                        "reported": usage_reported,
                     },
                 }),
             ) {
@@ -12449,7 +12456,7 @@ mod tests {
                     tool_calls: Vec::new(),
                     reasoning_content: None,
                     finish_reason: FinishReason::Stop,
-                    usage: Usage::default(),
+                    usage: Some(Usage::default()),
                     model: "mock-model".into(),
                     latency_ms: 1,
                     raw_finish: None,
@@ -13372,17 +13379,17 @@ mod tests {
                 json!({"task":"Gather evidence"}),
             )],
         );
-        parent_call.usage = Usage {
+        parent_call.usage = Some(Usage {
             input_tokens: 1,
             output_tokens: 1,
             ..Default::default()
-        };
+        });
         let mut child_answer = mock_response("Evidence gathered", Vec::new());
-        child_answer.usage = Usage {
+        child_answer.usage = Some(Usage {
             input_tokens: 90,
             output_tokens: 8,
             ..Default::default()
-        };
+        });
         let (runner, requests) =
             scripted_runner(store.clone(), &config, vec![parent_call, child_answer]);
 
@@ -13672,11 +13679,11 @@ mod tests {
             "draft answer",
             vec![ToolCall::new("fs_read", json!({"path":"notes.txt"}))],
         );
-        overspending.usage = Usage {
+        overspending.usage = Some(Usage {
             input_tokens: 120,
             output_tokens: 8,
             ..Default::default()
-        };
+        });
         let (runner, requests) = scripted_runner(
             store.clone(),
             &config,
@@ -14064,7 +14071,7 @@ mod tests {
             } else {
                 FinishReason::Stop
             },
-            usage: Usage::default(),
+            usage: Some(Usage::default()),
             model: "mock-model".into(),
             latency_ms: 1,
             raw_finish: None,
@@ -15127,6 +15134,67 @@ mod tests {
         assert_eq!(diffs.len(), 1);
         assert!(diffs[0].contains("diff --git a/streamed.txt b/streamed.txt"));
         assert!(diffs[0].contains("+hello\n"));
+    }
+
+    /// AL-05 regression: a stream that ends without a usage chunk is recorded
+    /// as unknown on the run, never as a measured zero-token/zero-cost turn.
+    #[tokio::test]
+    async fn a_stream_without_a_usage_chunk_is_reported_as_unknown() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("no-usage-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "streaming".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "no-usage-model-id".into(),
+            provider: "streaming".into(),
+            model: "no-usage".into(),
+            ..Default::default()
+        });
+        let provider = Arc::new(ScriptedStreamingProvider {
+            responses: Mutex::new(VecDeque::from([vec![ChatChunk {
+                delta_text: "answer without usage".into(),
+                finish_reason: Some(FinishReason::Stop),
+                ..Default::default()
+            }]])),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let mut events = runner.execute_turn_stream(thread, "question".into());
+        let mut completed_run = None;
+        while let Some(event) = events.recv().await {
+            match event {
+                AgentStreamEvent::Completed { run_id, .. } => completed_run = Some(run_id),
+                AgentStreamEvent::Error { message, .. } => panic!("unexpected failure: {message}"),
+                _ => {}
+            }
+        }
+        let run_id: RunId = completed_run.expect("the turn completes").parse().unwrap();
+        let recorded = store.list_events(run_id, 50).await.unwrap();
+        assert!(
+            recorded.iter().any(|event| {
+                event.kind == "model.response"
+                    && serde_json::from_str::<serde_json::Value>(&event.payload)
+                        .map(|payload| payload["usage_reported"] == json!(false))
+                        .unwrap_or(false)
+            }),
+            "an omitted usage chunk must be disclosed as unreported"
+        );
+        assert!(
+            recorded
+                .iter()
+                .any(|event| event.payload.contains("\"usage\":\"unknown\"")),
+            "the run must say usage is unknown, not a measured zero"
+        );
     }
 
     fn config_with_root(root: &std::path::Path) -> Config {

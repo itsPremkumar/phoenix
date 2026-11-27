@@ -1245,10 +1245,14 @@ impl ProviderAdapter {
             tool_calls,
             reasoning_content: None,
             finish_reason: fr.0,
-            usage: Usage {
-                input_tokens: v["prompt_eval_count"].as_u64().unwrap_or(0),
-                output_tokens: v["eval_count"].as_u64().unwrap_or(0),
-                ..Default::default()
+            usage: if v["prompt_eval_count"].is_null() && v["eval_count"].is_null() {
+                None
+            } else {
+                Some(Usage {
+                    input_tokens: v["prompt_eval_count"].as_u64().unwrap_or(0),
+                    output_tokens: v["eval_count"].as_u64().unwrap_or(0),
+                    ..Default::default()
+                })
             },
             model: self.inner.id.clone(),
             latency_ms: 0,
@@ -1385,7 +1389,7 @@ impl ProviderAdapter {
                         };
                         yield Ok(ChatChunk {
                             finish_reason: Some(finish),
-                            usage: Some(parse_responses_usage(&response["usage"])),
+                            usage: parse_responses_usage(&response["usage"]),
                             raw_finish: response["status"].as_str().map(str::to_owned),
                             ..Default::default()
                         });
@@ -1500,11 +1504,12 @@ impl ProviderAdapter {
                     }
                 }
                 if let Some(usage) = v["usage"].as_object() {
-                    let u = parse_openai_usage(&Value::Object(usage.clone()));
-                    if u.input_tokens > 0 || u.output_tokens > 0 {
-                        let mut chunk = ChatChunk::default();
-                        chunk.usage = Some(u);
-                        yield Ok(chunk);
+                    if let Some(u) = parse_openai_usage(&Value::Object(usage.clone())) {
+                        if u.input_tokens > 0 || u.output_tokens > 0 {
+                            let mut chunk = ChatChunk::default();
+                            chunk.usage = Some(u);
+                            yield Ok(chunk);
+                        }
                     }
                 }
             }
@@ -1551,7 +1556,7 @@ impl ProviderAdapter {
         let st = stream! {
             let mut buf = Box::pin(s);
             let mut partial_args: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
-            let mut usage = Usage::default();
+            let mut usage: Option<Usage> = None;
             while let Some(item) = buf.next().await {
                 let (event, data) = match item {
                     Ok(d) => d,
@@ -1563,8 +1568,10 @@ impl ProviderAdapter {
                 };
                 match event.as_str() {
                     "message_start" => {
+                        // AL-05: no usage object in message_start => no usage
+                        // chunk is emitted; the agent records "unknown".
                         usage = parse_anthropic_usage(&v["message"]["usage"]);
-                        yield Ok(ChatChunk { usage: Some(usage), ..Default::default() });
+                        yield Ok(ChatChunk { usage, ..Default::default() });
                     }
                     "content_block_delta" => {
                         if let Some(delta) = v["delta"].as_object() {
@@ -1596,8 +1603,18 @@ impl ProviderAdapter {
                         }
                     }
                     "message_delta" => {
-                        if let Some(output_tokens) = v["usage"]["output_tokens"].as_u64() { usage.output_tokens = output_tokens; }
-                        yield Ok(ChatChunk { usage: Some(usage), ..Default::default() });
+                        if usage.is_none() && v["usage"]["output_tokens"].as_u64().is_some() {
+                            usage = Some(Usage::default());
+                        }
+                        let merged = if let Some(u) = usage.as_mut() {
+                            if let Some(output_tokens) = v["usage"]["output_tokens"].as_u64() { u.output_tokens = output_tokens; }
+                            Some(*u)
+                        } else {
+                            None
+                        };
+                        if let Some(u) = merged {
+                            yield Ok(ChatChunk { usage: Some(u), ..Default::default() });
+                        }
                         if let Some(fr) = v["delta"]["stop_reason"].as_str() {
                             let m = match fr {
                                 "tool_use" => (FinishReason::ToolCalls, Some("tool_use".to_string())),
@@ -1750,40 +1767,53 @@ fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
     }
 }
 
-fn parse_openai_usage(v: &Value) -> Usage {
-    Usage {
+/// AL-05: a missing usage object is "unknown", not a measured zero.
+fn parse_openai_usage(v: &Value) -> Option<Usage> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(Usage {
         input_tokens: v["prompt_tokens"].as_u64().unwrap_or(0),
         output_tokens: v["completion_tokens"].as_u64().unwrap_or(0),
         cached_input_tokens: v["prompt_tokens_details"]["cached_tokens"].as_u64(),
         reasoning_tokens: v["completion_tokens_details"]["reasoning_tokens"].as_u64(),
         ..Default::default()
-    }
+    })
 }
 
-fn parse_responses_usage(v: &Value) -> Usage {
-    Usage {
+fn parse_responses_usage(v: &Value) -> Option<Usage> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(Usage {
         input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
         output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
         cached_input_tokens: v["input_tokens_details"]["cached_tokens"].as_u64(),
         reasoning_tokens: v["output_tokens_details"]["reasoning_tokens"].as_u64(),
         ..Default::default()
-    }
+    })
 }
 
-fn parse_anthropic_usage(v: &Value) -> Usage {
-    Usage {
+fn parse_anthropic_usage(v: &Value) -> Option<Usage> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(Usage {
         input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
         output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
         ..Default::default()
-    }
+    })
 }
 
-fn parse_gemini_usage(v: &Value) -> Usage {
-    Usage {
+fn parse_gemini_usage(v: &Value) -> Option<Usage> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(Usage {
         input_tokens: v["promptTokenCount"].as_u64().unwrap_or(0),
         output_tokens: v["candidatesTokenCount"].as_u64().unwrap_or(0),
         ..Default::default()
-    }
+    })
 }
 
 fn openai_message(m: &Message) -> PResult<Value> {
@@ -2095,6 +2125,24 @@ mod tests {
             HashMap::new(),
         ))
         .expect("the adapter builds")
+    }
+
+    /// AL-05 regression: an omitted usage object must not become a measured
+    /// zero-token observation.
+    #[test]
+    fn an_absent_usage_object_is_unknown_for_every_wire_format() {
+        assert_eq!(parse_openai_usage(&Value::Null), None);
+        assert_eq!(parse_responses_usage(&Value::Null), None);
+        assert_eq!(parse_anthropic_usage(&Value::Null), None);
+        assert_eq!(parse_gemini_usage(&Value::Null), None);
+
+        let measured = parse_openai_usage(&json!({
+            "prompt_tokens": 11,
+            "completion_tokens": 4
+        }))
+        .expect("a reported usage object is preserved");
+        assert_eq!(measured.input_tokens, 11);
+        assert_eq!(measured.output_tokens, 4);
     }
 
     #[test]

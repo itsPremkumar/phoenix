@@ -10,6 +10,30 @@ pub enum Confidence {
     Verified,
 }
 
+/// DL-05: a numeric confidence supplied by a caller. An omitted value stays
+/// `None` with an explicit basis; it is never replaced by a neutral 0.5 and
+/// presented as measured evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CallerConfidence {
+    pub value: Option<f64>,
+    pub basis: &'static str,
+}
+
+impl CallerConfidence {
+    pub fn from_option(value: Option<f64>) -> Self {
+        match value.filter(|value| value.is_finite()) {
+            Some(value) => Self {
+                value: Some(value.clamp(0.0, 1.0)),
+                basis: "caller_supplied",
+            },
+            None => Self {
+                value: None,
+                basis: "caller_omitted",
+            },
+        }
+    }
+}
+
 impl Confidence {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -579,6 +603,23 @@ Never commit directly to the release branch.
         let pruned = prune_contradictions(&mut store, 0);
         assert_eq!(pruned.len(), 1);
         assert!(store.list_contradictions().is_empty());
+    }
+
+    /// DL-05 regression: an omitted caller confidence is nullable and
+    /// labelled, never a fabricated neutral score.
+    #[test]
+    fn an_omitted_caller_confidence_is_nullable_with_an_explicit_basis() {
+        let omitted = CallerConfidence::from_option(None);
+        assert_eq!(omitted.value, None);
+        assert_eq!(omitted.basis, "caller_omitted");
+        assert_eq!(
+            serde_json::to_value(omitted).unwrap()["basis"],
+            serde_json::json!("caller_omitted")
+        );
+
+        let supplied = CallerConfidence::from_option(Some(0.7));
+        assert_eq!(supplied.value, Some(0.7));
+        assert_eq!(supplied.basis, "caller_supplied");
     }
 
     #[test]

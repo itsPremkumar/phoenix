@@ -253,11 +253,11 @@ mod tests {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 finish_reason: phoenix_core::FinishReason::Stop,
-                usage: Usage {
+                usage: Some(Usage {
                     input_tokens: 1,
                     output_tokens: 2,
                     ..Default::default()
-                },
+                }),
                 model: request.model.clone(),
                 latency_ms: 0,
                 raw_finish: None,
@@ -351,7 +351,10 @@ mod tests {
         );
         let request = ChatRequest::new("priced", Vec::new());
         let response = router.complete(&request).await.unwrap();
-        assert_eq!(response.usage.cost_usd(), Some(0.000005));
+        assert_eq!(
+            response.usage.expect("the priced provider reported usage").cost_usd(),
+            Some(0.000005)
+        );
         let mut stream = router.stream(request).await.unwrap();
         let first = stream.next().await.unwrap().unwrap();
         assert_eq!(first.usage.unwrap().cost_usd(), Some(0.000005));

@@ -99,7 +99,10 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     pub reasoning_content: Option<String>,
     pub finish_reason: FinishReason,
-    pub usage: Usage,
+    /// `None` means the provider did not report usage. It must never be
+    /// flattened into `Usage::default()`: zero tokens/zero cost is a claim,
+    /// not an observation (AL-05).
+    pub usage: Option<Usage>,
     pub model: String,
     pub latency_ms: u64,
     pub raw_finish: Option<String>,
@@ -108,6 +111,11 @@ pub struct ChatResponse {
 impl ChatResponse {
     pub fn is_tool_call(&self) -> bool {
         !self.tool_calls.is_empty()
+    }
+
+    /// True only when the provider actually reported a usage chunk/object.
+    pub fn usage_reported(&self) -> bool {
+        self.usage.is_some()
     }
 }
 
@@ -137,3 +145,37 @@ pub struct UpstreamModel {
 
 pub type ChatStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = PResult<ChatChunk>> + Send + 'static>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AL-05 regression: a response assembled from a stream with no usage
+    /// chunk keeps `usage = None`; it must never become `Usage::default()`.
+    #[test]
+    fn a_stream_without_a_usage_chunk_is_unknown_not_zero() {
+        let response = ChatResponse {
+            content: "answer".into(),
+            tool_calls: Vec::new(),
+            reasoning_content: None,
+            finish_reason: FinishReason::Stop,
+            usage: None,
+            model: "model".into(),
+            latency_ms: 0,
+            raw_finish: None,
+        };
+        assert_eq!(response.usage, None);
+        assert!(!response.usage_reported());
+
+        let measured = ChatResponse {
+            usage: Some(Usage {
+                input_tokens: 7,
+                output_tokens: 3,
+                ..Default::default()
+            }),
+            ..response
+        };
+        assert!(measured.usage_reported());
+        assert_eq!(measured.usage.unwrap().total_tokens(), 10);
+    }
+}

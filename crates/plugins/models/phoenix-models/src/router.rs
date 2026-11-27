@@ -584,29 +584,36 @@ impl ModelRouter {
             match entry.adapter.complete(&upstream).await {
                 Ok(mut response) => {
                     response.model = desc.display_name.clone();
-                    if let Some(est) = self.registry.estimate_cost(model_id, &response.usage) {
-                        response.usage.estimated_cost_usd = Some(est);
-                    } else if scoped_budget::cost_is_free(&desc) {
-                        response.usage.estimated_cost_usd = Some(0.0);
+                    // AL-05: a provider that omits usage stays unknown. Do not
+                    // fabricate a measured `Usage::default()` for estimates,
+                    // sink accounting or budget settlement.
+                    if let Some(usage) = response.usage.as_mut() {
+                        if let Some(est) = self.registry.estimate_cost(model_id, usage) {
+                            usage.estimated_cost_usd = Some(est);
+                        } else if scoped_budget::cost_is_free(&desc) {
+                            usage.estimated_cost_usd = Some(0.0);
+                        }
                     }
+                    let usage_for_accounting = response.usage.unwrap_or_default();
                     self.record_usage(
                         &desc.provider,
                         &desc.upstream_model,
                         run_id.clone(),
-                        &response.usage,
+                        response.usage.as_ref(),
                         true,
                         None,
                     )
                     .await;
                     if self.scoped_budget.is_some()
                         && !scoped_budget::cost_is_free(&desc)
-                        && response.usage.input_tokens == 0
-                        && response.usage.output_tokens == 0
+                        && response.usage.map_or(true, |u| {
+                            u.input_tokens == 0 && u.output_tokens == 0
+                        })
                     {
                         return Err(PhoenixError::BudgetExhausted("priced provider omitted measured token usage; further capped execution is refused".into()));
                     }
                     for reservation in reservations {
-                        reservation.settle(&response.usage)?;
+                        reservation.settle(&usage_for_accounting)?;
                     }
                     if let Some(b) = breaker {
                         b.record_success();
@@ -671,7 +678,7 @@ impl ModelRouter {
                                 &desc.provider,
                                 &desc.upstream_model,
                                 run_id,
-                                &Usage::default(),
+                                Some(&Usage::default()),
                                 false,
                                 Some(kind),
                             )
@@ -913,10 +920,15 @@ impl ModelRouter {
         provider: &str,
         model: &str,
         run_id: Option<String>,
-        usage: &Usage,
+        usage: Option<&Usage>,
         ok: bool,
         error_kind: Option<String>,
     ) {
+        // AL-05: no reported usage means there is no measured observation to
+        // persist. Emitting `Usage::default()` would claim zero tokens/cost.
+        let Some(usage) = usage else {
+            return;
+        };
         if let Some(sink) = self.usage_sink.as_ref() {
             let rec = UsageRecord {
                 provider: provider.to_string(),
@@ -1082,7 +1094,7 @@ mod tests {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 finish_reason: FinishReason::Stop,
-                usage: Usage::default(),
+                usage: Some(Usage::default()),
                 model: req.model.clone(),
                 latency_ms: 0,
                 raw_finish: None,

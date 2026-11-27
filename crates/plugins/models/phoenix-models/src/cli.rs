@@ -5,7 +5,6 @@ use phoenix_core::{ProviderKind, RiskLevel};
 use serde_json::json;
 use tokio::process::Command;
 
-use phoenix_core::Usage;
 use crate::types::{ChatRequest, ChatResponse, ChatStream};
 use crate::ChatProvider;
 
@@ -205,7 +204,8 @@ impl ChatProvider for CliProvider {
             tool_calls: Vec::new(),
             reasoning_content: None,
             finish_reason: phoenix_core::FinishReason::Stop,
-            usage: Usage::default(),
+            // A CLI subprocess does not report token accounting: AL-05.
+            usage: None,
             model: self.model.clone(),
             latency_ms: 0,
             raw_finish: None,

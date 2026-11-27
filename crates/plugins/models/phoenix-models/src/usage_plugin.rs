@@ -27,12 +27,14 @@ pub fn usage_response_json(
             "input_tokens": totals.input_tokens,
             "output_tokens": totals.output_tokens,
             "cost_micros": totals.cost_micros,
+            "cost_unknown": totals.cost_unknown,
         },
         "data": records.into_iter().map(|record| json!({
             "id": record.id, "ts": record.ts, "provider": record.provider, "model": record.model,
             "run_id": record.run_id, "input_tokens": record.input_tokens,
             "output_tokens": record.output_tokens, "cached": record.cached,
             "reasoning": record.reasoning, "cost_micros": record.cost_micros,
+            "cost_unknown": record.cost_unknown,
             "latency_ms": record.latency_ms, "ok": record.ok, "error_kind": record.error_kind,
         })).collect::<Vec<_>>(),
     })
@@ -184,5 +186,39 @@ mod tests {
         assert_eq!(report["scope"]["run_id"], Value::Null);
         assert_eq!(report["totals"]["requests"], 0);
         assert_eq!(report["data"], json!([]));
+    }
+
+    /// AL-06: an unpriced observation must be visible as unknown in the API
+    /// JSON instead of a measured `0`.
+    #[test]
+    fn an_unpriced_record_is_disclosed_as_cost_unknown() {
+        let record = UsageRecord {
+            id: "u1".into(),
+            ts: "2026-11-27T00:00:00Z".into(),
+            provider: "p".into(),
+            model: "unpriced-model".into(),
+            run_id: None,
+            input_tokens: 10,
+            output_tokens: 5,
+            cached: None,
+            reasoning: None,
+            cost_micros: None,
+            cost_unknown: true,
+            latency_ms: 1,
+            ok: true,
+            error_kind: None,
+        };
+        let report = usage_response_json(
+            None,
+            UsageTotals {
+                cost_unknown: true,
+                ..Default::default()
+            },
+            vec![record],
+        );
+        assert_eq!(report["totals"]["cost_micros"], 0);
+        assert_eq!(report["totals"]["cost_unknown"], true);
+        assert_eq!(report["data"][0]["cost_micros"], Value::Null);
+        assert_eq!(report["data"][0]["cost_unknown"], true);
     }
 }

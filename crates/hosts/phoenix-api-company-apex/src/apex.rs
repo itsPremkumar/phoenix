@@ -460,14 +460,23 @@ fn require_enterprise_admin(state: &AppState, principal: &Principal) -> Result<(
     }
 }
 
-fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
+/// DL-05: a caller-omitted confidence is `null` with an explicit basis. A
+/// neutral 0.5 must never be presented as measured evidence.
+fn epistemic_field(value: Option<f64>) -> (Value, &'static str) {
+    match value {
+        Some(value) => (json!(value.clamp(0.1, 1.0)), "caller_supplied"),
+        None => (Value::Null, "caller_omitted"),
+    }
+}
+
+fn enterprise_rfc_gate(body: &Value) -> (Option<f64>, bool, String, &'static str) {
     let reviews = body
         .get("reviews")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
     if reviews.is_empty() {
-        return (0.0, false, "No reviews submitted yet.".to_owned());
+        return (None, false, "No reviews submitted yet.".to_owned(), "caller_omitted");
     }
     for review in &reviews {
         let verdict = review
@@ -485,22 +494,21 @@ fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
                 .get("argument")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            // A veto is a policy outcome, not a measured confidence score.
             return (
-                0.2,
+                None,
                 false,
                 format!("Blocked by leadership veto from {reviewer}: {argument}"),
+                "policy_veto",
             );
         }
     }
     let mut total = 0.0f64;
     let mut positive = 0.0f64;
+    let mut measured = 0usize;
+    let mut omitted = 0usize;
     let mut departments = BTreeSet::new();
     for review in &reviews {
-        let confidence = review
-            .get("epistemic_confidence")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.5);
-        total += confidence;
         departments.insert(
             review
                 .get("department")
@@ -508,6 +516,16 @@ fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
                 .unwrap_or_default()
                 .to_owned(),
         );
+        let Some(confidence) = review
+            .get("epistemic_confidence")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+        else {
+            omitted += 1;
+            continue;
+        };
+        measured += 1;
+        total += confidence;
         match review
             .get("verdict")
             .and_then(Value::as_str)
@@ -518,7 +536,13 @@ fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
             _ => {}
         }
     }
-    let score = ((positive / total.max(0.001)) * 100.0).round() / 100.0;
+    let score = (measured > 0).then(|| ((positive / total.max(0.001)) * 100.0).round() / 100.0);
+    let basis = match (measured, omitted) {
+        (0, _) => "caller_omitted",
+        (_, 0) => "caller_supplied",
+        _ => "mixed",
+    };
+    let display = score.map(|value| format!("{value:.2}")).unwrap_or_else(|| "unknown".to_owned());
     let required: BTreeSet<String> = body
         .get("affected_departments")
         .and_then(Value::as_array)
@@ -529,11 +553,12 @@ fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
         .collect();
     let has_quorum =
         departments.len() >= 2 || (!required.is_empty() && required.is_subset(&departments));
-    if score >= 0.75 && has_quorum {
+    if score.is_some_and(|score| score >= 0.75) && has_quorum {
         (
             score,
             true,
-            format!("Consensus achieved ({score:.2} >= 0.75) with multi-department quorum."),
+            format!("Consensus achieved ({display} >= 0.75) with multi-department quorum."),
+            basis,
         )
     } else if !has_quorum {
         let reviewed = departments.into_iter().collect::<Vec<_>>().join(", ");
@@ -542,19 +567,22 @@ fn enterprise_rfc_gate(body: &Value) -> (f64, bool, String) {
             score,
             false,
             format!("Quorum not met: reviewed depts [{reviewed}] < required [{needed}]"),
+            basis,
         )
     } else {
         (
             score,
             false,
-            format!("Consensus score {score:.2} below required 0.75 threshold."),
+            format!("Consensus score {display} below required 0.75 threshold."),
+            basis,
         )
     }
 }
 
 fn recompute_enterprise_rfc(body: &mut Value) {
-    let (score, passed, reason) = enterprise_rfc_gate(body);
+    let (score, passed, reason, basis) = enterprise_rfc_gate(body);
     body["consensus_score"] = json!(score);
+    body["consensus_confidence_basis"] = json!(basis);
     body["gating_passed"] = json!(passed);
     body["gating_reason"] = json!(reason);
     if passed {
@@ -649,7 +677,7 @@ async fn create_enterprise_rfc(
     };
     let id = crate::routes::parity::new_id("rfc");
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
-    let body = json!({"rfc_id": id, "title": input.title.trim(), "author_bot": input.author_bot.trim(), "department": input.department.trim(), "status": "under_review", "summary": input.summary.trim(), "proposal_content": input.proposal_content, "affected_departments": input.affected_departments, "reviews": [], "debate_thread": [], "consensus_score": 0.0, "gating_passed": false, "gating_reason": "Under multi-agent review", "created_at": now, "updated_at": now});
+    let body = json!({"rfc_id": id, "title": input.title.trim(), "author_bot": input.author_bot.trim(), "department": input.department.trim(), "status": "under_review", "summary": input.summary.trim(), "proposal_content": input.proposal_content, "affected_departments": input.affected_departments, "reviews": [], "debate_thread": [], "consensus_score": null, "consensus_confidence_basis": "caller_omitted", "gating_passed": false, "gating_reason": "Under multi-agent review", "created_at": now, "updated_at": now});
     match ledger
         .put(ENTERPRISE_RFCS, &id, "under_review", body, Some(0))
         .await
@@ -728,10 +756,10 @@ async fn review_enterprise_rfc(
         Err(error) => return crate::routes::parity::map_error(error),
     };
     let mut body = record.body.clone();
-    let confidence = input.epistemic_confidence.unwrap_or(0.5).clamp(0.1, 1.0);
+    let (confidence, confidence_basis) = epistemic_field(input.epistemic_confidence);
     let review_id = crate::routes::parity::new_id("review");
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
-    let review = json!({"review_id": review_id, "reviewer_bot": input.reviewer_bot.trim(), "department": input.department.trim(), "verdict": verdict, "epistemic_confidence": confidence, "confidence_basis": if input.epistemic_confidence.is_some() { "caller_supplied" } else { "neutral_baseline_0.5" }, "argument": input.argument.trim(), "created_at": now});
+    let review = json!({"review_id": review_id, "reviewer_bot": input.reviewer_bot.trim(), "department": input.department.trim(), "verdict": verdict, "epistemic_confidence": confidence, "confidence_basis": confidence_basis, "argument": input.argument.trim(), "created_at": now});
     if !body["reviews"].is_array() {
         body["reviews"] = json!([]);
     }
@@ -808,7 +836,8 @@ async fn debate_enterprise_rfc(
     let mut body = record.body.clone();
     let argument_id = crate::routes::parity::new_id("argument");
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
-    let argument = json!({"argument_id": argument_id, "speaker_bot": input.speaker_bot.trim(), "department": input.department.trim(), "stance": stance, "claim": input.claim.trim(), "evidence": input.evidence, "counter_to_id": input.counter_to_id, "epistemic_weight": input.epistemic_weight.unwrap_or(0.5).clamp(0.1, 1.0), "confidence_basis": if input.epistemic_weight.is_some() { "caller_supplied" } else { "neutral_baseline_0.5" }, "created_at": now});
+    let (confidence, confidence_basis) = epistemic_field(input.epistemic_weight);
+    let argument = json!({"argument_id": argument_id, "speaker_bot": input.speaker_bot.trim(), "department": input.department.trim(), "stance": stance, "claim": input.claim.trim(), "evidence": input.evidence, "counter_to_id": input.counter_to_id, "epistemic_weight": confidence, "confidence_basis": confidence_basis, "created_at": now});
     if !body["debate_thread"].is_array() {
         body["debate_thread"] = json!([]);
     }
@@ -5721,6 +5750,48 @@ mod dispatch_recovery_tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    /// DL-05: an omitted confidence is nullable and labelled
+    /// `caller_omitted`; the old neutral 0.5 is never reported as evidence.
+    #[test]
+    fn an_omitted_confidence_is_nullable_with_an_explicit_basis() {
+        let (confidence, basis) = super::epistemic_field(None);
+        assert_eq!(confidence, serde_json::Value::Null);
+        assert_eq!(basis, "caller_omitted");
+
+        let (confidence, basis) = super::epistemic_field(Some(0.8));
+        assert_eq!(confidence, json!(0.8));
+        assert_eq!(basis, "caller_supplied");
+
+        let mut body = json!({
+            "affected_departments": ["legal"],
+            "reviews": [
+                {"reviewer_bot": "bot-legal", "department": "legal",
+                 "verdict": "approve", "argument": "evidence attached"}
+            ]
+        });
+        super::recompute_enterprise_rfc(&mut body);
+        assert_eq!(body["consensus_score"], serde_json::Value::Null);
+        assert_eq!(body["consensus_confidence_basis"], "caller_omitted");
+        assert_eq!(body["gating_passed"], false);
+    }
+
+    #[test]
+    fn a_measured_confidence_is_preserved_and_labelled() {
+        let mut body = json!({
+            "affected_departments": ["legal", "eng"],
+            "reviews": [
+                {"reviewer_bot": "bot-legal", "department": "legal",
+                 "verdict": "approve", "argument": "a", "epistemic_confidence": 0.9},
+                {"reviewer_bot": "bot-eng", "department": "eng",
+                 "verdict": "approve", "argument": "b", "epistemic_confidence": 0.8}
+            ]
+        });
+        super::recompute_enterprise_rfc(&mut body);
+        assert_eq!(body["consensus_confidence_basis"], "caller_supplied");
+        assert_eq!(body["consensus_score"], json!(1.0));
+        assert_eq!(body["gating_passed"], true);
     }
 
     #[test]

@@ -107,10 +107,12 @@ impl AgentMiddleware for TokenBudgetMiddleware {
         context: &MiddlewareContext,
         response: &phoenix_models::ChatResponse,
     ) {
+        // AL-05: unknown usage contributes no measured tokens; it is never
+        // coerced into a zero-token observation.
         let tokens = response
             .usage
-            .input_tokens
-            .saturating_add(response.usage.output_tokens);
+            .map(|usage| usage.input_tokens.saturating_add(usage.output_tokens))
+            .unwrap_or(0);
         let mut used = self
             .used
             .lock()
@@ -323,11 +325,11 @@ mod tests {
             tool_calls: Vec::new(),
             reasoning_content: None,
             finish_reason: phoenix_core::FinishReason::Stop,
-            usage: phoenix_core::Usage {
+            usage: Some(phoenix_core::Usage {
                 input_tokens: 600,
                 output_tokens: 500,
                 ..Default::default()
-            },
+            }),
             model: "test-model".into(),
             latency_ms: 10,
             raw_finish: None,
@@ -348,10 +350,10 @@ mod tests {
             tool_calls: Vec::new(),
             reasoning_content: None,
             finish_reason: phoenix_core::FinishReason::Stop,
-            usage: phoenix_core::Usage {
+            usage: Some(phoenix_core::Usage {
                 input_tokens: 700,
                 ..Default::default()
-            },
+            }),
             model: "test-model".into(),
             latency_ms: 0,
             raw_finish: None,
@@ -359,13 +361,36 @@ mod tests {
         middleware.on_model_response(&context(), &response);
         let mut other_run = context();
         other_run.run_id = "run_other".into();
-        response.usage.input_tokens = 400;
+        response.usage = Some(phoenix_core::Usage {
+            input_tokens: 400,
+            ..Default::default()
+        });
         middleware.on_model_response(&other_run, &response);
         assert_eq!(middleware.used_tokens_for("run_test"), 700);
         assert_eq!(middleware.used_tokens_for("run_other"), 400);
         middleware.on_run_finished(&context());
         assert_eq!(middleware.used_tokens_for("run_test"), 0);
         assert_eq!(middleware.used_tokens(), 400);
+    }
+
+    /// AL-05: a response with no usage chunk must not be reported as a
+    /// zero-token measurement by the token-budget middleware.
+    #[test]
+    fn unknown_usage_is_not_counted_as_measured_tokens() {
+        let middleware = TokenBudgetMiddleware::new(1_000);
+        let response = ChatResponse {
+            content: String::new(),
+            tool_calls: Vec::new(),
+            reasoning_content: None,
+            finish_reason: phoenix_core::FinishReason::Stop,
+            usage: None,
+            model: "test-model".into(),
+            latency_ms: 0,
+            raw_finish: None,
+        };
+        assert!(!response.usage_reported());
+        middleware.on_model_response(&context(), &response);
+        assert_eq!(middleware.used_tokens(), 0);
     }
 
     #[test]

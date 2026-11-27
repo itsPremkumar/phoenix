@@ -283,10 +283,24 @@ pub struct UsageRecord {
     pub output_tokens: i64,
     pub cached: Option<i64>,
     pub reasoning: Option<i64>,
-    pub cost_micros: i64,
+    /// `None` means pricing was unavailable — never a measured zero (AL-06).
+    pub cost_micros: Option<i64>,
+    /// Explicit marker so a `Some(0)` ("free/priced at zero") stays
+    /// distinguishable from an unpriced observation.
+    pub cost_unknown: bool,
     pub latency_ms: i64,
     pub ok: bool,
     pub error_kind: Option<String>,
+}
+
+impl UsageRecord {
+    /// AL-06: consistency helper — the marker must agree with the nullable
+    /// cost so callers never have to guess which field to trust.
+    pub fn with_cost_micros(mut self, cost_micros: Option<i64>) -> Self {
+        self.cost_unknown = cost_micros.is_none();
+        self.cost_micros = cost_micros;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde :: Serialize)]
@@ -297,5 +311,9 @@ pub struct UsageTotals {
     pub output_tokens: i64,
     pub cached_input_tokens: i64,
     pub reasoning_output_tokens: i64,
+    /// Sum over observations with a known price. Zero is not an assertion
+    /// that the work was free; see `cost_unknown`.
     pub cost_micros: i64,
+    /// True when at least one observation had no known price.
+    pub cost_unknown: bool,
 }

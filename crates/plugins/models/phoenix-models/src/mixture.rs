@@ -139,7 +139,9 @@ impl MixtureEngine {
                         content,
                         ok: true,
                         error: None,
-                        tokens: Some(response.usage.output_tokens as u32),
+                        // AL-05: unknown usage stays unknown instead of a
+                        // fabricated zero-token measurement.
+                        tokens: response.usage.map(|usage| usage.output_tokens as u32),
                         duration_ms,
                     });
                 }
