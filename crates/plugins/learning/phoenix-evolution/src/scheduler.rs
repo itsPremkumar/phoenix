@@ -49,6 +49,11 @@ pub struct EvolutionScheduler {
     jobs: Arc<Mutex<HashMap<String, JobRecord>>>,
     running: Arc<AtomicUsize>,
     held: Arc<Mutex<Vec<String>>>,
+    /// Cancellation flags of running handles, keyed by job id. Without this
+    /// map `cancel()` only relabelled the journal record: the running job
+    /// never saw a cancellation and later overwrote the label with a real
+    /// terminal state.
+    cancellations: Arc<Mutex<HashMap<String, Arc<AtomicUsize>>>>,
     /// Bounds in-flight jobs at the semaphore itself, independently of the
     /// bookkeeping counters. Callers must hold a permit for the whole run.
     permits: Arc<Semaphore>,
@@ -62,6 +67,7 @@ impl EvolutionScheduler {
             jobs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(AtomicUsize::new(0)),
             held: Arc::new(Mutex::new(Vec::new())),
+            cancellations: Arc::new(Mutex::new(HashMap::new())),
             permits: Arc::new(Semaphore::new(max_concurrent)),
         }
     }
@@ -116,6 +122,10 @@ impl EvolutionScheduler {
             .held
             .lock()
             .map_err(|_| EvolutionError::Storage("the scheduler lock was poisoned".into()))?;
+        let mut cancellations = self
+            .cancellations
+            .lock()
+            .map_err(|_| EvolutionError::Storage("the scheduler lock was poisoned".into()))?;
         if held.iter().any(|entry| entry == target) {
             return Err(EvolutionError::TargetBusy {
                 target: target.to_string(),
@@ -136,6 +146,7 @@ impl EvolutionScheduler {
             error: None,
             cancelled: Arc::new(AtomicUsize::new(0)),
         };
+        cancellations.insert(job_id.to_string(), Arc::clone(&handle.cancelled));
         self.record(JobRecord {
             id: job_id.to_string(),
             target: target.to_string(),
@@ -149,9 +160,23 @@ impl EvolutionScheduler {
         if let Ok(mut held) = self.held.lock() {
             held.retain(|entry| entry != target);
         }
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            cancellations.remove(job_id);
+        }
         let _ = self
             .running
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| value.checked_sub(1));
+        // A cancelled job stays cancelled even if the work ignores the signal
+        // and later reports success.
+        let state = if state != JobState::Cancelled
+            && self
+                .job(job_id)
+                .is_some_and(|record| record.state == JobState::Cancelled)
+        {
+            JobState::Cancelled
+        } else {
+            state
+        };
         self.record(JobRecord {
             id: job_id.to_string(),
             target: target.to_string(),
@@ -167,6 +192,21 @@ impl EvolutionScheduler {
         if record.state != JobState::Running {
             return Err(EvolutionError::InvalidTransition(format!(
                 "the job {job_id} is not running"
+            )));
+        }
+        // Deliver the signal to the running pipeline, not just to the journal.
+        let signalled = self
+            .cancellations
+            .lock()
+            .ok()
+            .and_then(|cancellations| cancellations.get(job_id).cloned())
+            .is_some_and(|flag| {
+                flag.store(1, Ordering::SeqCst);
+                true
+            });
+        if !signalled {
+            return Err(EvolutionError::TargetNotFound(format!(
+                "the running handle for job {job_id}"
             )));
         }
         if let Ok(mut jobs) = self.jobs.lock() {
@@ -237,6 +277,21 @@ mod tests {
         let _handle = scheduler.claim("job-1", "skill:release").unwrap();
         scheduler.finish("job-1", "skill:release", JobState::Completed, None);
         assert!(scheduler.cancel("job-1").is_err());
+    }
+
+    #[test]
+    fn cancelling_a_running_job_signals_it_and_stays_cancelled() {
+        let scheduler = EvolutionScheduler::new(2);
+        let handle = scheduler.claim("job-1", "skill:release").unwrap();
+        scheduler.cancel("job-1").expect("a running job can be cancelled");
+        assert!(
+            handle.is_cancelled(),
+            "the running pipeline must observe the cancellation"
+        );
+        // The work may finish after the signal; the journal must not relabel
+        // a cancelled job as successful.
+        scheduler.finish("job-1", "skill:release", JobState::Completed, None);
+        assert_eq!(scheduler.job("job-1").unwrap().state, JobState::Cancelled);
     }
 
     #[test]

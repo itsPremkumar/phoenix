@@ -25,7 +25,7 @@ use crate::store::{StoredResult, SubagentRunRecord, SubagentRunStore};
 use crate::strategy::{
     BatchStrategy, DelegateStrategy, DelegationStrategy, SpawnGate, SpawnStrategy, TransferStrategy,
 };
-use crate::verifier::{SubagentVerifier, Verdict, VerifierChain, VerifyInput};
+use crate::verifier::{SubagentVerifier, VerifierChain, VerifyInput};
 use crate::workflow::WorkflowRegistry;
 
 #[derive(Clone)]
@@ -782,22 +782,38 @@ impl SubagentRuntime {
                 if verifier.is_empty() {
                     None
                 } else {
-                    runtime
+                    if let Err(error) = runtime
                         .advance(&run_id, SubagentState::Running, SubagentState::Verifying)
                         .await
-                        .ok();
+                    {
+                        runtime
+                            .finish_failed(&ctx, error, SubagentState::Running, done)
+                            .await;
+                        return;
+                    }
                     runtime
                         .emit(SubagentEvent::Verifying {
                             run_id: run_id.clone(),
                         })
                         .await;
-                    let verdict = verifier
+                    // A verifier outage is not a rejection of the work. Turning
+                    // it into `Verdict::refuse` fabricated a terminal failure
+                    // from a transient error and hid the real cause.
+                    let verdict = match verifier
                         .verify(&VerifyInput {
                             ctx: &ctx,
                             result: &result,
                         })
                         .await
-                        .unwrap_or_else(|error| Verdict::refuse(vec![error.to_string()]));
+                    {
+                        Ok(verdict) => verdict,
+                        Err(error) => {
+                            runtime
+                                .finish_failed(&ctx, error, SubagentState::Verifying, done)
+                                .await;
+                            return;
+                        }
+                    };
                     runtime
                         .emit(SubagentEvent::Verified {
                             run_id: run_id.clone(),
@@ -1101,7 +1117,28 @@ impl SubagentRuntime {
                 continue;
             };
             match self.spawn(request).await {
-                Ok(_) => requeued += 1,
+                Ok(handle) => {
+                    requeued += 1;
+                    // A requeue starts a NEW run id. Unless the interrupted
+                    // record is closed here it stays in a live state forever,
+                    // holds its budget and is requeued again on every restart.
+                    let detail = format!("interrupted; requeued as {}", handle.run_id);
+                    if let Err(error) = self
+                        .store
+                        .transition(&entry.run_id, SubagentState::Cancelled, Some(&detail))
+                        .await
+                    {
+                        tracing::warn!(run_id = %entry.run_id, %error,
+                            "an interrupted run could not be marked cancelled after requeue");
+                    } else if let Err(error) = self
+                        .store
+                        .transition(&entry.run_id, SubagentState::Closed, None)
+                        .await
+                    {
+                        tracing::warn!(run_id = %entry.run_id, %error,
+                            "a requeued interrupted run could not be closed");
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(run_id = %entry.run_id, %error, "an interrupted run could not requeue");
                 }
@@ -1568,6 +1605,50 @@ mod tests {
         );
     }
 
+    struct FailingVerifier;
+
+    #[async_trait::async_trait]
+    impl crate::verifier::SubagentVerifier for FailingVerifier {
+        async fn verify(&self, _input: &VerifyInput<'_>) -> SubagentResult<crate::verifier::Verdict> {
+            Err(SubagentError::Store("verifier backend is down".into()))
+        }
+
+        fn verifier_name(&self) -> &str {
+            "failing"
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verifier_outage_is_not_fabricated_as_a_rejection() {
+        let executor = ClosureExecutor::new("answer", |ctx: ChildContext| {
+            Box::pin(async move {
+                Ok(ChildResult::simple(
+                    &ctx.run_id,
+                    "the work was actually completed with evidence",
+                ))
+            })
+        });
+        let runtime = SubagentRuntime::new(
+            SubagentsConfig::default(),
+            Arc::new(InMemorySubagentStore::new()),
+            Arc::new(InMemoryEventSink::new(4_096)),
+            Arc::new(executor),
+        )
+        .unwrap();
+        let mut chain = VerifierChain::empty();
+        chain.push(Box::new(FailingVerifier));
+        runtime.set_verifier(chain);
+        let handle = runtime.spawn(SpawnRequest::new("verify me")).await.unwrap();
+        let error = handle
+            .collect()
+            .await
+            .expect_err("a verifier outage must fail the run honestly");
+        assert!(
+            matches!(error, SubagentError::Store(_)),
+            "the real cause must surface, not a fabricated verification refusal: {error}"
+        );
+    }
+
     #[tokio::test]
     async fn schema_verification_promotes_valid_structured_output() {
         let executor = ClosureExecutor::new("structured", |ctx: ChildContext| {
@@ -1637,9 +1718,10 @@ mod tests {
     #[tokio::test]
     async fn recovery_requeues_interrupted_roots() {
         let store = Arc::new(InMemorySubagentStore::new());
+        let original_id = RunId::new();
         let mut record = SubagentRunRecord::new(
-            &RunId::new(),
-            Lineage::root(&RunId::new()),
+            &original_id,
+            Lineage::root(&original_id),
             "default",
             "interrupted work",
             "delegate",
@@ -1651,13 +1733,23 @@ mod tests {
 
         let runtime = SubagentRuntime::new(
             SubagentsConfig::default(),
-            store,
+            store.clone(),
             Arc::new(InMemoryEventSink::new(4_096)),
             Arc::new(test_support::ScriptedExecutor::new(vec![], 0)),
         )
         .unwrap();
         let requeued = runtime.recover().await.unwrap();
         assert_eq!(requeued, 1, "the interrupted root was requeued");
+        let original = store
+            .get(&original_id.to_string())
+            .await
+            .unwrap()
+            .expect("the interrupted run must remain in the journal");
+        assert_eq!(
+            original.state,
+            SubagentState::Closed,
+            "a requeued run must not stay live and be requeued again on the next restart"
+        );
     }
 
     #[tokio::test]

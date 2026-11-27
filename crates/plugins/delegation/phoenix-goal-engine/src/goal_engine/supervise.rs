@@ -345,4 +345,17 @@ mod tests {
             SupervisionAction::Wait
         );
     }
+
+    #[test]
+    fn the_stored_retry_budget_decides_exhaustion_not_a_literal_two() {
+        let mut failed = task("a", TaskState::Failed);
+        failed.attempts = 2;
+        failed.max_attempts = 5;
+        assert!(
+            !failed.is_exhausted(),
+            "a task with five allowed attempts is not exhausted at two"
+        );
+        failed.max_attempts = 2;
+        assert!(failed.is_exhausted());
+    }
 }

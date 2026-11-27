@@ -22,7 +22,7 @@ pub use schedule::{Schedule, ScheduleError};
 pub use service::{
     local_endpoints, probe_local_endpoint, AutomationError, AutomationExecutor, AutomationService,
     CreateAutomation, ExecutionOutcome, LocalEndpoint, Preflight, MAX_CONSECUTIVE_RUN_FAILURES,
-    MAX_CONSECUTIVE_SCHEDULE_ERRORS, PREFLIGHT_CACHE_SECONDS,
+    MAX_CONSECUTIVE_SCHEDULE_ERRORS, PREFLIGHT_CACHE_SECONDS, PREFLIGHT_FAILURE_CACHE_SECONDS,
 };
 pub use spec::{
     ExecutionSpec, SpecError, TurnExecutionPolicy, MAX_ALLOWED_CAPABILITIES, MAX_GOAL_BYTES,

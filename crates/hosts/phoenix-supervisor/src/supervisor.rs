@@ -209,6 +209,10 @@ impl Supervisor {
                 };
             }
             attempt = attempt.saturating_add(1);
+            // A new process gets a fresh failure streak. Without this, one
+            // unhealthy probe after every restart re-triggers the threshold
+            // immediately and produces a tight restart loop.
+            unhealthy_streak = 0;
             let started_at = Instant::now();
             self.beat();
             let spec = self.command_spec();
@@ -312,6 +316,14 @@ impl Supervisor {
                                     if report.state == HealthState::Healthy {
                                         unhealthy_streak = 0;
                                         healthy_streak = healthy_streak.saturating_add(1);
+                                        // SL-09: a sustained healthy run restores the base
+                                        // backoff. Without this the attempt counter only ever
+                                        // grows and every later restart waits at the ceiling.
+                                        attempt = backoff_attempt_after_healthy(
+                                            attempt,
+                                            healthy_streak,
+                                            self.kill_switch_healthy_streak_target(),
+                                        );
                                         // SL-04/05: a healthy probe records recovery but keeps
                                         // the persisted marker until the watchdog's cooldown
                                         // has actually elapsed.
@@ -326,6 +338,26 @@ impl Supervisor {
                                             self.save_journal();
                                         }
                                         self.maybe_release_kill_switch(healthy_streak).await;
+                                    } else if self.probe.is_none() {
+                                        // No health endpoint could be configured, so no
+                                        // healthy probe will ever call the release path.
+                                        // A child that stayed alive for the whole TTL is
+                                        // the only honest health signal available here;
+                                        // without it a crash-loop kill switch stands down
+                                        // autopilot forever.
+                                        let now = Utc::now();
+                                        if self.journal.clear_crash_loop_if_expired(
+                                            now,
+                                            self.crash_loop_cooldown().as_secs(),
+                                        ) {
+                                            self.save_journal();
+                                        }
+                                        if started_at.elapsed() >= self.kill_switch_ttl() {
+                                            self.maybe_release_kill_switch(
+                                                self.kill_switch_healthy_streak_target(),
+                                            )
+                                            .await;
+                                        }
                                     } else {
                                         unhealthy_streak = unhealthy_streak.saturating_add(1);
                                         healthy_streak = 0;
@@ -787,6 +819,16 @@ fn kill_switch_ttl(service: &phoenix_config::ServiceConfig) -> Duration {
     crash_loop_cooldown(service).max(Duration::from_millis(service.backoff_max_ms))
 }
 
+/// A sustained healthy streak clears the accumulated restart backoff so a
+/// later, unrelated crash does not inherit a ceiling reached weeks earlier.
+fn backoff_attempt_after_healthy(attempt: u32, healthy_streak: u32, target: u32) -> u32 {
+    if healthy_streak >= target.max(2) {
+        0
+    } else {
+        attempt
+    }
+}
+
 fn kill_switch_release_ready(
     engagement: &crate::journal::KillSwitchEngagement,
     now: DateTime<Utc>,
@@ -821,6 +863,14 @@ mod tests {
         let after = switch.release_after;
         assert!(!kill_switch_release_ready(&switch, after, 1, 2));
         assert!(kill_switch_release_ready(&switch, after, 2, 2));
+    }
+
+    #[test]
+    fn a_healthy_streak_restores_the_base_backoff() {
+        assert_eq!(backoff_attempt_after_healthy(9, 1, 2), 9);
+        assert_eq!(backoff_attempt_after_healthy(9, 2, 2), 0);
+        // A misconfigured target of zero must not disable the reset entirely.
+        assert_eq!(backoff_attempt_after_healthy(9, 2, 0), 0);
     }
 
     #[test]

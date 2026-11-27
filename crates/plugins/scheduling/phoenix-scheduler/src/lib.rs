@@ -185,25 +185,34 @@ impl Scheduler {
                     .map(|at| now.signed_duration_since(at) <= grace)
                     .unwrap_or(true)
             })
+            // The configured parallelism is a claim bound, not just a display
+            // value: a months-old backlog must not be dispatched in one tick.
+            .take(self.config.max_parallel_jobs.max(1))
             .collect::<Vec<_>>();
         let mut claimed = Vec::new();
         for job in due {
             let Some(next) = self.next_occurrence(&job, now) else {
-                if let Ok(Some(occurrence)) = self
+                match self
                     .repository
                     .claim_due_occurrence(&job.id, &now.to_rfc3339(), None)
                     .await
                 {
-                    claimed.push(occurrence);
+                    Ok(Some(occurrence)) => claimed.push(occurrence),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(job = %job.id, %error,
+                        "a due job occurrence could not be claimed"),
                 }
                 continue;
             };
-            if let Ok(Some(occurrence)) = self
+            match self
                 .repository
                 .claim_due_occurrence(&job.id, &now.to_rfc3339(), Some(&next.to_rfc3339()))
                 .await
             {
-                claimed.push(occurrence);
+                Ok(Some(occurrence)) => claimed.push(occurrence),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(job = %job.id, %error,
+                    "a due job occurrence could not be claimed"),
             }
         }
         Ok(claimed)
@@ -214,7 +223,17 @@ impl Scheduler {
             "every" => {
                 let seconds = job.schedule_interval_seconds?;
                 let interval = Duration::seconds(seconds.max(1));
-                Some(from + interval)
+                // Anchor to the occurrence we just claimed. Using `from`
+                // (the tick time) shifted the schedule phase by the tick
+                // latency on every run, so a job drifted minutes over months.
+                let scheduled = job.next_run_at.parse::<DateTime<Utc>>().ok()? + interval;
+                if scheduled <= from {
+                    // Overdue: re-arm into the future only, otherwise the next
+                    // tick would claim the same stale occurrence again.
+                    Some(from + interval)
+                } else {
+                    Some(scheduled)
+                }
             }
             "cron" => {
                 let fields: crate::schedule::CronFields =
@@ -336,7 +355,8 @@ mod tests {
         let now = Utc::now();
         let claimed = scheduler.claim_due(now).await.unwrap();
         assert!(claimed.is_empty(), "the job is not due yet");
-        let future = now + Duration::minutes(10);
+        // Just past the 1m due time but inside the 120s catch-up grace.
+        let future = now + Duration::seconds(150);
         let claimed = scheduler.claim_due(future).await.unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].job.id, job.id);
@@ -394,7 +414,8 @@ mod tests {
         let mut second_request = request("every 1m");
         second_request.context_from = Some(first.id.clone());
         let second = scheduler.create_job(&second_request, None).await.unwrap();
-        let future = Utc::now() + Duration::minutes(10);
+        // Inside the catch-up grace window so both occurrences remain claimable.
+        let future = Utc::now() + Duration::seconds(150);
         let claimed = scheduler.claim_due(future).await.unwrap();
         let occurrence = claimed
             .iter()
@@ -423,5 +444,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scheduler.build_prompt(&job).await.unwrap(), job.prompt);
+    }
+
+    #[tokio::test]
+    async fn a_late_tick_does_not_shift_an_interval_jobs_phase() {
+        let (_dir, scheduler) = scheduler().await;
+        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let scheduled = job.next_run_at.parse::<DateTime<Utc>>().unwrap();
+        // 40 seconds late, still inside the default 120-second grace window.
+        let now = scheduled + Duration::seconds(40);
+        assert_eq!(scheduler.claim_due(now).await.unwrap().len(), 1);
+        let rearmed = scheduler.get_job(&job.id).await.unwrap().unwrap();
+        let rearmed_at = rearmed.next_run_at.parse::<DateTime<Utc>>().unwrap();
+        let expected = scheduled + Duration::minutes(1);
+        assert!(
+            (rearmed_at - expected).num_milliseconds().abs() < 1_000,
+            "the next run must keep the original one-minute phase: {rearmed_at} != {expected}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backlog_is_claimed_up_to_the_configured_parallelism() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix-parallel.db")).unwrap();
+        let config = SchedulerConfig {
+            max_parallel_jobs: 2,
+            catch_up_missed: false,
+            ..SchedulerConfig::default()
+        };
+        let scheduler = Scheduler::new(store, config);
+        for _ in 0..3 {
+            scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        }
+        let future = Utc::now() + Duration::minutes(10);
+        assert_eq!(scheduler.claim_due(future).await.unwrap().len(), 2);
     }
 }

@@ -166,6 +166,7 @@ impl Preflight {
         }
         let now = Utc::now();
         let mut unreachable: Vec<String> = Vec::new();
+        let mut any_alive = false;
         for endpoint in targeted {
             let cached = self
                 .cache
@@ -174,10 +175,27 @@ impl Preflight {
                 .get(&endpoint.address)
                 .copied();
             let alive = match cached {
-                Some((reachable, at)) if (now - at).num_seconds() < PREFLIGHT_CACHE_SECONDS => {
-                    reachable
+                Some((reachable, at)) => {
+                    // Negative results expire quickly: a provider that comes
+                    // back after a brief outage must not keep skipping jobs
+                    // for the full (five-minute) positive cache lifetime.
+                    let ttl = if reachable {
+                        PREFLIGHT_CACHE_SECONDS
+                    } else {
+                        PREFLIGHT_FAILURE_CACHE_SECONDS
+                    };
+                    if (now - at).num_seconds() < ttl {
+                        reachable
+                    } else {
+                        let reachable = probe_local_endpoint(endpoint).await;
+                        self.cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .insert(endpoint.address.clone(), (reachable, now));
+                        reachable
+                    }
                 }
-                _ => {
+                None => {
                     let reachable = probe_local_endpoint(endpoint).await;
                     self.cache
                         .lock()
@@ -186,11 +204,15 @@ impl Preflight {
                     reachable
                 }
             };
-            if !alive {
+            if alive {
+                any_alive = true;
+            } else {
                 unreachable.push(format!("{} ({})", endpoint.provider, endpoint.base_url));
             }
         }
-        if unreachable.is_empty() {
+        // The model is serviceable when at least one endpoint that advertises
+        // it is reachable; one dead alias must not skip every job for it.
+        if any_alive || unreachable.is_empty() {
             return Ok(());
         }
         Err(format!(
@@ -639,6 +661,10 @@ pub fn stagger_offset(job_id: &str, window: Duration) -> Duration {
 }
 
 pub const PREFLIGHT_CACHE_SECONDS: i64 = 300;
+
+/// Negative probes are deliberately short-lived: a 30-second blip at a 30s
+/// job cadence used to produce ten cached skips and auto-disable the job.
+pub const PREFLIGHT_FAILURE_CACHE_SECONDS: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalEndpoint {
@@ -1450,6 +1476,54 @@ mod tests {
         assert!(error.contains("ollama"));
         assert!(error.contains("job-model"));
         assert!(!error.contains("another-local"));
+    }
+
+    #[tokio::test]
+    async fn one_reachable_alias_is_enough_to_service_a_model() {
+        use crate::automations::service::{LocalEndpoint, Preflight};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let alive = LocalEndpoint {
+            provider: "alive".into(),
+            base_url: format!("http://{address}"),
+            address: address.clone(),
+            model_ids: vec!["shared-model".into()],
+        };
+        let dead = LocalEndpoint {
+            provider: "dead".into(),
+            base_url: "http://127.0.0.1:1".into(),
+            address: "127.0.0.1:1".into(),
+            model_ids: vec!["shared-model".into()],
+        };
+        let preflight = Preflight::new(vec![dead, alive]);
+        assert!(
+            preflight.check_for_model(Some("shared-model")).await.is_ok(),
+            "a dead alias must not skip a job whose model is served elsewhere"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cached_unreachable_endpoint_is_reprobed_after_the_short_ttl() {
+        use crate::automations::service::{LocalEndpoint, Preflight};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let endpoint = LocalEndpoint {
+            provider: "recovered".into(),
+            base_url: format!("http://{address}"),
+            address: address.clone(),
+            model_ids: vec!["recovered-model".into()],
+        };
+        let preflight = Preflight::new(vec![endpoint]);
+        preflight.cache.lock().unwrap().insert(
+            address.clone(),
+            (false, Utc::now() - Duration::seconds(PREFLIGHT_FAILURE_CACHE_SECONDS + 1)),
+        );
+        assert!(preflight
+            .check_for_model(Some("recovered-model"))
+            .await
+            .is_ok());
     }
 
     #[tokio::test]

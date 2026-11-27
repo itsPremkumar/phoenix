@@ -402,28 +402,22 @@ impl AgentTaskExecutor {
         }
 
         if let Some(state) = self.task_swarm_budget(task_id).await? {
-            let existing = self
+            let mut meters = self
                 .swarm_budgets
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&state.swarm_id)
-                .cloned();
-            let meter = if let Some(existing) = existing {
-                existing
-            } else {
-                let initialized = std::sync::Arc::new(phoenix_core::BudgetTracker::from_snapshot(
-                    state.budget,
-                    state.snapshot,
-                ));
-                let mut meters = self
-                    .swarm_budgets
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                meters
-                    .entry(state.swarm_id)
-                    .or_insert_with(|| initialized)
-                    .clone()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let meter = match meters.get(&state.swarm_id).cloned() {
+                Some(existing) => existing,
+                None => cached_budget_meter(
+                    &mut meters,
+                    state.swarm_id,
+                    std::sync::Arc::new(phoenix_core::BudgetTracker::from_snapshot(
+                        state.budget,
+                        state.snapshot,
+                    )),
+                ),
             };
+            drop(meters);
             runner = runner.with_budget_observer(meter);
         }
         Ok(runner)
@@ -501,6 +495,9 @@ impl AgentTaskExecutor {
                 .as_deref()
                 .unwrap_or("(none recorded)"),
         );
+        if cancellation.is_cancelled() {
+            return Err(PhoenixError::Cancelled);
+        }
         let thread_id = ThreadId::new();
         self.store
             .create_thread(
@@ -509,14 +506,17 @@ impl AgentTaskExecutor {
                 None,
             )
             .await?;
-        let review = self
-            .agent
-            .execute_turn(thread_id, &prompt)
-            .await
-            .map(|row| output_text(&row))
-            .unwrap_or_default();
-        let _ = &cancellation;
-        Ok(review.trim().to_ascii_uppercase().starts_with("APPROVED"))
+        // A reviewer outage is a transient execution error, not a rejection.
+        // Swallowing it fabricated a "rejected" report and parked the task in
+        // `verifying` forever (the parked report has no auto-review opt-in).
+        let review = self.agent.execute_turn(thread_id, &prompt).await?;
+        if cancellation.is_cancelled() {
+            return Err(PhoenixError::Cancelled);
+        }
+        Ok(output_text(&review)
+            .trim()
+            .to_ascii_uppercase()
+            .starts_with("APPROVED"))
     }
 }
 
@@ -584,12 +584,46 @@ pub struct WorkerSummary {
     pub tasks_cancelled: u64,
     pub attempts_failed: u64,
     pub claim_errors: u64,
+    /// Current consecutive-claim-failure streak driving the backoff. Reset to
+    /// zero by any successful poll so a transient error cannot pin the worker
+    /// at the ceiling forever.
+    pub claim_backoff_streak: u32,
     /// Parked low-risk tasks resolved by the bounded auto-review sweep.
     pub tasks_auto_reviewed: u64,
 }
 
 const CLAIM_BACKOFF_FLOOR_MS: u64 = 50;
 const CLAIM_BACKOFF_CEILING_MS: u64 = 30_000;
+
+/// In-memory swarm budget meters are a cache, not durable state: a meter is
+/// rebuilt from the swarm's stored snapshot on demand. Bound the cache so a
+/// server running for months does not retain one entry per swarm ever seen.
+const MAX_SWARM_BUDGET_METERS: usize = 256;
+
+fn cached_budget_meter(
+    meters: &mut std::collections::HashMap<String, std::sync::Arc<phoenix_core::BudgetTracker>>,
+    swarm_id: String,
+    initialized: std::sync::Arc<phoenix_core::BudgetTracker>,
+) -> std::sync::Arc<phoenix_core::BudgetTracker> {
+    if let Some(existing) = meters.get(&swarm_id) {
+        return existing.clone();
+    }
+    if meters.len() >= MAX_SWARM_BUDGET_METERS {
+        // Only evict meters nobody is using: a live runner holds an Arc and
+        // must keep sharing its accounting for the rest of the turn.
+        let idle = meters
+            .iter()
+            .find(|(_, meter)| std::sync::Arc::strong_count(meter) == 1)
+            .map(|(id, _)| id.clone());
+        match idle {
+            Some(id) => {
+                meters.remove(&id);
+            }
+            None => return initialized,
+        }
+    }
+    meters.entry(swarm_id).or_insert(initialized).clone()
+}
 
 /// Bounded, deterministic backoff for a transient task-claim failure. It never
 /// exceeds the poll interval (capped) so a failing database cannot turn the
@@ -666,6 +700,9 @@ const AUTO_REVIEW_MAX_ATTEMPTS_CEILING: u32 = 10;
 pub const AUTO_REVIEW_REVIEWER: &str = "phoenix.auto-review";
 const AUTO_REVIEW_BATCH_LIMIT: usize = 64;
 const AUTO_REVIEW_EVENT_LIMIT: usize = 256;
+/// The sweep scans up to `AUTO_REVIEW_BATCH_LIMIT` tasks and their event
+/// journals; running it on every fast worker poll would hammer the database.
+const AUTO_REVIEW_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A parked task is eligible only when the verification report *explicitly*
 /// opts in with `{"auto_review":{"eligible":true,"risk":"low"}}`.
@@ -1010,7 +1047,14 @@ impl TaskScheduler {
                     return match result {
                         Ok(message) => Ok(message),
                         Err(error) => {
-                            let _ = self.fail(task_id, worker_id, &error.to_string()).await;
+                            if !matches!(error, PhoenixError::Cancelled) {
+                                if let Err(fail_error) =
+                                    self.fail(task_id, worker_id, &error.to_string()).await
+                                {
+                                    tracing::warn!(%fail_error, %error,
+                                        "a failed task attempt could not be recorded");
+                                }
+                            }
                             Err(error)
                         }
                     };
@@ -1069,22 +1113,38 @@ impl TaskScheduler {
         let worker_shutdown = shutdown.child_token();
         let mut tasks = JoinSet::new();
         let mut summary = WorkerSummary::default();
+        // Consecutive transient claim failures drive the backoff. The
+        // cumulative `claim_errors` counter is an audit total and must never
+        // feed the backoff: without this separate streak a single DB blip
+        // leaves the worker polling at the ceiling for the rest of its life.
+        let mut claim_streak = 0u32;
+        // Sweep immediately, then at a bounded cadence independent of the
+        // (much faster) task poll interval.
+        let mut last_auto_review = std::time::Instant::now()
+            .checked_sub(AUTO_REVIEW_SWEEP_INTERVAL)
+            .unwrap_or_else(std::time::Instant::now);
         let mut poll = tokio::time::interval(poll_interval);
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
-            match self.auto_review_stuck_tasks().await {
-                Ok(reviewed) => {
-                    summary.tasks_auto_reviewed = summary.tasks_auto_reviewed.saturating_add(reviewed)
+            if last_auto_review.elapsed() >= AUTO_REVIEW_SWEEP_INTERVAL {
+                last_auto_review = std::time::Instant::now();
+                match self.auto_review_stuck_tasks().await {
+                    Ok(reviewed) => {
+                        summary.tasks_auto_reviewed =
+                            summary.tasks_auto_reviewed.saturating_add(reviewed)
+                    }
+                    Err(error) => tracing::warn!(%error,
+                        "auto-review sweep was skipped after a policy or repository error"),
                 }
-                Err(error) => tracing::warn!(%error,
-                    "auto-review sweep was skipped after a policy or repository error"),
             }
             while !worker_shutdown.is_cancelled() && tasks.len() < self.max_concurrency {
                 match self.claim(&worker_id).await {
                     Err(error) => {
                         summary.claim_errors = summary.claim_errors.saturating_add(1);
-                        let backoff = bounded_claim_backoff(summary.claim_errors, poll_interval);
+                        claim_streak = claim_streak.saturating_add(1);
+                        summary.claim_backoff_streak = claim_streak;
+                        let backoff = bounded_claim_backoff(claim_streak.into(), poll_interval);
                         // Structured audit log: the error class is explicit and
                         // this worker stays alive after a transient DB error.
                         tracing::warn!(
@@ -1102,6 +1162,8 @@ impl TaskScheduler {
                         break;
                     }
                     Ok(Some(claim)) => {
+                        claim_streak = 0;
+                        summary.claim_backoff_streak = 0;
                         summary.claims_started = summary.claims_started.saturating_add(1);
                         let scheduler = self.clone();
                         let worker = worker_id.clone();
@@ -1113,7 +1175,11 @@ impl TaskScheduler {
                                 .await
                         });
                     }
-                    Ok(None) => break,
+                    Ok(None) => {
+                        claim_streak = 0;
+                        summary.claim_backoff_streak = 0;
+                        break;
+                    }
                 }
             }
 
@@ -1331,6 +1397,12 @@ impl TaskScheduler {
         };
 
         if let Err(error) = work_result {
+            // An external shutdown cancels the child token; that is not a task
+            // failure. Recording it as one burns an attempt on every graceful
+            // restart of the server.
+            if matches!(error, PhoenixError::Cancelled) {
+                return Ok(ClaimOutcome::Cancelled);
+            }
             if self
                 .tasks
                 .task_cancellation_requested(task_id, worker_id, attempt)
@@ -2550,6 +2622,31 @@ mod tests {
     }
 
     #[test]
+    fn swarm_budget_meter_cache_is_bounded() {
+        let mut meters = std::collections::HashMap::new();
+        for index in 0..(MAX_SWARM_BUDGET_METERS + 5) {
+            cached_budget_meter(
+                &mut meters,
+                format!("swarm-{index}"),
+                std::sync::Arc::new(phoenix_core::BudgetTracker::new(Budget::default())),
+            );
+        }
+        assert!(meters.len() <= MAX_SWARM_BUDGET_METERS);
+        let cached = meters.values().next().cloned().expect("a cached meter");
+        let key = meters
+            .iter()
+            .find(|(_, value)| std::sync::Arc::ptr_eq(value, &cached))
+            .map(|(key, _)| key.clone())
+            .expect("the key for the cached meter");
+        let reused = cached_budget_meter(
+            &mut meters,
+            key,
+            std::sync::Arc::new(phoenix_core::BudgetTracker::new(Budget::default())),
+        );
+        assert!(std::sync::Arc::ptr_eq(&cached, &reused));
+    }
+
+    #[test]
     fn claim_backoff_grows_but_never_exceeds_bounds() {
         let poll = Duration::from_millis(25);
         let first = bounded_claim_backoff(1, poll);
@@ -2640,6 +2737,9 @@ mod tests {
         let summary = worker.await.unwrap().unwrap();
         assert_eq!(summary.claim_errors, 1);
         assert_eq!(summary.tasks_completed, 1);
+        // The audit counter stays at one, but the backoff streak must have
+        // reset: a transient failure must not pin the worker at the ceiling.
+        assert_eq!(summary.claim_backoff_streak, 0);
     }
 
     use phoenix_storage_surrealdb::{TaskEventRow, TaskRepository};

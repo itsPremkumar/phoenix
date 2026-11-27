@@ -173,7 +173,15 @@ impl GoalEngine {
                     }),
                 None => true,
             };
-        status.goals = self.store.autopilot_list(200).await.unwrap_or_default();
+        match self.store.autopilot_list(200).await {
+            Ok(goals) => status.goals = goals,
+            Err(error) => {
+                // Keep the last known goals and disclose the failure instead of
+                // reporting an empty fleet as if the store had answered.
+                status.last_tick_note = Some(format!("goal list unavailable: {error}"));
+                tracing::warn!(%error, "the autopilot goal list could not be read");
+            }
+        }
         status
     }
 
@@ -718,18 +726,39 @@ impl GoalEngine {
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
         let graph = self.tasks.list_goal_task_graph_rows(goal_id).await?;
         let edges = self.tasks.list_goal_task_dependency_edges(goal_id).await?;
-        let tasks: Vec<TaskObservation> = graph
-            .iter()
-            .map(|task| TaskObservation {
+        let mut tasks: Vec<TaskObservation> = Vec::with_capacity(graph.len());
+        for task in &graph {
+            // The graph projection carries neither `max_attempts` nor `error`.
+            // Reading them from the stored task for failures is what makes
+            // `is_exhausted()` and the repair reason reflect reality; the
+            // previous literals made every task look like a 2-attempt task
+            // with no recorded cause.
+            let (max_attempts, error) = if task.state.eq_ignore_ascii_case("failed") {
+                match TaskId::from_str(&task.id) {
+                    Ok(id) => match self.tasks.get_task(id).await {
+                        Ok(Some(row)) => (row.max_attempts, row.error.clone()),
+                        Ok(None) => (2, None),
+                        Err(error) => {
+                            tracing::warn!(task = %task.id, %error,
+                                "the failed task's retry budget could not be read");
+                            (2, None)
+                        }
+                    },
+                    Err(_) => (2, None),
+                }
+            } else {
+                (2, None)
+            };
+            tasks.push(TaskObservation {
                 id: task.id.clone(),
                 title: task.title.clone(),
                 state: phoenix_core::TaskState::parse(&task.state)
                     .unwrap_or(phoenix_core::TaskState::Blocked),
                 attempts: task.attempts,
-                max_attempts: 2,
-                error: None,
-            })
-            .collect();
+                max_attempts,
+                error,
+            });
+        }
         let (_, replans) = self
             .store
             .autopilot_bump(&row.goal_id, false, false)
