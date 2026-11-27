@@ -53,6 +53,13 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   const [rechecking, setRechecking] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
 
+  // The timeline is thread-scoped, so only the currently rendered thread may
+  // publish a fetch result. Updated during render (not in an effect) so even a
+  // late interval tick captured from the previous thread is rejected before it
+  // starts a request that could land after the new thread's data.
+  const currentThreadRef = React.useRef(threadId);
+  currentThreadRef.current = threadId;
+
   // A thread change invalidates the previous thread's timeline; keeping it would
   // show one conversation's outage inside another's, which is the same class of
   // bug as a stale thread's messages surviving navigation.
@@ -62,11 +69,17 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   }, [threadId]);
 
   const load = React.useCallback(async () => {
-    if (!threadId) return;
+    if (!threadId || currentThreadRef.current !== threadId) return;
     try {
-      setData(await fetchThreadNetworkWaits(threadId));
+      const result = await fetchThreadNetworkWaits(threadId);
+      // The reset effect already cleared the previous thread's timeline. A
+      // response that lands after navigation must not resurrect it inside the
+      // new conversation, so the guard is re-checked after the await as well.
+      if (currentThreadRef.current !== threadId) return;
+      setData(result);
       setError(null);
     } catch (err) {
+      if (currentThreadRef.current !== threadId) return;
       // Kept as an error rather than resolved to an empty timeline: "this chat
       // never lost its internet" and "we could not read whether it did" are
       // opposite answers, and the bubble exists to answer the first honestly.
@@ -147,9 +160,15 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
                   </span>
                 ) : null}
 
-                {bubble.kind === "waiting" && !bubble.unbounded ? (
+                {/* Only an explicit `false` is a declared deadline. `null` is
+                    "not reported", so it must never be painted as bounded. */}
+                {bubble.kind === "waiting" && bubble.unbounded === false ? (
                   <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
                     bounded by this deployment
+                  </span>
+                ) : bubble.kind === "waiting" && bubble.unbounded === null ? (
+                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    give-up policy not reported
                   </span>
                 ) : null}
               </div>

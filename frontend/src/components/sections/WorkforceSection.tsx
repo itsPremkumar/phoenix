@@ -185,9 +185,12 @@ function PresenceTab(props: {
   onOpenProjectDetails?: (projectId: string) => void;
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectId, setProjectId] = useState("");
   useEffect(() => {
+    let live = true;
     listProjects().then((p) => {
+      if (!live) return;
       setProjects(p.map((x) => ({ id: x.id, name: x.name })));
       // The focused project wins over the first one, but only if the server
       // actually lists it. A focused id the server does not have (a deleted
@@ -195,7 +198,15 @@ function PresenceTab(props: {
       const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
       if (focused) setProjectId(props.focusedProjectId as string);
       else if (p[0]) setProjectId(p[0].id);
-    }).catch(() => setProjects([]));
+      setProjectsError(null);
+    }).catch((e) => {
+      if (!live) return;
+      // An empty picker is "unavailable", not "this owner has no projects".
+      // Keeping the failure separate lets the tab say which answer it has.
+      setProjects([]);
+      setProjectsError(errMsg(e));
+    });
+    return () => { live = false; };
   }, [props.focusedProjectId]);
   const presence = useAsync<PresenceMember[]>(
     () => (projectId ? fetchPresence(projectId) : Promise.resolve([])),
@@ -208,6 +219,13 @@ function PresenceTab(props: {
 
   return (
     <div className="grid gap-3 md:grid-cols-2">
+      {projectsError && (
+        <div className="md:col-span-2">
+          <ErrorBox
+            message={`Projects could not be listed — the empty picker below is not a claim that none exist. (${projectsError})`}
+          />
+        </div>
+      )}
       <Panel title="Project presence" hint="Who is on the project and what they hold."
         actions={
           <span className="inline-flex items-center gap-1.5">

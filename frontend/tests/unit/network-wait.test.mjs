@@ -195,6 +195,43 @@ test("a bounded deployment discloses that it will give up, rather than promising
   assert.match(bubble.detail, /gives up after a set number of attempts/);
 });
 
+test("an undeclared give-up policy stays a third state — no invented deadline", () => {
+  // `bounded: null` means "this deployment did not say". The derivation used to
+  // coerce it to false, which made an open wait promise a deadline nobody had
+  // declared. `waitUnbounded` already answered null in the tests but was never
+  // called by the production derivation.
+  const [bubble] = networkWaitTimeline(
+    toThreadNetworkWaits(payload({ bounded: null })),
+    false,
+    Date.parse(BACK),
+  );
+  assert.equal(bubble.kind, "waiting");
+  assert.equal(bubble.unbounded, null, "null must reach the view, not be snapped to false");
+  assert.doesNotMatch(bubble.detail, /gives up after a set number of attempts/);
+  assert.match(bubble.detail, /has not reported/i);
+  assert.match(bubble.title2, /did not declare a policy/);
+});
+
+test("the bubble only paints a deadline badge for an explicit bounded policy", () => {
+  const src = read("../../src/components/NetworkWaitBubbles.tsx");
+  assert.match(src, /bubble\.unbounded === false/, "the bounded badge must not render for a null policy");
+  assert.match(src, /give-up policy not reported/, "the unknown policy is disclosed in words");
+});
+
+test("a thread change invalidates in-flight timeline reads before they can publish", () => {
+  const src = read("../../src/components/NetworkWaitBubbles.tsx");
+  // A stale response from the previous thread used to overwrite the new
+  // thread's data after the reset effect ran. Both the pre-flight and
+  // post-await guards are required: the first rejects a late interval tick,
+  // the second rejects a response that lands after navigation.
+  assert.match(src, /currentThreadRef\.current = threadId/);
+  assert.equal(
+    (src.match(/currentThreadRef\.current !== threadId/g) || []).length,
+    3,
+    "pre-flight, post-await and error paths must all reject a stale thread",
+  );
+});
+
 test("a settled wait shows BOTH timestamps and the measured duration", () => {
   const mapped = toThreadNetworkWaits({
     reported: true,

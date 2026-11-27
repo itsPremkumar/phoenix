@@ -31,12 +31,12 @@ export interface NetworkWaitBubble {
   /** Resume attempts so far. `null` when the server did not report one. */
   attempts: number | null;
   /**
-   * Whether this deployment will ever give up on the wait.
-   *
-   * `false` is the load-bearing value: it is what lets the bubble say "for as
-   * long as it takes" instead of hinting at a deadline it cannot know.
+   * Whether the deployment waits indefinitely. `true` lets the bubble say "for
+   * as long as it takes"; `false` discloses a declared give-up limit; `null`
+   * means the deployment did not report a policy and must never be snapped to
+   * `false` (which promises a deadline nobody declared).
    */
-  unbounded: boolean;
+  unbounded: boolean | null;
   tone: "amber" | "green" | "red" | "gray";
   /** Tooltip naming the routes behind every figure in this bubble. */
   title2: string;
@@ -100,7 +100,7 @@ function isOpen(wait: ThreadNetworkWait): boolean {
  * client-computed "5m 22s" an hour later would be this browser's arithmetic
  * presented as the runtime's.
  */
-export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: boolean; nowMs: number }): NetworkWaitBubble {
+export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: boolean | null; nowMs: number }): NetworkWaitBubble {
   const { unbounded, nowMs } = opts;
   const lostAt = formatClock(wait.first_waited_at);
   const stamp = lostAt ?? STAMP_UNREADABLE;
@@ -109,9 +109,11 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
     return {
       kind: "waiting",
       title: "Connectivity lost",
-      detail: unbounded
+      detail: unbounded === true
         ? "I'm waiting for the internet to come back. Nothing was lost — I'll pick this up automatically as soon as it does, for as long as it takes."
-        : "I'm waiting for the internet to come back and will resume automatically. This deployment gives up after a set number of attempts.",
+        : unbounded === false
+          ? "I'm waiting for the internet to come back and will resume automatically. This deployment gives up after a set number of attempts."
+          : "I'm waiting for the internet to come back and will resume automatically. This deployment has not reported whether it will give up after a set number of attempts.",
       lostAt,
       backAt: null,
       waited: liveElapsed(wait.first_waited_at, nowMs),
@@ -120,7 +122,7 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
       tone: "amber",
       title2:
         `Recorded by ${ROUTE}. first_waited_at is when the link died; the counter is this browser's clock since then, ` +
-        "not a server measurement. `bounded: false` means this deployment never gives up on a parked session.",
+        "not a server measurement. `bounded: false` means this deployment never gives up on a parked session; `bounded: null` means it did not declare a policy.",
     };
   }
 
@@ -219,7 +221,7 @@ export function networkWaitTimeline(
         backAt: null,
         waited: null,
         attempts: null,
-        unbounded: false,
+        unbounded: null,
         tone: "gray",
         title2: `${ROUTE} did not answer with a timeline. This is NOT a measurement that no outage occurred.`,
       },
@@ -239,7 +241,7 @@ export function networkWaitTimeline(
         backAt: null,
         waited: null,
         attempts: null,
-        unbounded: false,
+        unbounded: null,
         tone: "gray",
         title2: `${ROUTE} reported reason \`${data.reason || "none"}\`. No park was recorded, which is NOT the same as no outage happening.`,
       },
@@ -250,7 +252,10 @@ export function networkWaitTimeline(
     return [];
   }
 
-  const unbounded = data.bounded === false;
+  // Use the same tri-state derivation the tests pin, not a boolean coercion:
+  // `bounded: null` is "did not say", which must reach the bubble as null so it
+  // cannot render a deadline this deployment never declared.
+  const unbounded = waitUnbounded(data);
   return data.waits.map((wait) => networkWaitBubble(wait, { unbounded, nowMs }));
 }
 

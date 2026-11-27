@@ -361,6 +361,21 @@ export function MemorySection() {
 
   const [dueIntentions, setDueIntentions] = useState<SubstrateRecord[]>([]);
   const [parametricEntries, setParametricEntries] = useState<ParametricRegistryItem[]>([]);
+  // Per-card read failures. A failed read here used to collapse into []/null,
+  // so an unreachable route rendered as an empty blackboard, "0 models", or
+  // "0 due" — the opposite of what the route actually reported.
+  type AuxErrors = {
+    blackboard: string | null;
+    due: string | null;
+    parametric: string | null;
+    watermark: string | null;
+  };
+  const [auxErrors, setAuxErrors] = useState<AuxErrors>({
+    blackboard: null,
+    due: null,
+    parametric: null,
+    watermark: null,
+  });
   const [paramModelId, setParamModelId] = useState("");
   const [paramModelName, setParamModelName] = useState("");
   const [paramProvider, setParamProvider] = useState("");
@@ -435,20 +450,34 @@ export function MemorySection() {
   };
 
   const loadSubstrateAuxiliary = async () => {
-    try {
-      const [bb, due, param, wmRes] = await Promise.all([
-        fetchBlackboardSection(bbSection).catch(() => []),
-        fetchDueIntentions().catch(() => []),
-        fetchParametricRegistry().catch(() => []),
-        fetchLifecycleWatermark(watermarkOwner.trim() || undefined).catch(() => null),
-      ]);
-      setBbEntries(bb);
-      setDueIntentions(due);
-      setParametricEntries(param);
-      setLifecycleWatermark(wmRes?.watermark ?? null);
-    } catch {
-      // Handled per-card
-    }
+    // Each card is settled independently: one unreachable route must not turn
+    // the other cards' real answers into an empty view, and the empty value is
+    // installed ONLY alongside the disclosed reason it is being shown.
+    const settle = async <T,>(
+      read: () => Promise<T>,
+      key: keyof AuxErrors,
+      onValue: (value: T) => void,
+      empty: T,
+    ) => {
+      try {
+        onValue(await read());
+        setAuxErrors((prev) => ({ ...prev, [key]: null }));
+      } catch (e) {
+        onValue(empty);
+        setAuxErrors((prev) => ({ ...prev, [key]: errMsg(e) }));
+      }
+    };
+    await Promise.all([
+      settle(() => fetchBlackboardSection(bbSection), "blackboard", setBbEntries, []),
+      settle(() => fetchDueIntentions(), "due", setDueIntentions, []),
+      settle(() => fetchParametricRegistry(), "parametric", setParametricEntries, []),
+      settle(
+        () => fetchLifecycleWatermark(watermarkOwner.trim() || undefined),
+        "watermark",
+        (res) => setLifecycleWatermark(res?.watermark ?? null),
+        null,
+      ),
+    ]);
   };
 
   const loadWatermark = async () => {
@@ -466,8 +495,11 @@ export function MemorySection() {
   const loadDueIntentionsList = async () => {
     try {
       setDueIntentions(await fetchDueIntentions());
+      setAuxErrors((prev) => ({ ...prev, due: null }));
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      // This refresh belongs to the due-intentions card, not to the substrate
+      // records card: writing it to `substrateError` blamed the wrong read.
+      setAuxErrors((prev) => ({ ...prev, due: errMsg(e) }));
     }
   };
 
@@ -1830,7 +1862,12 @@ export function MemorySection() {
                       Post
                     </Btn>
                   </div>
-                  {bbEntries.length === 0 ? (
+                  {auxErrors.blackboard ? (
+                    <ErrorBox
+                      message={`Blackboard section could not be read — shown empty, not confirmed empty. (${auxErrors.blackboard})`}
+                      onRetry={() => void loadSubstrateAuxiliary()}
+                    />
+                  ) : bbEntries.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground">No live entries in section “{bbSection}”.</p>
                   ) : (
                     <ul className="space-y-1">
@@ -1850,8 +1887,16 @@ export function MemorySection() {
                 <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-medium">Parametric model registry</h3>
-                    <Badge tone="blue">{parametricEntries.length} models</Badge>
+                    <Badge tone={auxErrors.parametric ? "gray" : "blue"}>
+                      {auxErrors.parametric ? "not reported" : `${parametricEntries.length} models`}
+                    </Badge>
                   </div>
+                  {auxErrors.parametric && (
+                    <ErrorBox
+                      message={`Parametric registry could not be read — not confirmed empty. (${auxErrors.parametric})`}
+                      onRetry={() => void loadSubstrateAuxiliary()}
+                    />
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       value={paramModelId}
@@ -2064,7 +2109,12 @@ export function MemorySection() {
                     </Btn>
                   </div>
 
-                  {dueIntentions.length === 0 ? (
+                  {auxErrors.due ? (
+                    <ErrorBox
+                      message={`Due intentions could not be read — not confirmed empty. (${auxErrors.due})`}
+                      onRetry={() => void loadDueIntentionsList()}
+                    />
+                  ) : dueIntentions.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
                       No due prospective intentions pending at this time.
                     </p>
