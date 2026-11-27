@@ -28,6 +28,21 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
+
+/// S-13: a failed audit write must be visible. The agent never lets an audit
+/// failure mask the primary run outcome, but it also must not drop the error
+/// silently — bounded retries have already been attempted by the recorder.
+trait AuditWriteExt {
+    fn log_if_failed(self, event: &str);
+}
+
+impl AuditWriteExt for std::result::Result<i64, PhoenixError> {
+    fn log_if_failed(self, event: &str) {
+        if let Err(error) = self {
+            tracing::warn!(%error, event, "an audit event could not be recorded");
+        }
+    }
+}
 use selfheal::{SelfHealAction, SelfHealContext};
 use phoenix_storage_surrealdb::memory_substrate::{
     DEFAULT_CONFIDENCE as HEURISTIC_CONFIDENCE, DEFAULT_SALIENCE as HEURISTIC_SALIENCE,
@@ -5844,7 +5859,8 @@ impl AgentRunner {
                             .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
-                    .await;
+                    .await
+                    .log_if_failed("run_finished");
                 Ok(row)
             }
             Err(error) => {
@@ -5881,7 +5897,8 @@ impl AgentRunner {
                             .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
-                    .await;
+                    .await
+                    .log_if_failed("run_finished_failure");
                 Err(error)
             }
         }
@@ -6396,7 +6413,8 @@ impl AgentRunner {
                     .as_ref()
                     .map(|identity| identity.agent_id.to_string()),
             )
-            .await;
+            .await
+            .log_if_failed("run_started");
         if self
             .runs()
             .get_run(run_id)
@@ -6492,7 +6510,8 @@ impl AgentRunner {
                             .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
-                    .await;
+                    .await
+                    .log_if_failed("run_finished");
                 self.run_session_end_hook(thread_id, run_id, mode, "completed")
                     .await;
                 Ok(row)
@@ -6555,7 +6574,8 @@ impl AgentRunner {
                             .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
-                    .await;
+                    .await
+                    .log_if_failed("run_finished_failure");
                 Err(error)
             }
         }
@@ -7680,7 +7700,8 @@ impl AgentRunner {
                             .as_ref()
                             .map(|identity| identity.agent_id.to_string()),
                     )
-                    .await;
+                    .await
+                    .log_if_failed("tool_started");
                 if let Some(events) = events.as_ref() {
                     if events
                         .send(AgentStreamEvent::ToolCallStarted {
@@ -7839,7 +7860,8 @@ impl AgentRunner {
                             .as_ref()
                             .map(|identity| identity.agent_id.to_string()),
                     )
-                    .await;
+                    .await
+                    .log_if_failed("tool_finished");
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
                         append_turn_diff_event(self.runs(), run_id, &unified).await?;
