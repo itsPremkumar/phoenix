@@ -3,7 +3,7 @@
 
     DEFINE TABLE IF NOT EXISTS delegation_route SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE delegation_route TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE delegation_route TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE delegation_route TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE delegation_route TYPE string;
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE delegation_route TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS child_run_id ON TABLE delegation_route TYPE option<string>;

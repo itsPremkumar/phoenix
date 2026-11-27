@@ -8,8 +8,32 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-# Public bootstrap default; operator-overridable for forks and mirrors.
-$RepoSlug = if ($env:PHOENIX_REPO_SLUG) { $env:PHOENIX_REPO_SLUG } else { "itsPremkumar/phoenix" }
+# The repository slug is never embedded here. It comes from the operator's
+# PHOENIX_REPO_SLUG override or the checked-in config/repo.json; fail closed
+# instead of fetching shared helpers from the upstream repository in a fork.
+function Resolve-PhoenixRepoSlug {
+    $override = $env:PHOENIX_REPO_SLUG
+    if (-not [string]::IsNullOrWhiteSpace($override)) { return $override.Trim() }
+    $candidates = @((Join-Path $PWD 'config/repo.json'))
+    if ($PSScriptRoot) {
+        $candidates += (Join-Path $PSScriptRoot 'config/repo.json')
+        $candidates += (Join-Path $PSScriptRoot '../config/repo.json')
+        $candidates += (Join-Path $PSScriptRoot '../../config/repo.json')
+    }
+    foreach ($candidate in $candidates) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $metadata = Get-Content -Raw -LiteralPath $candidate | ConvertFrom-Json
+            if ($metadata -and -not [string]::IsNullOrWhiteSpace($metadata.slug)) {
+                return $metadata.slug.Trim()
+            }
+        } catch {
+            Write-Warning "Could not read the repository slug from $candidate : $_"
+        }
+    }
+    throw 'Phoenix repository slug is unknown. Set PHOENIX_REPO_SLUG to owner/repo (e.g. your fork), or install from a Phoenix checkout.'
+}
+$RepoSlug = Resolve-PhoenixRepoSlug
 $RawBase = "https://raw.githubusercontent.com/$RepoSlug/main"
 
 # Shared version/endpoint helpers. This installer is shipped both inside a

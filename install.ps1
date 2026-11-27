@@ -3,13 +3,40 @@
 .SYNOPSIS
   One-line binary installer for Phoenix on Windows.
 .EXAMPLE
-  irm https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.ps1 | iex
+  # The documented bootstrap URL below is the only place the public repository
+  # slug is written down: a fresh machine has no checkout from which to read
+  # config/repo.json. Fork operators must set PHOENIX_REPO_SLUG (or install from
+  # a checkout) so release assets are downloaded from their own repository.
+  #   $env:PHOENIX_REPO_SLUG = 'owner/repo'
+  #   irm https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.ps1 | iex
 #>
 $ErrorActionPreference = 'Stop'
 
-# Repository slug is operator-overridable; the literal is only the public
-# bootstrap default for the one-liner (no checkout exists yet at that point).
-$Repo = if ($env:PHOENIX_REPO_SLUG) { $env:PHOENIX_REPO_SLUG } else { "itsPremkumar/phoenix" }
+# The slug is never embedded in executable code. It comes from the operator's
+# PHOENIX_REPO_SLUG override or the checked-in config/repo.json; fail closed
+# instead of silently downloading a fork's assets from the upstream repository.
+function Resolve-PhoenixRepoSlug {
+    $override = $env:PHOENIX_REPO_SLUG
+    if (-not [string]::IsNullOrWhiteSpace($override)) { return $override.Trim() }
+    $candidates = @((Join-Path $PWD 'config/repo.json'))
+    if ($PSScriptRoot) {
+        $candidates += (Join-Path $PSScriptRoot 'config/repo.json')
+        $candidates += (Join-Path $PSScriptRoot '../config/repo.json')
+    }
+    foreach ($candidate in $candidates) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $metadata = Get-Content -Raw -LiteralPath $candidate | ConvertFrom-Json
+            if ($metadata -and -not [string]::IsNullOrWhiteSpace($metadata.slug)) {
+                return $metadata.slug.Trim()
+            }
+        } catch {
+            Write-Warning "Could not read the repository slug from $candidate : $_"
+        }
+    }
+    throw 'Phoenix repository slug is unknown. Set PHOENIX_REPO_SLUG to owner/repo (e.g. your fork), or run the installer from a Phoenix checkout.'
+}
+$Repo = Resolve-PhoenixRepoSlug
 
 # Load the shared endpoint/version helpers. From a checkout the local copy is
 # used; the published one-liner (`irm .../install.ps1 | iex`) has no checkout,

@@ -39,7 +39,7 @@
 
     DEFINE TABLE IF NOT EXISTS memory_item_archive SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_item_archive TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_item_archive TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_item_archive TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_item_archive TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS content ON TABLE memory_item_archive TYPE string;
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE memory_item_archive TYPE option<array<float>>;
@@ -58,21 +58,21 @@
 -- @phoenix-statement
 
     DEFINE TABLE IF NOT EXISTS decision_grounded_in TYPE RELATION IN project_decision OUT memory_item;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE decision_grounded_in TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE decision_grounded_in TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS role ON TABLE decision_grounded_in TYPE string DEFAULT 'evidence';
     DEFINE FIELD IF NOT EXISTS at ON TABLE decision_grounded_in TYPE datetime;
     DEFINE INDEX IF NOT EXISTS decision_grounded_in_in ON TABLE decision_grounded_in FIELDS in;
     DEFINE INDEX IF NOT EXISTS decision_grounded_in_out ON TABLE decision_grounded_in FIELDS out;
 
     DEFINE TABLE IF NOT EXISTS handoff_grounded_in TYPE RELATION IN project_handoff OUT memory_item;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE handoff_grounded_in TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE handoff_grounded_in TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS role ON TABLE handoff_grounded_in TYPE string DEFAULT 'context';
     DEFINE FIELD IF NOT EXISTS at ON TABLE handoff_grounded_in TYPE datetime;
     DEFINE INDEX IF NOT EXISTS handoff_grounded_in_in ON TABLE handoff_grounded_in FIELDS in;
     DEFINE INDEX IF NOT EXISTS handoff_grounded_in_out ON TABLE handoff_grounded_in FIELDS out;
 
     DEFINE TABLE IF NOT EXISTS company_doc_memory TYPE RELATION IN phoenix_company_document OUT memory_item;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE company_doc_memory TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE company_doc_memory TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS role ON TABLE company_doc_memory TYPE string DEFAULT 'source';
     DEFINE FIELD IF NOT EXISTS at ON TABLE company_doc_memory TYPE datetime;
     DEFINE INDEX IF NOT EXISTS company_doc_memory_in ON TABLE company_doc_memory FIELDS in;
@@ -121,7 +121,7 @@
         DISKANN DIMENSION 384 DIST COSINE TYPE F16;
 
     DEFINE TABLE IF NOT EXISTS graph_entity_uncertain TYPE RELATION IN graph_entity OUT graph_entity;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_uncertain TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_uncertain TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS similarity ON TABLE graph_entity_uncertain TYPE float DEFAULT 0.8;
     DEFINE FIELD IF NOT EXISTS reason ON TABLE graph_entity_uncertain TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS at ON TABLE graph_entity_uncertain TYPE datetime;

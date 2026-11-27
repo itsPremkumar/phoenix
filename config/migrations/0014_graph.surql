@@ -3,7 +3,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_document SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_document TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_document TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_document TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_document TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS title ON TABLE graph_document TYPE string;
     DEFINE FIELD IF NOT EXISTS source_kind ON TABLE graph_document TYPE string DEFAULT 'text';
@@ -21,7 +21,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_chunk SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_chunk TYPE string;
     DEFINE FIELD IF NOT EXISTS ordinal ON TABLE graph_chunk TYPE int;
@@ -44,7 +44,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_chunk_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk_vec TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk_vec TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk_vec TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_chunk_vec TYPE array<float>;
     DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_chunk_vec TYPE option<string>;
@@ -61,7 +61,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_entity SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS name ON TABLE graph_entity TYPE string;
     DEFINE FIELD IF NOT EXISTS normalized_name ON TABLE graph_entity TYPE string;
@@ -102,7 +102,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_entity_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity_vec TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_vec TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity_vec TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_entity_vec TYPE array<float>;
     DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_entity_vec TYPE option<string>;
@@ -119,7 +119,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_rel TYPE RELATION IN graph_entity OUT graph_entity;
     DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_rel TYPE string DEFAULT 'related';
     DEFINE FIELD IF NOT EXISTS fact ON TABLE graph_rel TYPE string;
@@ -152,7 +152,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_rel_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel_vec TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel_vec TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel_vec TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_rel_vec TYPE array<float>;
     DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_rel_vec TYPE option<string>;
@@ -169,7 +169,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_claim SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS claim_id ON TABLE graph_claim TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_claim TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_claim TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_claim TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS subject_id ON TABLE graph_claim TYPE string;
     DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_claim TYPE string;
@@ -184,7 +184,7 @@
 -- @phoenix-statement
 
     DEFINE TABLE IF NOT EXISTS graph_mentions TYPE RELATION IN graph_chunk OUT graph_entity;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_mentions TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_mentions TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_mentions TYPE string DEFAULT 'default';
     
 -- @phoenix-statement
@@ -195,7 +195,7 @@
 
     DEFINE TABLE IF NOT EXISTS graph_community SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_community TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_community TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_community TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_community TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS level ON TABLE graph_community TYPE int DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS parent_id ON TABLE graph_community TYPE option<string>;
@@ -224,7 +224,7 @@
 -- @phoenix-statement
 
     DEFINE TABLE IF NOT EXISTS graph_member TYPE RELATION IN graph_community OUT graph_entity;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_member TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_member TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_member TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS level ON TABLE graph_member TYPE int DEFAULT 0;
     
@@ -234,7 +234,7 @@
         CHANGEFEED 3d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS trace_id ON TABLE graph_query_trace TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_query_trace TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_query_trace TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_query_trace TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS mode ON TABLE graph_query_trace TYPE string;
     DEFINE FIELD IF NOT EXISTS query ON TABLE graph_query_trace TYPE string;

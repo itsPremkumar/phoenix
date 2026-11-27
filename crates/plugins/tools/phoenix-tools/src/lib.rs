@@ -491,7 +491,7 @@ fn clamped_code_mode(config: &ToolPolicyConfig) -> phoenix_code_mode::CodeModeCo
     code_mode
 }
 
-fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
+fn opt_in_web_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
     if config.web_enabled() {
         specs.push(crate::web::search_spec());
@@ -507,6 +507,13 @@ fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     if config.web.enabled && config.web.render_enabled {
         specs.push(crate::web::browse_spec());
     }
+    specs
+}
+
+/// Full builtin catalogue used by the shared registry. The browser family is
+/// part of it so a host can mount it as a plugin bundle (QA-138).
+fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
+    let mut specs = opt_in_web_specs(config);
     if config.browser_enabled {
         specs.extend(browser::specs());
     }
@@ -664,6 +671,24 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
                 reason: Some(reason.into()),
             },
         );
+    }
+    if config.browser_enabled {
+        // Every browser action except `browser_close` is RiskLevel::External.
+        // Registering their specs without granting the policy left only
+        // `browser_close` visible (QA-138). Both the network flag and one rule
+        // per advertised tool are required; `browser::ALL_TOOLS` keeps this in
+        // lockstep with `browser::specs()`.
+        let reason = "the headless browser was explicitly enabled in [tools] browser";
+        policy.allow_network = true;
+        for tool in browser::ALL_TOOLS {
+            policy.rules.insert(
+                (*tool).to_string(),
+                Rule {
+                    action: PolicyAction::Allow,
+                    reason: Some(reason.into()),
+                },
+            );
+        }
     }
     if config.execute_code_enabled {
         policy.rules.insert(
@@ -1145,7 +1170,11 @@ impl ToolRegistry {
             #[cfg(feature = "code-mode")]
             code_mode: clamped_code_mode(config),
             specs: {
-                let mut specs = opt_in_web_and_browser_specs(config);
+                // Browser tools are mounted as a plugin bundle by the host
+                // composition, sourced from the shared `with_policy` registry.
+                // Adding them here as well would make `register_plugin_tool`
+                // reject `browser_navigate` as already registered (QA-138).
+                let mut specs = opt_in_web_specs(config);
                 if config.tool_search.mode != ToolSearchMode::Off {
                     specs.extend(tool_search::bridge_specs());
                 }
@@ -7604,6 +7633,45 @@ mod tests {
     use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    /// QA-138: enabling `[tools] browser` must expose the whole browser family,
+    /// not just the one ReadOnly tool (`browser_close`) that survives a policy
+    /// with network disabled. The check goes through `specs()` (policy-filtered)
+    /// because that is what the agent actually sees.
+    #[test]
+    fn browser_specs_are_policy_visible_only_when_enabled() {
+        let enabled = ToolPolicyConfig {
+            browser_enabled: true,
+            ..Default::default()
+        };
+        let registry = ToolRegistry::with_policy(&enabled).expect("browser registry builds");
+        let visible = registry
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect::<BTreeSet<_>>();
+        for tool in browser::ALL_TOOLS {
+            assert!(
+                visible.contains(*tool),
+                "browser tool `{tool}` must be policy-visible when [tools] browser = true"
+            );
+        }
+        assert!(visible.contains("browser_navigate"));
+
+        let disabled = ToolPolicyConfig::default();
+        let registry = ToolRegistry::with_policy(&disabled).expect("default registry builds");
+        let visible = registry
+            .specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect::<BTreeSet<_>>();
+        for tool in browser::ALL_TOOLS {
+            assert!(
+                !visible.contains(*tool),
+                "browser tool `{tool}` must be absent when [tools] browser = false"
+            );
+        }
+    }
 
     #[test]
     fn quoted_scalars_are_coerced_to_the_declared_types() {

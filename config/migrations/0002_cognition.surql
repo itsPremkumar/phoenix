@@ -29,7 +29,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_entity TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_entity TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_entity TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_entity TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS name ON TABLE memory_entity TYPE string;
     DEFINE FIELD IF NOT EXISTS name_normalized ON TABLE memory_entity TYPE string;
@@ -63,7 +63,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS fact_id ON TABLE memory_fact TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_fact TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_fact TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_fact TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_fact TYPE string DEFAULT 'related'
         ASSERT $value IN ['related','causes','part_of','prefers','owns','located_in','works_on','precedes','contradicts','supports'];
@@ -88,7 +88,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_reflection TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_reflection TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_reflection TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_reflection TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS tree_id ON TABLE memory_reflection TYPE string DEFAULT 'main';
     DEFINE FIELD IF NOT EXISTS parent_id ON TABLE memory_reflection TYPE option<string>;
@@ -116,7 +116,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_community TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_community TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_community TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_community TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS label ON TABLE memory_community TYPE string;
     DEFINE FIELD IF NOT EXISTS summary ON TABLE memory_community TYPE option<string>;
@@ -133,7 +133,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_profile TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_profile TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_profile TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_profile TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS subject ON TABLE memory_profile TYPE string;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_profile TYPE string DEFAULT 'user'
@@ -158,7 +158,7 @@
 
     DEFINE TABLE IF NOT EXISTS memory_affect_state SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_affect_state TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_affect_state TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_affect_state TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_affect_state TYPE string DEFAULT 'agent';
     DEFINE FIELD IF NOT EXISTS agent_id ON TABLE memory_affect_state TYPE string;
     DEFINE FIELD IF NOT EXISTS valence ON TABLE memory_affect_state TYPE number DEFAULT 0
@@ -177,7 +177,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_blackboard TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_blackboard TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_blackboard TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_blackboard TYPE string DEFAULT 'swarm';
     DEFINE FIELD IF NOT EXISTS swarm_id ON TABLE memory_blackboard TYPE string;
     DEFINE FIELD IF NOT EXISTS topic ON TABLE memory_blackboard TYPE string DEFAULT 'general';
@@ -228,7 +228,7 @@
 
     DEFINE TABLE IF NOT EXISTS memory_bandit SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_bandit TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_bandit TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_bandit TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_bandit TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS strategy ON TABLE memory_bandit TYPE string
         ASSERT $value IN ['lexical','vector','hybrid','graph','ppr'];
@@ -244,7 +244,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_recall_feedback TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_recall_feedback TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_recall_feedback TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_recall_feedback TYPE string;
     DEFINE FIELD IF NOT EXISTS trace_id ON TABLE memory_recall_feedback TYPE string;
     DEFINE FIELD IF NOT EXISTS strategy ON TABLE memory_recall_feedback TYPE string;
@@ -260,7 +260,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_unknown TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_unknown TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_unknown TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_unknown TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS question ON TABLE memory_unknown TYPE string;
     DEFINE FIELD IF NOT EXISTS why ON TABLE memory_unknown TYPE option<string>;
@@ -281,7 +281,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_cue_hit TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_cue_hit TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_cue_hit TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_cue_hit TYPE string;
     DEFINE FIELD IF NOT EXISTS prospective_id ON TABLE memory_cue_hit TYPE string;
     DEFINE FIELD IF NOT EXISTS cue ON TABLE memory_cue_hit TYPE string;
@@ -299,7 +299,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_sensory_snapshot TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_sensory_snapshot TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_sensory_snapshot TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_sensory_snapshot TYPE string DEFAULT 'agent';
     DEFINE FIELD IF NOT EXISTS agent_id ON TABLE memory_sensory_snapshot TYPE string;
     DEFINE FIELD IF NOT EXISTS entries ON TABLE memory_sensory_snapshot TYPE array<object> FLEXIBLE DEFAULT [];
@@ -311,7 +311,7 @@
 
     DEFINE TABLE IF NOT EXISTS memory_working_page SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_working_page TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_working_page TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_working_page TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_working_page TYPE string DEFAULT 'workspace';
     DEFINE FIELD IF NOT EXISTS agent_id ON TABLE memory_working_page TYPE string;
     DEFINE FIELD IF NOT EXISTS task_id ON TABLE memory_working_page TYPE string;
@@ -332,7 +332,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_handoff TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_handoff TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_handoff TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_handoff TYPE string DEFAULT 'workspace';
     DEFINE FIELD IF NOT EXISTS from_agent ON TABLE memory_handoff TYPE string;
     DEFINE FIELD IF NOT EXISTS to_agent ON TABLE memory_handoff TYPE string;
@@ -352,7 +352,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_skill TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_skill TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_skill TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_skill TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS name ON TABLE memory_skill TYPE string;
     DEFINE FIELD IF NOT EXISTS name_normalized ON TABLE memory_skill TYPE string;
@@ -383,7 +383,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_hierarchy TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_hierarchy TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_hierarchy TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_hierarchy TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS level ON TABLE memory_hierarchy TYPE int DEFAULT 1
         ASSERT $value >= 0 AND $value <= 3;
@@ -410,7 +410,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_agent_model TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_agent_model TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_agent_model TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_agent_model TYPE string DEFAULT 'swarm';
     DEFINE FIELD IF NOT EXISTS subject_agent ON TABLE memory_agent_model TYPE string;
     DEFINE FIELD IF NOT EXISTS observer_agent ON TABLE memory_agent_model TYPE string;
@@ -434,7 +434,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_calibration TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_calibration TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_calibration TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_calibration TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_calibration TYPE string DEFAULT 'recall'
         ASSERT $value IN ['recall','claim'];
@@ -453,7 +453,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_fact_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_fact_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_fact_event TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_fact_event TYPE string DEFAULT 'global';
     DEFINE FIELD IF NOT EXISTS fact_id ON TABLE memory_fact_event TYPE string;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_fact_event TYPE string DEFAULT 'invalidated';

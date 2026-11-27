@@ -99,6 +99,9 @@ pub const VIEW_FAMILY: &[&str] = &["view_image"];
 pub const CHECKPOINT_FAMILY: &[&str] = &["checkpoint"];
 pub const MODELS_FAMILY: &[&str] = &["mixture", "council"];
 pub const COMPUTER_FAMILY: &[&str] = &["computer_observe", "computer_act"];
+/// The browser family is opt-in through `[tools] browser`; the names come from
+/// the browser crate itself so a newly added browser tool cannot be omitted.
+pub const BROWSER_FAMILY: &[&str] = crate::browser::ALL_TOOLS;
 pub const RESEARCH_FAMILY: &[&str] = &["deep_research"];
 pub const WORKSPACE_FAMILY: &[&str] = &[
     "fs_stat",
@@ -188,6 +191,41 @@ mod tests {
         .expect("two models are a mixture");
         assert!(bundle.tool_names().iter().any(|name| name == "mixture"));
         assert!(bundle.tool_names().iter().any(|name| name == "council"));
+    }
+
+    #[test]
+    fn the_browser_family_is_offered_only_when_browser_is_enabled() {
+        let config = ToolPolicyConfig {
+            browser_enabled: true,
+            ..Default::default()
+        };
+        let bundle = BuiltinToolBundlePlugin::new(
+            "phoenix.tools.browser",
+            "tools",
+            "browser",
+            BROWSER_FAMILY,
+            &config,
+        )
+        .expect("the bundle builds")
+        .expect("the browser family has tools to offer");
+        assert!(
+            bundle.tool_names().iter().any(|name| name == "browser_navigate"),
+            "browser_navigate must be mounted: {:?}",
+            bundle.tool_names()
+        );
+
+        let disabled = BuiltinToolBundlePlugin::new(
+            "phoenix.tools.browser",
+            "tools",
+            "browser",
+            BROWSER_FAMILY,
+            &ToolPolicyConfig::default(),
+        )
+        .expect("the bundle builds");
+        assert!(
+            disabled.is_none(),
+            "no browser tool may be offered without the operator's opt-in"
+        );
     }
 }
 

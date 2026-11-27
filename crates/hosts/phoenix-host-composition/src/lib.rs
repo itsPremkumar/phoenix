@@ -1189,6 +1189,12 @@ pub async fn build_tooling_with(
             "computer",
             phoenix_tools::builtins::COMPUTER_FAMILY,
         ),
+        (
+            "phoenix.tools.browser",
+            "tools",
+            "browser",
+            phoenix_tools::builtins::BROWSER_FAMILY,
+        ),
     ] {
         if let Some(bundle) =
             shared_bundle_plugin(id, category, subcategory, family, &shared_tool_registry)
@@ -1423,6 +1429,29 @@ pub async fn build_tooling_with(
     }
     for tool in plugin_host.tools() {
         tools.register_plugin_tool(tool)?;
+    }
+    // QA-138: the browser family is mounted through the shared ToolRegistry
+    // (the family bundle delegates to `shared_tool_registry`), not by a second
+    // set of raw specs in `plugin_host`. Verify the opt-in actually produced
+    // specs so an agent never silently sees only `browser_close`.
+    if config.tools.browser {
+        let registered = tools.registered_specs();
+        let missing = phoenix_tools::builtins::BROWSER_FAMILY
+            .iter()
+            .copied()
+            .filter(|name| !registered.iter().any(|spec| spec.name == *name))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(format!(
+                "[tools] browser is enabled but these browser tools were not registered: {}",
+                missing.join(", ")
+            )
+            .into());
+        }
+        tracing::info!(
+            count = phoenix_tools::builtins::BROWSER_FAMILY.len(),
+            "the browser tool family is mounted through the shared tool registry"
+        );
     }
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {

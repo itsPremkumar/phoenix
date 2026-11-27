@@ -21,7 +21,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
@@ -378,7 +378,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE message TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE message TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE message TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE message TYPE record<thread>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE message TYPE option<record<run>>
@@ -457,7 +457,7 @@
         CHANGEFEED 7d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE run TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE run TYPE option<record<thread>>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS goal_id ON TABLE run TYPE option<record<goal>>
@@ -489,7 +489,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE run_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run_event TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE run_event TYPE record<run>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS seq ON TABLE run_event TYPE number;
@@ -508,7 +508,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS title ON TABLE goal TYPE string;
     DEFINE FIELD IF NOT EXISTS description ON TABLE goal TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE goal TYPE string;
@@ -589,7 +589,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE task TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS goal_id ON TABLE task TYPE option<record<goal>>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS parent_id ON TABLE task TYPE option<record<task>>
@@ -773,7 +773,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS name ON TABLE bot TYPE string;
     DEFINE FIELD IF NOT EXISTS display_name ON TABLE bot TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS role ON TABLE bot TYPE option<string>;
@@ -936,7 +936,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE swarm TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS goal_id ON TABLE swarm TYPE option<record<goal>>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS name ON TABLE swarm TYPE option<string>;
@@ -979,7 +979,7 @@
 -- @phoenix-statement
 
     DEFINE TABLE IF NOT EXISTS swarm_member TYPE RELATION IN swarm OUT bot SCHEMAFULL;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm_member TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm_member TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE swarm_member TYPE string DEFAULT 'member';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE swarm_member TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE swarm_member TYPE datetime;
@@ -994,7 +994,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE tool_invocation TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE tool_invocation TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE tool_invocation TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE tool_invocation TYPE record<run>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS call_id ON TABLE tool_invocation TYPE string;
@@ -1037,7 +1037,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE approval TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE approval TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE approval TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE approval TYPE option<record<run>>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE approval TYPE option<record<thread>>
@@ -1068,7 +1068,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE audit_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE audit_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE audit_event TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS outcome ON TABLE audit_event TYPE string;
     DEFINE FIELD IF NOT EXISTS subject ON TABLE audit_event TYPE string;
     DEFINE FIELD IF NOT EXISTS detail ON TABLE audit_event TYPE option<object>;
@@ -1113,7 +1113,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE usage_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE usage_record TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE usage_record TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE usage_record TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS provider ON TABLE usage_record TYPE string;
     DEFINE FIELD IF NOT EXISTS model ON TABLE usage_record TYPE string;
@@ -1139,7 +1139,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE routing_decision TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE routing_decision TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE routing_decision TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE routing_decision TYPE option<record<run>>
         REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE routing_decision TYPE option<record<run>>
@@ -1163,7 +1163,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal_loop TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE goal_loop TYPE record<thread>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS objective ON TABLE goal_loop TYPE string;
@@ -1186,7 +1186,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal_loop_turn TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop_turn TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop_turn TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS goal_loop_id ON TABLE goal_loop_turn TYPE record<goal_loop>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS turn ON TABLE goal_loop_turn TYPE int;
@@ -1207,7 +1207,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS name ON TABLE project TYPE string;
     DEFINE FIELD IF NOT EXISTS description ON TABLE project TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS constitution ON TABLE project TYPE string;
@@ -1226,7 +1226,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_decision SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_decision TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_decision TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_decision TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_decision TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS title ON TABLE project_decision TYPE string;
@@ -1246,7 +1246,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_lock SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_lock TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_lock TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS resource ON TABLE project_lock TYPE string;
@@ -1265,7 +1265,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_lock_request SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_lock_request TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock_request TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock_request TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_lock_request TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS resource ON TABLE project_lock_request TYPE string;
@@ -1284,7 +1284,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_handoff SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_handoff TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_handoff TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_handoff TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_handoff TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS from_agent ON TABLE project_handoff TYPE string;
@@ -1304,7 +1304,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_conflict SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_conflict TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_conflict TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_conflict TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_conflict TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE project_conflict TYPE string;
@@ -1326,7 +1326,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_checkpoint SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_checkpoint TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_checkpoint TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_checkpoint TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_checkpoint TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS label ON TABLE project_checkpoint TYPE option<string>;
@@ -1343,7 +1343,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_crew SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_crew TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_crew TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_crew TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_crew TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS agent ON TABLE project_crew TYPE string;
@@ -1360,7 +1360,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_presence SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_presence TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_presence TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_presence TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_presence TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS agent ON TABLE project_presence TYPE string;
@@ -1376,7 +1376,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_event TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_event TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS seq ON TABLE project_event TYPE number;
@@ -1395,7 +1395,7 @@
 
     DEFINE TABLE IF NOT EXISTS project_trajectory SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_trajectory TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_trajectory TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_trajectory TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_trajectory TYPE record<project>
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS goal_id ON TABLE project_trajectory TYPE string;
@@ -1411,7 +1411,7 @@
 -- @phoenix-statement
 
     DEFINE TABLE IF NOT EXISTS task_swarm TYPE RELATION IN swarm OUT task SCHEMAFULL;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_swarm TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_swarm TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE task_swarm TYPE string DEFAULT 'assigned';
     DEFINE FIELD IF NOT EXISTS assigned_at ON TABLE task_swarm TYPE datetime;
     DEFINE FIELD IF NOT EXISTS assigned_bot ON TABLE task_swarm TYPE option<record<bot>>
@@ -1435,7 +1435,7 @@
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE review_scorecard TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE review_scorecard TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE review_scorecard TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE review_scorecard TYPE string;
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE review_scorecard TYPE string;
     DEFINE FIELD IF NOT EXISTS turn ON TABLE review_scorecard TYPE number DEFAULT 0;

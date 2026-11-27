@@ -34,7 +34,7 @@
     DEFINE FIELD IF NOT EXISTS confidence ON TABLE linked_to TYPE number DEFAULT 0.7
         ASSERT $value >= 0 AND $value <= 1;
     DEFINE FIELD IF NOT EXISTS at ON TABLE linked_to TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE linked_to TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE linked_to TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE linked_to TYPE string DEFAULT 'global';
     DEFINE INDEX IF NOT EXISTS linked_to_out ON TABLE linked_to FIELDS out, kind;
     DEFINE INDEX IF NOT EXISTS linked_to_in ON TABLE linked_to FIELDS in, kind;
@@ -44,7 +44,7 @@
     DEFINE TABLE IF NOT EXISTS corroborated_by TYPE RELATION IN memory_item OUT memory_item;
     DEFINE FIELD IF NOT EXISTS by_agent ON TABLE corroborated_by TYPE string;
     DEFINE FIELD IF NOT EXISTS at ON TABLE corroborated_by TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE corroborated_by TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE corroborated_by TYPE string DEFAULT '__PHOENIX_LEGACY_OWNER__';
     DEFINE FIELD IF NOT EXISTS scope ON TABLE corroborated_by TYPE string DEFAULT 'global';
     DEFINE INDEX IF NOT EXISTS corroborated_by_target ON TABLE corroborated_by FIELDS out, by_agent;
     DEFINE INDEX IF NOT EXISTS corroborated_by_source ON TABLE corroborated_by FIELDS in;

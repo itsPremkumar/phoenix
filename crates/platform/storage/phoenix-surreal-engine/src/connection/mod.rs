@@ -123,12 +123,40 @@ fn owner_config_candidates() -> Vec<PathBuf> {
     paths
 }
 
+/// Owner pair resolved once for this process.
+///
+/// This is the engine's single source of truth for owner values: migration DDL
+/// and runtime owner repairs both read the same pair. `phoenix-config` is not a
+/// dependency of this crate, so the engine cannot delegate to that resolver;
+/// instead every engine path funnels through `resolve_owner_values()` and the
+/// crate re-exports that result under the single name `configured_owner()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedOwners {
+    local_owner_scope: String,
+    legacy_owner: String,
+}
+
+impl ResolvedOwners {
+    fn defaults() -> Self {
+        Self {
+            local_owner_scope: migrations::DEFAULT_LOCAL_OWNER.to_string(),
+            legacy_owner: migrations::DEFAULT_LEGACY_OWNER.to_string(),
+        }
+    }
+
+    fn as_config(&self) -> OwnerConfig<'_> {
+        OwnerConfig {
+            local_owner_scope: &self.local_owner_scope,
+            legacy_owner: &self.legacy_owner,
+        }
+    }
+}
+
 /// Read `config/owner.json` for the owner values used by the migrations.
 /// Invalid or missing configuration falls back to the historical literals so
 /// startup never breaks because of a bad config file.
-fn load_owner_values() -> (String, String) {
-    let mut local = migrations::DEFAULT_LOCAL_OWNER.to_string();
-    let mut legacy = migrations::DEFAULT_LEGACY_OWNER.to_string();
+fn resolve_owner_values() -> ResolvedOwners {
+    let mut resolved = ResolvedOwners::defaults();
 
     for path in owner_config_candidates() {
         let Ok(contents) = std::fs::read_to_string(&path) else {
@@ -140,12 +168,12 @@ fn load_owner_values() -> (String, String) {
         };
         if let Some(value) = file.local_owner_scope {
             if !value.trim().is_empty() {
-                local = value.trim().to_string();
+                resolved.local_owner_scope = value.trim().to_string();
             }
         }
         if let Some(value) = file.legacy_owner {
             if !value.trim().is_empty() {
-                legacy = value.trim().to_string();
+                resolved.legacy_owner = value.trim().to_string();
             }
         }
         break;
@@ -154,37 +182,30 @@ fn load_owner_values() -> (String, String) {
     // Layered override: environment beats the config file.
     if let Ok(value) = std::env::var("PHOENIX_LOCAL_OWNER_SCOPE") {
         if !value.trim().is_empty() {
-            local = value.trim().to_string();
+            resolved.local_owner_scope = value.trim().to_string();
         }
     }
     if let Ok(value) = std::env::var("PHOENIX_LEGACY_OWNER") {
         if !value.trim().is_empty() {
-            legacy = value.trim().to_string();
+            resolved.legacy_owner = value.trim().to_string();
         }
     }
 
-    let candidate = OwnerConfig {
-        local_owner_scope: &local,
-        legacy_owner: &legacy,
-    };
-    if let Err(error) = candidate.validate() {
+    if let Err(error) = resolved.as_config().validate() {
         tracing::warn!(error = %error, "invalid owner configuration; using built-in defaults");
-        return (
-            migrations::DEFAULT_LOCAL_OWNER.to_string(),
-            migrations::DEFAULT_LEGACY_OWNER.to_string(),
-        );
+        return ResolvedOwners::defaults();
     }
-    (local, legacy)
+    resolved
 }
 
 /// The owner value configured for *this process* (env override included).
 ///
-/// Persisted repair markers and owner-scope repairs must use this value. The
-/// `LOCAL_OWNER_SCOPE` literal is only a compile-time fallback for callers
-/// that have no access to the resolver; using it here made an `owner.json`
-/// change invisible and silently left all existing rows under the old owner.
+/// This is the single public resolver re-exported at the crate root. Persisted
+/// repair markers and owner-scope repairs must use this value; a compile-time
+/// literal can never observe an `owner.json` change and would silently leave
+/// existing rows under the old owner.
 pub fn configured_owner() -> String {
-    load_owner_values().0
+    resolve_owner_values().local_owner_scope
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
@@ -526,12 +547,10 @@ impl SurrealEngine {
             });
         }
 
-        let (local_owner, legacy_owner) = load_owner_values();
-        let owners = OwnerConfig {
-            local_owner_scope: &local_owner,
-            legacy_owner: &legacy_owner,
-        };
-        let all = migrations::migrations(owners);
+        // DDL uses the same resolver as `configured_owner()`, so a changed
+        // owner.json cannot produce a migration/default mismatch.
+        let owners = resolve_owner_values();
+        let all = migrations::migrations(owners.as_config());
 
         // Verify against *all* embedded files, including the server-scoped
         // one, so a recorded version is never reported as unknown.
@@ -1354,6 +1373,20 @@ mod tests {
     fn retention_policy_has_finite_defaults() {
         let policy = RetentionPolicy::default();
         assert!(policy.event_days > 0 && policy.message_days >= policy.event_days);
+    }
+
+    #[test]
+    fn the_engine_has_one_owner_resolver_for_ddl_and_runtime() {
+        let resolved = resolve_owner_values();
+        assert_eq!(
+            configured_owner(),
+            resolved.local_owner_scope,
+            "the re-exported public name must delegate to the resolver used by migrations"
+        );
+        assert_ne!(
+            resolved.local_owner_scope, resolved.legacy_owner,
+            "the resolver must reject or replace a degenerate owner pair"
+        );
     }
 
     #[tokio::test]
