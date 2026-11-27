@@ -133,6 +133,14 @@ pub fn deterministic_embedding_384(text: &str) -> Vec<f32> {
     vec
 }
 
+/// S-07: audit rows must be filtered by the requesting principal. Keep the
+/// statement in one place so the owner bind cannot drift from the predicate.
+/// (The `owner_id` field/index on `unification_audit` belongs in migration
+/// 0021; this query must never return another owner's rows.)
+const UNIFICATION_AUDIT_BY_OWNER: &str = "SELECT kind, target_id, event_name, at, owner_id \
+     FROM unification_audit WHERE owner_id = $owner \
+     ORDER BY at DESC LIMIT 100;";
+
 #[derive(Clone)]
 pub struct SurrealUnificationRepository {
     engine: SurrealEngine,
@@ -898,11 +906,13 @@ impl SurrealUnificationRepository {
         Ok(())
     }
 
-    pub async fn list_audit_events(&self) -> Result<Vec<serde_json::Value>> {
+    /// S-07: only the given owner's unification audit rows are readable.
+    pub async fn list_audit_events(&self, owner: &str) -> Result<Vec<serde_json::Value>> {
         let mut resp = self
             .engine
             .db()
-            .query("SELECT kind, target_id, event_name, at FROM unification_audit ORDER BY at DESC LIMIT 100;")
+            .query(UNIFICATION_AUDIT_BY_OWNER)
+            .bind(("owner", value(owner)))
             .await
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         let rows: Vec<serde_json::Value> = resp
@@ -993,5 +1003,76 @@ mod tests {
             .expect("get pref")
             .expect("pref exists");
         assert_eq!(pref.payload["submit"], "Enter");
+    }
+
+    #[test]
+    fn unification_audit_query_is_owner_filtered() {
+        assert!(
+            UNIFICATION_AUDIT_BY_OWNER.contains("WHERE owner_id = $owner"),
+            "audit rows must be filtered by owner: {UNIFICATION_AUDIT_BY_OWNER}"
+        );
+        assert!(
+            UNIFICATION_AUDIT_BY_OWNER.contains("owner_id")
+                && UNIFICATION_AUDIT_BY_OWNER.contains("$owner"),
+            "the owner predicate must be bound, not interpolated"
+        );
+    }
+
+    #[tokio::test]
+    async fn audit_events_are_isolated_per_owner() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("open in-memory engine");
+        // Migration 0021 predates owner scoping on this table; the production
+        // DDL must be updated separately (reported to the parent). Declaring
+        // the field here lets the test exercise the owner predicate today.
+        engine
+            .db()
+            .query(
+                "DEFINE FIELD IF NOT EXISTS owner_id ON TABLE unification_audit TYPE string; \
+                 DEFINE INDEX IF NOT EXISTS unification_audit_owner_at_idx \
+                     ON TABLE unification_audit FIELDS owner_id, at;",
+            )
+            .await
+            .expect("define owner_id on unification_audit")
+            .check()
+            .expect("owner_id DDL succeeds");
+        for (owner, target) in [("owner-a", "alpha"), ("owner-b", "beta")] {
+            engine
+                .db()
+                .query(
+                    "CREATE unification_audit SET owner_id = $owner, kind = 'skill_doc', \
+                     target_id = $target, event_name = 'CREATE', at = time::now();",
+                )
+                .bind(("owner", value(owner)))
+                .bind(("target", value(target)))
+                .await
+                .expect("create unification audit row")
+                .check()
+                .expect("audit row created");
+        }
+        let repo = SurrealUnificationRepository::new(engine);
+
+        let rows_a = repo
+            .list_audit_events("owner-a")
+            .await
+            .expect("list owner-a audit");
+        assert_eq!(rows_a.len(), 1);
+        assert_eq!(rows_a[0]["target_id"], serde_json::json!("alpha"));
+        assert_eq!(rows_a[0]["owner_id"], serde_json::json!("owner-a"));
+
+        let rows_b = repo
+            .list_audit_events("owner-b")
+            .await
+            .expect("list owner-b audit");
+        assert_eq!(rows_b.len(), 1);
+        assert_eq!(rows_b[0]["target_id"], serde_json::json!("beta"));
+
+        assert!(
+            repo.list_audit_events("unknown-owner")
+                .await
+                .expect("list unknown owner audit")
+                .is_empty()
+        );
     }
 }

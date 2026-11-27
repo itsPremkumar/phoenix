@@ -624,7 +624,7 @@ impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
 /// caller must never see another owner's unification audit rows.
 async fn list_audit_events(State(state): State<AppState>, principal: Principal) -> Response {
     let owner = owner_of(&principal);
-    match repo(&state).list_audit_events_for_owner(&owner).await {
+    match repo(&state).list_audit_events(&owner).await {
         Ok(rows) => Json(json!({ "ok": true, "data": rows })).into_response(),
         Err(err) => error_response(err),
     }

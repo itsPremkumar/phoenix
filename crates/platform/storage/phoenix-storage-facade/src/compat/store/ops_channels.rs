@@ -132,6 +132,9 @@ impl Store {
         self.repositories.audit.append(&self.owner_id, event).await
     }
 
+    // S-07: the store is scoped to one owner, so every audit read must pass
+    // that owner to the typed repository. An unscoped read can jump the global
+    // seq cursor into another tenant's rows.
     #[allow(unused_variables)]
     pub async fn list_audit_events(
         &self,
@@ -139,7 +142,10 @@ impl Store {
         limit: usize,
         kind: Option<phoenix_core::AuditKind>,
     ) -> phoenix_core::Result<Vec<crate::audit::AuditRow>> {
-        self.repositories.audit.list_after(after, limit, kind).await
+        self.repositories
+            .audit
+            .list_after_for_owner(&self.owner_id, after, limit, kind)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -147,12 +153,18 @@ impl Store {
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::audit::AuditRow>> {
-        self.repositories.audit.list_recent(limit).await
+        self.repositories
+            .audit
+            .list_recent_for_owner(&self.owner_id, limit)
+            .await
     }
 
     #[allow(unused_variables)]
     pub async fn latest_audit_cursor(&self) -> phoenix_core::Result<i64> {
-        self.repositories.audit.latest_cursor().await
+        self.repositories
+            .audit
+            .latest_cursor_for_owner(&self.owner_id)
+            .await
     }
 
     #[allow(unused_variables)]
@@ -160,7 +172,10 @@ impl Store {
         &self,
         id: &str,
     ) -> phoenix_core::Result<Option<crate::audit::AuditRow>> {
-        self.repositories.audit.get(id).await
+        self.repositories
+            .audit
+            .get_for_owner(&self.owner_id, id)
+            .await
     }
 
     /// Owner-scoped audit reads. Prefer these in multi-owner deployments.
@@ -1374,22 +1389,36 @@ impl crate::AuditReadRepository for Store {
     ) -> phoenix_core::Result<i64> {
         self.repositories.audit.append(owner_id, event).await
     }
+    // S-07: the trait's legacy (unscoped) methods are served from the store's
+    // owner so a caller holding a scoped `Store` cannot read another tenant.
     async fn list_after(
         &self,
         after: i64,
         limit: usize,
         kind: Option<phoenix_core::AuditKind>,
     ) -> phoenix_core::Result<Vec<crate::AuditRow>> {
-        self.repositories.audit.list_after(after, limit, kind).await
+        self.repositories
+            .audit
+            .list_after_for_owner(&self.owner_id, after, limit, kind)
+            .await
     }
     async fn list_recent(&self, limit: usize) -> phoenix_core::Result<Vec<crate::AuditRow>> {
-        self.repositories.audit.list_recent(limit).await
+        self.repositories
+            .audit
+            .list_recent_for_owner(&self.owner_id, limit)
+            .await
     }
     async fn latest_cursor(&self) -> phoenix_core::Result<i64> {
-        self.repositories.audit.latest_cursor().await
+        self.repositories
+            .audit
+            .latest_cursor_for_owner(&self.owner_id)
+            .await
     }
     async fn get(&self, id: &str) -> phoenix_core::Result<Option<crate::AuditRow>> {
-        self.repositories.audit.get(id).await
+        self.repositories
+            .audit
+            .get_for_owner(&self.owner_id, id)
+            .await
     }
     async fn list_after_for_owner(
         &self,
@@ -2305,5 +2334,110 @@ impl crate::WarRoomRepository for Store {
             .war_rooms
             .import_legacy(rooms, contributions)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AuditReadRepository;
+    use phoenix_core::{AuditEvent, AuditKind, AuditOutcome};
+
+    fn audit_event(action: &str, source: &str) -> AuditEvent {
+        AuditEvent::new(AuditKind::AgentRun, AuditOutcome::Started, action, source, 0)
+            .with_summary(action)
+    }
+
+    #[tokio::test]
+    async fn facade_audit_reads_are_scoped_to_the_store_owner() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("in-memory store");
+        let owner_a = store.scoped_to("owner-a");
+        let owner_b = store.scoped_to("owner-b");
+        let event_a = audit_event("a.action", "source-a");
+        let event_b = audit_event("b.action", "source-b");
+        owner_a
+            .append_audit_event(&event_a)
+            .await
+            .expect("append owner-a event");
+        owner_b
+            .append_audit_event(&event_b)
+            .await
+            .expect("append owner-b event");
+
+        let recent_a = owner_a
+            .list_recent_audit_events(10)
+            .await
+            .expect("owner-a recent events");
+        assert_eq!(recent_a.len(), 1);
+        assert_eq!(recent_a[0].source_id, "source-a");
+        let recent_b = owner_b
+            .list_recent_audit_events(10)
+            .await
+            .expect("owner-b recent events");
+        assert_eq!(recent_b.len(), 1);
+        assert_eq!(recent_b[0].source_id, "source-b");
+
+        let paged = owner_a
+            .list_audit_events(0, 10, None)
+            .await
+            .expect("owner-a paged events");
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0].id, event_a.id);
+        // The global cursor advanced to 2; the owner-scoped cursor must stop
+        // at owner-a's own last row instead of jumping into owner-b's seq.
+        assert_eq!(
+            owner_a.latest_audit_cursor().await.expect("owner-a cursor"),
+            paged[0].seq
+        );
+
+        assert!(owner_a
+            .get_audit_event(&event_b.id)
+            .await
+            .expect("owner-a get other owner's event")
+            .is_none());
+        assert!(owner_b
+            .get_audit_event(&event_a.id)
+            .await
+            .expect("owner-b get other owner's event")
+            .is_none());
+        assert!(owner_a
+            .get_audit_event(&event_a.id)
+            .await
+            .expect("owner-a get own event")
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn legacy_audit_repository_trait_reads_use_the_store_owner() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("in-memory store");
+        let owner_a = store.scoped_to("owner-a");
+        let owner_b = store.scoped_to("owner-b");
+        let event_a = audit_event("a.action", "source-a");
+        let event_b = audit_event("b.action", "source-b");
+        owner_a.append_audit_event(&event_a).await.expect("append a");
+        owner_b.append_audit_event(&event_b).await.expect("append b");
+
+        let rows = AuditReadRepository::list_after(&owner_b, 0, 10, None)
+            .await
+            .expect("trait list_after");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, event_b.id);
+        assert_eq!(
+            AuditReadRepository::list_recent(&owner_b, 10)
+                .await
+                .expect("trait list_recent")
+                .len(),
+            1
+        );
+        assert_eq!(
+            AuditReadRepository::latest_cursor(&owner_b)
+                .await
+                .expect("trait latest_cursor"),
+            rows[0].seq
+        );
+        assert!(AuditReadRepository::get(&owner_b, &event_a.id)
+            .await
+            .expect("trait get")
+            .is_none());
     }
 }
