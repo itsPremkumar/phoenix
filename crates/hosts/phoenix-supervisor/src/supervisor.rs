@@ -890,4 +890,111 @@ mod tests {
         service.backoff_max_ms = 1_200_000;
         assert_eq!(kill_switch_ttl(&service), Duration::from_secs(1200));
     }
+
+    fn supervisor_config(home: &std::path::Path, store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>) -> SupervisorConfig {
+        SupervisorConfig {
+            service: phoenix_config::ServiceConfig::default(),
+            program: PathBuf::from("phoenix"),
+            args: Vec::new(),
+            env: Vec::new(),
+            current_dir: None,
+            health_base_url: String::new(),
+            api_token: None,
+            database_path: home.join("db"),
+            state_home: home.to_path_buf(),
+            store,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fresh_process_releases_an_inherited_switch_without_a_health_probe() {
+        let dir = tempfile::tempdir().expect("a temporary state home");
+        let home = dir.path();
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories().expect("service directories");
+
+        let now = Utc::now();
+        let mut journal = crate::journal::SupervisorJournal::default();
+        // The crash loop is still inside its cooldown: releasing the switch
+        // must not erase the marker the watchdog is honoring.
+        journal.crash_loop = Some(CrashLoop {
+            detected_at: now - chrono::Duration::seconds(120),
+            restarts_in_window: 4,
+            window_seconds: 300,
+            summary: "four restarts".into(),
+            cooldown_until: Some(now + chrono::Duration::seconds(3600)),
+            recovered_at: None,
+        });
+        journal.engage_kill_switch(
+            now - chrono::Duration::seconds(3600),
+            "crash loop",
+            chrono::Duration::seconds(10),
+            false,
+        );
+        journal.save(&paths.journal_file).expect("persist the journal");
+
+        // A fresh process loads the engaged switch from disk before it probes
+        // (or spawns) anything; this process has no health endpoint at all.
+        let mut supervisor = Supervisor::new(supervisor_config(home, None)).expect("a supervisor");
+        assert!(
+            supervisor.autopilot_suppressed,
+            "an inherited engaged kill switch must be visible in health"
+        );
+        assert!(supervisor.journal.kill_switch.is_some());
+        supervisor.probe = None;
+        let target = supervisor.kill_switch_healthy_streak_target();
+        supervisor.maybe_release_kill_switch(target).await;
+        assert!(supervisor.journal.kill_switch.is_none());
+        assert!(!supervisor.autopilot_suppressed);
+
+        // Reopen like another fresh process: the release itself must be durable.
+        let reloaded = Supervisor::new(supervisor_config(home, None)).expect("a reloaded supervisor");
+        assert!(
+            !reloaded.autopilot_suppressed,
+            "a released switch must stay released across restart"
+        );
+        assert!(reloaded.journal.kill_switch.is_none());
+        assert!(
+            reloaded.journal.crash_loop.is_some(),
+            "releasing the switch must not clear an active crash-loop cooldown"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fresh_process_releases_the_store_switch_without_a_health_probe() {
+        let dir = tempfile::tempdir().expect("a temporary state home");
+        let home = dir.path();
+        let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
+        paths.ensure_directories().expect("service directories");
+        let store = std::sync::Arc::new(
+            phoenix_storage_surrealdb::Store::new(&home.join("db")).expect("a store"),
+        );
+        store
+            .set_kill_switch(true, Some("crash loop"), "supervisor")
+            .await
+            .expect("engage the store switch");
+
+        let mut journal = crate::journal::SupervisorJournal::default();
+        let now = Utc::now();
+        journal.engage_kill_switch(
+            now - chrono::Duration::seconds(3600),
+            "crash loop",
+            chrono::Duration::seconds(10),
+            false,
+        );
+        journal.save(&paths.journal_file).expect("persist the journal");
+
+        let mut supervisor =
+            Supervisor::new(supervisor_config(home, Some(store.clone()))).expect("a supervisor");
+        assert!(supervisor.autopilot_suppressed);
+        supervisor.probe = None;
+        supervisor
+            .maybe_release_kill_switch(supervisor.kill_switch_healthy_streak_target())
+            .await;
+        assert!(
+            !store.kill_switch_active().await.expect("a store read"),
+            "the datastore switch must be released along with the journal marker"
+        );
+        assert!(supervisor.journal.kill_switch.is_none());
+    }
 }

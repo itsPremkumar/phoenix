@@ -20,6 +20,16 @@ pub const MAX_CONCURRENT_RUNS: usize = 4;
 
 pub const MAX_FAILURE_BACKOFF_SECONDS: i64 = 3600;
 
+/// A provider must stay unreachable for this long before an automation is
+/// disabled. Preflight skips are symptoms of one outage, not ten independent
+/// failures: a 30-second job at a 30-second cadence used to accumulate ten
+/// skips during a brief blip and auto-disable itself.
+pub const PROVIDER_UNAVAILABLE_DISABLE_SECONDS: i64 = 30 * 60;
+
+/// The outage clock lives inside `state_json` so it survives restarts without
+/// changing the persisted `AutomationRow` schema.
+const PROVIDER_UNAVAILABLE_SINCE_KEY: &str = "provider_unavailable_since";
+
 #[derive(Debug, thiserror::Error)]
 pub enum AutomationError {
     #[error("automation `{0}` does not exist")]
@@ -339,7 +349,10 @@ impl AutomationService {
         updated.state.auto_disabled_at = None;
         updated.state.next_check_seconds = None;
         updated.state.paced_next_run_at = None;
-        let row = job_to_row(&updated)?;
+        // An explicit edit starts a fresh outage history; the old clock must
+        // not disable the job at the first skip after the edit.
+        let mut row = job_to_row(&updated)?;
+        set_provider_unavailable_since(&mut row, None);
         self.store.update_automation(&row).await?;
         Ok(updated)
     }
@@ -364,7 +377,10 @@ impl AutomationService {
             job.state.next_run_at = None;
         }
         job.updated_at = Utc::now().to_rfc3339();
-        let row = job_to_row(&job)?;
+        // Re-enabling starts a fresh outage clock; otherwise a job disabled by
+        // a long outage would disable itself again on the very first skip.
+        let mut row = job_to_row(&job)?;
+        set_provider_unavailable_since(&mut row, None);
         self.store.update_automation(&row).await?;
         Ok(job)
     }
@@ -575,13 +591,37 @@ impl AutomationService {
             return Ok(());
         }
 
-        // A prolonged streak of `Skipped` used to be terminal in effect but
-        // never incremented an error count, so auto-disable never fired and the
-        // job was skipped forever. Treat it as a bounded failure with a reason.
+        // Preflight skips are one outage observed repeatedly, not ten separate
+        // failures. The clock is durable so it survives short skips, process
+        // restarts and the cache's negative-TTL reprobes; a provider that stays
+        // down still disables the job once the duration gate is crossed.
+        let provider_skip = is_provider_unavailable_skip(run);
+        let stored_since = self
+            .store
+            .get_automation(&job.id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|row| provider_unavailable_since(&row));
+        let now = Utc::now();
+        let next_since = if provider_skip {
+            Some(stored_since.unwrap_or(now))
+        } else {
+            None
+        };
+        let provider_down_long_enough = provider_skip
+            && stored_since.is_some_and(|since| {
+                now.signed_duration_since(since)
+                    >= Duration::seconds(PROVIDER_UNAVAILABLE_DISABLE_SECONDS)
+            });
+
         let errors_exhausted =
             updated.state.consecutive_errors >= MAX_CONSECUTIVE_RUN_FAILURES;
-        let skips_exhausted =
-            updated.state.consecutive_skipped >= MAX_CONSECUTIVE_RUN_FAILURES;
+        let skips_exhausted = if provider_skip {
+            provider_down_long_enough
+        } else {
+            updated.state.consecutive_skipped >= MAX_CONSECUTIVE_RUN_FAILURES
+        };
         if matches!(job.schedule, Schedule::Every { .. } | Schedule::Cron { .. })
             && (errors_exhausted || skips_exhausted)
             && updated.enabled
@@ -591,17 +631,26 @@ impl AutomationService {
             } else {
                 crate::automations::job::AutoDisableReason::ConsecutiveSkipped
             };
-            updated.state.last_error = Some(format!(
-                "auto-disabled after {} consecutive {} ({}); last reason: {}",
-                if errors_exhausted {
-                    updated.state.consecutive_errors
-                } else {
-                    updated.state.consecutive_skipped
-                },
-                if errors_exhausted { "failures" } else { "skips" },
-                reason.as_str(),
-                run.error.as_deref().unwrap_or("no reason recorded")
-            ));
+            updated.state.last_error = if provider_skip && skips_exhausted {
+                Some(format!(
+                    "auto-disabled after the provider stayed unreachable for >= {}s ({}); last reason: {}",
+                    PROVIDER_UNAVAILABLE_DISABLE_SECONDS,
+                    reason.as_str(),
+                    run.error.as_deref().unwrap_or("no reason recorded")
+                ))
+            } else {
+                Some(format!(
+                    "auto-disabled after {} consecutive {} ({}); last reason: {}",
+                    if errors_exhausted {
+                        updated.state.consecutive_errors
+                    } else {
+                        updated.state.consecutive_skipped
+                    },
+                    if errors_exhausted { "failures" } else { "skips" },
+                    reason.as_str(),
+                    run.error.as_deref().unwrap_or("no reason recorded")
+                ))
+            };
             updated.enabled = false;
             updated.state.auto_disabled = Some(reason);
             updated.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
@@ -635,7 +684,8 @@ impl AutomationService {
         }
 
         updated.updated_at = Utc::now().to_rfc3339();
-        let row = job_to_row(&updated)?;
+        let mut row = job_to_row(&updated)?;
+        set_provider_unavailable_since(&mut row, next_since);
         self.store.update_automation(&row).await?;
         Ok(())
     }
@@ -724,6 +774,50 @@ pub async fn probe_local_endpoint(endpoint: &LocalEndpoint) -> bool {
     .await
     .map(|result| result.is_ok())
     .unwrap_or(false)
+}
+
+/// Read the persisted provider-outage clock from the job's state document.
+fn provider_unavailable_since(row: &AutomationRow) -> Option<DateTime<Utc>> {
+    let state: serde_json::Value = serde_json::from_str(&row.state_json).ok()?;
+    state
+        .get(PROVIDER_UNAVAILABLE_SINCE_KEY)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// Persist (or clear) the provider-outage clock in the job's state document.
+fn set_provider_unavailable_since(row: &mut AutomationRow, since: Option<DateTime<Utc>>) {
+    let Ok(mut state) = serde_json::from_str::<serde_json::Value>(&row.state_json) else {
+        return;
+    };
+    let Some(object) = state.as_object_mut() else {
+        return;
+    };
+    match since {
+        Some(at) => {
+            object.insert(
+                PROVIDER_UNAVAILABLE_SINCE_KEY.to_string(),
+                serde_json::Value::String(at.to_rfc3339()),
+            );
+        }
+        None => {
+            object.remove(PROVIDER_UNAVAILABLE_SINCE_KEY);
+        }
+    }
+    if let Ok(serialized) = serde_json::to_string(&state) {
+        row.state_json = serialized;
+    }
+}
+
+/// Only a preflight skip blames a provider. Other skips (for example, no
+/// executor being attached) keep their count-based auto-disable behaviour.
+fn is_provider_unavailable_skip(run: &AutomationRun) -> bool {
+    run.status == RunStatus::Skipped
+        && run
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("local provider for model"))
 }
 
 pub fn validate_job(job: &AutomationJob) -> Result<()> {
@@ -1548,7 +1642,17 @@ mod tests {
             timeout_seconds: None,
         };
         let job = service.create(request).await.unwrap();
-        for _ in 0..MAX_CONSECUTIVE_RUN_FAILURES {
+        // The provider has been down for longer than the duration gate. Only a
+        // couple of skips are needed: the count is deliberately not the trigger.
+        {
+            let mut row = job_to_row(&job).unwrap();
+            set_provider_unavailable_since(
+                &mut row,
+                Some(Utc::now() - Duration::seconds(PROVIDER_UNAVAILABLE_DISABLE_SECONDS + 1)),
+            );
+            service.store().update_automation(&row).await.unwrap();
+        }
+        for _ in 0..2 {
             let run = service.run_now(&job.id).await.unwrap().unwrap();
             assert_eq!(run.status, RunStatus::Skipped);
         }
@@ -1563,6 +1667,54 @@ mod tests {
             .last_error
             .unwrap()
             .contains("local provider for model"));
+    }
+
+    #[tokio::test]
+    async fn ten_fast_preflight_skips_do_not_disable_a_fast_job() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor)).with_preflight(vec![
+            crate::automations::service::LocalEndpoint {
+                provider: "ollama".into(),
+                base_url: "http://127.0.0.1:1".into(),
+                address: "127.0.0.1:1".into(),
+                model_ids: vec!["local-model".into()],
+            },
+        ]);
+        let mut request = request(
+            "fast",
+            Schedule::every(Duration::seconds(30), Utc::now()),
+        );
+        request.payload = Payload::AgentMessage {
+            message: "say hello".into(),
+            model: Some("local-model".into()),
+            timeout_seconds: None,
+        };
+        let job = service.create(request).await.unwrap();
+        for _ in 0..MAX_CONSECUTIVE_RUN_FAILURES {
+            let run = service.run_now(&job.id).await.unwrap().unwrap();
+            assert_eq!(run.status, RunStatus::Skipped);
+        }
+        let updated = service.get(&job.id).await.unwrap().unwrap();
+        assert!(
+            updated.enabled,
+            "a short provider blip must not disable a fast-cadence job"
+        );
+        assert_eq!(updated.state.auto_disabled, None);
+        assert_eq!(
+            updated.state.consecutive_skipped,
+            MAX_CONSECUTIVE_RUN_FAILURES
+        );
+        let row = service
+            .store()
+            .get_automation(&job.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            provider_unavailable_since(&row).is_some(),
+            "the outage clock must be durable so a restart cannot reset it"
+        );
     }
 
     #[tokio::test]

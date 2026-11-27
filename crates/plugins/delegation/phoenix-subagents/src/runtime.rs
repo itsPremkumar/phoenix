@@ -28,6 +28,12 @@ use crate::strategy::{
 use crate::verifier::{SubagentVerifier, VerifierChain, VerifyInput};
 use crate::workflow::WorkflowRegistry;
 
+/// Terminal state writes for cancel/close are retried inline before the
+/// operation reports success: a transient store outage must not leave a live
+/// record quietly holding its budget.
+const STATE_SEAL_ATTEMPTS: usize = 3;
+const STATE_SEAL_RETRY_DELAY: Duration = Duration::from_millis(25);
+
 #[derive(Clone)]
 pub struct ChildHandle {
     pub run_id: RunId,
@@ -951,6 +957,78 @@ impl SubagentRuntime {
             .map_err(|error| SubagentError::Store(error.to_string()))
     }
 
+    /// Mark a run cancelled with a bounded, inline retry. Unlike the old
+    /// fire-and-forget `tokio::spawn`, this write is visible to the caller of
+    /// `cancel`/`close` before they report success.
+    async fn seal_cancelled(&self, run_id: &str, by: &str) -> SubagentResult<()> {
+        let mut last_error = None;
+        for attempt in 0..STATE_SEAL_ATTEMPTS {
+            match self.store.get(run_id).await {
+                Ok(Some(record)) if !record.state.holds_budget() => return Ok(()),
+                Ok(Some(_)) => {
+                    match self
+                        .store
+                        .transition(run_id, SubagentState::Cancelled, Some("cancelled"))
+                        .await
+                    {
+                        Ok(_) => {
+                            self.emit(SubagentEvent::Cancelled {
+                                run_id: run_id.to_string(),
+                                by: by.to_string(),
+                            })
+                            .await;
+                            return Ok(());
+                        }
+                        Err(error) => last_error = Some(error.to_string()),
+                    }
+                }
+                Ok(None) => return Ok(()),
+                Err(error) => last_error = Some(error.to_string()),
+            }
+            if attempt + 1 < STATE_SEAL_ATTEMPTS {
+                tokio::time::sleep(STATE_SEAL_RETRY_DELAY).await;
+            }
+        }
+        Err(SubagentError::Store(format!(
+            "run {run_id} could not be marked cancelled after {STATE_SEAL_ATTEMPTS} tries: {}",
+            last_error.unwrap_or_else(|| "unknown store error".into())
+        )))
+    }
+
+    /// Seal history as closed. Returns whether this call performed the
+    /// transition, so `close` keeps its (`sealed`) count honest.
+    async fn seal_closed(&self, run_id: &str) -> SubagentResult<bool> {
+        let mut last_error = None;
+        for attempt in 0..STATE_SEAL_ATTEMPTS {
+            match self.store.get(run_id).await {
+                Ok(Some(record)) if record.state.is_terminal() => return Ok(false),
+                Ok(Some(_)) => match self
+                    .store
+                    .transition(run_id, SubagentState::Closed, None)
+                    .await
+                {
+                    Ok(_) => {
+                        self.emit(SubagentEvent::Closed {
+                            run_id: run_id.to_string(),
+                        })
+                        .await;
+                        return Ok(true);
+                    }
+                    Err(error) => last_error = Some(error.to_string()),
+                },
+                Ok(None) => return Ok(false),
+                Err(error) => last_error = Some(error.to_string()),
+            }
+            if attempt + 1 < STATE_SEAL_ATTEMPTS {
+                tokio::time::sleep(STATE_SEAL_RETRY_DELAY).await;
+            }
+        }
+        Err(SubagentError::Store(format!(
+            "run {run_id} could not be closed after {STATE_SEAL_ATTEMPTS} tries: {}",
+            last_error.unwrap_or_else(|| "unknown store error".into())
+        )))
+    }
+
     async fn emit(&self, event: SubagentEvent) {
         if let Err(error) = self.sink.append(event).await {
             tracing::warn!(%error, "a lifecycle event could not be journaled");
@@ -1031,7 +1109,7 @@ impl SubagentRuntime {
         self.store.list_by_owner(owner, limit).await
     }
 
-    pub fn cancel(&self, run_id: &str) -> bool {
+    pub async fn cancel(&self, run_id: &str) -> bool {
         let entry = self
             .tasks
             .write()
@@ -1042,31 +1120,23 @@ impl SubagentRuntime {
         };
         entry.cancel.cancel();
         entry.join.abort();
-        let store = self.store.clone();
-        let sink = self.sink.clone();
-        let key = run_id.to_string();
-        tokio::spawn(async move {
-            if let Ok(Some(record)) = store.get(&key).await {
-                if record.state.holds_budget() {
-                    let _ = store
-                        .transition(&key, SubagentState::Cancelled, Some("cancelled"))
-                        .await;
-                    let _ = sink
-                        .append(SubagentEvent::Cancelled {
-                            run_id: key,
-                            by: "cancel".into(),
-                        })
-                        .await;
-                }
+        // The state write is part of the operation, not a background nicety.
+        // A dead store makes cancel return false (and log loudly), never a
+        // success with a live record still holding budget.
+        match self.seal_cancelled(run_id, "cancel").await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(%run_id, %error,
+                    "cancel refused to report success: the run could not be sealed in the store");
+                false
             }
-        });
-        true
+        }
     }
 
-    pub fn cancel_cascade(&self, run_id: &str) -> usize {
-        let mut cancelled = usize::from(self.cancel(run_id));
+    pub async fn cancel_cascade(&self, run_id: &str) -> usize {
+        let mut cancelled = usize::from(self.cancel(run_id).await);
         for descendant in self.lineage.descendants(run_id) {
-            cancelled += usize::from(self.cancel(&descendant));
+            cancelled += usize::from(self.cancel(&descendant).await);
         }
         cancelled
     }
@@ -1184,33 +1254,22 @@ impl SubagentRuntime {
                 id
             })
             .collect();
+        let mut seal_errors: Vec<String> = Vec::new();
         for id in &live_ids {
-            if let Ok(Some(record)) = self.store.get(id).await {
-                if record.state.holds_budget() {
-                    let _ = self
-                        .store
-                        .transition(id, SubagentState::Cancelled, Some("runtime closed"))
-                        .await;
-                    self.emit(SubagentEvent::Cancelled {
-                        run_id: id.to_string(),
-                        by: "close".into(),
-                    })
-                    .await;
-                }
-                if !record.state.is_terminal()
-                    && self
-                        .store
-                        .transition(id, SubagentState::Closed, None)
-                        .await
-                        .is_ok()
-                {
-                    self.emit(SubagentEvent::Closed {
-                        run_id: id.to_string(),
-                    })
-                    .await;
-                    sealed += 1;
-                }
+            if let Err(error) = self.seal_cancelled(id, "close").await {
+                seal_errors.push(error.to_string());
             }
+            match self.seal_closed(id).await {
+                Ok(transitioned) => sealed += usize::from(transitioned),
+                Err(error) => seal_errors.push(error.to_string()),
+            }
+        }
+        if !seal_errors.is_empty() {
+            return Err(SubagentError::Store(format!(
+                "close could not seal {} live run(s): {}",
+                seal_errors.len(),
+                seal_errors.join("; ")
+            )));
         }
         Ok(sealed)
     }
@@ -1323,7 +1382,7 @@ mod tests {
     use super::*;
     use crate::events::InMemoryEventSink;
     use crate::executor::ClosureExecutor;
-    use crate::store::InMemorySubagentStore;
+    use crate::store::{InMemorySubagentStore, SubagentRunStore};
     use crate::verifier::{EvidenceVerifier, OutputSchemaVerifier};
 
     fn runtime(max_children: usize) -> Arc<SubagentRuntime> {
@@ -1494,7 +1553,7 @@ mod tests {
         let handle = runtime.spawn(SpawnRequest::new("long work")).await.unwrap();
         let run_id = handle.run_id.to_string();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(runtime.cancel(&run_id), "the live run was cancelled");
+        assert!(runtime.cancel(&run_id).await, "the live run was cancelled");
         let outcome = handle.collect().await;
         assert!(outcome.is_err(), "the cancelled run produces no result");
 
@@ -1822,7 +1881,7 @@ mod tests {
         let handle = runtime.spawn(parent_request).await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        let cancelled = runtime.cancel_cascade(&handle.run_id.to_string());
+        let cancelled = runtime.cancel_cascade(&handle.run_id.to_string()).await;
         assert!(cancelled >= 1, "the cascade cancelled at least the parent");
         let _ = handle.collect().await;
     }
@@ -1839,6 +1898,178 @@ mod tests {
         assert!(
             error.to_string().contains("exceeds the parent budget"),
             "{error}"
+        );
+    }
+
+    /// A store whose `transition` fails a controlled number of times, so the
+    /// cancel/close retry path can be exercised deterministically.
+    struct FlakyStore {
+        inner: Arc<InMemorySubagentStore>,
+        failures: std::sync::Mutex<usize>,
+    }
+
+    impl FlakyStore {
+        fn new() -> Self {
+            Self {
+                inner: Arc::new(InMemorySubagentStore::new()),
+                failures: std::sync::Mutex::new(0),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SubagentRunStore for FlakyStore {
+        async fn create(&self, record: SubagentRunRecord) -> SubagentResult<()> {
+            self.inner.create(record).await
+        }
+        async fn transition(
+            &self,
+            run_id: &str,
+            next: SubagentState,
+            error: Option<&str>,
+        ) -> SubagentResult<SubagentRunRecord> {
+            let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(SubagentError::Store("the store is temporarily down".into()));
+            }
+            drop(failures);
+            self.inner.transition(run_id, next, error).await
+        }
+        async fn complete(
+            &self,
+            run_id: &str,
+            result: StoredResult,
+            verdict: Option<crate::verifier::Verdict>,
+        ) -> SubagentResult<SubagentRunRecord> {
+            self.inner.complete(run_id, result, verdict).await
+        }
+        async fn get(&self, run_id: &str) -> SubagentResult<Option<SubagentRunRecord>> {
+            self.inner.get(run_id).await
+        }
+        async fn list_children(
+            &self,
+            parent_run_id: &str,
+            limit: usize,
+        ) -> SubagentResult<Vec<SubagentRunRecord>> {
+            self.inner.list_children(parent_run_id, limit).await
+        }
+        async fn list_live(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>> {
+            self.inner.list_live(limit).await
+        }
+        async fn list_resumable(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>> {
+            self.inner.list_resumable(limit).await
+        }
+        async fn list_by_owner(
+            &self,
+            owner: &str,
+            limit: usize,
+        ) -> SubagentResult<Vec<SubagentRunRecord>> {
+            self.inner.list_by_owner(owner, limit).await
+        }
+        async fn count_live(&self) -> SubagentResult<usize> {
+            self.inner.count_live().await
+        }
+        async fn record_resume(&self, run_id: &str) -> SubagentResult<SubagentRunRecord> {
+            self.inner.record_resume(run_id).await
+        }
+        async fn merge_metadata(
+            &self,
+            run_id: &str,
+            metadata: BTreeMap<String, serde_json::Value>,
+        ) -> SubagentResult<SubagentRunRecord> {
+            self.inner.merge_metadata(run_id, metadata).await
+        }
+        fn scoped_to(&self, owner: &str) -> Arc<dyn SubagentRunStore> {
+            self.inner.scoped_to(owner)
+        }
+    }
+
+    fn flaky_runtime(store: Arc<FlakyStore>) -> Arc<SubagentRuntime> {
+        SubagentRuntime::new(
+            SubagentsConfig {
+                close_drain_secs: 0,
+                ..SubagentsConfig::default()
+            },
+            store,
+            Arc::new(InMemoryEventSink::new(4_096)),
+            Arc::new(test_support::ScriptedExecutor::new(vec![], 5_000)),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn cancel_seals_the_store_before_reporting_success() {
+        let runtime = runtime(4);
+        let handle = runtime
+            .spawn(SpawnRequest::new("seal before returning"))
+            .await
+            .unwrap();
+        let run_id = handle.run_id.to_string();
+        // No polling/sleep: cancel must have made the state visible itself.
+        assert!(runtime.cancel(&run_id).await);
+        let record = runtime.store().get(&run_id).await.unwrap().unwrap();
+        assert_eq!(record.state, SubagentState::Cancelled);
+        assert!(!record.state.holds_budget());
+    }
+
+    #[tokio::test]
+    async fn cancel_retries_a_transient_store_failure() {
+        let store = Arc::new(FlakyStore::new());
+        let runtime = flaky_runtime(store.clone());
+        let handle = runtime.spawn(SpawnRequest::new("retry me")).await.unwrap();
+        let run_id = handle.run_id.to_string();
+        *store.failures.lock().unwrap() = STATE_SEAL_ATTEMPTS - 1;
+        assert!(
+            runtime.cancel(&run_id).await,
+            "a transient write failure is retried inline"
+        );
+        assert_eq!(
+            store.get(&run_id).await.unwrap().unwrap().state,
+            SubagentState::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_fails_loudly_when_the_store_cannot_seal() {
+        let store = Arc::new(FlakyStore::new());
+        let runtime = flaky_runtime(store.clone());
+        let handle = runtime.spawn(SpawnRequest::new("dead store")).await.unwrap();
+        let run_id = handle.run_id.to_string();
+        *store.failures.lock().unwrap() = usize::MAX;
+        assert!(
+            !runtime.cancel(&run_id).await,
+            "a dead store must not look like a successful cancel"
+        );
+        assert!(
+            store
+                .get(&run_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state
+                .holds_budget(),
+            "no live record may be reported as cancelled"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_fails_loudly_when_live_runs_cannot_be_sealed() {
+        let store = Arc::new(FlakyStore::new());
+        let runtime = flaky_runtime(store.clone());
+        let handle = runtime.spawn(SpawnRequest::new("unsealable")).await.unwrap();
+        let run_id = handle.run_id.to_string();
+        *store.failures.lock().unwrap() = usize::MAX;
+        let error = runtime.close(false).await.expect_err("close must fail loudly");
+        assert!(error.to_string().contains("could not seal"), "{error}");
+        assert!(
+            store
+                .get(&run_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state
+                .holds_budget()
         );
     }
 }

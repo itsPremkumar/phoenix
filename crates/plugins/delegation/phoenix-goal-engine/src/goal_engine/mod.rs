@@ -3,7 +3,7 @@ pub mod intake;
 pub mod staff;
 pub mod supervise;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -23,6 +23,38 @@ use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObser
 
 const MAX_INTAKE_ATTEMPTS: i64 = 4;
 const MAX_STAFFING_ATTEMPTS: i64 = 3;
+
+/// The store's KV table is owner-scoped (`Store::kv_get`/`kv_set` delegate to
+/// the scoped identity repository), so it is a safe place to persist which
+/// failed task ids have already had a repair round.
+const REPAIR_DEDUPE_KEY_PREFIX: &str = "autopilot.repaired.v1:";
+
+fn repair_dedupe_key(goal_id: &str) -> String {
+    format!("{REPAIR_DEDUPE_KEY_PREFIX}{goal_id}")
+}
+
+/// Read the durable dedupe set. A corrupt record fails closed rather than
+/// pretending nothing was ever repaired.
+async fn load_repaired_ids(store: &Store, goal_id: &str) -> Result<HashSet<String>> {
+    let Some(raw) = store.kv_get(&repair_dedupe_key(goal_id)).await? else {
+        return Ok(HashSet::new());
+    };
+    let ids: Vec<String> = serde_json::from_str(&raw)
+        .map_err(|error| PhoenixError::Storage(format!("repair dedupe: {error}")))?;
+    Ok(ids.into_iter().collect())
+}
+
+async fn persist_repaired_ids(
+    store: &Store,
+    goal_id: &str,
+    ids: &HashSet<String>,
+) -> Result<()> {
+    let mut ordered: Vec<&String> = ids.iter().collect();
+    ordered.sort();
+    let raw = serde_json::to_string(&ordered)
+        .map_err(|error| PhoenixError::Internal(format!("repair dedupe: {error}")))?;
+    store.kv_set(&repair_dedupe_key(goal_id), &raw).await
+}
 
 pub struct GoalEngineParams {
     pub config: Config,
@@ -836,17 +868,19 @@ impl GoalEngine {
         reason: &str,
     ) -> Result<()> {
         // Never recreate a repair for a task that was already repaired in an
-        // earlier round and is still failing: that would loop forever.
-        let new_failed: Vec<String> = {
-            let mut handled = self.repaired.lock().await;
-            let entry = handled.entry(row.goal_id.clone()).or_default();
-            failed_task_ids
-                .iter()
-                .filter(|id| entry.insert((*id).clone()))
-                .cloned()
-                .collect()
-        };
+        // earlier round and is still failing: that would loop forever. The
+        // owner-scoped KV record is authoritative — the RAM map is only a cache
+        // and is empty again after a restart. A failed KV read fails closed.
+        let durable = load_repaired_ids(&self.store, &row.goal_id).await?;
+        let mut handled = self.repaired.lock().await;
+        let entry = handled.entry(row.goal_id.clone()).or_default();
+        let new_failed: Vec<String> = failed_task_ids
+            .iter()
+            .filter(|id| !durable.contains(*id) && entry.insert((*id).clone()))
+            .cloned()
+            .collect();
         if new_failed.is_empty() {
+            drop(handled);
             self.store
                 .autopilot_set_stage(
                     &row.goal_id,
@@ -859,6 +893,20 @@ impl GoalEngine {
                 .await?;
             return Ok(());
         }
+        // Persist the intent before creating repair tasks: a crash between the
+        // two writes must not let a restarted engine issue a second round. A
+        // failed write aborts the repair (fail closed) and unlocks the cache so
+        // a later tick can retry the durable write.
+        let mut next_handled = durable;
+        next_handled.extend(new_failed.iter().cloned());
+        if let Err(error) = persist_repaired_ids(&self.store, &row.goal_id, &next_handled).await {
+            for id in &new_failed {
+                entry.remove(id);
+            }
+            drop(handled);
+            return Err(error);
+        }
+        drop(handled);
         let (_, replans) = self.store.autopilot_bump(&row.goal_id, false, true).await?;
         let edges = self.tasks.list_goal_task_dependency_edges(goal_id).await?;
         let mut rerouted = 0usize;
@@ -1042,5 +1090,45 @@ mod tests {
             goals: Vec::new(),
         };
         assert!(status.goals.is_empty());
+    }
+
+    #[tokio::test]
+    async fn repair_dedupe_survives_a_fresh_engine_after_restart() {
+        let home = std::env::temp_dir().join(format!(
+            "phoenix-goal-dedupe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let db = home.join("store.db");
+        let goal_id = "goal_dedupe_regression";
+        let attempted: HashSet<String> = ["task-a".into(), "task-b".into()].into_iter().collect();
+
+        {
+            // First engine instance: the only copy of the RAM cache.
+            let store = Store::new(&db).expect("a store");
+            persist_repaired_ids(&store, goal_id, &attempted)
+                .await
+                .expect("the dedupe set is durable");
+        } // simulate process exit — the in-memory cache is gone
+
+        // Fresh process: new Store, new (empty) `repaired` map, same data file.
+        let store = Store::new(&db).expect("the reopened store");
+        let loaded = load_repaired_ids(&store, goal_id).await.expect("a durable read");
+        assert_eq!(loaded, attempted);
+        assert!(
+            loaded.contains("task-a"),
+            "a still-failed task must not get a second repair round"
+        );
+        assert!(
+            load_repaired_ids(&store, "another_goal")
+                .await
+                .expect("a scoped read")
+                .is_empty(),
+            "dedupe is scoped per goal"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
