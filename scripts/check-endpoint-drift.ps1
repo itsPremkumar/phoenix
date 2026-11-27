@@ -121,7 +121,7 @@ $patterns = @(
     '^config/versions\.json$', '^crates/kernel/phoenix-config/src/versions\.rs$',
     '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/pnpm-lock\.yaml$', # generated lockfile
     '^Cargo\.toml$', # workspace dependency pin; bumped with versions.json by build tooling
-    @{ File = '^crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions\.json$'; Literal = @('=4\.0\.1') }, # recorded baseline value, not a source pin
+    @{ File = '^crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions\.json$'; Literal = @('4\.0\.1') }, # recorded baseline value, not a source pin
     '^scripts/production-build\.test\.mjs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
