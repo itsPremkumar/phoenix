@@ -14,6 +14,7 @@ pub use policy::{Capability, CompanyPolicy, Member, Role};
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -328,6 +329,10 @@ pub struct CompanyWorkspace {
     /// (and therefore through `SurrealKanbanStore`) instead of mutating a
     /// second, in-memory card store (PA-01).
     kanban_service: Mutex<Option<Arc<KanbanService>>>,
+    /// Automation rules can fire from synchronous workspace methods, so their
+    /// card writes are handed to a dedicated async writer instead of mutating
+    /// the in-memory board (PA-01).
+    automation_writer: Mutex<Option<Arc<AutomationWriter>>>,
     group_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>>,
     message_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>>,
 }
@@ -349,6 +354,7 @@ impl CompanyWorkspace {
             project_repo: Mutex::new(None),
             kanban_repo: Mutex::new(None),
             kanban_service: Mutex::new(None),
+            automation_writer: Mutex::new(None),
             group_repo: Mutex::new(None),
             message_repo: Mutex::new(None),
         }
@@ -415,6 +421,19 @@ impl CompanyWorkspace {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
+    }
+
+    fn automation_writer(&self) -> Result<Arc<AutomationWriter>, WorkspaceError> {
+        let mut slot = self
+            .automation_writer
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(writer) = slot.as_ref() {
+            return Ok(Arc::clone(writer));
+        }
+        let writer = Arc::new(AutomationWriter::start()?);
+        *slot = Some(Arc::clone(&writer));
+        Ok(writer)
     }
 
     fn kanban_error(error: phoenix_core::PhoenixError) -> WorkspaceError {
@@ -2072,34 +2091,38 @@ impl CompanyWorkspace {
 
     fn recalculate_workload(&self, company_id: &str) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let counts: BTreeMap<String, usize> = state
-            .boards
-            .get(company_id)
-            .map(|board| {
-                let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-                for card in &board.cards {
-                    if card.status == CardStatus::Done {
-                        continue;
-                    }
-                    if let Some(assignee) = &card.assignee {
-                        *counts.entry(assignee.clone()).or_default() += 1;
-                    }
+        recalculate_workload_in_state(&mut state, company_id);
+    }
+}
+
+fn recalculate_workload_in_state(state: &mut WorkspaceState, company_id: &str) {
+    let counts: BTreeMap<String, usize> = state
+        .boards
+        .get(company_id)
+        .map(|board| {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for card in &board.cards {
+                if card.status == CardStatus::Done {
+                    continue;
                 }
-                counts
-            })
-            .unwrap_or_default();
-        if let Some(bots) = state.bots.get_mut(company_id) {
-            for bot in bots.iter_mut() {
-                let active = counts.get(&bot.id).copied().unwrap_or(0);
-                bot.active_cards = active;
-                bot.workload_percent = ((active * 100) / BOT_CAPACITY).min(100) as u8;
-                if bot.status != BotStatus::Offline {
-                    bot.status = if active == 0 {
-                        BotStatus::Available
-                    } else {
-                        BotStatus::Working
-                    };
+                if let Some(assignee) = &card.assignee {
+                    *counts.entry(assignee.clone()).or_default() += 1;
                 }
+            }
+            counts
+        })
+        .unwrap_or_default();
+    if let Some(bots) = state.bots.get_mut(company_id) {
+        for bot in bots.iter_mut() {
+            let active = counts.get(&bot.id).copied().unwrap_or(0);
+            bot.active_cards = active;
+            bot.workload_percent = ((active * 100) / BOT_CAPACITY).min(100) as u8;
+            if bot.status != BotStatus::Offline {
+                bot.status = if active == 0 {
+                    BotStatus::Available
+                } else {
+                    BotStatus::Working
+                };
             }
         }
     }
@@ -2981,6 +3004,118 @@ pub struct CompanyDashboard {
     pub totals: DashboardTotals,
 }
 
+/// A single automation card write. The job is executed on a dedicated async
+/// worker so `emit()` can stay synchronous without writing a second card
+/// store. The worker uses the canonical `KanbanService` (and therefore the
+/// `SurrealKanbanStore`) for the write, then refreshes the board projection
+/// from what the service actually holds (PA-01).
+struct AutomationCardJob {
+    service: Arc<KanbanService>,
+    state: Arc<Mutex<WorkspaceState>>,
+    company_id: String,
+    board_id: String,
+    title: String,
+    status: String,
+}
+
+struct PendingAutomationCard {
+    job: AutomationCardJob,
+    reply: std::sync::mpsc::SyncSender<Result<KanbanCard, String>>,
+}
+
+async fn run_automation_card_job(pending: PendingAutomationCard) {
+    let PendingAutomationCard { job, reply } = pending;
+    let AutomationCardJob {
+        service,
+        state,
+        company_id,
+        board_id,
+        title,
+        status,
+    } = job;
+
+    let result = async {
+        let card = service
+            .create_card_scoped(
+                &board_id,
+                &title,
+                Some("Created by an automation rule.".to_string()),
+                Some(CardStatus::parse(&status)),
+                None,
+                None,
+                None,
+                None,
+                Some(company_id.clone()),
+                SYSTEM,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        let cards = service
+            .list_cards(&board_id, None, None)
+            .await
+            .map_err(|error| error.to_string())?;
+        {
+            let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
+            let board = state
+                .boards
+                .entry(company_id.clone())
+                .or_insert_with(|| KanbanBoard::new(board_id.clone(), company_id.clone()));
+            board.cards = cards;
+            recalculate_workload_in_state(&mut state, &company_id);
+        }
+        Ok::<KanbanCard, String>(card)
+    }
+    .await;
+    let _ = reply.send(result);
+}
+
+struct AutomationWriter {
+    jobs: tokio::sync::mpsc::UnboundedSender<PendingAutomationCard>,
+}
+
+impl AutomationWriter {
+    fn start() -> Result<Self, WorkspaceError> {
+        let (jobs, mut receiver) = tokio::sync::mpsc::unbounded_channel::<PendingAutomationCard>();
+        std::thread::Builder::new()
+            .name("workspace-automation-cards".to_string())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        tracing::error!(%error, "workspace automation card writer could not start");
+                        return;
+                    }
+                };
+                runtime.block_on(async move {
+                    while let Some(pending) = receiver.recv().await {
+                        run_automation_card_job(pending).await;
+                    }
+                });
+            })
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        Ok(Self { jobs })
+    }
+
+    /// Submit a card write and wait for it to finish. The worker owns its own
+    /// runtime, so blocking here cannot deadlock a caller that is already on
+    /// a Tokio runtime.
+    fn write_card(&self, job: AutomationCardJob) -> Result<KanbanCard, WorkspaceError> {
+        let (reply, response) = std::sync::mpsc::sync_channel(1);
+        self.jobs
+            .send(PendingAutomationCard { job, reply })
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        response
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| {
+                WorkspaceError::Storage(format!("automation card write did not complete: {error}"))
+            })?
+            .map_err(WorkspaceError::Storage)
+    }
+}
+
 impl CompanyWorkspace {
     pub(crate) fn push_audit(
         &self,
@@ -3033,7 +3168,7 @@ impl CompanyWorkspace {
                     }
                 }
                 Action::CreateCard { title, status } => {
-                    if let Ok(card) = self.append_automation_card(company_id, &title, &status) {
+                    if let Ok(card) = self.create_automation_card(company_id, &title, &status) {
                         applied.push(AppliedAction {
                             rule: "automation".into(),
                             action: format!("create_card {}", card.id),
@@ -3090,6 +3225,32 @@ impl CompanyWorkspace {
         Ok(message)
     }
 
+    /// Create an automation card through the canonical Kanban service when a
+    /// store is configured. `emit()` is synchronous, so the write is executed
+    /// by a dedicated async writer and awaited here instead of being applied
+    /// to a second, in-memory card store (PA-01).
+    fn create_automation_card(
+        &self,
+        company_id: &str,
+        title: &str,
+        status: &str,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let Some(service) = self.kanban_service() else {
+            // Standalone workspaces have no persistent card store; the
+            // projection is the only store available, as in `create_card`.
+            return self.append_automation_card(company_id, title, status);
+        };
+        self.automation_writer()?.write_card(AutomationCardJob {
+            service,
+            state: Arc::clone(&self.state),
+            company_id: company_id.to_string(),
+            board_id: phoenix_kanban::storage::surrealdb::company_board(company_id),
+            title: title.to_string(),
+            status: status.to_string(),
+        })
+    }
+
+    /// In-memory fallback used only when no Kanban store is configured.
     fn append_automation_card(
         &self,
         company_id: &str,
@@ -3844,5 +4005,73 @@ mod tests {
         let kanban = workspace.kanban_service().unwrap();
         let persisted = kanban.get_card(&created.id).await.unwrap();
         assert_eq!(persisted.status, CardStatus::InProgress);
+    }
+
+    /// PA-01 regression: the shipped `decision-follow-up` automation rule fires
+    /// from the synchronous `conclude_session()` path. Its card must be written
+    /// through `KanbanService`/`SurrealKanbanStore`, not into a second RAM
+    /// board, and must survive a workspace restart over the same store.
+    #[tokio::test]
+    async fn an_automation_card_is_persisted_via_kanban_and_survives_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-auto.db"))
+                .unwrap();
+
+        let plugin = WorkspacePlugin::with_store(store.clone(), None);
+        let workspace = plugin.workspace();
+        let company = workspace.provision(provision_request()).await.unwrap();
+        let bots = workspace.bots(&company.company_id).unwrap();
+        let session = workspace
+            .start_group_session(
+                &company.company_id,
+                "delivery",
+                "Pick a risk",
+                vec![bots[0].id.clone()],
+            )
+            .unwrap();
+        workspace
+            .record_turn(&session.id, "Retire the review queue.")
+            .unwrap();
+        workspace
+            .conclude_session(&session.id, "Retire the review queue")
+            .unwrap();
+
+        let kanban = workspace.kanban_service().expect("a store-backed service");
+        let board_id = phoenix_kanban::storage::surrealdb::company_board(&company.company_id);
+        let cards = kanban
+            .list_cards(&board_id, None, None)
+            .await
+            .expect("automation cards are readable via the Kanban service");
+        let automation_card = cards
+            .iter()
+            .find(|card| card.title == "Follow up: Retire the review queue")
+            .expect("the automation rule created its card in the Kanban store");
+        assert_eq!(automation_card.status, CardStatus::Todo);
+        assert_eq!(
+            automation_card.description.as_deref(),
+            Some("Created by an automation rule.")
+        );
+
+        let restarted = WorkspacePlugin::with_store(store, None);
+        let restarted_workspace = restarted.workspace();
+        restarted_workspace.restore().await.unwrap();
+        restarted_workspace
+            .sync_board_with_store(&company.company_id)
+            .await
+            .unwrap();
+        let restarted_kanban = restarted_workspace.kanban_service().unwrap();
+        let persisted = restarted_kanban
+            .get_card(&automation_card.id)
+            .await
+            .expect("the automation card persists across a workspace restart");
+        assert_eq!(persisted.title, automation_card.title);
+        let board = restarted_workspace
+            .board(&company.company_id, None)
+            .unwrap();
+        assert!(
+            board.cards.iter().any(|card| card.id == automation_card.id),
+            "the restarted board projection is rebuilt from the persistent store"
+        );
     }
 }
