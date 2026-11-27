@@ -25,6 +25,51 @@ use crate::cli::{ServiceArgs, ServiceSubcommand};
 
 const SUPERVISOR_TASK: &str = "com.phoenix.agent";
 
+/// SL-11: explicit escape hatch for a single command when `service.enabled`
+/// is false. There is no CLI flag in `ServiceArgs`, so the override is an
+/// explicit environment flag rather than a hidden behaviour change.
+const SERVICE_FORCE_ENV: &str = "PHOENIX_SERVICE_FORCE";
+
+fn force_requested(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+fn activation_allowed(config: &Config, command: &str) -> bool {
+    if config.service.enabled || force_requested(std::env::var(SERVICE_FORCE_ENV).ok().as_deref()) {
+        return true;
+    }
+    eprintln!(
+        "service.enabled is false in phoenix.toml; `phoenix service {command}` is disabled; set service.enabled=true (and service.autostart=true) to enable the always-on service, or run `PHOENIX_SERVICE_FORCE=1 phoenix service {command}` to override this once"
+    );
+    false
+}
+
+/// SL-07: boot-time persistence is the out-of-box default, but a per-user tray
+/// install is inherently interactive. An explicit `--system` still wins over
+/// `--with-tray`.
+fn effective_install_system(explicit_system: bool, with_tray: bool, configured: ServiceScope) -> bool {
+    explicit_system || (!with_tray && configured == ServiceScope::System)
+}
+
+#[cfg(windows)]
+fn windows_is_elevated() -> bool {
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    matches!(output, Ok(output) if String::from_utf8_lossy(&output.stdout).trim().eq_ignore_ascii_case("true"))
+}
+
 pub async fn run(args: ServiceArgs) -> Result<i32> {
     match args.command {
         ServiceSubcommand::Run { no_restart } => run_supervisor(no_restart).await,
@@ -189,9 +234,9 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     refresh_windows_path();
     let program = std::env::current_exe().context("the Phoenix program could not be located")?;
     let mut service = config.service.clone();
-    // `service.enabled` gates automatic boot/logon activation. An explicit
-    // `service run` invocation is itself the operator's decision, so it is not
-    // suppressed; status/install print the distinction (SL-11).
+    // SL-11: `service.enabled` gates activation/repair from install/start/
+    // ensure. An explicit `service run` is already the operator's decision,
+    // so the supervisor itself never refuses to run.
     service.enabled = true;
     if no_restart {
         service.restart_policy = RestartPolicy::Never;
@@ -427,19 +472,37 @@ fn configuration_directory() -> std::path::PathBuf {
     }
 }
 
-fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
+fn install(explicit_system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load()?;
     let paths = service_paths(&config);
-    // An explicit `--system` wins; otherwise the configured scope is used and
-    // persisted so later start/stop/status calls manage the same registration.
-    let system = system || config.service.scope == ServiceScope::System;
+    // SL-11: `enabled` is a real gate now. `--print-only` stays available so an
+    // operator can still inspect what would be installed.
+    if !print_only && !activation_allowed(&config, "install") {
+        return Ok(1);
+    }
+    // SL-07: boot-time scope is the default. Per-user tray installs stay in
+    // user scope, and a missing elevation falls back to the logon task with an
+    // actionable message instead of leaving an unregistered machine.
+    let mut system = effective_install_system(explicit_system, with_tray, config.service.scope);
+    #[cfg(windows)]
+    {
+        if system && !windows_is_elevated() {
+            eprintln!(
+                "warning: installing a session-0 SYSTEM/ONSTART task requires an elevated prompt"
+            );
+            eprintln!(
+                "note: right-click Terminal, choose 'Run as administrator', then re-run `phoenix service install --system` for reboot survival; falling back to a per-user logon task for now"
+            );
+            system = false;
+        }
+    }
     let program = if print_only {
         installed_path(&paths)
     } else {
         install_program(&paths)?
     };
-    let (spec, registration) = registration_for(&config, system, program.clone())?;
-    let (watchdog_spec, watchdog) = watchdog_registration_for(&config, program.clone(), system);
+    let (mut spec, mut registration) = registration_for(&config, system, program.clone())?;
+    let (mut watchdog_spec, watchdog) = watchdog_registration_for(&config, program.clone(), system);
     if print_only {
         println!("# {}", registration.manager.as_str());
         if !registration.path.as_os_str().is_empty() {
@@ -473,11 +536,8 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     write_task_launcher(&spec)?;
     save_scope(&paths, scope_of(system)).context("the service scope could not be persisted")?;
     if !config.service.enabled {
-        // SL-11: the default is `false`. Explain what it means instead of
-        // silently overriding it: explicit commands still work, automatic
-        // activation at logon/boot is what the knob suppresses.
         println!(
-            "note: service.enabled is false in phoenix.toml; explicit `phoenix service` commands still work"
+            "note: service.enabled is false; this install was allowed by the explicit {SERVICE_FORCE_ENV} override and will stay disabled after a reboot"
         );
     }
     println!("installed the program at {}", program.display());
@@ -531,7 +591,40 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
         println!("to activate it: {}", registration.activation);
         return Ok(0);
     }
-    activate(&registration, true)?;
+    if let Err(error) = activate(&registration, true) {
+        if !system {
+            return Err(error);
+        }
+        // SL-07: a machine-wide registration can still be refused (no
+        // privileges, policy, or a manager that is not present). Fall back to
+        // the per-user task and say plainly what was lost.
+        eprintln!("warning: the system-scope registration could not be activated: {error}");
+        eprintln!(
+            "note: falling back to a per-user logon task; Phoenix will not start after a reboot until someone logs on -- run the install from an elevated prompt (Windows) or as root (systemd) to keep boot-time operation"
+        );
+        system = false;
+        let (fallback_spec, fallback_registration) =
+            registration_for(&config, system, program.clone())?;
+        write_registration(&fallback_registration).with_context(|| {
+            format!(
+                "the fallback registration could not be written to {}",
+                fallback_registration.path.display()
+            )
+        })?;
+        write_task_launcher(&fallback_spec)?;
+        save_scope(&paths, scope_of(system)).context("the fallback service scope could not be persisted")?;
+        let (fallback_watchdog_spec, _) =
+            watchdog_registration_for(&config, program.clone(), system);
+        if cfg!(windows) {
+            if let Err(error) = install_watchdog(&config, &program, system) {
+                eprintln!("warning: the fallback watchdog task was not registered: {error}");
+            }
+        }
+        spec = fallback_spec;
+        registration = fallback_registration;
+        watchdog_spec = fallback_watchdog_spec;
+        activate(&registration, true)?;
+    }
     // SL-14: after activation, only the launchers referenced by the active
     // tasks are valid. Older digest-named copies are dead weight and can point
     // at a deleted binary.
@@ -642,19 +735,38 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
 
 async fn start() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
+    if !activation_allowed(&config, "start") {
+        return Ok(1);
+    }
     let paths = service_paths(&config);
     let program = if installed_path(&paths).is_file() {
         installed_path(&paths)
     } else {
         install_program(&paths)?
     };
-    let system = persisted_system(&config, &paths);
-    let (spec, registration) = registration_for(&config, system, program)?;
+    let mut system = persisted_system(&config, &paths);
+    let (spec, registration) = registration_for(&config, system, program.clone())?;
     write_task_launcher(&spec)?;
     if let Some(store) = store_server(&config)? {
         let _ = store.ensure_running().await;
     }
-    activate(&registration, true)?;
+    if let Err(error) = activate(&registration, true) {
+        if !system {
+            return Err(error);
+        }
+        // SL-07: a machine-wide task may have been registered by an older
+        // install without the privileges to start it. Fall back rather than
+        // leaving the operator with a stopped service and no explanation.
+        eprintln!("warning: the system-scope service could not be started: {error}");
+        eprintln!(
+            "note: falling back to the per-user task; re-install from an elevated prompt (Windows) or as root (systemd) for reboot survival"
+        );
+        system = false;
+        let (fallback_spec, fallback_registration) = registration_for(&config, system, program)?;
+        write_task_launcher(&fallback_spec)?;
+        save_scope(&paths, scope_of(system)).context("the fallback service scope could not be persisted")?;
+        activate(&fallback_registration, true)?;
+    }
     if cfg!(windows) {
         if !watchdog_registered() {
             if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path(), system) {
@@ -749,7 +861,7 @@ async fn status(json: bool) -> Result<i32> {
     }
     if !config.service.enabled {
         report.notes.push(
-            "service.enabled is false; explicit lifecycle commands still work, automatic boot/logon start is disabled"
+            "service.enabled is false; the watchdog stands down and install/start/ensure are disabled (override one command with PHOENIX_SERVICE_FORCE=1); stop/status/logs/health remain available"
                 .to_string(),
         );
     }
@@ -820,6 +932,19 @@ async fn ensure() -> Result<i32> {
         }
     };
     let paths = service_paths(&config);
+
+    // SL-11: the watchdog is the automatic path. When the master switch is
+    // off it stands down; it never silently repairs a service the operator
+    // disabled. Explicit `service start` (or the env override) remains the
+    // way back.
+    if !config.service.enabled
+        && !force_requested(std::env::var(SERVICE_FORCE_ENV).ok().as_deref())
+    {
+        tracing::info!(
+            "service.enabled is false; the watchdog is standing down (set service.enabled=true or PHOENIX_SERVICE_FORCE=1 to resume)"
+        );
+        return Ok(0);
+    }
 
     if stop_requested(
         &paths,
@@ -1337,8 +1462,43 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let paths = ServicePaths::new(dir.path().to_path_buf());
         paths.ensure_directories().expect("directories");
-        assert_eq!(persisted_system(&Config::default(), &paths), false);
+        // SL-07: the config default is now system scope; the persisted marker
+        // must still win over it (a per-user install stays per-user).
+        let mut config = Config::default();
+        config.service.scope = ServiceScope::User;
+        assert_eq!(persisted_system(&config, &paths), false);
         save_scope(&paths, ServiceScope::System).expect("save");
-        assert_eq!(persisted_system(&Config::default(), &paths), true);
+        assert_eq!(persisted_system(&config, &paths), true);
+    }
+
+    #[test]
+    fn tray_installs_keep_user_scope_unless_system_is_explicit() {
+        assert!(!effective_install_system(false, true, ServiceScope::System));
+        assert!(effective_install_system(true, true, ServiceScope::System));
+        assert!(effective_install_system(false, false, ServiceScope::System));
+        assert!(!effective_install_system(false, false, ServiceScope::User));
+    }
+
+    #[test]
+    fn the_service_force_override_is_explicit() {
+        assert!(!force_requested(None));
+        assert!(!force_requested(Some("off")));
+        assert!(!force_requested(Some("")));
+        for value in ["1", "true", "TRUE", " yes ", "on"] {
+            assert!(force_requested(Some(value)), "{value} must be an override");
+        }
+    }
+
+    #[test]
+    fn validation_explains_a_disabled_service_and_the_override() {
+        let mut config = Config::default();
+        config.service.enabled = false;
+        let explanation = config
+            .service
+            .lifecycle_explanation()
+            .expect("the disabled gate must be explained");
+        assert!(explanation.contains("service.autostart=false"));
+        assert!(explanation.contains("PHOENIX_SERVICE_FORCE=1"));
+        assert!(config.validate().is_empty());
     }
 }

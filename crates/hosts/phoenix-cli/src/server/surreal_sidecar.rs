@@ -11,7 +11,14 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-pub struct SurrealSidecar(Child);
+/// SL-12: the managed sidecar owns a PID marker in the canonical state home so
+/// the supervisor can tell a live database from a lock left behind by a forced
+/// kill. The path comes from the supervisor's shared constant; this module is
+/// the sole writer of the file.
+pub struct SurrealSidecar {
+    child: Child,
+    marker: Option<PathBuf>,
+}
 
 impl Drop for SurrealSidecar {
     fn drop(&mut self) {
@@ -19,20 +26,79 @@ impl Drop for SurrealSidecar {
         {
             use std::os::windows::process::CommandExt;
             let _ = Command::new("taskkill")
-                .args(["/PID", &self.0.id().to_string(), "/T", "/F"])
+                .args(["/PID", &self.child.id().to_string(), "/T", "/F"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
-        if let Err(error) = self.0.kill() {
+        if let Err(error) = self.child.kill() {
             tracing::debug!(%error, "SurrealDB sidecar stop request returned");
         }
-        if let Err(error) = self.0.wait() {
+        if let Err(error) = self.child.wait() {
             tracing::warn!(%error, "could not reap SurrealDB sidecar");
         }
+        if let Some(marker) = &self.marker {
+            remove_pid_marker(marker, self.child.id());
+        }
     }
+}
+
+fn marker_path() -> PathBuf {
+    phoenix_supervisor::state::state_home()
+        .join("service")
+        .join(phoenix_supervisor::SIDECAR_PID_FILE)
+}
+
+fn write_pid_marker(path: &Path, pid: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Write-then-rename would be marginally safer, but a partially written
+    // decimal is rejected by the supervisor's recovery pass and reclaimed on
+    // the next start, so a plain write cannot wedge the service.
+    std::fs::write(path, pid.to_string())
+}
+
+/// Only remove a marker that still names *our* process; a second sidecar may
+/// have replaced it between spawn and shutdown.
+fn remove_pid_marker(path: &Path, pid: u32) {
+    let matches = std::fs::read_to_string(path)
+        .ok()
+        .is_some_and(|raw| raw.trim().parse::<u32>().ok() == Some(pid));
+    if matches && std::fs::remove_file(path).is_err() {
+        tracing::debug!(marker = %path.display(), "could not remove the sidecar pid marker");
+    }
+}
+
+/// A marker is live only when the named process still looks like a SurrealDB
+/// server. Reused PIDs and unrelated processes must be treated as stale so a
+/// new start can reclaim the data-directory lock.
+fn marker_pid_is_live(pid: u32) -> bool {
+    phoenix_vitals::process_name(pid)
+        .map(|name| name.to_ascii_lowercase().contains("surreal"))
+        .unwrap_or(false)
+}
+
+fn reclaim_stale_marker(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let Ok(pid) = raw.trim().parse::<u32>() else {
+        tracing::warn!(marker = %path.display(), "discarding an unreadable sidecar pid marker");
+        std::fs::remove_file(path)?;
+        return Ok(());
+    };
+    if marker_pid_is_live(pid) {
+        return Err(format!(
+            "a SurrealDB sidecar (pid {pid}) still holds the local data-directory lock; stop that process or the other Phoenix instance before starting another one"
+        )
+        .into());
+    }
+    tracing::info!(pid, "reclaiming a stale SurrealDB sidecar pid marker");
+    std::fs::remove_file(path)?;
+    Ok(())
 }
 
 #[cfg(not(feature = "embedded-db"))]
@@ -59,8 +125,15 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
     };
     verify_version(&executable, version)?;
 
+    // SL-12: never start over a marker that still names a live SurrealDB
+    // process. A stale marker (forced kill, PID reuse) is reclaimed here so
+    // the new sidecar can take the data-directory lock.
+    let marker = marker_path();
+    reclaim_stale_marker(&marker)?;
+
     std::fs::create_dir_all(&data_path)?;
     let port = reserve_loopback_port()?;
+    let address: SocketAddr = format!("{}:{port}", phoenix_config::ports::host()).parse()?;
     let endpoint = format!("ws://{}:{port}", phoenix_config::ports::host());
     let mut command = Command::new(&executable);
     command.args(command_prefix(&executable))
@@ -79,10 +152,16 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
-    let address: SocketAddr = format!("{}:{port}", phoenix_config::ports::host()).parse()?;
+    let pid = child.id();
+    if let Err(error) = write_pid_marker(&marker, pid) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("the SurrealDB pid marker at {} could not be written: {error}", marker.display()).into());
+    }
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
         if let Some(status) = child.try_wait()? {
+            remove_pid_marker(&marker, pid);
             return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
         }
         if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
@@ -91,6 +170,7 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            remove_pid_marker(&marker, pid);
             return Err(format!("SurrealDB did not listen on loopback within {} seconds", STARTUP_TIMEOUT.as_secs()).into());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -98,8 +178,11 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
 
     settings.endpoint = Some(endpoint);
     settings.path = None;
-    tracing::info!(database = %executable.display(), "started managed loopback SurrealDB");
-    Ok(Some(SurrealSidecar(child)))
+    tracing::info!(pid, database = %executable.display(), "started managed loopback SurrealDB");
+    Ok(Some(SurrealSidecar {
+        child,
+        marker: Some(marker),
+    }))
 }
 
 #[cfg(feature = "embedded-db")]
@@ -269,8 +352,19 @@ mod tests {
         };
         let child = cmd.spawn().expect("spawn test child");
         let pid = child.id();
-        let sidecar = SurrealSidecar(child);
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
+        write_pid_marker(&marker, pid).expect("the pid marker must be writable");
+        assert_eq!(
+            std::fs::read_to_string(&marker).expect("read marker"),
+            pid.to_string()
+        );
+        let sidecar = SurrealSidecar {
+            child,
+            marker: Some(marker.clone()),
+        };
         drop(sidecar);
+        assert!(!marker.exists(), "a graceful Drop must remove the pid marker");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -286,5 +380,32 @@ mod tests {
         {
             let _ = pid;
         }
+    }
+
+    #[test]
+    fn a_stale_marker_is_reclaimed_but_an_unreadable_one_is_discarded() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
+
+        // The test binary is not a SurrealDB process, so a marker naming it is
+        // stale (the forced-kill / PID-reuse case).
+        write_pid_marker(&marker, std::process::id()).expect("write marker");
+        reclaim_stale_marker(&marker).expect("stale marker must be reclaimed");
+        assert!(!marker.exists());
+
+        std::fs::write(&marker, "not-a-pid").expect("write corrupt marker");
+        reclaim_stale_marker(&marker).expect("unreadable marker must be discarded");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn removing_a_marker_only_affects_our_own_pid() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let marker = dir.path().join(phoenix_supervisor::SIDECAR_PID_FILE);
+        write_pid_marker(&marker, 42).expect("write marker");
+        remove_pid_marker(&marker, 43);
+        assert!(marker.is_file(), "another sidecar's marker must survive");
+        remove_pid_marker(&marker, 42);
+        assert!(!marker.exists());
     }
 }

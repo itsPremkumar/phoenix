@@ -12,6 +12,17 @@ credential_cooldown_seconds = 60
 # u64
 automations_tick_seconds = 5
 
+# SL-07/SL-11: the always-on service is enabled and machine-wide by default.
+# `scope = "system"` maps to a Windows session-0 ONSTART/SYSTEM task (or the
+# machine-wide service manager elsewhere) so Phoenix survives a reboot without
+# an interactive logon. Set `enabled = false` and `autostart = false` together
+# for a per-user, interactive-only install.
+# bool
+service_enabled = true
+
+# String
+service_scope = "system"
+
 # u64
 service_store_startup_seconds = 30
 

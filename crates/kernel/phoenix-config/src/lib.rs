@@ -755,18 +755,28 @@ impl ServiceScope {
 
 impl Default for ServiceScope {
     fn default() -> Self {
-        ServiceScope::User
+        // SL-07: out of the box the always-on service must survive a reboot
+        // without an interactive logon. On Windows that is the session-0
+        // ONSTART/SYSTEM path; elsewhere it is the machine-wide service
+        // manager. A per-user tray install opts into `user` scope explicitly.
+        ServiceScope::System
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
-    #[serde(default)]
+    /// Master switch for automatic service activation. `false` stands the
+    /// watchdog down and makes `service install/start/ensure` refuse to act
+    /// unless `PHOENIX_SERVICE_FORCE=1` is set explicitly. `service run`,
+    /// `stop`, `status`, `logs` and `health` always remain available.
+    #[serde(default = "default_service_enabled")]
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub autostart: bool,
-    #[serde(default)]
+    /// `system` (the default) registers a boot-time, session-0 service;
+    /// `user` registers a per-user logon task and is what tray installs use.
+    #[serde(default = "default_service_scope")]
     pub scope: ServiceScope,
     #[serde(default)]
     pub restart_policy: RestartPolicy,
@@ -827,6 +837,14 @@ pub struct StoreServiceConfig {
     pub startup_seconds: u64,
     #[serde(default = "default_service_store_check_interval_seconds")]
     pub check_interval_seconds: u64,
+}
+
+fn default_service_enabled() -> bool {
+    crate::defaults::configured("defaults.service_enabled", true)
+}
+
+fn default_service_scope() -> ServiceScope {
+    crate::defaults::configured("defaults.service_scope", ServiceScope::System)
 }
 
 fn default_service_store_bind() -> String {
@@ -908,9 +926,9 @@ fn default_service_vacuum_interval_seconds() -> u64 {
 impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: default_service_enabled(),
             autostart: true,
-            scope: ServiceScope::User,
+            scope: default_service_scope(),
             restart_policy: RestartPolicy::Always,
             max_restarts: default_service_max_restarts(),
             restart_window_seconds: default_service_restart_window_seconds(),
@@ -935,8 +953,25 @@ impl Default for ServiceConfig {
 }
 
 impl ServiceConfig {
+    /// SL-11: explain the lifecycle gate at validation time. This is an
+    /// advisory note, not a hard error: existing installs commonly have
+    /// `enabled=false` with `autostart=true`, and refusing to load their
+    /// configuration would be a worse surprise than the gate itself.
+    pub fn lifecycle_explanation(&self) -> Option<&'static str> {
+        if self.enabled {
+            None
+        } else {
+            Some("service.enabled=false: the watchdog stands down and `service install/start/ensure` are disabled; `service.autostart` only affects status reporting. Set service.autostart=false for a per-user interactive install, or service.enabled=true for the always-on service. Override one command with PHOENIX_SERVICE_FORCE=1.")
+        }
+    }
+
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
+        // SL-11: validation explains the knob rather than silently ignoring
+        // it. The note is advisory so existing configs keep loading.
+        if let Some(explanation) = self.lifecycle_explanation() {
+            tracing::info!(explanation = explanation);
+        }
         if self.max_restarts > 1_000 {
             errors.push(ValidationError {
                 path: "service.max_restarts".into(),
@@ -8013,5 +8048,32 @@ models:
         );
         std::env::remove_var("PHOENIX_TEST_DOTENV_KEEP");
         std::env::remove_var("PHOENIX_TEST_DOTENV_NEW");
+    }
+
+    #[test]
+    fn the_out_of_box_service_defaults_to_enabled_system_scope() {
+        let service = ServiceConfig::default();
+        assert!(service.enabled, "SL-11: the lifecycle gate must not be off by default");
+        assert_eq!(service.scope, ServiceScope::System, "SL-07: boot persistence must be the default");
+        assert_eq!(ServiceScope::default(), ServiceScope::System);
+        assert!(service.validate().is_empty(), "the defaults must be a valid combination");
+    }
+
+    #[test]
+    fn validation_explains_the_disabled_service_without_failing_load() {
+        let mut service = ServiceConfig::default();
+        assert!(service.lifecycle_explanation().is_none());
+
+        service.enabled = false;
+        service.autostart = true;
+        let explanation = service
+            .lifecycle_explanation()
+            .expect("SL-11: the gate must be explained");
+        assert!(explanation.contains("service.autostart=false"));
+        assert!(explanation.contains("PHOENIX_SERVICE_FORCE=1"));
+        assert!(
+            service.validate().is_empty(),
+            "an advisory note must not break an existing config"
+        );
     }
 }

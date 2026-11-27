@@ -919,12 +919,27 @@ tick_seconds = 5
 # configuration is loaded: a service that would retry forever is refused at load time
 # rather than discovered at three in the morning.
 [service]
-enabled = false
-# Start the service by itself. Keep off by default for local-first interactive use.
-autostart = false
+# Master switch for the always-on service. Keep this on: months-long unattended
+# operation across reboots requires the boot-time registration below. Setting it
+# to false stands the watchdog down and makes `phoenix service install/start/ensure`
+# refuse to act; a single explicit command can override the gate with
+# `PHOENIX_SERVICE_FORCE=1 phoenix service start`. `service run`, `stop`, `status`,
+# `logs` and `health` are always available. If you disable this, set autostart=false
+# for a per-user interactive install; config validation logs the explanation
+# either way rather than refusing to load.
+enabled = true
+# Start the service by itself. Turn off only for a per-user, interactive-only
+# install (together with `enabled = false`).
+autostart = true
 # Where the registration lives: "user" starts it at every login and needs no
-# privileges; "system" starts it at boot and needs an administrator to install.
-scope = "user"
+# privileges; "system" (the default) starts it at boot and needs an administrator
+# to install. On Windows this is a session-0 ONSTART/SYSTEM task that needs NO
+# interactive logon — required for months-long unattended operation across
+# reboots; without it Phoenix stays down after a reboot until someone logs on.
+# `phoenix service install --with-tray` keeps user scope for per-user tray installs.
+# If elevation is missing, install prints an actionable message and gracefully
+# falls back to the user-scope logon task instead of failing silently.
+scope = "system"
 # What to do when the server dies: "always" restarts it, "on_failure" restarts it
 # only when it failed, "never" leaves it down for a human to look at.
 restart_policy = "always"

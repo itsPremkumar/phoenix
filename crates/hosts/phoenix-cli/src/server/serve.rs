@@ -4,8 +4,66 @@ use std::time::Duration;
 
 use crate::setup;
 use crate::usage;
+use axum::extract::State;
+use axum::middleware::Next;
+use axum::response::Response;
 use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
+
+/// QA-139: the `/api/health` and `/api/ready` handlers live in `phoenix-api`,
+/// which cannot depend on this host crate. Shape their successful payloads
+/// here with the live suppression flag from the goal engine so a fleet kill
+/// switch can never look like a healthy, fully autonomous agent.
+const HEALTH_ROUTES: [&str; 4] = ["/api/health", "/api/ready", "/health", "/health/ready"];
+
+fn is_health_route(path: &str) -> bool {
+    HEALTH_ROUTES.contains(&path)
+}
+
+async fn health_signal_layer(
+    State(engine): State<Option<Arc<phoenix_orchestrator::goal_engine::GoalEngine>>>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let health = is_health_route(request.uri().path());
+    let response = next.run(request).await;
+    if !health || !response.status().is_success() {
+        return response;
+    }
+    let suppressed = match &engine {
+        Some(engine) => engine.status().await.autopilot_suppressed,
+        None => false,
+    };
+    augment_health_response(response, suppressed).await
+}
+
+async fn augment_health_response(response: Response, suppressed: bool) -> Response {
+    let (mut parts, body) = response.into_parts();
+    let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(bytes) => bytes,
+        Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
+    };
+    let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => return Response::from_parts(parts, axum::body::Body::from(bytes)),
+    };
+    if let serde_json::Value::Object(map) = &mut value {
+        map.insert(
+            "autopilot_suppressed".to_string(),
+            serde_json::Value::Bool(suppressed),
+        );
+    }
+    let body = match serde_json::to_vec(&value) {
+        Ok(body) => body,
+        Err(_) => return Response::from_parts(parts, axum::body::Body::from(bytes)),
+    };
+    parts.headers.insert(
+        axum::http::header::CONTENT_LENGTH,
+        axum::http::HeaderValue::from_str(&body.len().to_string())
+            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("0")),
+    );
+    Response::from_parts(parts, axum::body::Body::from(body))
+}
 
 pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Some networking clients (Phoenix Link relays, surreal over ws, HTTP
@@ -1374,7 +1432,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tools,
         plugin_statuses,
         extras,
-    );
+    )
+    .layer(axum::middleware::from_fn_with_state(
+        autopilot_engine.clone(),
+        health_signal_layer,
+    ));
     tracing::info!("startup checkpoint 7: router built");
     // Phoenix Link: announce the agent's profile so peers can find it by
     // handle without a manual command. One-shot and non-blocking — relay
@@ -2952,6 +3014,66 @@ async fn build_graph_engine(
             }))
         })
         .map_err(|error| error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod health_signal_tests {
+    use super::*;
+    use axum::response::IntoResponse;
+
+    #[test]
+    fn only_health_routes_are_augmented() {
+        for route in HEALTH_ROUTES {
+            assert!(is_health_route(route), "{route} must carry the signal");
+        }
+        for route in [
+            "/api/live",
+            "/api/vitals",
+            "/api/status",
+            "/api/health/extra",
+        ] {
+            assert!(!is_health_route(route), "{route} is not a health route");
+        }
+    }
+
+    #[tokio::test]
+    async fn health_payload_carries_the_live_autopilot_signal() {
+        let response = axum::response::Json(serde_json::json!({
+            "status": "ok",
+            "version": "test"
+        }))
+        .into_response();
+        let augmented = augment_health_response(response, true).await;
+        let content_length = augmented
+            .headers()
+            .get(axum::http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .expect("content length must be refreshed with the new payload");
+        let bytes = axum::body::to_bytes(augmented.into_body(), 64 * 1024)
+            .await
+            .expect("health body");
+        assert_eq!(bytes.len(), content_length);
+        let value: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("health payload stays JSON");
+        assert_eq!(value["status"], "ok");
+        assert_eq!(
+            value["autopilot_suppressed"],
+            serde_json::Value::Bool(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_non_json_health_body_is_left_untouched() {
+        let response = axum::response::Response::builder()
+            .body(axum::body::Body::from("not json"))
+            .expect("response");
+        let augmented = augment_health_response(response, true).await;
+        let bytes = axum::body::to_bytes(augmented.into_body(), 64 * 1024)
+            .await
+            .expect("body");
+        assert_eq!(&bytes[..], b"not json");
     }
 }
 
