@@ -230,9 +230,12 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         let run_dir = self.substrate.run_root(&run_id);
 
         if crate::runmark::is_complete(&run_dir, harness_dir) {
+            // A cached rollout was not re-priced on this run; do not present
+            // its missing cost as a measured zero (AL-06).
             return Ok(RunExecution {
                 run_dir,
                 cost_usd: 0.0,
+                cost_unknown: true,
                 wall_s: 0.0,
             });
         }
@@ -268,6 +271,7 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         Ok(RunExecution {
             run_dir: outcome.run_dir,
             cost_usd: outcome.cost_usd,
+            cost_unknown: outcome.cost_unknown,
             wall_s,
         })
     }
@@ -386,7 +390,8 @@ fn wait_for<T>(future: impl std::future::Future<Output = T>) -> T {
 pub struct DemoSubstrate {
     pub workspace: PathBuf,
     pub marker_skill: String,
-    pub cost_usd: f64,
+    /// AL-06: `None` until a cost is explicitly supplied.
+    pub cost_usd: Option<f64>,
 }
 
 impl DemoSubstrate {
@@ -394,12 +399,12 @@ impl DemoSubstrate {
         Self {
             workspace: workspace.into(),
             marker_skill: "doc_review".to_string(),
-            cost_usd: 0.0,
+            cost_usd: None,
         }
     }
 
     pub fn with_cost(mut self, cost_usd: f64) -> Self {
-        self.cost_usd = cost_usd;
+        self.cost_usd = Some(cost_usd);
         self
     }
 }
@@ -476,7 +481,8 @@ impl Substrate for DemoSubstrate {
             deliverable,
             trajectory,
             files: Vec::new(),
-            cost_usd: self.cost_usd,
+            cost_usd: self.cost_usd.unwrap_or(0.0),
+            cost_unknown: self.cost_usd.is_none(),
             wall_s: 0.0,
         })
     }

@@ -97,9 +97,11 @@ impl UsageSink for StoreUsageSink {
             output_tokens: rec.usage.output_tokens as i64,
             cached: rec.usage.cached_input_tokens.map(|value| value as i64),
             reasoning: rec.usage.reasoning_tokens.map(|value| value as i64),
-            cost_micros: cost_usd
-                .map(|usd| (usd * 1_000_000.0).round().max(0.0) as i64)
-                .unwrap_or(0),
+            // AL-06: an unpriced observation stays `None` (JSON null) with an
+            // explicit marker. Coercing it to `Some(0)` would claim a measured
+            // free call when no price was ever known.
+            cost_micros: cost_usd.map(|usd| (usd * 1_000_000.0).round().max(0.0) as i64),
+            cost_unknown: !cost_known,
             latency_ms: rec.latency_ms as i64,
             ok: rec.ok,
             error_kind: rec.error_kind,
@@ -132,8 +134,9 @@ impl UsageSink for StoreUsageSink {
         match usage.apply_provider_usage(&record, 1).await {
             Ok(()) => {
                 if !cost_known {
-                    // The persisted cost field is non-nullable in the storage
-                    // contract, so disclose that the zero is not a measurement.
+                    // Cost is nullable now, but a row with no price still needs
+                    // an explicit on-run disclosure so a zero cost is never
+                    // mistaken for a measured one by downstream readers.
                     if let (Some(owner), Some(run_id)) =
                         (owner.as_deref(), record.run_id.as_deref())
                     {
@@ -230,6 +233,7 @@ mod tests {
         assert_eq!(totals.requests, 2);
         assert_eq!(totals.failures, 1);
         assert_eq!(totals.cost_micros, 12_500);
+        assert!(totals.cost_unknown, "the unpriced observation must be disclosed");
 
         let records = store
             .list_usage_records(Some(run.to_string()), 10)
@@ -237,6 +241,12 @@ mod tests {
             .unwrap();
         assert_eq!(records.len(), 2);
         assert!(records.iter().any(|record| record.cached == Some(100)));
+        let unpriced = records
+            .iter()
+            .find(|record| !record.ok)
+            .expect("the failed, unpriced observation");
+        assert!(unpriced.cost_unknown);
+        assert_eq!(unpriced.cost_micros, None);
     }
 
     #[tokio::test]
@@ -281,5 +291,13 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&diagnostic.payload).unwrap();
         assert_eq!(payload["cost_known"], false);
         assert_eq!(payload["cost_is_estimated"], false);
+
+        let records = store
+            .list_usage_records(Some(run.to_string()), 10)
+            .await
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(records[0].cost_unknown, "an unpriced model must stay unknown");
+        assert_eq!(records[0].cost_micros, None, "never persist a fabricated zero");
     }
 }

@@ -48,8 +48,11 @@ pub struct CostRecord {
     pub input_tokens: u64,
     #[serde(default)]
     pub output_tokens: u64,
+    /// AL-06: `None` means no price was reported — never a measured zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micros: Option<u64>,
     #[serde(default)]
-    pub cost_micros: u64,
+    pub cost_unknown: bool,
     #[serde(default)]
     pub request_id: String,
     #[serde(default)]
@@ -66,8 +69,11 @@ pub struct DailyCostTotals {
     pub input_tokens: u64,
     #[serde(default)]
     pub output_tokens: u64,
+    /// Sum over priced rows only; `None` when nothing was priced (AL-06).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micros: Option<u64>,
     #[serde(default)]
-    pub cost_micros: u64,
+    pub cost_unknown: bool,
 }
 
 #[derive(Clone)]
@@ -110,11 +116,23 @@ impl CostLedger {
             records: records.len(),
             ..DailyCostTotals::default()
         };
+        let mut known_cost = 0u64;
+        let mut any_known = false;
         for record in &records {
             totals.input_tokens += record.input_tokens;
             totals.output_tokens += record.output_tokens;
-            totals.cost_micros += record.cost_micros;
+            match record.cost_micros {
+                Some(cost) => {
+                    known_cost += cost;
+                    any_known = true;
+                }
+                None => totals.cost_unknown = true,
+            }
+            totals.cost_unknown |= record.cost_unknown;
         }
+        // AL-06: only priced rows contribute; an entirely unpriced day has no
+        // cost at all (JSON null), not a measured zero.
+        totals.cost_micros = any_known.then_some(known_cost);
         Ok(totals)
     }
 
@@ -153,7 +171,10 @@ impl crate::engine::eval::ModelCallObserver for CostLedgerObserver {
             model: call.model.clone(),
             input_tokens: call.input_tokens,
             output_tokens: call.output_tokens,
-            cost_micros: 0,
+            // The turn-level observation carries no price (AL-06): persist an
+            // unknown cost, never a fabricated measured zero.
+            cost_micros: None,
+            cost_unknown: true,
             request_id: call.request_id.clone(),
             at: Utc::now().to_rfc3339(),
             ..CostRecord::default()
@@ -195,7 +216,8 @@ mod tests {
             ticket_id: ticket.into(),
             role,
             request_id: request.into(),
-            cost_micros,
+            cost_micros: Some(cost_micros),
+            cost_unknown: false,
             input_tokens: 10,
             output_tokens: 20,
             ..CostRecord::default()
@@ -227,7 +249,7 @@ mod tests {
             1,
             "re-recording the same call must not duplicate"
         );
-        assert_eq!(rows[0].cost_micros, 500);
+        assert_eq!(rows[0].cost_micros, Some(500));
 
         ledger
             .record(sample("t1", CostRole::Router, "assignment-1", 100))
@@ -262,13 +284,34 @@ mod tests {
         assert_eq!(totals.records, 2, "only today's rows");
         assert_eq!(totals.input_tokens, 20);
         assert_eq!(totals.output_tokens, 40);
-        assert_eq!(totals.cost_micros, 1_250);
+        assert_eq!(totals.cost_micros, Some(1_250));
+        assert!(!totals.cost_unknown);
 
         let totals = ledger.daily_totals("2026-03-03").await.expect("totals");
         assert_eq!(totals.records, 1);
-        assert_eq!(totals.cost_micros, 9_999);
+        assert_eq!(totals.cost_micros, Some(9_999));
 
         assert!(ledger.daily_totals("not-a-day").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unpriced_day_has_null_cost_not_a_measured_zero() {
+        let repo = repo().await;
+        let ledger = CostLedger::new(repo);
+
+        let mut unpriced = sample("t1", CostRole::Worker, "a1", 0);
+        unpriced.cost_micros = None;
+        unpriced.cost_unknown = true;
+        unpriced.at = "2026-03-05T09:00:00+00:00".into();
+        ledger.record(unpriced).await.expect("record");
+
+        let totals = ledger.daily_totals("2026-03-05").await.expect("totals");
+        assert_eq!(totals.records, 1);
+        assert!(totals.cost_micros.is_none());
+        assert!(totals.cost_unknown);
+        let json = serde_json::to_value(&totals).expect("serialise");
+        assert!(json.get("cost_micros").is_none(), "unknown cost stays null");
+        assert_eq!(json["cost_unknown"], true);
     }
 
     #[tokio::test]
@@ -330,6 +373,8 @@ mod tests {
         assert_eq!(rows[0].request_id, trigger.id);
         assert_eq!(rows[0].input_tokens, 0, "turn-level seam: no usage yet");
         assert_eq!(rows[0].output_tokens, 0);
+        assert_eq!(rows[0].cost_micros, None, "no price was observed (AL-06)");
+        assert!(rows[0].cost_unknown, "never fabricate a measured zero");
 
         let _ = engine
             .evaluate_admitted_trigger(

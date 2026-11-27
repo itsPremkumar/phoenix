@@ -334,6 +334,7 @@ pub async fn run_task(
                     ok: exists,
                     delivered: exists && adapter.delivered(&execution.run_dir),
                     cost_usd: execution.cost_usd,
+                    cost_unknown: execution.cost_unknown,
                     wall_s: execution.wall_s,
                     error: if exists {
                         String::new()
@@ -352,6 +353,7 @@ pub async fn run_task(
                         ok: exists,
                         delivered: exists && adapter.delivered(&execution.run_dir),
                         cost_usd: execution.cost_usd,
+                        cost_unknown: execution.cost_unknown,
                         wall_s: execution.wall_s,
                         error: if exists {
                             String::new()

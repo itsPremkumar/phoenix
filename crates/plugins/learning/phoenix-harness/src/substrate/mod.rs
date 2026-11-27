@@ -34,8 +34,11 @@ pub(crate) async fn run_with_deadline(
     }
 }
 
-pub(crate) fn stream_cost(stdout: &str) -> f64 {
+/// AL-06: `None` means no cost was reported on the stream, not a measured
+/// zero-cost run. Only priced `step-finish` parts contribute to the sum.
+pub(crate) fn stream_cost(stdout: &str) -> Option<f64> {
     let mut total = 0.0f64;
+    let mut observed = false;
     for line in stdout.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with('{') {
@@ -56,8 +59,9 @@ pub(crate) fn stream_cost(stdout: &str) -> f64 {
                 .and_then(Value::as_f64)
             {
                 total += cost;
+                observed = true;
             }
         }
     }
-    (total * 1_000_000.0).round() / 1_000_000.0
+    observed.then(|| (total * 1_000_000.0).round() / 1_000_000.0)
 }

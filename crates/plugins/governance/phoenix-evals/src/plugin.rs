@@ -37,6 +37,8 @@ pub fn live_report(
                 "output": totals.output_tokens,
                 "cached": totals.cached_input_tokens,
                 "cost_micros": totals.cost_micros,
+                // AL-06: the sum covers priced observations only.
+                "cost_unknown": totals.cost_unknown,
             })
         })
         .unwrap_or(Value::Null);
@@ -179,5 +181,27 @@ mod tests {
         assert_eq!(report["tool_search"]["lost"], serde_json::json!([]));
         assert!(report["usage"].is_null());
         assert_eq!(report["session_search"]["engine"], "surreal");
+    }
+
+    #[test]
+    fn live_report_discloses_unpriced_usage() {
+        let report = super::live_report(
+            &[],
+            &[],
+            &[],
+            Some(phoenix_storage_surrealdb::UsageTotals {
+                requests: 2,
+                failures: 0,
+                input_tokens: 100,
+                output_tokens: 20,
+                cached_input_tokens: 0,
+                reasoning_output_tokens: 0,
+                cost_micros: 0,
+                cost_unknown: true,
+            }),
+        );
+
+        assert_eq!(report["usage"]["cost_unknown"], true);
+        assert!(!report["usage"]["cost_micros"].is_null());
     }
 }

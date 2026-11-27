@@ -13,7 +13,10 @@ pub struct Group {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cached_tokens: i64,
+    /// AL-06: sum over priced observations only; `cost_unknown` discloses the
+    /// observations with no price so this is never read as a free call.
     pub cost_micros: i64,
+    pub cost_unknown: bool,
     pub mean_latency_ms: u64,
     pub p95_latency_ms: u64,
 }
@@ -27,7 +30,19 @@ impl Group {
         self.input_tokens += record.input_tokens.max(0);
         self.output_tokens += record.output_tokens.max(0);
         self.cached_tokens += record.cached.unwrap_or(0).max(0);
-        self.cost_micros += record.cost_micros.max(0);
+        add_cost(&mut self.cost_micros, &mut self.cost_unknown, record);
+    }
+}
+
+/// AL-06: only priced observations contribute to the sum; an unpriced one
+/// flags the aggregate instead of silently adding a measured zero.
+fn add_cost(total: &mut i64, unknown: &mut bool, record: &UsageRecord) {
+    if record.cost_unknown {
+        *unknown = true;
+    }
+    match record.cost_micros {
+        Some(cost) => *total += cost.max(0),
+        None => *unknown = true,
     }
 }
 
@@ -39,7 +54,9 @@ pub struct InsightsReport {
     pub output_tokens: i64,
     pub cached_tokens: i64,
     pub reasoning_tokens: i64,
+    /// Sum over priced observations; `cost_unknown` flags the rest (AL-06).
     pub cost_micros: i64,
+    pub cost_unknown: bool,
     pub cache_hit_rate: f64,
     pub failure_rate: f64,
     pub p95_latency_ms: u64,
@@ -72,7 +89,7 @@ pub fn build(records: &[UsageRecord]) -> InsightsReport {
         report.output_tokens += record.output_tokens.max(0);
         report.cached_tokens += record.cached.unwrap_or(0).max(0);
         report.reasoning_tokens += record.reasoning.unwrap_or(0).max(0);
-        report.cost_micros += record.cost_micros.max(0);
+        add_cost(&mut report.cost_micros, &mut report.cost_unknown, record);
         providers
             .entry(record.provider.clone())
             .or_insert_with(|| Group {
@@ -179,7 +196,7 @@ pub fn render(report: &InsightsReport) -> String {
     lines.push(format!(
         "cache: {:.1}% of input; cost: {}; p95 latency: {} ms",
         report.cache_hit_rate * 100.0,
-        render_cost(report.cost_micros),
+        render_cost(report.cost_micros, report.cost_unknown),
         report.p95_latency_ms
     ));
     if !report.by_provider.is_empty() {
@@ -196,7 +213,7 @@ pub fn render(report: &InsightsReport) -> String {
                 group.failures,
                 group.input_tokens,
                 group.output_tokens,
-                render_cost(group.cost_micros),
+                render_cost(group.cost_micros, group.cost_unknown),
                 group.p95_latency_ms
             ));
         }
@@ -214,7 +231,7 @@ pub fn render(report: &InsightsReport) -> String {
                 group.requests,
                 group.input_tokens,
                 group.output_tokens,
-                render_cost(group.cost_micros)
+                render_cost(group.cost_micros, group.cost_unknown)
             ));
         }
     }
@@ -231,9 +248,13 @@ pub fn render(report: &InsightsReport) -> String {
     lines.join("\n")
 }
 
-fn render_cost(micros: i64) -> String {
-    if micros <= 0 {
-        return "n/a".into();
+fn render_cost(micros: i64, cost_unknown: bool) -> String {
+    if cost_unknown {
+        return if micros > 0 {
+            format!("${:.4} (partial)", micros as f64 / 1_000_000.0)
+        } else {
+            "unknown (unpriced)".into()
+        };
     }
     format!("${:.4}", micros as f64 / 1_000_000.0)
 }
@@ -263,6 +284,7 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
             "cached_tokens": report.cached_tokens,
             "reasoning_tokens": report.reasoning_tokens,
             "cost_micros": report.cost_micros,
+            "cost_unknown": report.cost_unknown,
             "cache_hit_rate": report.cache_hit_rate,
             "failure_rate": report.failure_rate,
             "p95_latency_ms": report.p95_latency_ms,
@@ -274,6 +296,7 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
                 "output_tokens": group.output_tokens,
                 "cached_tokens": group.cached_tokens,
                 "cost_micros": group.cost_micros,
+                "cost_unknown": group.cost_unknown,
                 "mean_latency_ms": group.mean_latency_ms,
                 "p95_latency_ms": group.p95_latency_ms,
             })).collect::<Vec<_>>(),
@@ -285,6 +308,7 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
                 "output_tokens": group.output_tokens,
                 "cached_tokens": group.cached_tokens,
                 "cost_micros": group.cost_micros,
+                "cost_unknown": group.cost_unknown,
                 "mean_latency_ms": group.mean_latency_ms,
                 "p95_latency_ms": group.p95_latency_ms,
             })).collect::<Vec<_>>(),
@@ -317,7 +341,8 @@ mod tests {
             output_tokens: 20,
             cached: Some(40),
             reasoning: Some(5),
-            cost_micros: 1_000,
+            cost_micros: Some(1_000),
+            cost_unknown: false,
             latency_ms: latency,
             ok: true,
             error_kind: None,
@@ -340,6 +365,7 @@ mod tests {
         assert_eq!(report.cached_tokens, 80);
         assert_eq!(report.reasoning_tokens, 10);
         assert_eq!(report.cost_micros, 2_000);
+        assert!(!report.cost_unknown);
         assert!((report.cache_hit_rate - 0.4).abs() < 1e-9);
     }
 
@@ -383,11 +409,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unpriced_journal_says_na() {
-        let mut free = record("local", "model", 10);
-        free.cost_micros = 0;
-        let report = build(&[free]);
-        assert!(render(&report).contains("n/a"));
+    fn an_unpriced_journal_says_unknown_not_zero() {
+        let mut unpriced = record("local", "model", 10);
+        unpriced.cost_micros = None;
+        unpriced.cost_unknown = true;
+        let report = build(&[unpriced]);
+        // AL-06: no known price contributes to the sum; the flag, not a
+        // fabricated `Some(0)`, is what makes this honest.
+        assert!(report.cost_unknown, "the unpriced model must be disclosed");
+        assert!(report.by_model[0].cost_unknown);
+        assert!(render(&report).contains("unknown (unpriced)"));
         assert!(!render(&report).contains("$0.0000"));
     }
 

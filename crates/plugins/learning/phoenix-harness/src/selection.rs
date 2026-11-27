@@ -783,6 +783,8 @@ mod tests {
                     ok: true,
                     delivered: true,
                     cost_usd: 0.0,
+                    // The fixture supplies no price observation (AL-06).
+                    cost_unknown: true,
                     wall_s: 0.0,
                     error: String::new(),
                 },

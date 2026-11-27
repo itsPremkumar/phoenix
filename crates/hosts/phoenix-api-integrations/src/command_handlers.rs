@@ -2687,15 +2687,22 @@ async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
         .take(5)
         .map(|model| model.id.clone())
         .collect();
+    // AL-06: a partial sum over priced rows must not be shown as a measured
+    // total cost, least of all as $0.0000 for an entirely unpriced ledger.
+    let cost_display = if totals.cost_unknown {
+        "unknown (some usage had no known price)".to_string()
+    } else {
+        format!("${:.4}", totals.cost_micros as f64 / 1_000_000.0)
+    };
     let output = format!(
-        "=== Usage ===\nRequests: {} ({} failed)\nInput tokens: {} ({} cached)\nOutput tokens: {} ({} reasoning)\nEstimated cost: ${:.4}\nConfigured models: {}\nRecent records: {}\nLive per-run tokens are in the workspace overview and the run inspector; the totals above cover this account's whole ledger.",
+        "=== Usage ===\nRequests: {} ({} failed)\nInput tokens: {} ({} cached)\nOutput tokens: {} ({} reasoning)\nEstimated cost: {}\nConfigured models: {}\nRecent records: {}\nLive per-run tokens are in the workspace overview and the run inspector; the totals above cover this account's whole ledger.",
         totals.requests,
         totals.failures,
         totals.input_tokens,
         totals.cached_input_tokens,
         totals.output_tokens,
         totals.reasoning_output_tokens,
-        totals.cost_micros as f64 / 1_000_000.0,
+        cost_display,
         if models.is_empty() {
             "none configured".to_string()
         } else {
@@ -2709,6 +2716,7 @@ async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
         json!({
             "action": "usage_report",
             "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
+            "cost_unknown": totals.cost_unknown,
             "models": models,
         }),
     )

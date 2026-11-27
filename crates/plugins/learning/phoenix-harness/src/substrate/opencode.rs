@@ -419,12 +419,14 @@ impl Substrate for OpenCodeSubstrate {
         let _ = std::fs::write(run_dir.join("trajectory.md"), &trajectory);
         let _ = std::fs::write(run_dir.join("deliverable.md"), &deliverable);
 
+        let cost = super::stream_cost(&stdout);
         Ok(RunOutcome {
             run_dir,
             deliverable,
             trajectory,
             files: Vec::new(),
-            cost_usd: super::stream_cost(&stdout),
+            cost_usd: cost.unwrap_or(0.0),
+            cost_unknown: cost.is_none(),
             wall_s: started.elapsed().as_secs_f64(),
         })
     }

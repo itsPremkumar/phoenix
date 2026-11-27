@@ -24,13 +24,17 @@ pub struct PhoenixSubstrate {
 }
 
 impl PhoenixSubstrate {
-    async fn rollout_cost(&self, agent_run_id: Option<&str>) -> f64 {
-        let Some(run_id) = agent_run_id else {
-            return 0.0;
-        };
+    /// AL-06: `None` means no price was known, which is different from a
+    /// measured `Some(0.0)` free run. A failed totals read is unknown too.
+    async fn rollout_cost(&self, agent_run_id: Option<&str>) -> Option<f64> {
+        let run_id = agent_run_id?;
         match self.store.usage_totals(Some(run_id.to_string())).await {
-            Ok(totals) if totals.cost_micros > 0 => totals.cost_micros as f64 / 1_000_000.0,
-            _ => 0.0,
+            Ok(totals) if totals.cost_unknown && totals.cost_micros == 0 => None,
+            Ok(totals) => Some(totals.cost_micros as f64 / 1_000_000.0),
+            Err(error) => {
+                tracing::warn!(run_id, %error, "harness rollout cost is unknown");
+                None
+            }
         }
     }
 
@@ -308,12 +312,14 @@ impl Substrate for PhoenixSubstrate {
             .unwrap_or_default(),
         )?;
 
+        let cost = self.rollout_cost(agent_run_id.as_deref()).await;
         Ok(RunOutcome {
             run_dir,
             deliverable,
             trajectory: rendered,
             files,
-            cost_usd: self.rollout_cost(agent_run_id.as_deref()).await,
+            cost_usd: cost.unwrap_or(0.0),
+            cost_unknown: cost.is_none(),
             wall_s: started.elapsed().as_secs_f64(),
         })
     }

@@ -8275,7 +8275,8 @@ mod tests {
                     output_tokens: 120,
                     cached: None,
                     reasoning: None,
-                    cost_micros: 2_500,
+                    cost_micros: Some(2_500),
+                    cost_unknown: false,
                     latency_ms: 90,
                     ok: true,
                     error_kind: None,
@@ -8300,6 +8301,7 @@ mod tests {
         assert_eq!(usage["totals"]["requests"], 1);
         assert_eq!(usage["totals"]["input_tokens"], 500);
         assert_eq!(usage["totals"]["cost_micros"], 2_500);
+        assert_eq!(usage["totals"]["cost_unknown"], false);
         assert_eq!(usage["data"][0]["model"], "gpt-4o");
 
         let response = app
@@ -8338,6 +8340,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn usage_route_reports_unpriced_cost_as_null_with_an_explicit_flag() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let thread_id = ThreadId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        let run_id = RunId::new();
+        store
+            .create_run(run_id, thread_id, "unpriced turn")
+            .await
+            .unwrap();
+        store
+            .apply_provider_usage(
+                &phoenix_storage_surrealdb::UsageRecord {
+                    id: "usage-api-unpriced".into(),
+                    ts: chrono::Utc::now().to_rfc3339(),
+                    provider: "openai".into(),
+                    model: "no-price-model".into(),
+                    run_id: Some(run_id.to_string()),
+                    input_tokens: 80,
+                    output_tokens: 20,
+                    cached: None,
+                    reasoning: None,
+                    cost_micros: None,
+                    cost_unknown: true,
+                    latency_ms: 12,
+                    ok: true,
+                    error_kind: None,
+                },
+                1,
+            )
+            .await
+            .unwrap();
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/usage?run_id={run_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let usage: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(usage["totals"]["cost_unknown"], true);
+        assert!(usage["data"][0]["cost_micros"].is_null());
+        assert_eq!(usage["data"][0]["cost_unknown"], true);
     }
 
     fn wf_request(method: &str, uri: impl AsRef<str>, body: Value) -> Request<Body> {

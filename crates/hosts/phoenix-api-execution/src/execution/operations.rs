@@ -1137,7 +1137,13 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
         agents,
         total_agents_reason: agents_reason,
         tokens: (totals.input_tokens + totals.output_tokens) as u64,
-        total_cost: phoenix_contracts::console::cost_in_currency(totals.cost_micros),
+        // AL-06: a partial sum over priced rows is not a total. When any
+        // observation was unpriced the console must show null, not $0.
+        total_cost: if totals.cost_unknown {
+            None
+        } else {
+            phoenix_contracts::console::cost_in_currency(totals.cost_micros)
+        },
         currency: Some(phoenix_contracts::console::CURRENCY.to_string()),
     };
     Json(json!({
@@ -1149,6 +1155,7 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
         "total_agents_reason": stats.total_agents_reason,
         "tokens": stats.tokens,
         "total_cost": stats.total_cost,
+        "cost_unknown": totals.cost_unknown,
         "currency": stats.currency,
     }))
     .into_response()
@@ -1193,6 +1200,8 @@ async fn console_usage(State(state): State<AppState>, principal: Principal) -> R
         "tokens_in": totals.input_tokens,
         "tokens_out": totals.output_tokens,
         "cost_micros": totals.cost_micros,
+        // AL-06: cost_micros is a sum over priced observations only.
+        "cost_unknown": totals.cost_unknown,
         "requests": totals.requests,
     }))
     .into_response()

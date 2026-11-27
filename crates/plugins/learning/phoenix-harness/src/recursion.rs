@@ -325,6 +325,7 @@ async fn roll(
                 ok: exists,
                 delivered: exists && adapter.delivered(&execution.run_dir),
                 cost_usd: execution.cost_usd,
+                cost_unknown: execution.cost_unknown,
                 wall_s: execution.wall_s,
                 error: if exists {
                     String::new()
@@ -406,6 +407,7 @@ async fn roll_many(
                 ok: true,
                 delivered: true,
                 cost_usd: replicates.iter().map(|view| view.cost_usd).sum(),
+                cost_unknown: replicates.iter().any(|view| view.cost_unknown),
                 wall_s: replicates.iter().map(|view| view.wall_s).sum(),
                 error: String::new(),
             },
@@ -418,6 +420,7 @@ async fn roll_many(
                     ok: replicates.iter().any(|view| view.ok),
                     delivered: false,
                     cost_usd: replicates.iter().map(|view| view.cost_usd).sum(),
+                    cost_unknown: replicates.iter().any(|view| view.cost_unknown),
                     wall_s: replicates.iter().map(|view| view.wall_s).sum(),
                     error: replicates
                         .iter()

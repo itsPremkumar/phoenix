@@ -2072,11 +2072,21 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
             }
         }
     }
-    let total_usd = totals.cost_micros as f64 / 1_000_000.0;
+    // AL-06: `cost_micros` is only the sum of priced rows. When any row was
+    // unpriced there is no total cost to report — emit null, never $0.
+    let total_usd = if totals.cost_unknown {
+        None
+    } else {
+        Some(totals.cost_micros as f64 / 1_000_000.0)
+    };
+    let cost_summary = match total_usd {
+        Some(usd) => format!("${usd:.4}"),
+        None => "unknown (some usage had no known price)".to_string(),
+    };
     ok(
         "cost",
         format!(
-            "Total cost: ${total_usd:.4} ({} requests, {} in / {} out tokens, {} bot(s) with recorded usage)",
+            "Total cost: {cost_summary} ({} requests, {} in / {} out tokens, {} bot(s) with recorded usage)",
             totals.requests,
             totals.input_tokens,
             totals.output_tokens,
@@ -2085,6 +2095,7 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
         json!({
             "action": "cost_report",
             "total_usd": total_usd,
+            "cost_unknown": totals.cost_unknown,
             "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
             "per_bot": per_bot,
         }),

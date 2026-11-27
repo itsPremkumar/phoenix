@@ -209,7 +209,9 @@ impl Substrate for CodexSubstrate {
             deliverable,
             trajectory,
             files: Vec::new(),
+            // The codex stream does not expose a measured cost here (AL-06).
             cost_usd: 0.0,
+            cost_unknown: true,
             wall_s: started.elapsed().as_secs_f64(),
         })
     }

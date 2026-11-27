@@ -45,7 +45,11 @@ pub struct UsageRow {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
-    pub cost_micros: u64,
+    /// AL-06: `None` means no price was known — never a measured zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micros: Option<u64>,
+    #[serde(default)]
+    pub cost_unknown: bool,
     pub ok: bool,
     pub error_kind: Option<String>,
 }
@@ -97,7 +101,14 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
     let total_input: u64 = evidence.usage.iter().map(|row| row.input_tokens).sum();
     let total_output: u64 = evidence.usage.iter().map(|row| row.output_tokens).sum();
     let total_cached: u64 = evidence.usage.iter().map(|row| row.cached_tokens).sum();
-    let total_cost: u64 = evidence.usage.iter().map(|row| row.cost_micros).sum();
+    // AL-06: only priced rows contribute to the sum; unknown cost is counted
+    // and disclosed instead of being folded in as a measured zero.
+    let total_cost: u64 = evidence.usage.iter().filter_map(|row| row.cost_micros).sum();
+    let unpriced: usize = evidence
+        .usage
+        .iter()
+        .filter(|row| row.cost_unknown || row.cost_micros.is_none())
+        .count();
 
     report
         .figures
@@ -120,6 +131,14 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
     report
         .figures
         .push(Figure::observed("cost_micros", total_cost as f64));
+    report
+        .figures
+        .push(Figure::observed("cost_unknown", unpriced as f64));
+    if unpriced > 0 {
+        report.findings.push(format!(
+            "{unpriced} usage observation(s) had no known price; cost figures exclude them"
+        ));
+    }
 
     if evidence.runs > 0 {
         report.figures.push(Figure::modelled(
@@ -129,23 +148,35 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
         ));
     }
 
-    let mut per_model: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut per_model: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
     for row in &evidence.usage {
-        let entry = per_model.entry(row.model.clone()).or_insert((0, 0));
+        let entry = per_model.entry(row.model.clone()).or_insert((0, 0, false));
         entry.0 += row.input_tokens + row.output_tokens;
-        entry.1 += row.cost_micros;
+        match row.cost_micros {
+            Some(cost) => entry.1 += cost,
+            None => entry.2 = true,
+        }
+        entry.2 |= row.cost_unknown;
     }
-    for (model, (tokens, cost)) in per_model {
+    for (model, (tokens, cost, unknown)) in per_model {
         report.figures.push(Figure::modelled(
             format!("cost_micros.{model}"),
             cost as f64,
-            "the cost rows summed per model",
+            if unknown {
+                "the priced rows summed per model; some rows had no known price"
+            } else {
+                "the cost rows summed per model"
+            },
         ));
         if tokens > 0 {
             report.figures.push(Figure::modelled(
                 format!("cost_per_million_tokens.{model}"),
                 cost as f64 * 1_000_000.0 / tokens as f64,
-                "the cost divided by the tokens",
+                if unknown {
+                    "the known cost divided by all the tokens; some rows were unpriced"
+                } else {
+                    "the cost divided by the tokens"
+                },
             ));
         }
     }
@@ -202,7 +233,8 @@ mod tests {
                     input_tokens: 1000,
                     output_tokens: 200,
                     cached_tokens: 50,
-                    cost_micros: 30,
+                    cost_micros: Some(30),
+                    cost_unknown: false,
                     ok: true,
                     error_kind: None,
                 },
@@ -212,7 +244,8 @@ mod tests {
                     input_tokens: 500,
                     output_tokens: 100,
                     cached_tokens: 0,
-                    cost_micros: 20,
+                    cost_micros: Some(20),
+                    cost_unknown: false,
                     ok: false,
                     error_kind: Some("rate limited".into()),
                 },
@@ -244,6 +277,40 @@ mod tests {
             .unwrap();
         assert_eq!(input.value, 1500.0);
         assert_eq!(input.provenance, Provenance::Observed);
+    }
+
+    #[test]
+    fn an_unpriced_observation_is_disclosed_not_counted_as_zero() {
+        let mut evidence = evidence();
+        evidence.usage.push(UsageRow {
+            model: "unpriced-model".into(),
+            provider: "mock".into(),
+            input_tokens: 10,
+            output_tokens: 5,
+            cached_tokens: 0,
+            cost_micros: None,
+            cost_unknown: true,
+            ok: true,
+            error_kind: None,
+        });
+        let report = analyse(&evidence);
+
+        let cost = report
+            .figures
+            .iter()
+            .find(|figure| figure.name == "cost_micros")
+            .unwrap();
+        assert_eq!(cost.value, 50.0, "only the two priced rows are summed");
+        let unknown = report
+            .figures
+            .iter()
+            .find(|figure| figure.name == "cost_unknown")
+            .unwrap();
+        assert_eq!(unknown.value, 1.0);
+        assert!(report
+            .findings
+            .iter()
+            .any(|finding| finding.contains("no known price")));
     }
 
     #[test]

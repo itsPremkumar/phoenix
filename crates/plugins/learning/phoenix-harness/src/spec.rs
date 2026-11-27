@@ -170,7 +170,12 @@ pub struct RunView {
     pub run_dir: PathBuf,
     pub ok: bool,
     pub delivered: bool,
+    /// AL-06: the summed cost of priced observations only.
     pub cost_usd: f64,
+    /// True when at least one observation had no known price; the report JSON
+    /// must not present `cost_usd: 0` as a measured free rollout.
+    #[serde(default)]
+    pub cost_unknown: bool,
     pub wall_s: f64,
     pub error: String,
 }
@@ -189,6 +194,8 @@ impl RunView {
             ok: false,
             delivered: false,
             cost_usd: 0.0,
+            // A dead run produced no cost observation at all.
+            cost_unknown: true,
             wall_s: 0.0,
             error: error.into(),
         }
@@ -279,7 +286,9 @@ pub struct RunOutcome {
     pub deliverable: String,
     pub trajectory: String,
     pub files: Vec<PathBuf>,
+    /// Sum over priced observations only (AL-06).
     pub cost_usd: f64,
+    pub cost_unknown: bool,
     pub wall_s: f64,
 }
 
@@ -287,6 +296,7 @@ pub struct RunOutcome {
 pub struct RunExecution {
     pub run_dir: PathBuf,
     pub cost_usd: f64,
+    pub cost_unknown: bool,
     pub wall_s: f64,
 }
 
