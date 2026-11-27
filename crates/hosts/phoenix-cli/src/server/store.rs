@@ -92,9 +92,9 @@ impl StoreServer {
         let mut script = String::from("@echo off\r\n");
         match &self.password {
             Some(PasswordSource::Environment(name)) => {
+                let name = name.trim().replace('%', "%%");
                 script.push_str(&format!(
-                    "set \"{SERVER_PASSWORD_VARIABLE}={}\"\r\n",
-                    name.trim()
+                    "set \"{SERVER_PASSWORD_VARIABLE}=%{name}%\"\r\n"
                 ));
             }
             Some(PasswordSource::File(path)) => {

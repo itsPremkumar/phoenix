@@ -128,6 +128,19 @@ function Get-TomlStringArray {
 
 # Reads one value out of a .env file. The process environment wins, exactly
 # like Phoenix's own dotenv loader does.
+# Expand ${VAR} placeholders (the form used by Phoenix secret references).
+# Unset variables are left as-is so the caller reports a clear path error.
+function Expand-PhoenixVariables {
+    param([string]$Value)
+    if (-not $Value) { return $Value }
+    return [regex]::Replace($Value, '\$\{([^}]+)\}', {
+        param($match)
+        $name = $match.Groups[1].Value
+        $found = [Environment]::GetEnvironmentVariable($name)
+        if ($null -eq $found) { $match.Value } else { $found }
+    })
+}
+
 function Get-DotEnvValue {
     param([string]$Name, [string]$Path)
     $fromProcess = [Environment]::GetEnvironmentVariable($Name)
@@ -221,6 +234,9 @@ function Test-PortListening {
 function Resolve-BuildTargetDir {
     $candidates = @(
         (Join-Path $RepoRoot 'target'),
+        # A short, space-free path at the drive root is the reliable fallback
+        # on Windows accounts whose username (and therefore TEMP) has spaces.
+        (Join-Path $env:SystemDrive 'phoenix-target'),
         $script:TargetDir
     )
     foreach ($candidate in $candidates) {
@@ -274,22 +290,37 @@ function Get-SafeJobCount {
 # SurrealDB
 # ---------------------------------------------------------------------------
 function Resolve-SurrealExe {
+    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db\$($script:SurrealVersion)"
     $candidates = @(
+        (Join-Path $dbRoot 'surreal-db.exe'),
         (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe'),
         (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe'),
-        (Join-Path $env:USERPROFILE ".surrealdb\components\db\$($script:SurrealVersion)\surreal.exe")
+        (Join-Path $dbRoot 'surreal.exe')
     )
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
     }
-    $command = Get-Command surreal.exe -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
+    foreach ($name in @('surreal-db.exe', 'surreal.exe')) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($command) { return $command.Source }
+    }
     return $null
+}
+
+# SurrealDB 4 ships `surreal-db.exe`, whose commands are top-level (`start`,
+# `sql`, ...). Older releases ship `surreal.exe`, which nests them under `db`.
+function Get-SurrealCommandPrefix {
+    param([string]$SurrealExe)
+    if ([System.IO.Path]::GetFileName($SurrealExe) -ieq 'surreal-db.exe') {
+        return @()
+    }
+    return @('db')
 }
 
 function Test-SurrealVersion {
     param([string]$SurrealExe, [string]$Version)
-    $output = (& $SurrealExe db --version 2>&1 | Out-String).Trim()
+    $prefix = Get-SurrealCommandPrefix -SurrealExe $SurrealExe
+    $output = (& $SurrealExe @prefix --version 2>&1 | Out-String).Trim()
     return ($LASTEXITCODE -eq 0 -and $output -like "*$Version*")
 }
 
@@ -316,7 +347,8 @@ function Test-SurrealAuth {
         return $true
     }
     try {
-        'RETURN 1;' | & $SurrealExe db sql `
+        $prefix = Get-SurrealCommandPrefix -SurrealExe $SurrealExe
+        'RETURN 1;' | & $SurrealExe @prefix sql `
             --endpoint $Endpoint `
             --username $Username `
             --password $Password `
@@ -332,7 +364,9 @@ function Test-SurrealAuth {
 function Start-SurrealServer {
     param([string]$SurrealExe, [string]$Authority, [string]$Username, [string]$Password,
           [string]$DataPath)
-    $arguments = @('db', 'start', '--bind', $Authority)
+    $arguments = @()
+    $arguments += Get-SurrealCommandPrefix -SurrealExe $SurrealExe
+    $arguments += @('start', '--bind', $Authority)
     $arguments += $DataPath
 
     Write-Info "Starting SurrealDB on $Authority (data: $DataPath)..."
@@ -448,13 +482,20 @@ if ($configPasswordRaw -like 'env:*') {
     $surrealPassword = Get-DotEnvValue -Name ($configPasswordRaw.Substring(4)) -Path '.env'
 }
 elseif ($configPasswordRaw -like 'file:*') {
-    $secretFile = $configPasswordRaw.Substring(5)
+    # Secret paths may use portable placeholders such as ${APPDATA}. Resolve
+    # them before probing the file, otherwise the literal name fails Test-Path
+    # and setup silently falls back to a freshly generated password.
+    $secretFile = Expand-PhoenixVariables -Value $configPasswordRaw.Substring(5)
+    $secretFile = [Environment]::ExpandEnvironmentVariables($secretFile)
     if (Test-Path -LiteralPath $secretFile) {
         $surrealPassword = (Get-Content -LiteralPath $secretFile -Raw).Trim()
     }
 }
 elseif ($configPasswordRaw) {
     $surrealPassword = $configPasswordRaw
+}
+if ($configPasswordRaw -and -not $surrealPassword) {
+    throw "The SurrealDB password configured in phoenix.toml could not be resolved. Refusing to generate a different password that the agent cannot use."
 }
 if (-not $surrealPassword) {
     $surrealPassword = Get-DotEnvValue -Name 'PHOENIX_SURREAL_PASSWORD' -Path '.env'
@@ -632,6 +673,9 @@ if (-not $NoLaunch) {
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "phoenix service install --with-tray exited with code $LASTEXITCODE; falling back to 'phoenix tray' + foreground start."
         & $phoenixExe tray --install
+        # --install only writes the Run-key launcher; it does not start anything.
+        # Launch the tray (which also starts the supervisor when the server is down).
+        & $phoenixExe tray
     }
 
     Write-Step "Waiting for backend & SurrealDB at $(Get-PhoenixHealthUrl)"

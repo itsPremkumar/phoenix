@@ -1591,10 +1591,13 @@ impl Config {
             }
         };
         let mut merged = toml::Value::Table(table);
-        apply_llm_file(path, &mut merged)?;
+        let llm_profile = apply_llm_file(path, &mut merged, options.profile.as_deref())?;
         if let Some(name) = options.profile.as_deref() {
             if let Some(layer) = profiles.get(name) {
                 merged = deep_merge(merged, layer.clone());
+            } else if llm_profile.as_deref() == Some(name) {
+                // The CLI profile was selected from the LLM file; the TOML
+                // file does not need to repeat the same profile section.
             } else {
                 let layer = Self::profile_path(name)
                     .map(|path| {
@@ -2731,9 +2734,13 @@ fn llm_error(path: &Path, field: &str, message: impl Into<String>) -> ConfigErro
     }])
 }
 
-fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), ConfigError> {
+fn apply_llm_file(
+    config_path: &Path,
+    root: &mut toml::Value,
+    cli_profile: Option<&str>,
+) -> Result<Option<String>, ConfigError> {
     let Some(llm) = root.get("llm") else {
-        return Ok(());
+        return Ok(None);
     };
     let table = llm
         .as_table()
@@ -2749,7 +2756,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
         }
     };
     if !enabled {
-        return Ok(());
+        return Ok(None);
     }
     let file = match table.get("file") {
         None => "llm.yaml".to_string(),
@@ -2827,6 +2834,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
         return Err(llm_error(&path, "defaults", "`defaults` must be a mapping"));
     }
     let profiles = object.remove("profiles");
+    let mut applied_profile: Option<String> = None;
 
     let mut layer;
     let specific_intent;
@@ -2848,10 +2856,15 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
                 "`profiles` must be a mapping of profiles",
             )
         })?;
-        let selected = std::env::var("PHOENIX_LLM_PROFILE")
-            .ok()
+        let selected = cli_profile
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
+            .or_else(|| {
+                std::env::var("PHOENIX_LLM_PROFILE")
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
             .or(settings_profile)
             .or(file_profile)
             .unwrap_or_else(|| "default".to_string());
@@ -2875,6 +2888,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
             ));
         }
         specific_intent = embeddings_intent(profile);
+        applied_profile = Some(selected);
         layer = deep_merge_json(defaults.clone(), profile.clone());
     } else {
         let specific = JsonValue::Object(object.clone());
@@ -2901,7 +2915,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     if force_local_embeddings {
         clear_remote_embeddings(root);
     }
-    Ok(())
+    Ok(applied_profile)
 }
 
 fn parse_llm_document(path: &Path, contents: &str) -> Result<JsonValue, ConfigError> {

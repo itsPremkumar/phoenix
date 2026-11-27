@@ -143,11 +143,13 @@ function Open-PhoenixUi {
 
 function Set-Autostart {
     param([bool]$Enabled)
+    # Let the binary write the launcher: it captures PHOENIX_CONFIG and the
+    # workspace directory. Writing a bare `"exe" tray` here silently breaks
+    # login startup because the config (and .env secrets) are then not found.
     if ($Enabled) {
-        $command = '"{0}" tray' -f $Exe
-        Set-ItemProperty -Path $runKey -Name $runValue -Value $command
+        & $Exe tray --install | Out-Null
     } else {
-        Remove-ItemProperty -Path $runKey -Name $runValue -ErrorAction SilentlyContinue
+        & $Exe tray --uninstall | Out-Null
     }
 }
 

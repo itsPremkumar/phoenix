@@ -455,25 +455,36 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
             registration.path.display()
         );
     }
+    // Auxiliary registrations are best effort: a missing watchdog task, store
+    // task or tray autostart must not prevent the primary service from being
+    // activated. The supervisor itself restarts the agent.
     if cfg!(windows) {
-        install_watchdog(&config, &program)?;
-        println!("registered the {WINDOWS_WATCHDOG_TASK} watchdog task");
+        match install_watchdog(&config, &program) {
+            Ok(()) => println!("registered the {WINDOWS_WATCHDOG_TASK} watchdog task"),
+            Err(error) => eprintln!("warning: the watchdog task was not registered: {error}"),
+        }
     } else {
         println!(
             "the service manager restarts the supervisor by itself; no watchdog task is needed"
         );
     }
-    if let Some(store) = store_server(&config)? {
-        store.register_task()?;
-        println!(
-            "registered the {} datastore task",
-            crate::server::store::STORE_TASK
-        );
+    match store_server(&config) {
+        Ok(Some(store)) => match store.register_task() {
+            Ok(()) => println!(
+                "registered the {} datastore task",
+                crate::server::store::STORE_TASK
+            ),
+            Err(error) => eprintln!("warning: the datastore task was not registered: {error}"),
+        },
+        Ok(None) => {}
+        Err(error) => eprintln!("warning: the datastore task could not be configured: {error}"),
     }
     if with_tray {
         if cfg!(windows) {
-            crate::server::tray::install_autostart(&program)?;
-            println!("registered the tray to start at login");
+            match crate::server::tray::install_autostart(&program) {
+                Ok(()) => println!("registered the tray to start at login"),
+                Err(error) => eprintln!("warning: tray autostart was not registered: {error}"),
+            }
         } else {
             println!("the notification-area tray is only available on Windows");
         }

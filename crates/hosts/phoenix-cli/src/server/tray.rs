@@ -451,24 +451,26 @@ fn ensure_frontend(url: &str) -> Result<()> {
     if port == server_port() {
         return Ok(());
     }
-    let frontend = std::env::current_dir()?.join("apps").join("frontend");
-    let entry = frontend.join("node_modules/next/dist/bin/next");
-    if !entry.is_file() || !frontend.join(".next/BUILD_ID").is_file() {
+    // This workspace ships a Vite frontend in `frontend/`, not the old
+    // Next.js app under `apps/frontend`. Start the local dev server from the
+    // real location so `phoenix tray --open` is not handed a dead URL.
+    let frontend = std::env::current_dir()?.join("frontend");
+    let entry = frontend.join("node_modules/vite/bin/vite.js");
+    if !entry.is_file() {
         return Ok(());
     }
     let logs = phoenix_supervisor::state::state_home().join("logs");
     std::fs::create_dir_all(&logs)?;
+    let port_arg = port.to_string();
     Command::new("node")
         .arg(&entry)
-        .args(["start", "-H", "127.0.0.1", "-p", &port.to_string()])
+        .args(["--host", "127.0.0.1", "--port", &port_arg])
         .current_dir(&frontend)
         .env(
             "PHOENIX_API_URL",
             format!("http://127.0.0.1:{}", server_port()),
         )
-        .env("NEXT_PUBLIC_GATEWAY_URL", "/api")
         .env("NODE_OPTIONS", "--max-old-space-size=512")
-        .env("NEXT_TELEMETRY_DISABLED", "1")
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(logs.join("frontend.stdout.log"))?)
         .stderr(std::fs::File::create(logs.join("frontend.stderr.log"))?)

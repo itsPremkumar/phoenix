@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -54,7 +55,15 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
         if args.profile.is_some() || !args.config_overrides.is_empty() {
             bail!("--profile and -c/--config need a configuration file; drop --ignore-user-config");
         }
-        Config::default()
+        // Go through the loader: it applies environment overrides to the
+        // defaults. Constructing Config::default() here silently drops every
+        // PHOENIX_* setting, including the datastore connection.
+        Config::load_with_options(ConfigLoadOptions {
+            ignore_user_config: true,
+            strict: args.strict_config,
+            profile: None,
+            overrides: Vec::new(),
+        })?
     } else {
         Config::load_with_options(ConfigLoadOptions {
             ignore_user_config: false,
@@ -315,6 +324,27 @@ pub(crate) async fn open_store(
         surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Memory;
         cleanup_path = None;
     }
+    if let phoenix_storage_surrealdb::SurrealEndpoint::Remote { url } = &surreal.endpoint {
+        let reachable = reqwest::Url::parse(url)
+            .ok()
+            .and_then(|parsed| {
+                let host = parsed.host_str()?.to_string();
+                let port = parsed.port_or_known_default()?;
+                let addresses = (host.as_str(), port).to_socket_addrs().ok()?;
+                Some(addresses.into_iter().any(|address| {
+                    TcpStream::connect_timeout(&address, std::time::Duration::from_millis(1500))
+                        .is_ok()
+                }))
+            })
+            .unwrap_or(false);
+        if !reachable {
+            bail!(
+                "the shared SurrealDB at {url} is not reachable. Start `phoenix serve` / \
+                 `phoenix service start` (and its datastore) first, or pass --ephemeral \
+                 for a throwaway in-memory run."
+            );
+        }
+    }
     let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -388,6 +418,7 @@ async fn resume_session(
     let thread_id = parse_thread_id(&thread)?;
     match prompt {
         Some(prompt) => {
+            apply_configured_posture(config, &store, thread_id).await?;
             execute_turn(args, config, store, thread_id, prompt, output_schema, audit).await
         }
         None => {
@@ -418,6 +449,7 @@ async fn fork_session(
         .create_thread(new_id, Some(&title), current_workspace().as_deref())
         .await?;
     let copied = copy_thread_messages(&store, source_id, new_id).await?;
+    apply_configured_posture(config, &store, new_id).await?;
     match prompt {
         Some(prompt) => {
             execute_turn(args, config, store, new_id, prompt, output_schema, audit).await
@@ -456,6 +488,7 @@ async fn review_session(
     store
         .create_thread(thread_id, Some(&title), current_workspace().as_deref())
         .await?;
+    apply_configured_posture(config, &store, thread_id).await?;
     execute_turn(
         args,
         config,

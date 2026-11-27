@@ -61,7 +61,8 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
     let port = reserve_loopback_port()?;
     let endpoint = format!("ws://127.0.0.1:{port}");
     let mut command = Command::new(&executable);
-    command.arg("db").arg("start")
+    command.args(command_prefix(&executable))
+        .arg("start")
         .env("SURREAL_BIND", format!("127.0.0.1:{port}"))
         .env("SURREAL_PATH", format!("surrealkv://{}", data_path.to_string_lossy().replace('\\', "/")))
         .env("SURREAL_UNAUTHENTICATED", "true")
@@ -106,18 +107,42 @@ fn reserve_loopback_port() -> std::io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
+// SurrealDB 4 installs `surreal-db.exe` with top-level commands; older
+// releases install `surreal.exe` and nest them under `db`.
+fn command_prefix(executable: &Path) -> Vec<&'static str> {
+    let name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if name.eq_ignore_ascii_case("surreal-db.exe") || name.eq_ignore_ascii_case("surreal-db") {
+        Vec::new()
+    } else {
+        vec!["db"]
+    }
+}
+
 fn find_surreal_executable() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(path);
     }
+    let names: &[&str] = if cfg!(windows) {
+        &["surreal-db.exe", "surreal.exe"]
+    } else {
+        &["surreal-db", "surreal"]
+    };
     if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).map(|dir| dir.join(if cfg!(windows) { "surreal.exe" } else { "surreal" })).find(|path| path.is_file())
+        std::env::split_paths(&paths).find_map(|dir| {
+            names.iter().map(|name| dir.join(name)).find(|path| path.is_file())
+        })
     }) {
         return Some(path);
     }
     [
         std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
         std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
+        std::env::var_os("USERPROFILE").map(|p| {
+            PathBuf::from(p).join(".surrealdb/components/db/4.0.1/surreal-db.exe")
+        }),
     ].into_iter().flatten().find(|path| path.is_file())
 }
 
@@ -141,13 +166,14 @@ fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
         if !status.success() {
             return Err(format!("SurrealDB installer failed ({status})").into());
         }
-        find_surreal_executable().ok_or_else(|| "SurrealDB installer completed but surreal.exe was not found".into())
+        find_surreal_executable().ok_or_else(|| "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found".into())
     }
 }
 
 fn verify_version(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut command = Command::new(executable);
-    command.args(["db", "--version"]);
+    command.args(command_prefix(executable));
+    command.arg("--version");
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
