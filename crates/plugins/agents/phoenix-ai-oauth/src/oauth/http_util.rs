@@ -159,6 +159,30 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Formats a token-endpoint JSON response for an error message without
+/// echoing credentials. Token endpoints occasionally return a partially
+/// populated success object (e.g. missing `expires_in`); logging that raw
+/// object leaked `access_token`/`refresh_token` into error strings and logs.
+pub(crate) fn redact_token_fields(value: &serde_json::Value) -> String {
+    const SECRET_FIELDS: &[&str] = &[
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "token",
+        "code_verifier",
+        "code",
+    ];
+    let mut redacted = value.clone();
+    if let Some(map) = redacted.as_object_mut() {
+        for field in SECRET_FIELDS {
+            if map.contains_key(*field) {
+                map.insert((*field).to_string(), serde_json::Value::String("[redacted]".into()));
+            }
+        }
+    }
+    serde_json::to_string(&redacted).unwrap_or_else(|_| "[unserializable response]".into())
+}
+
 /// The ephemeral cache-control JSON shape shared by the Anthropic and
 /// OpenAI-compatible providers (both previously hand-built it).
 pub(crate) fn cache_control_json(ttl: Option<&'static str>) -> serde_json::Value {
@@ -168,6 +192,26 @@ pub(crate) fn cache_control_json(ttl: Option<&'static str>) -> serde_json::Value
         map.insert("ttl".into(), serde_json::json!(ttl));
     }
     serde_json::Value::Object(map)
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn token_endpoint_errors_never_echo_credentials() {
+        let raw = json!({
+            "access_token": "secret-access",
+            "refresh_token": "secret-refresh",
+            "expires_in": 3600
+        });
+        let rendered = redact_token_fields(&raw);
+        assert!(!rendered.contains("secret-access"));
+        assert!(!rendered.contains("secret-refresh"));
+        assert!(rendered.contains("[redacted]"));
+        assert!(rendered.contains("3600"));
+    }
 }
 
 #[cfg(test)]

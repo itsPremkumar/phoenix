@@ -143,12 +143,13 @@ impl Usage {
         output_tokens: Option<i32>,
         total_tokens: Option<i32>,
     ) -> Self {
+        // Derive a total only from two observed counters. Reporting
+        // `total_tokens = input` when the provider omitted output tokens is a
+        // fabricated measurement, not an inference.
         let calculated_total = if total_tokens.is_none() {
             match (input_tokens, output_tokens) {
                 (Some(input), Some(output)) => Some(input.saturating_add(output)),
-                (Some(input), None) => Some(input),
-                (None, Some(output)) => Some(output),
-                (None, None) => None,
+                _ => None,
             }
         } else {
             total_tokens
@@ -214,6 +215,20 @@ mod tests {
         assert_eq!(json_value["total_tokens"], json!(30));
 
         Ok(())
+    }
+
+    #[test]
+    fn a_partially_reported_usage_does_not_invent_a_total() {
+        let input_only = Usage::new(Some(10), None, None);
+        assert_eq!(input_only.input_tokens, Some(10));
+        assert_eq!(input_only.output_tokens, None);
+        assert_eq!(input_only.total_tokens, None);
+
+        let output_only = Usage::new(None, Some(4), None);
+        assert_eq!(output_only.total_tokens, None);
+
+        let measured = Usage::new(Some(10), Some(4), None);
+        assert_eq!(measured.total_tokens, Some(14));
     }
 
     #[test]

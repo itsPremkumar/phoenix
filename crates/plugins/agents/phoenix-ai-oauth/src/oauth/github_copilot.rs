@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use url::Url;
 
-use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
+use super::provider_http::{
+    ProviderHttp, ProviderHttpMethod, ProviderHttpRequest, ProviderHttpResponse,
+};
 use super::types::{OAuthLoginUi, OAuthPrompt};
 
 pub const COPILOT_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
@@ -147,18 +149,13 @@ pub async fn refresh_github_copilot_token(
                 url: urls.copilot_token_url,
                 headers,
                 body: None,
-                follow_redirects: true,
+                follow_redirects: false,
             },
             REFRESH_TIMEOUT_MS,
         )
         .await?;
     if !response.ok() {
-        return Err(format!(
-            "{} {}: {}",
-            response.status,
-            status_text(response.status),
-            response.body
-        ));
+        return Err(http_failure(&response));
     }
     let json: serde_json::Value = serde_json::from_str(&response.body)
         .map_err(|_| "Invalid Copilot token response".to_string())?;
@@ -205,7 +202,7 @@ async fn enable_all_github_copilot_models(
             url,
             headers,
             body: Some(r#"{"state":"enabled"}"#.to_string()),
-            follow_redirects: true,
+            follow_redirects: false,
         };
         if let Ok(response) = http.request(request, DEFAULT_TOKEN_TIMEOUT_MS).await {
             let _ = response.ok();
@@ -244,18 +241,13 @@ async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<Devi
                     ),
                 ],
                 body: Some(body),
-                follow_redirects: true,
+                follow_redirects: false,
             },
             DEFAULT_TOKEN_TIMEOUT_MS,
         )
         .await?;
     if !response.ok() {
-        return Err(format!(
-            "{} {}: {}",
-            response.status,
-            status_text(response.status),
-            response.body
-        ));
+        return Err(http_failure(&response));
     }
     let json: serde_json::Value = serde_json::from_str(&response.body)
         .map_err(|_| "Invalid device code response".to_string())?;
@@ -350,18 +342,13 @@ async fn poll_for_github_access_token(
                         ),
                     ],
                     body: Some(body),
-                    follow_redirects: true,
+                    follow_redirects: false,
                 },
                 DEFAULT_TOKEN_TIMEOUT_MS,
             )
             .await?;
         if !response.ok() {
-            return Err(format!(
-                "{} {}: {}",
-                response.status,
-                status_text(response.status),
-                response.body
-            ));
+            return Err(http_failure(&response));
         }
         let json: serde_json::Value = serde_json::from_str(&response.body)
             .map_err(|_| "Invalid device code response".to_string())?;
@@ -414,6 +401,16 @@ async fn poll_for_github_access_token(
 
 async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
     super::http_util::cancel_aware_sleep(ui, total, LOGIN_CANCELLED).await
+}
+
+/// Token/device-flow endpoints can echo credentials in error bodies. Surface
+/// the status only so failures never leak tokens into logs or UI messages.
+fn http_failure(response: &ProviderHttpResponse) -> String {
+    format!(
+        "{} {}: [redacted]",
+        response.status,
+        status_text(response.status)
+    )
 }
 
 fn status_text(status: u16) -> &'static str {
@@ -795,7 +792,7 @@ mod tests {
         );
         let ui = ScriptedUi::new(ScriptedAnswer::value(""));
         let error = login_github_copilot(&http, &ui).await.unwrap_err();
-        assert_eq!(error, "500 Internal Server Error: boom");
+        assert_eq!(error, "500 Internal Server Error: [redacted]");
     }
 
     #[tokio::test]

@@ -235,50 +235,45 @@ async fn token_post_bounded(
         .await
         .map_err(|message| format!("OpenAI Codex token {label} error: {message}"))?;
     if !response.ok() {
-        let text = if response.body.is_empty() {
-            format!("HTTP {}", response.status)
-        } else {
-            response.body.clone()
-        };
+        // Token endpoint error bodies may echo credentials; do not log them.
         return Err(format!(
-            "OpenAI Codex token {label} failed ({}): {text}",
+            "OpenAI Codex token {label} failed ({}): response body withheld",
             response.status
         ));
     }
-    let json: serde_json::Value =
-        serde_json::from_str(&response.body).map_err(|_| response.body.clone())?;
+    let json: serde_json::Value = serde_json::from_str(&response.body)
+        .map_err(|_| format!("OpenAI Codex token {label} response was not valid JSON"))?;
+    let missing = || {
+        format!(
+            "OpenAI Codex token {label} response missing fields: {}",
+            super::http_util::redact_token_fields(&json)
+        )
+    };
     let Some(access) = json
         .get("access_token")
         .and_then(serde_json::Value::as_str)
         .filter(|token| !token.is_empty())
     else {
-        return Err(format!(
-            "OpenAI Codex token {label} response missing fields: {json}"
-        ));
+        return Err(missing());
     };
     let Some(refresh) = json
         .get("refresh_token")
         .and_then(serde_json::Value::as_str)
         .filter(|token| !token.is_empty())
     else {
-        return Err(format!(
-            "OpenAI Codex token {label} response missing fields: {json}"
-        ));
+        return Err(missing());
     };
     let Some(expires_in) = json.get("expires_in").and_then(serde_json::Value::as_f64) else {
-        return Err(format!(
-            "OpenAI Codex token {label} response missing fields: {json}"
-        ));
+        return Err(missing());
     };
-    if !expires_in.is_finite() {
-        return Err(format!(
-            "OpenAI Codex token {label} response missing fields: {json}"
-        ));
+    if !expires_in.is_finite() || expires_in <= 0.0 {
+        return Err(missing());
     }
+    // A pre-epoch clock must not fabricate a never-expiring credential.
     #[allow(clippy::cast_possible_truncation)]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64);
+        .map_or(0, |elapsed| elapsed.as_millis() as i64);
     #[allow(clippy::cast_possible_truncation)]
     let expires = now.saturating_add((expires_in * 1000.0) as i64);
     Ok(TokenSuccess {
@@ -577,13 +572,20 @@ mod tests {
         let error = login_openai_codex(&http, &ui, DEFAULT_ORIGINATOR)
             .await
             .unwrap_err();
-        assert_eq!(error, "OpenAI Codex token exchange failed (400): no grant");
+        assert_eq!(
+            error,
+            "OpenAI Codex token exchange failed (400): response body withheld"
+        );
     }
 
     #[tokio::test]
     async fn a_missing_field_exchange_names_the_response() {
         let _registered_port = REDIRECT_PORT.lock().await;
-        let http = ScriptedHttp::new(vec![(TOKEN_URL, 200, r#"{"access_token":"a"}"#)]);
+        let http = ScriptedHttp::new(vec![(
+            TOKEN_URL,
+            200,
+            r#"{"access_token":"secret-access","refresh_token":"secret-refresh"}"#,
+        )]);
         let ui = ScriptedUi::new(
             Some(ScriptedAnswer::value(&format!("{REDIRECT_URI}?code=abc"))),
             ScriptedAnswer::ready(),
@@ -593,8 +595,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            r#"OpenAI Codex token exchange response missing fields: {"access_token":"a"}"#
+            r#"OpenAI Codex token exchange response missing fields: {"access_token":"[redacted]","refresh_token":"[redacted]"}"#
         );
+        assert!(!error.contains("secret-access"));
+        assert!(!error.contains("secret-refresh"));
     }
 
     #[tokio::test]
@@ -603,7 +607,10 @@ mod tests {
         let error = refresh_openai_codex_token(&http, "r-old")
             .await
             .unwrap_err();
-        assert_eq!(error, "OpenAI Codex token refresh failed (401): expired");
+        assert_eq!(
+            error,
+            "OpenAI Codex token refresh failed (401): response body withheld"
+        );
     }
 
     #[tokio::test]

@@ -264,9 +264,15 @@ impl BudgetTracker {
             .fetch_add(usage.input_tokens, Ordering::Relaxed);
         self.output_tokens
             .fetch_add(usage.output_tokens, Ordering::Relaxed);
-        if let Some(cost) = usage.cost_usd() {
-            let micros = (cost * 1_000_000.0).round().max(0.0) as u64;
-            self.cost_micros.fetch_add(micros, Ordering::Relaxed);
+        match usage.cost_usd() {
+            // Finite, non-negative cost is a real observation. Anything else
+            // (NaN, Infinity, negative, or absent) is unknown — never a free
+            // request. Mark it indeterminate so further capped work is refused.
+            Some(cost) if cost.is_finite() && cost >= 0.0 => {
+                let micros = (cost * 1_000_000.0).round().max(0.0) as u64;
+                self.cost_micros.fetch_add(micros, Ordering::Relaxed);
+            }
+            _ => self.uncertain_cost.store(true, Ordering::Release),
         }
     }
 
@@ -461,6 +467,28 @@ mod tests {
         assert_eq!(tracker.snapshot().cost_micros, 200);
         assert!(tracker.cost_is_indeterminate());
         assert!(tracker.reserve_cost(1).is_err());
+    }
+
+    #[test]
+    fn an_invalid_cost_is_indeterminate_not_free() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let tracker = Arc::new(BudgetTracker::new(Budget {
+                max_cost_micros: Some(1_000),
+                ..Default::default()
+            }));
+            tracker.record_usage(&Usage {
+                input_tokens: 10,
+                output_tokens: 5,
+                reported_cost_usd: Some(invalid),
+                ..Default::default()
+            });
+            let snap = tracker.snapshot();
+            assert_eq!(snap.input_tokens, 10);
+            assert_eq!(snap.output_tokens, 5);
+            assert_eq!(snap.cost_micros, 0);
+            assert!(tracker.cost_is_indeterminate());
+            assert!(tracker.check().is_err());
+        }
     }
 
     #[test]

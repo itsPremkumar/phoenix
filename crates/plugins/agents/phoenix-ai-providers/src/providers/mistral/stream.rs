@@ -475,7 +475,13 @@ impl MistralStreamState {
             }
         }
 
-        if let Some(usage) = chunk.get("usage").filter(|usage| usage.is_object()) {
+        // An empty/unrecognized usage object is an absent observation, not a
+        // measured zero-token response (AL-05).
+        if let Some(usage) = chunk.get("usage").filter(|usage| {
+            usage.is_object()
+                && (usage.get("prompt_tokens").is_some()
+                    || usage.get("completion_tokens").is_some())
+        }) {
             let input = usage
                 .get("prompt_tokens")
                 .and_then(Value::as_u64)

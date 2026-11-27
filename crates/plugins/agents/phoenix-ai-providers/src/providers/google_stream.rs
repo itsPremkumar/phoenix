@@ -242,7 +242,17 @@ impl GoogleStreamState {
             }
         }
 
-        if let Some(usage_metadata) = chunk.get("usageMetadata") {
+        if let Some(usage_metadata) = chunk.get("usageMetadata").filter(|usage| {
+            usage.is_object()
+                && [
+                    "promptTokenCount",
+                    "candidatesTokenCount",
+                    "thoughtsTokenCount",
+                    "totalTokenCount",
+                ]
+                .iter()
+                .any(|field| usage.get(*field).is_some())
+        }) {
             let get = |field: &str| {
                 usage_metadata
                     .get(field)
@@ -251,12 +261,24 @@ impl GoogleStreamState {
             };
             let prompt_tokens = get("promptTokenCount");
             let cached_tokens = get("cachedContentTokenCount");
+            let input = prompt_tokens.saturating_sub(cached_tokens);
+            let output_tokens = get("candidatesTokenCount").saturating_add(get("thoughtsTokenCount"));
+            // A usage object that omits totalTokenCount must not turn a billed
+            // response into a measured zero-token response.
+            let reported_total = get("totalTokenCount");
+            let total_tokens = if reported_total > 0 {
+                reported_total
+            } else {
+                input
+                    .saturating_add(output_tokens)
+                    .saturating_add(cached_tokens)
+            };
             output.usage = Usage {
-                input: prompt_tokens.saturating_sub(cached_tokens),
-                output: get("candidatesTokenCount") + get("thoughtsTokenCount"),
+                input,
+                output: output_tokens,
                 cache_read: cached_tokens,
                 cache_write: 0,
-                total_tokens: get("totalTokenCount"),
+                total_tokens,
                 cost: UsageCost::default(),
             };
             calculate_cost(model, &mut output.usage, None);

@@ -73,8 +73,19 @@ impl Pricing {
         self.input_per_million == 0.0 && self.output_per_million == 0.0
     }
 
+    /// A price is usable only when every configured rate is finite and
+    /// non-negative. NaN/Inf/negative values used to produce `NaN` or negative
+    /// "costs" that were persisted as if they were measured (COST-01).
+    pub fn is_usable(&self) -> bool {
+        !self.is_zero()
+            && [self.input_per_million, self.output_per_million]
+                .iter()
+                .chain(self.cached_input_per_million.iter())
+                .all(|rate| rate.is_finite() && *rate >= 0.0)
+    }
+
     pub fn estimate(&self, usage: &Usage) -> Option<f64> {
-        if self.is_zero() {
+        if !self.is_usable() {
             return None;
         }
         let cached = usage.cached_input_tokens.unwrap_or(0) as f64;
@@ -287,6 +298,48 @@ mod tests {
     fn zero_pricing_is_reported_as_unknown() {
         let pricing = Pricing::default();
         assert!(pricing.estimate(&Usage::default()).is_none());
+    }
+
+    #[test]
+    fn non_finite_or_negative_pricing_is_reported_as_unknown() {
+        let usage = Usage {
+            input_tokens: 1_000,
+            output_tokens: 1_000,
+            ..Default::default()
+        };
+        let invalid = [
+            Pricing {
+                input_per_million: f64::NAN,
+                output_per_million: 1.0,
+                ..Default::default()
+            },
+            Pricing {
+                input_per_million: -1.0,
+                output_per_million: 1.0,
+                ..Default::default()
+            },
+            Pricing {
+                input_per_million: 1.0,
+                output_per_million: f64::INFINITY,
+                ..Default::default()
+            },
+            Pricing {
+                input_per_million: 1.0,
+                output_per_million: 1.0,
+                cached_input_per_million: Some(f64::NAN),
+                ..Default::default()
+            },
+        ];
+        for pricing in invalid {
+            assert!(!pricing.is_usable());
+            assert!(pricing.estimate(&usage).is_none());
+        }
+        assert!(Pricing {
+            input_per_million: 1.0,
+            output_per_million: 2.0,
+            ..Default::default()
+        }
+        .is_usable());
     }
 
     #[test]

@@ -307,9 +307,11 @@ async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<()
 
 #[allow(clippy::cast_possible_truncation)]
 fn now_ms() -> i64 {
+    // Do not fabricate an immortal credential when the system clock predates
+    // the Unix epoch; treat it as already expired and force a refresh.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 #[cfg(test)]

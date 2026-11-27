@@ -1703,7 +1703,11 @@ impl ProviderAdapter {
                 }
                 if v["done"] == true {
                     chunk.finish_reason = Some(if v["message"]["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty()) {FinishReason::ToolCalls} else {FinishReason::Stop});
-                    chunk.usage = Some(Usage { input_tokens:v["prompt_eval_count"].as_u64().unwrap_or(0),output_tokens:v["eval_count"].as_u64().unwrap_or(0),..Default::default() });
+                    // AL-05: an Ollama `done` frame without token counters is not
+                    // a measured zero-token usage observation.
+                    if v.get("prompt_eval_count").is_some() || v.get("eval_count").is_some() {
+                        chunk.usage = Some(Usage { input_tokens:v["prompt_eval_count"].as_u64().unwrap_or(0),output_tokens:v["eval_count"].as_u64().unwrap_or(0),..Default::default() });
+                    }
                 }
                 if !v["error"].is_null() {
                     yield Err(phoenix_core::PhoenixError::provider(provider.clone(),v["error"].as_str().unwrap_or("Ollama failed")));return;
@@ -1767,9 +1771,15 @@ fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
     }
 }
 
-/// AL-05: a missing usage object is "unknown", not a measured zero.
+/// AL-05: a missing usage object is "unknown", not a measured zero. The same
+/// applies to an object that carries none of the provider's token fields —
+/// `{}` is an absent observation, not a measured zero-token response.
+fn usage_object_has_counts(value: &Value, fields: &[&str]) -> bool {
+    value.is_object() && fields.iter().any(|field| value.get(*field).is_some())
+}
+
 fn parse_openai_usage(v: &Value) -> Option<Usage> {
-    if !v.is_object() {
+    if !usage_object_has_counts(v, &["prompt_tokens", "completion_tokens", "total_tokens"]) {
         return None;
     }
     Some(Usage {
@@ -1782,7 +1792,7 @@ fn parse_openai_usage(v: &Value) -> Option<Usage> {
 }
 
 fn parse_responses_usage(v: &Value) -> Option<Usage> {
-    if !v.is_object() {
+    if !usage_object_has_counts(v, &["input_tokens", "output_tokens", "total_tokens"]) {
         return None;
     }
     Some(Usage {
@@ -1795,7 +1805,7 @@ fn parse_responses_usage(v: &Value) -> Option<Usage> {
 }
 
 fn parse_anthropic_usage(v: &Value) -> Option<Usage> {
-    if !v.is_object() {
+    if !usage_object_has_counts(v, &["input_tokens", "output_tokens"]) {
         return None;
     }
     Some(Usage {
@@ -1806,7 +1816,10 @@ fn parse_anthropic_usage(v: &Value) -> Option<Usage> {
 }
 
 fn parse_gemini_usage(v: &Value) -> Option<Usage> {
-    if !v.is_object() {
+    if !usage_object_has_counts(
+        v,
+        &["promptTokenCount", "candidatesTokenCount", "totalTokenCount"],
+    ) {
         return None;
     }
     Some(Usage {
@@ -2135,6 +2148,14 @@ mod tests {
         assert_eq!(parse_responses_usage(&Value::Null), None);
         assert_eq!(parse_anthropic_usage(&Value::Null), None);
         assert_eq!(parse_gemini_usage(&Value::Null), None);
+
+        // An empty/unrecognized usage object is also an absent observation:
+        // collapsing it to Usage::default() would claim zero billed tokens.
+        assert_eq!(parse_openai_usage(&json!({})), None);
+        assert_eq!(parse_openai_usage(&json!({"unrecognized": 7})), None);
+        assert_eq!(parse_responses_usage(&json!({})), None);
+        assert_eq!(parse_anthropic_usage(&json!({})), None);
+        assert_eq!(parse_gemini_usage(&json!({})), None);
 
         let measured = parse_openai_usage(&json!({
             "prompt_tokens": 11,

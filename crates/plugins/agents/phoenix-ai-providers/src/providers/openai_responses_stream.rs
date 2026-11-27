@@ -754,7 +754,12 @@ impl<'a> ResponsesStreamProcessor<'a> {
                 if let Some(id) = response.get("id").and_then(|value| value.as_str()) {
                     self.output.response_id = Some(id.to_string());
                 }
-                if let Some(usage) = response.get("usage") {
+                if let Some(usage) = response.get("usage").filter(|usage| {
+                    usage.is_object()
+                        && ["input_tokens", "output_tokens", "total_tokens"]
+                            .iter()
+                            .any(|field| usage.get(*field).is_some())
+                }) {
                     let cached_tokens = usage
                         .get("input_tokens_details")
                         .and_then(|details| details.get("cached_tokens"))
@@ -764,18 +769,27 @@ impl<'a> ResponsesStreamProcessor<'a> {
                         .get("input_tokens")
                         .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0);
+                    let input = input_tokens.saturating_sub(cached_tokens);
+                    let output = usage
+                        .get("output_tokens")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    // A usage object that omits total_tokens must not turn a
+                    // billed response into a measured zero-token response.
+                    let total_tokens = usage
+                        .get("total_tokens")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or_else(|| {
+                            input
+                                .saturating_add(output)
+                                .saturating_add(cached_tokens)
+                        });
                     self.output.usage = Usage {
-                        input: input_tokens.saturating_sub(cached_tokens),
-                        output: usage
-                            .get("output_tokens")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0),
+                        input,
+                        output,
                         cache_read: cached_tokens,
                         cache_write: 0,
-                        total_tokens: usage
-                            .get("total_tokens")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0),
+                        total_tokens,
                         cost: UsageCost::default(),
                     };
                 }

@@ -31,6 +31,15 @@ use crate::utils_inner::stream_failure::{
     record_stream_failure, stream_drop_failure, OpenStreamBlock, ProviderError,
 };
 
+/// A usage object with none of the known counters is an absent observation.
+/// Treating it as `Usage::default()` would claim a measured zero-token call.
+fn usage_has_token_fields(usage: &Value) -> bool {
+    usage.is_object()
+        && ["prompt_tokens", "completion_tokens", "total_tokens"]
+            .iter()
+            .any(|field| usage.get(*field).is_some())
+}
+
 struct StreamingState {
     output: AssistantMessage,
     text_block: Option<usize>,
@@ -221,10 +230,11 @@ fn handle_chunk(
             state.output.response_model = Some(chunk_model.to_string());
         }
     }
-    if let Some(usage) = chunk.get("usage") {
-        if usage.is_object() {
-            state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
-        }
+    if let Some(usage) = chunk
+        .get("usage")
+        .filter(|usage| usage_has_token_fields(usage))
+    {
+        state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
     }
 
     let Some(choice) = chunk
@@ -236,10 +246,8 @@ fn handle_chunk(
     };
 
     if !chunk.get("usage").is_some_and(serde_json::Value::is_object) {
-        if let Some(usage) = choice.get("usage") {
-            if usage.is_object() {
-                state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
-            }
+        if let Some(usage) = choice.get("usage").filter(|usage| usage_has_token_fields(usage)) {
+            state.output.usage = parse_chunk_usage(usage, model, cache_write_cost);
         }
     }
 
@@ -728,6 +736,15 @@ mod tests {
     use super::*;
     use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn an_unrecognized_usage_object_is_not_a_measured_zero() {
+        assert!(!usage_has_token_fields(&json!({})));
+        assert!(!usage_has_token_fields(&json!({"unrecognized": 7})));
+        assert!(!usage_has_token_fields(&Value::Null));
+        assert!(usage_has_token_fields(&json!({"total_tokens": 12})));
+        assert!(usage_has_token_fields(&json!({"prompt_tokens": 3, "completion_tokens": 4})));
+    }
 
     #[path = "stream_pins.rs"]
     mod stream_pins;

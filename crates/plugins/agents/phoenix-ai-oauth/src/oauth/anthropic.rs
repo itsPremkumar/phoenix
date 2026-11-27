@@ -194,9 +194,12 @@ fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
 
 #[allow(clippy::cast_possible_truncation)]
 fn now_ms() -> i64 {
+    // A clock before the epoch cannot make a token immortal. Fall back to the
+    // epoch (already expired) so refresh is attempted instead of trusting a
+    // fabricated far-future expiry.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 async fn exchange_authorization_code(
@@ -239,34 +242,34 @@ async fn json_token_request(
             format!("{label} request failed. url={url};{wire_context} details={message}")
         })?;
     if !response.ok() {
+        // Token endpoint error bodies can echo credentials; surface the
+        // status only.
         return Err(format!(
-            "{label} request failed. url={url};{wire_context} details=Error: HTTP request failed. status={}; url={url}; body={}",
-            response.status, response.body
+            "{label} request failed. url={url};{wire_context} details=Error: HTTP request failed. status={}; url={url}; body=[redacted]",
+            response.status
         ));
     }
     let json: serde_json::Value = serde_json::from_str(&response.body).map_err(|error| {
-        format!(
-            "{label} returned invalid JSON. url={url}; body={}; details=Error: {error}",
-            response.body
-        )
+        format!("{label} returned invalid JSON. url={url}; body=[redacted]; details=Error: {error}")
     })?;
+    let missing = || format!("{label} response missing fields: {}", super::http_util::redact_token_fields(&json));
     let access = json
         .get("access_token")
         .and_then(serde_json::Value::as_str)
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| format!("{label} response missing fields: {json}"))?
+        .ok_or_else(missing)?
         .to_string();
     let refresh = json
         .get("refresh_token")
         .and_then(serde_json::Value::as_str)
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| format!("{label} response missing fields: {json}"))?
+        .ok_or_else(missing)?
         .to_string();
     let expires_in = json
         .get("expires_in")
         .and_then(serde_json::Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-        .ok_or_else(|| format!("{label} response missing fields: {json}"))?;
+        .ok_or_else(missing)?;
     #[allow(clippy::cast_possible_truncation)]
     let expires_in_seconds = expires_in as i64;
     Ok(TokenResponse {
@@ -291,7 +294,9 @@ async fn post_json(
                 ("Accept".to_string(), "application/json".to_string()),
             ],
             body: Some(body.to_string()),
-            follow_redirects: true,
+            // Token requests carry client secrets and authorization codes.
+            // Never follow a redirect that could forward them elsewhere.
+            follow_redirects: false,
         },
         timeout_ms,
     )
@@ -545,20 +550,27 @@ mod tests {
         assert_eq!(
             error,
             format!(
-                "Token exchange request failed. url={TOKEN_URL}; redirect_uri={REDIRECT_URI}; response_type=authorization_code; details=Error: HTTP request failed. status=400; url={TOKEN_URL}; body=no grant"
+                "Token exchange request failed. url={TOKEN_URL}; redirect_uri={REDIRECT_URI}; response_type=authorization_code; details=Error: HTTP request failed. status=400; url={TOKEN_URL}; body=[redacted]"
             )
         );
     }
 
     #[tokio::test]
-    async fn a_missing_field_exchange_names_the_response() {
-        let http = ScriptedHttp::new(vec![(TOKEN_URL, 200, r#"{"access_token":"a"}"#)]);
+    async fn a_missing_field_exchange_names_the_response_without_leaking_tokens() {
+        let http = ScriptedHttp::new(vec![(
+            TOKEN_URL,
+            200,
+            r#"{"access_token":"the-secret-access","refresh_token":"the-secret-refresh"}"#,
+        )]);
         let ui = ScriptedUi::new(Some(ScriptedAnswer::value("the-code")), None);
         let error = login_on_a_free_port(&http, &ui).await.unwrap_err();
         assert!(
             error.starts_with("Token exchange response missing fields"),
             "{error}"
         );
+        assert!(!error.contains("the-secret-access"), "{error}");
+        assert!(!error.contains("the-secret-refresh"), "{error}");
+        assert!(error.contains("[redacted]"), "{error}");
     }
 
     #[tokio::test]
@@ -568,7 +580,7 @@ mod tests {
         assert_eq!(
             error,
             format!(
-                "Anthropic token refresh request failed. url={TOKEN_URL}; details=Error: HTTP request failed. status=401; url={TOKEN_URL}; body=expired"
+                "Anthropic token refresh request failed. url={TOKEN_URL}; details=Error: HTTP request failed. status=401; url={TOKEN_URL}; body=[redacted]"
             )
         );
     }

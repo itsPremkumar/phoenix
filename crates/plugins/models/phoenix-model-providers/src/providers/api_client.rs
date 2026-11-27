@@ -13,7 +13,7 @@ use std::fmt;
 use std::fs::read_to_string;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use url::Host;
 
 pub const DEFAULT_PROVIDER_TIMEOUT_SECS: u64 = 600;
@@ -32,7 +32,13 @@ pub struct ApiClient {
     tls_config: Option<TlsConfig>,
     request_builder: Option<RequestBuilderDecorator>,
     transport_policy: TransportPolicy,
+    /// Serializes OAuth refresh and suppresses duplicate refreshes from
+    /// concurrent 401s (rotating refresh tokens are single-use).
+    refresh_lock: tokio::sync::Mutex<Option<Instant>>,
 }
+
+/// Concurrent auth failures must not each rotate the same refresh token.
+const REFRESH_DEDUPE_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 enum TransportPolicy {
@@ -275,6 +281,7 @@ impl ApiClient {
             tls_config,
             request_builder: None,
             transport_policy: TransportPolicy::Default,
+            refresh_lock: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -462,10 +469,21 @@ impl ApiClient {
     }
 
     pub async fn refresh_credentials(&self) -> Result<()> {
-        match &self.auth {
+        let mut last_refresh = self.refresh_lock.lock().await;
+        if last_refresh.is_some_and(|when| when.elapsed() < REFRESH_DEDUPE_WINDOW) {
+            // Another concurrent request already rotated the token. Retry with
+            // the credentials it installed instead of spending the same token
+            // a second time (which would invalidate the new one).
+            return Ok(());
+        }
+        let result = match &self.auth {
             AuthMethod::Custom(provider) => provider.refresh_credentials().await,
             _ => anyhow::bail!("credential refresh not supported"),
+        };
+        if result.is_ok() {
+            *last_refresh = Some(Instant::now());
         }
+        result
     }
 
     pub async fn api_post(&self, path: &str, payload: &Value) -> Result<ApiResponse> {
@@ -744,9 +762,42 @@ ShGoCNbfNS+COlPMRAujyDlATZcLs9p4tA==
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
     use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    struct CountingAuth(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl AuthProvider for CountingAuth {
+        async fn get_auth_header(&self) -> Result<(String, String)> {
+            Ok(("Authorization".to_string(), "Bearer refreshed".to_string()))
+        }
+
+        async fn refresh_credentials(&self) -> Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_auth_failures_rotate_the_refresh_token_only_once() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let client = ApiClient::new_with_tls(
+            "http://127.0.0.1:1".to_string(),
+            AuthMethod::Custom(Box::new(CountingAuth(Arc::clone(&calls)))),
+            None,
+        )
+        .unwrap();
+        let (first, second) = tokio::join!(
+            client.refresh_credentials(),
+            client.refresh_credentials()
+        );
+        assert!(first.is_ok() && second.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 
     async fn spawn_chunked_server(gap_ms: u64, chunks: usize) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
