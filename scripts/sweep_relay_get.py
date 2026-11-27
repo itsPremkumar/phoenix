@@ -1,8 +1,9 @@
 """Exercise the frontend's GET routes through the running relay.
 
 The browser never addresses the runtime: every request goes to
-`http://127.0.0.1:3000/api/<path>`, where the Next.js relay forwards or
-translates it. A route that the relay cannot serve answers 501; a translation bug
+``<dev-ui-url>/api/<path>`` (config/endpoints.json, with PHOENIX_DEV_UI_URL /
+PHOENIX_DEV_UI_PORT / PHOENIX_HOST overrides), where the Next.js relay forwards
+or translates it. A route that the relay cannot serve answers 501; a translation bug
 answers 5xx or a wrong 404. This walks the call sites in `src/lib`, substitutes
 the real ids it can obtain, and reports every non-2xx answer.
 """
@@ -13,7 +14,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-UI = "http://127.0.0.1:3000/api"
+from phoenix_urls import url
+
+UI = url("dev_ui", ("PHOENIX_DEV_UI_PORT",), "PHOENIX_DEV_UI_URL") + "/api"
 LIB = Path("frontend/src/lib")
 
 CALL = re.compile(r"\b(?:get|req|apiFetch)\s*(?:<[^>(]*>)?\s*\(\s*[`\"](/[^`\"]*)[`\"]")

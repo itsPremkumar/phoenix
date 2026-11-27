@@ -1,8 +1,10 @@
 default_model = "default-chat"
 
 [server]
-bind = "127.0.0.1"
-port = 8181
+# Leave these unset to inherit config/endpoints.json (or PHOENIX_HOST /
+# PHOENIX_PORT). Pinning them here silently overrides the environment.
+# bind = "127.0.0.1"
+# port = 8181
 
 # The separate LLM configuration file. It owns providers, models, routing, auxiliary
 # slots and model budgets, leaving this file about the host. The recommended setup is
@@ -40,7 +42,8 @@ session_ttl_hours = 24
 # Mark the session cookie `Secure`. Turn off only for plain-HTTP local development.
 secure_cookies = true
 # Role granted to the account created by `phoenix auth init`.
-owner_role = "owner"
+# Omit to use config/owner.json (or PHOENIX_OWNER_ROLE).
+# owner_role = "owner"
 # Custom role grants. Each entry maps a role name to "resource:action" permissions, where
 # `*` is the wildcard. Leave empty to use the built-in policy:
 #   owner   — everything, including user administration

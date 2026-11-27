@@ -7,8 +7,9 @@
 // is a path mismatch. `405` is expected for a write-only route probed with GET
 // and is reported separately rather than counted as a failure.
 import { readFileSync } from "node:fs";
+import { devUiUrl } from "./phoenix-dev-url.mjs";
 
-const UI = process.env.UI_URL || "http://127.0.0.1:3000/api";
+const UI = `${devUiUrl()}/api`;
 const reportPath = process.argv[2] || "frontend/phoenix-coverage-report.json";
 const report = JSON.parse(readFileSync(reportPath, "utf8").replace(/^\uFEFF/, ""));
 const rows = report.report || report.routes || [];

@@ -6,10 +6,11 @@ port literals have crept back into tracked source.
 .DESCRIPTION
 Runs, in order:
   1. git grep for real API-key patterns / personal paths / test-name leftovers
-  2. scripts/check-endpoint-drift.ps1 -ReportOnly
+  2. scripts/check-endpoint-drift.ps1 -ReportOnly (triage only; CI runs the
+     checker directly without this flag so drift fails the build)
   3. phoenix config validate  (only if a built binary is on PATH)
 
-Use -ReportOnly to print findings without failing the script.
+Use -ReportOnly to print findings without failing this script.
 #>
 param([switch]$ReportOnly)
 
@@ -52,4 +53,4 @@ if ($failures -gt 0 -and -not $ReportOnly) {
     Write-Host "FAILED" -ForegroundColor Red
     exit 1
 }
-Write-Host "OK (endpoint drift is informational until Phase 6)" -ForegroundColor Green
+Write-Host "OK (endpoint drift is enforced by the separate blocking drift step / scripts/check-endpoint-drift.ps1)" -ForegroundColor Green

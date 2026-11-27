@@ -1,7 +1,8 @@
 """Compare what the runtime serves with what the relay serves.
 
-For each candidate path, ask the runtime directly (`:8181/api<path>`) and the
-relay (`:3000/api<path>`). A path the runtime answers and the relay does not is a
+For each candidate path, ask the runtime directly (``<phoenix-url>/api<path>``)
+and the relay (``<dev-ui-url>/api<path>``), resolved from config/endpoints.json
+with the usual PHOENIX_* overrides. A path the runtime answers and the relay does not is a
 relay bug; a path neither answers is a missing backend route (or a call site
 pointing at an API that does not exist).
 """
@@ -9,8 +10,10 @@ pointing at an API that does not exist).
 import urllib.error
 import urllib.request
 
-RUNTIME = "http://127.0.0.1:8181/api"
-RELAY = "http://127.0.0.1:3000/api"
+from phoenix_urls import url
+
+RUNTIME = url("phoenix", ("PHOENIX_PORT",), "PHOENIX_URL") + "/api"
+RELAY = url("dev_ui", ("PHOENIX_DEV_UI_PORT",), "PHOENIX_DEV_UI_URL") + "/api"
 
 PATHS = [
     "/commands/execute",

@@ -16,8 +16,13 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config/endpoints.json')) {
 } else {
     $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 }
-$script:EndpointsPath = if ($env:PHOENIX_ENDPOINTS) { [string]$env:PHOENIX_ENDPOINTS } else { Join-Path $script:RepoRoot 'config/endpoints.json' }
-$script:VersionsPath = if ($env:PHOENIX_VERSIONS) { [string]$env:PHOENIX_VERSIONS } else { Join-Path $script:RepoRoot 'config/versions.json' }
+# `*_FILE` are the names the Rust resolvers honour; accept the older short
+# names as aliases so scripts and the binary cannot silently read different
+# configuration files.
+$endpointsOverride = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_ENDPOINTS_FILE)) { $env:PHOENIX_ENDPOINTS_FILE } elseif (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_ENDPOINTS)) { $env:PHOENIX_ENDPOINTS } else { '' }
+$versionsOverride = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_VERSIONS_FILE)) { $env:PHOENIX_VERSIONS_FILE } elseif (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_VERSIONS)) { $env:PHOENIX_VERSIONS } else { '' }
+$script:EndpointsPath = if ($endpointsOverride) { [string]$endpointsOverride } else { Join-Path $script:RepoRoot 'config/endpoints.json' }
+$script:VersionsPath = if ($versionsOverride) { [string]$versionsOverride } else { Join-Path $script:RepoRoot 'config/versions.json' }
 
 if (-not (Test-Path -LiteralPath $script:EndpointsPath)) {
     throw "Missing endpoint configuration: $($script:EndpointsPath)"
@@ -29,22 +34,39 @@ if (-not (Test-Path -LiteralPath $script:VersionsPath)) {
 $script:Endpoints = Get-Content -LiteralPath $script:EndpointsPath -Raw | ConvertFrom-Json
 $script:Versions = Get-Content -LiteralPath $script:VersionsPath -Raw | ConvertFrom-Json
 
-# Loopback host and ports, straight from config/endpoints.json.
-$script:PhoenixHost = [string]$script:Endpoints.host
-$script:PhoenixPort = [int]$script:Endpoints.phoenix
-$script:DevUiPort = [int]$script:Endpoints.dev_ui
-$script:SurrealPort = [int]$script:Endpoints.surreal
-$script:OllamaPort = [int]$script:Endpoints.ollama
-$script:LmStudioPort = [int]$script:Endpoints.lm_studio
-$script:VllmPort = [int]$script:Endpoints.vllm
-$script:PeerHintsPort = [int]$script:Endpoints.peer_hints
-$script:OtlpPort = [int]$script:Endpoints.otlp
+# Loopback host and ports from config/endpoints.json, with the same
+# environment overrides the Rust resolver applies on top of that file.
+$script:PhoenixHost = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { ([string]$env:PHOENIX_HOST).Trim() } else { [string]$script:Endpoints.host }
+$script:PhoenixPort = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PORT)) { [int]$env:PHOENIX_PORT } else { [int]$script:Endpoints.phoenix }
+$script:DevUiPort = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_DEV_UI_PORT)) { [int]$env:PHOENIX_DEV_UI_PORT } else { [int]$script:Endpoints.dev_ui }
+$script:SurrealPort = if (-not [string]::IsNullOrWhiteSpace($env:SURREAL_PORT)) { [int]$env:SURREAL_PORT } else { [int]$script:Endpoints.surreal }
+$script:OllamaPort = if (-not [string]::IsNullOrWhiteSpace($env:OLLAMA_PORT)) { [int]$env:OLLAMA_PORT } else { [int]$script:Endpoints.ollama }
+$script:LmStudioPort = if (-not [string]::IsNullOrWhiteSpace($env:LM_STUDIO_PORT)) { [int]$env:LM_STUDIO_PORT } else { [int]$script:Endpoints.lm_studio }
+$vllmOverride = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_VLLM_PORT)) { $env:PHOENIX_VLLM_PORT } elseif (-not [string]::IsNullOrWhiteSpace($env:VLLM_PORT)) { $env:VLLM_PORT } else { '' }
+$script:VllmPort = if ($vllmOverride) { [int]$vllmOverride } else { [int]$script:Endpoints.vllm }
+$script:PeerHintsPort = if (-not [string]::IsNullOrWhiteSpace($env:PEER_HINTS_PORT)) { [int]$env:PEER_HINTS_PORT } else { [int]$script:Endpoints.peer_hints }
+$script:OtlpPort = if (-not [string]::IsNullOrWhiteSpace($env:OTLP_PORT)) { [int]$env:OTLP_PORT } else { [int]$script:Endpoints.otlp }
 
-# Pinned tool versions, straight from config/versions.json.
-$script:NodeVersion = [string]$script:Versions.node
-$script:RustVersion = [string]$script:Versions.rust
-$script:PnpmVersion = [string]$script:Versions.pnpm
-$script:SurrealVersion = [string]$script:Versions.surrealdb
+# Fail closed: a missing/malformed value used to cast to 0 and produce a URL
+# pointing at an unusable port.
+if ([string]::IsNullOrWhiteSpace($script:PhoenixHost)) {
+  throw 'Phoenix host is empty. Set PHOENIX_HOST or fix config/endpoints.json.'
+}
+foreach ($entry in @(@('PhoenixPort', $script:PhoenixPort), @('DevUiPort', $script:DevUiPort), @('SurrealPort', $script:SurrealPort), @('OllamaPort', $script:OllamaPort), @('LmStudioPort', $script:LmStudioPort), @('VllmPort', $script:VllmPort), @('PeerHintsPort', $script:PeerHintsPort), @('OtlpPort', $script:OtlpPort))) {
+  if ($entry[1] -lt 1 -or $entry[1] -gt 65535) {
+    throw "$($entry[0]) is $($entry[1]); TCP ports must be in 1..65535"
+  }
+}
+
+# Pinned tool versions from config/versions.json, with the same PHOENIX_*_VERSION
+# overrides the Rust resolver honours.
+$script:NodeVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_NODE_VERSION)) { ([string]$env:PHOENIX_NODE_VERSION).Trim() } else { [string]$script:Versions.node }
+$script:RustVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_RUST_VERSION)) { ([string]$env:PHOENIX_RUST_VERSION).Trim() } else { [string]$script:Versions.rust }
+$script:PnpmVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PNPM_VERSION)) { ([string]$env:PHOENIX_PNPM_VERSION).Trim() } else { [string]$script:Versions.pnpm }
+$script:SurrealVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_SURREALDB_VERSION)) { ([string]$env:PHOENIX_SURREALDB_VERSION).Trim() } else { [string]$script:Versions.surrealdb }
+foreach ($entry in @(@('NodeVersion', $script:NodeVersion), @('RustVersion', $script:RustVersion), @('PnpmVersion', $script:PnpmVersion), @('SurrealVersion', $script:SurrealVersion))) {
+  if ([string]::IsNullOrWhiteSpace($entry[1])) { throw "$($entry[0]) is empty; fix config/versions.json or its PHOENIX_*_VERSION override" }
+}
 
 # URL helpers. Each one derives its scheme, host and port from the config file.
 function Get-PhoenixUrl {

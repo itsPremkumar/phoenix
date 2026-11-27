@@ -13,7 +13,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-UI = "http://127.0.0.1:3000"
+from phoenix_urls import url
+
+UI = url("dev_ui", ("PHOENIX_DEV_UI_PORT",), "PHOENIX_DEV_UI_URL")
 SOURCE = Path("frontend/src/lib/workspace-view.ts")
 
 text = SOURCE.read_text(encoding="utf-8")

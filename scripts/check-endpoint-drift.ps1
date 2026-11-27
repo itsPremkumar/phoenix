@@ -40,7 +40,6 @@ $patterns = @(
     '^frontend/src/lib/phoenix/endpoints\.ts$',
     '^apps/desktop/src/PhoenixApp\.cs$', # cross-scope: native launcher
     '^frontend/tests/unit/phoenix/phoenix\.test\.mjs$', # test fixture
-    '^scripts/sweep-(?:relay|views)\.mjs$', # cross-scope: QA sweep scripts still default to the dev UI
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
   [pscustomobject]@{ Name = 'probe-port'; Regex = ':18181\b'; Message = 'hardcoded QA probe port; derive it from endpoints config'; Allow = @(

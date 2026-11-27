@@ -84,8 +84,8 @@ scheduler_tick_seconds = 30
 # i64
 session_ttl_hours = 24
 
-# String
-session_cookie = "phoenix_session"
+# The session cookie name comes from config/owner.json (PHOENIX_SESSION_COOKIE
+# overrides it). Kept out of defaults so there is only one source of truth.
 
 # String
 cross_session_inbound = "accept"

@@ -16,6 +16,9 @@ $script:PhoenixProbePort = if ($env:PHOENIX_PROBE_PORT) {
 } else {
     [int]$script:PhoenixPort + 10000
 }
+if ($script:PhoenixProbePort -lt 1 -or $script:PhoenixProbePort -gt 65535) {
+  throw "PHOENIX_PROBE_PORT / derived probe port $($script:PhoenixProbePort) is outside 1..65535"
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $phoenix = Join-Path $repo "target\debug\phoenix.exe"
 if (-not (Test-Path $phoenix)) {

@@ -57,6 +57,20 @@ pub fn validate_endpoints_json(raw: &str) -> Result<(), String> {
     if host.trim().is_empty() {
         return Err("`host` must not be empty".to_string());
     }
+    // The host is interpolated into health/announce URLs. Spaces, URL
+    // delimiters and control characters would produce a URL pointing at a
+    // different origin, or allow header injection when the URL is logged.
+    let bracketed_ipv6 = host.starts_with('[') && host.ends_with(']');
+    if host.len() > 253
+        || host.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '/' | '\\' | '@' | '?' | '#')
+                || (c == ':' && !bracketed_ipv6)
+        })
+    {
+        return Err("`host` must be a hostname, IPv4 address or bracketed IPv6 address".to_string());
+    }
 
     for key in PORT_KEYS {
         let port = object[key]
@@ -96,6 +110,23 @@ pub fn validate_owner_json(raw: &str) -> Result<(), String> {
         if value.trim().is_empty() {
             return Err(format!("owner key `{key}` must not be empty"));
         }
+        // Mirror `OwnerConfig::validate`: the scope values are embedded in
+        // quoted SurrealQL, so quotes and separators must be rejected here too.
+        if matches!(key, "local_owner_scope" | "legacy_owner")
+            && (value.len() > 128
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+        {
+            return Err(format!(
+                "owner key `{key}` may contain only letters, digits, '_' and '-' (1..128 characters)"
+            ));
+        }
+        // Cookie names and role names are not DDL-interpolated, but control
+        // characters and whitespace still break HTTP headers and log lines.
+        if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(format!("owner key `{key}` must not contain whitespace or control characters"));
+        }
     }
     if object["local_owner_scope"] == object["legacy_owner"] {
         return Err(
@@ -120,6 +151,33 @@ mod tests {
             "session_cookie": "phoenix_session"
         }"#;
         assert!(validate_owner_json(raw).is_ok());
+    }
+
+    #[test]
+    fn rejects_owner_json_with_ddl_unsafe_scope() {
+        let raw = r#"{
+            "local_owner_scope": "owner's",
+            "legacy_owner": "__legacy__",
+            "owner_role": "owner",
+            "session_cookie": "phoenix_session"
+        }"#;
+        let error = validate_owner_json(raw).expect_err("quoted scope must fail");
+        assert!(error.contains("local_owner_scope"), "{error}");
+    }
+
+    #[test]
+    fn accepts_bracketed_ipv6_host() {
+        let mut object = valid_object();
+        object.insert("host".to_string(), json!("[::1]"));
+        assert!(check(object).is_ok());
+    }
+
+    #[test]
+    fn rejects_url_delimiters_in_host() {
+        let mut object = valid_object();
+        object.insert("host".to_string(), json!("127.0.0.1/evil"));
+        let error = check(object).expect_err("host with a path delimiter must fail");
+        assert!(error.contains("host"), "{error}");
     }
 
     #[test]

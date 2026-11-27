@@ -50,6 +50,24 @@ phoenix_url() {
   if [ -n "${PHOENIX_URL:-}" ]; then
     printf '%s' "${PHOENIX_URL%/}"
   else
-    printf 'http://%s:%s' "$(phoenix_host)" "$(phoenix_phoenix_port)"
+    host="$(phoenix_host)"
+    port="$(phoenix_phoenix_port)"
+    # Fail closed: an empty host/port used to produce "http://:" and make the
+    # health probe hit an unrelated listener (or no listener at all).
+    if [ -z "$host" ] || [ -z "$port" ]; then
+      printf '%s\n' "Phoenix host/port are empty; set PHOENIX_URL or fix config/endpoints.json" >&2
+      return 1
+    fi
+    case "$port" in
+      *[!0-9]*|0)
+        printf '%s\n' "Phoenix port '$port' is invalid; expected 1..65535" >&2
+        return 1
+        ;;
+    esac
+    if [ "$port" -gt 65535 ]; then
+      printf '%s\n' "Phoenix port '$port' is out of range; expected 1..65535" >&2
+      return 1
+    fi
+    printf 'http://%s:%s' "$host" "$port"
   fi
 }

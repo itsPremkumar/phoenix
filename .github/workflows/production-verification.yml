@@ -70,9 +70,11 @@ jobs:
         shell: pwsh
         run: ./scripts/qa-plugin-reachability.ps1
 
-      - name: Report parity mirror drift (non-blocking)
+      - name: Check parity mirror drift (blocking)
+        # The checker no longer lets -ReportOnly swallow unresolved re-exports
+        # or empty stub modules; no waiver is passed here.
         shell: pwsh
-        run: ./scripts/check-parity-drift.ps1 -ReportOnly
+        run: ./scripts/check-parity-drift.ps1
 
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs

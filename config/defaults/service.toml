@@ -77,8 +77,7 @@ service_recovery_interval_seconds = 300
 # u64
 service_vacuum_interval_seconds = 3600
 
-# String
-owner_role = "owner"
+# The owner role comes from config/owner.json (PHOENIX_OWNER_ROLE overrides it).
 
 # bool
 sandbox_network_access = true
@@ -86,8 +85,7 @@ sandbox_network_access = true
 # bool
 true = true
 
-# String
-bind = "127.0.0.1"
+# The listener host comes from config/endpoints.json (PHOENIX_HOST overrides it).
 
 # usize
 max_in_flight_runs = 128

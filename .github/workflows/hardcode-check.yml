@@ -103,6 +103,12 @@ jobs:
             if (!isObj(v)) return 'endpoints config must be a JSON object';
             const p = missing(v, ENDPOINT_KEYS); if (p) return p;
             if (!isText(v.host)) return 'host must be a non-empty string';
+            // Mirror validate_endpoints_json: a URL delimiter in the host
+            // would make every derived probe URL point at a different origin.
+            const bracketedIPv6 = v.host.startsWith('[') && v.host.endsWith(']');
+            if (v.host.length > 253 || /\s|[\/\\@?#]/.test(v.host) || (v.host.includes(':') && !bracketedIPv6)) {
+              return 'host must be a hostname, IPv4 address or bracketed IPv6 address';
+            }
             for (const key of ENDPOINT_KEYS.slice(1)) {
               if (!Number.isInteger(v[key]) || v[key] < 1 || v[key] > 65535) return key + ' must be an integer port in 1..65535';
             }
@@ -113,6 +119,17 @@ jobs:
             const keys = ['local_owner_scope','legacy_owner','owner_role','session_cookie'];
             const p = missing(v, keys); if (p) return p;
             for (const key of keys) if (!isText(v[key])) return key + ' must be a non-empty string';
+            // Mirror OwnerConfig::validate: the scopes are embedded in quoted
+            // SurrealQL, and all four values end up in headers or log lines.
+            for (const key of ['local_owner_scope','legacy_owner']) {
+              if (v[key].length > 128 || !/^[A-Za-z0-9_-]+$/.test(v[key])) {
+                return key + ' may contain only letters, digits, _ and - (1..128 characters)';
+              }
+            }
+            for (const key of keys) {
+              if (/\s/.test(v[key])) return key + ' must not contain whitespace';
+            }
+            if (v.local_owner_scope === v.legacy_owner) return 'owner scopes must differ';
             return null;
           }
           function quota(v) {

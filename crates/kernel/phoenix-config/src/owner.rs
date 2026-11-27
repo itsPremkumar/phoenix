@@ -72,6 +72,8 @@ impl OwnerConfig {
     pub fn validate(&self) -> Result<(), String> {
         validate_value("local_owner_scope", &self.local_owner_scope)?;
         validate_value("legacy_owner", &self.legacy_owner)?;
+        validate_display_value("owner_role", &self.owner_role)?;
+        validate_display_value("session_cookie", &self.session_cookie)?;
         if self.local_owner_scope == self.legacy_owner {
             return Err("owner.local_owner_scope and owner.legacy_owner must differ".into());
         }
@@ -89,6 +91,21 @@ fn validate_value(field: &str, value: &str) -> Result<(), String> {
     {
         return Err(format!(
             "owner.{field} may contain only letters, digits, '_' and '-'"
+        ));
+    }
+    Ok(())
+}
+
+/// Role and cookie names are not interpolated into SurrealQL, so they may use
+/// a wider character set than the owner scopes — but they still end up in
+/// HTTP headers and log lines.
+fn validate_display_value(field: &str, value: &str) -> Result<(), String> {
+    if value.is_empty() || value.len() > 128 {
+        return Err(format!("owner.{field} must contain 1..128 characters"));
+    }
+    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!(
+            "owner.{field} must not contain whitespace or control characters"
         ));
     }
     Ok(())
@@ -131,9 +148,22 @@ fn config_path_candidates() -> Vec<PathBuf> {
 fn apply_env_overrides(owner: &mut OwnerConfig) {
     fn override_value(name: &str, target: &mut String) {
         if let Ok(raw) = env::var(name) {
-            if !raw.trim().is_empty() {
-                *target = raw.trim().to_string();
+            let value = raw.trim();
+            if value.is_empty() {
+                return;
             }
+            // Never lay down a value that cannot be validated later: an
+            // override with whitespace/control characters would otherwise
+            // discard the whole (valid) file config on the final validate().
+            if value.len() > 128
+                || value
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace())
+            {
+                tracing::warn!(%name, "ignoring invalid owner environment override");
+                return;
+            }
+            *target = value.to_string();
         }
     }
     override_value("PHOENIX_LOCAL_OWNER_SCOPE", &mut owner.local_owner_scope);
@@ -161,7 +191,12 @@ fn load_from(path: &Path) -> OwnerConfig {
     apply_env_overrides(&mut owner);
     if let Err(error) = owner.validate() {
         tracing::warn!(%error, path = %path.display(), "invalid owner config; using defaults");
-        return OwnerConfig::default();
+        // A valid environment override must survive a bad file: otherwise an
+        // operator who fixed the owner on the command line silently gets the
+        // built-in scope back.
+        let mut fallback = OwnerConfig::default();
+        apply_env_overrides(&mut fallback);
+        return fallback;
     }
     owner
 }

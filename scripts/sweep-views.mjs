@@ -6,8 +6,9 @@
 // `scripts/sweep_views.py`, which needs a Python interpreter this host does not
 // have.
 import { readFileSync } from "node:fs";
+import { devUiUrl } from "./phoenix-dev-url.mjs";
 
-const UI = process.env.UI_URL || "http://127.0.0.1:3000";
+const UI = devUiUrl();
 const source = readFileSync("frontend/src/lib/workspace-view.ts", "utf8");
 const block = source.slice(
   source.indexOf("export const WORKSPACE_VIEW_IDS"),

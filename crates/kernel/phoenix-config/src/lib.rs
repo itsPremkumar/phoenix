@@ -1505,11 +1505,14 @@ fn default_session_ttl_hours() -> i64 {
 }
 
 fn default_session_cookie() -> String {
-    crate::defaults::configured("defaults.session_cookie", "phoenix_session".to_string())
+    // Identity values have one source of truth (config/owner.json + the
+    // PHOENIX_* overrides); reading them from defaults/*.toml made the cookie
+    // name disagree with `owner::session_cookie()` on custom installs.
+    crate::owner::session_cookie().to_string()
 }
 
 fn default_owner_role() -> String {
-    crate::defaults::configured("defaults.owner_role", "owner".to_string())
+    crate::owner::owner_role().to_string()
 }
 
 fn default_sandbox_network_access() -> bool {
@@ -1682,6 +1685,11 @@ impl Config {
                 }
             }
         }
+        // Environment topology beats the TOML file but stays below an
+        // explicit `--set server.*` CLI override, which is applied next.
+        let env_host = std::env::var("PHOENIX_HOST").ok();
+        let env_port = std::env::var("PHOENIX_PORT").ok();
+        apply_topology_env_overrides(&mut merged, env_host.as_deref(), env_port.as_deref())?;
         for raw in &options.overrides {
             apply_override(&mut merged, raw).map_err(|message| {
                 ConfigError::Validation(vec![ValidationError {
@@ -2260,6 +2268,20 @@ impl Config {
                 message: "must contain between 1 and 120 bytes".into(),
             });
         }
+        if self.server.port == 0 {
+            errs.push(ValidationError {
+                path: "server.port".into(),
+                message: "must be a TCP port in 1..=65535".into(),
+            });
+        }
+        if self.server.bind.trim().is_empty()
+            || self.server.bind.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            errs.push(ValidationError {
+                path: "server.bind".into(),
+                message: "must be a non-empty host without whitespace".into(),
+            });
+        }
         if !(1..=4_096).contains(&self.server.max_in_flight_runs) {
             errs.push(ValidationError {
                 path: "server.max_in_flight_runs".into(),
@@ -2757,6 +2779,55 @@ fn known_top_level_keys() -> Vec<String> {
     known.sort();
     known.dedup();
     known
+}
+
+/// Layer the canonical topology variables over the TOML table. `ports.rs`
+/// applies the same variables to every derived URL; without this step a
+/// checked-in `server.bind`/`server.port` (for example from the shipped
+/// template) would win over the environment and the server would listen on a
+/// different address from the one announced to clients.
+fn apply_topology_env_overrides(
+    table: &mut toml::Value,
+    host: Option<&str>,
+    port: Option<&str>,
+) -> Result<(), ConfigError> {
+    let invalid = |path: &str, message: String| {
+        ConfigError::Validation(vec![ValidationError {
+            path: path.into(),
+            message,
+        }])
+    };
+    let toml::Value::Table(root) = table else {
+        return Ok(());
+    };
+    if host.is_none() && port.is_none() {
+        return Ok(());
+    }
+    if !root.contains_key("server") {
+        root.insert("server".into(), toml::Value::Table(Default::default()));
+    }
+    let server = root
+        .get_mut("server")
+        .and_then(toml::Value::as_table_mut)
+        .ok_or_else(|| invalid("server", "`server` must be a table".into()))?;
+    if let Some(raw) = host {
+        let host = raw.trim();
+        if host.is_empty() {
+            return Err(invalid("server.bind", "PHOENIX_HOST must not be empty".into()));
+        }
+        server.insert("bind".into(), toml::Value::String(host.to_string()));
+    }
+    if let Some(raw) = port {
+        let port = raw
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| invalid("server.port", "PHOENIX_PORT must be a TCP port in 1..=65535".into()))?;
+        if port == 0 {
+            return Err(invalid("server.port", "PHOENIX_PORT must be a TCP port in 1..=65535".into()));
+        }
+        server.insert("port".into(), toml::Value::Integer(i64::from(port)));
+    }
+    Ok(())
 }
 
 fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
@@ -4557,7 +4628,9 @@ impl Config {
 }
 
 fn default_bind() -> String {
-    crate::defaults::configured("defaults.bind", "127.0.0.1".into())
+    // The listener address belongs to the endpoint resolver. The old
+    // defaults.toml literal silently overrode PHOENIX_HOST / endpoints.json.
+    crate::ports::host().to_string()
 }
 fn default_port() -> u16 {
     crate::ports::phoenix_port()
@@ -6959,6 +7032,32 @@ mod tests {
             iteration = 3
         "#;
         assert!(toml::from_str::<Config>(raw).is_err());
+    }
+
+    #[test]
+    fn topology_env_overrides_win_over_toml_but_not_over_cli_set() {
+        let mut table: toml::Value = toml::from_str(
+            r#"
+            [server]
+            bind = "127.0.0.1"
+            port = 8181
+            "#,
+        )
+        .unwrap();
+        apply_topology_env_overrides(&mut table, Some("example.test"), Some("9443")).unwrap();
+        let server = table.get("server").unwrap().as_table().unwrap();
+        assert_eq!(server.get("bind").and_then(toml::Value::as_str), Some("example.test"));
+        assert_eq!(server.get("port").and_then(toml::Value::as_integer), Some(9443));
+
+        // A CLI `--set` is applied after the environment layer, so it remains
+        // the highest-precedence source.
+        apply_override(&mut table, "server.port=9555").unwrap();
+        let server = table.get("server").unwrap().as_table().unwrap();
+        assert_eq!(server.get("port").and_then(toml::Value::as_integer), Some(9555));
+
+        let error =
+            apply_topology_env_overrides(&mut table, None, Some("0")).unwrap_err();
+        assert!(error.to_string().contains("server.port"), "{error}");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-11-27T16:12:55.0795690Z",
+    "generated_utc":  "2026-11-27T17:43:02.7421778Z",
     "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e runtime seam or explicit call site; test-only code excluded",
     "summary":  {
                     "rust_files_scanned":  2179,
@@ -204,7 +204,7 @@
                     {
                         "id":  "phoenix.observability.audit",
                         "type":  "AuditRecorderPlugin",
-                        "definition":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs:193",
+                        "definition":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs:248",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:648"
                                           ],
@@ -989,7 +989,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-cli/src/server/serve.rs",
-                                              "line":  579
+                                              "line":  603
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1059,7 +1059,7 @@
                     {
                         "id":  "phoenix.evals.diagnostics",
                         "type":  "EvalDiagnosticsPlugin",
-                        "definition":  "crates/plugins/governance/phoenix-evals/src/plugin.rs:92",
+                        "definition":  "crates/plugins/governance/phoenix-evals/src/plugin.rs:94",
                         "registered_at":  [
 
                                           ],
@@ -1133,7 +1133,7 @@
                     {
                         "id":  "phoenix.evolution.core",
                         "type":  "EvolutionPlugin",
-                        "definition":  "crates/plugins/learning/phoenix-evolution/src/lib.rs:41",
+                        "definition":  "crates/plugins/learning/phoenix-evolution/src/lib.rs:62",
                         "registered_at":  [
 
                                           ],
@@ -1519,7 +1519,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/delegation/phoenix-swarm/src/swarms/types.rs",
-                                              "line":  256
+                                              "line":  260
                                           },
                                           {
                                               "kind":  "explicit",
@@ -3667,7 +3667,7 @@
                     {
                         "id":  "phoenix.company.workspace",
                         "type":  "WorkspacePlugin",
-                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2358",
+                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2381",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:660"
                                           ],

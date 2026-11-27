@@ -63,7 +63,22 @@ fn config_path_candidates() -> Vec<PathBuf> {
             paths.push(PathBuf::from(file));
         }
     }
-    paths.push(PathBuf::from("config/endpoints.json"));
+    // Walk ancestors so the file is found from the repository root, a crate
+    // directory or a nested workspace — the same discovery rule used by
+    // `owner.rs`, `versions.rs` and the catalog loaders. A single hard-coded
+    // `config/endpoints.json` relative to the current directory silently fell
+    // back to built-in ports as soon as a process started in a subdirectory.
+    if let Ok(cwd) = env::current_dir() {
+        paths.extend(cwd.ancestors().map(|dir| dir.join("config/endpoints.json")));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.extend(
+                dir.ancestors()
+                    .map(|dir| dir.join("config/endpoints.json")),
+            );
+        }
+    }
     if let Ok(home) = env::var("PHOENIX_HOME") {
         if !home.trim().is_empty() {
             paths.push(Path::new(&home).join("config/endpoints.json"));
@@ -75,19 +90,18 @@ fn config_path_candidates() -> Vec<PathBuf> {
     if let Some(home) = env::var_os("HOME") {
         paths.push(Path::new(&home).join(".config/phoenix/endpoints.json"));
     }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            paths.push(dir.join("config/endpoints.json"));
-        }
-    }
     paths
 }
 
 fn apply_env_overrides(endpoints: &mut Endpoints) {
     fn override_port(name: &str, target: &mut u16) {
         if let Ok(raw) = env::var(name) {
+            // Port 0 asks the OS for an ephemeral listener, which would make
+            // every health probe and announce URL point at the wrong port.
             if let Ok(port) = raw.trim().parse::<u16>() {
-                *target = port;
+                if port != 0 {
+                    *target = port;
+                }
             }
         }
     }
@@ -185,6 +199,7 @@ pub fn vllm_base_url() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn fallback_values_match_the_product_defaults() {
@@ -236,5 +251,54 @@ mod tests {
         let mut endpoints = Endpoints::default();
         apply_env_overrides(&mut endpoints);
         assert_eq!(endpoints.vllm, fallback::VLLM);
+    }
+
+    #[test]
+    fn endpoints_config_is_discovered_from_an_ancestor_directory() {
+        // Environment and cwd are process-global; serialize with the other
+        // discovery tests and restore both on every exit path.
+        static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = TEST_LOCK.lock().unwrap();
+        let previous_dir = env::current_dir().unwrap();
+        let previous_file = env::var_os("PHOENIX_ENDPOINTS_FILE");
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join("config/endpoints.json"), "{}").unwrap();
+        let nested = root.join("crates/kernel/phoenix-config");
+        fs::create_dir_all(&nested).unwrap();
+        env::set_current_dir(&nested).unwrap();
+        env::remove_var("PHOENIX_ENDPOINTS_FILE");
+
+        let expected = root.join("config/endpoints.json");
+        let found = config_path_candidates()
+            .into_iter()
+            .any(|candidate| candidate == expected);
+
+        env::set_current_dir(previous_dir).unwrap();
+        match previous_file {
+            Some(value) => env::set_var("PHOENIX_ENDPOINTS_FILE", value),
+            None => env::remove_var("PHOENIX_ENDPOINTS_FILE"),
+        }
+        assert!(found, "ancestor endpoints config must be a candidate");
+    }
+
+    #[test]
+    fn a_zero_port_override_is_ignored() {
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => env::set_var("SURREAL_PORT", value),
+                    None => env::remove_var("SURREAL_PORT"),
+                }
+            }
+        }
+        let _guard = EnvGuard(env::var_os("SURREAL_PORT"));
+        env::set_var("SURREAL_PORT", "0");
+        let mut endpoints = Endpoints::default();
+        apply_env_overrides(&mut endpoints);
+        assert_eq!(endpoints.surreal, fallback::SURREAL);
     }
 }

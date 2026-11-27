@@ -23,7 +23,9 @@ from pathlib import Path
 PHOENIX = os.environ.get("PHOENIX_BIN") or str(
     Path.home() / "AppData" / "Roaming" / "phoenix" / "bin" / "phoenix.exe"
 )
-BASE = "http://127.0.0.1:8181"
+from phoenix_urls import url
+
+BASE = url("phoenix", ("PHOENIX_PORT",), "PHOENIX_URL")
 
 CLI_PROBES = [
     ("features", ["features"]),

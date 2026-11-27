@@ -1,8 +1,9 @@
 """End-to-end smoke test through the Next.js relay.
 
 A GET sweep only proves the routes exist. This drives one real state transition
-through the browser's own address (`:3000/api/...`) and checks that the runtime
-persisted it: create a proactive candidate, read it back from the agenda, then
+through the browser's own address (``<dev-ui-url>/api/...``, from
+config/endpoints.json) and checks that the runtime persisted it: create a
+proactive candidate, read it back from the agenda, then
 dismiss it and confirm it left the `proposed` view.
 
 The record is left in `dismissed` state rather than deleted, because the runtime's
@@ -14,7 +15,9 @@ import time
 import urllib.error
 import urllib.request
 
-RELAY = "http://127.0.0.1:3000/api"
+from phoenix_urls import url
+
+RELAY = url("dev_ui", ("PHOENIX_DEV_UI_PORT",), "PHOENIX_DEV_UI_URL") + "/api"
 
 
 def call(method: str, path: str, payload=None):
