@@ -130,13 +130,16 @@
     DEFINE FIELD IF NOT EXISTS kind       ON TABLE unification_audit TYPE string;
     DEFINE FIELD IF NOT EXISTS target_id  ON TABLE unification_audit TYPE string;
     DEFINE FIELD IF NOT EXISTS event_name ON TABLE unification_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE unification_audit TYPE string;
     DEFINE FIELD IF NOT EXISTS at         ON TABLE unification_audit TYPE datetime DEFAULT time::now();
     DEFINE INDEX IF NOT EXISTS unification_audit_at_idx ON TABLE unification_audit FIELDS kind, at;
+    DEFINE INDEX IF NOT EXISTS unification_audit_owner_at_idx ON TABLE unification_audit FIELDS owner_id, at;
 
     DEFINE EVENT IF NOT EXISTS skill_doc_audit_event ON TABLE skill_doc
         WHEN $event IN ['CREATE', 'UPDATE'] THEN {
             CREATE unification_audit SET
                 kind = 'skill_doc',
+                owner_id = $after.owner_id,
                 target_id = $after.slug,
                 event_name = $event,
                 at = time::now();
@@ -146,6 +149,7 @@
         WHEN $event IN ['CREATE', 'UPDATE'] THEN {
             CREATE unification_audit SET
                 kind = 'soul_doc',
+                owner_id = $after.owner_id,
                 target_id = string::concat($after.kind, ':', $after.scope_id),
                 event_name = $event,
                 at = time::now();
