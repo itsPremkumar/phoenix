@@ -808,12 +808,17 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &mut plugin_host,
         &mut plugin_statuses,
         &config,
-        Arc::new(phoenix_agent::runs_surface::RunsSurfacePlugin::new(
-            phoenix_api::auth::build_policy(&config)?,
-            run_repository.clone(),
-            repos.conversations(),
-            tool_ledger_repository.clone(),
-        )),
+        Arc::new(
+            phoenix_agent::runs_surface::RunsSurfacePlugin::new(
+                phoenix_api::auth::build_policy(&config)?,
+                run_repository.clone(),
+                repos.conversations(),
+                tool_ledger_repository.clone(),
+            )
+            .with_stream_deadline(std::time::Duration::from_secs(
+                config.agent.request_timeout_seconds,
+            )),
+        ),
         &["routes.register"],
     )
     .await?;

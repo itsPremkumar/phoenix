@@ -543,6 +543,7 @@ fn preference_json(preference: &phoenix_memory::MemoryPreference) -> Value {
         "is_applicable": preference.is_applicable(),
         "is_shareable": preference.is_shareable(),
         "confidence": preference.confidence,
+        "confidence_basis": preference.confidence_basis,
         "created_at": preference.created_at,
         "updated_at": preference.updated_at,
     })
