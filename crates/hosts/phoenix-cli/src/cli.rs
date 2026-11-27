@@ -842,6 +842,9 @@ pub struct DatabaseBackupArgs {
 #[derive(Debug, Args)]
 pub struct DatabaseRestoreArgs {
     pub path: String,
+    /// Atomically switch the verified restore into the active local datastore.
+    #[arg(long)]
+    pub activate: bool,
 }
 
 #[derive(Debug, Args)]

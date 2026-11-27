@@ -803,7 +803,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 report(error);
             }
         },
-        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path).await {
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path, args.activate).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 report(error);

@@ -48,9 +48,9 @@ fn ensure_surreal_source_exists(config: &SurrealConfig) -> Result<()> {
     Ok(())
 }
 
-pub async fn run_restore(path: String) -> Result<()> {
+pub async fn run_restore(path: String, activate: bool) -> Result<()> {
     let config = load_config()?;
-    restore_with_config(&config, Path::new(&path)).await
+    restore_with_config(&config, Path::new(&path), activate).await
 }
 
 fn load_config() -> Result<Config> {
@@ -61,14 +61,39 @@ fn load_config() -> Result<Config> {
     }
 }
 
-pub(crate) async fn restore_with_config(config: &Config, backup: &Path) -> Result<()> {
-    restore_surreal(config, backup).await
+pub(crate) async fn restore_with_config(
+    config: &Config,
+    backup: &Path,
+    activate: bool,
+) -> Result<()> {
+    restore_surreal(config, backup, activate).await
 }
 
-async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
+async fn restore_surreal(config: &Config, backup: &Path, activate: bool) -> Result<()> {
     let surreal = surreal_config(config)?;
     phoenix_storage_surrealdb::backup::verify_backup_for_target(backup, &surreal)
         .map_err(anyhow::Error::from)?;
+    if activate {
+        let active = match &surreal.endpoint {
+            SurrealEndpoint::Local { path } => path.clone(),
+            SurrealEndpoint::Remote { .. } => {
+                return Err(anyhow::anyhow!(
+                    "--activate requires a local [database.surreal] path; restore into a new \
+                     database name and switch configuration manually for a remote target"
+                ));
+            }
+        };
+        let switched =
+            phoenix_storage_surrealdb::backup::restore_backup_and_activate(backup, &surreal, &active)
+                .await
+                .map_err(anyhow::Error::from)?;
+        println!(
+            "restored and activated SurrealDB from `{}`; old datastore quarantined at `{}`",
+            backup.display(),
+            switched.quarantined.display()
+        );
+        return Ok(());
+    }
     let restored = phoenix_storage_surrealdb::backup::restore_backup(backup, &surreal)
         .await
         .map_err(anyhow::Error::from)?;
@@ -79,8 +104,8 @@ async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
         backup.display()
     );
     println!(
-        "the restored datastore is NOT active yet: point [database.surreal] at the new \
-         location, restart the Phoenix service, then verify with `phoenix doctor`"
+        "the restored datastore is NOT active yet: re-run with --activate to switch it atomically, \
+         or point [database.surreal] at the new location and restart the Phoenix service"
     );
     Ok(())
 }
@@ -165,7 +190,7 @@ mod tests {
         drop(source_engine);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-        restore_with_config(&restore_config, &backup_path)
+        restore_with_config(&restore_config, &backup_path, false)
             .await
             .unwrap();
 

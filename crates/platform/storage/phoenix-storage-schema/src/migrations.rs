@@ -62,14 +62,16 @@ pub const DEFAULT_LEGACY_OWNER: &str = "__legacy__";
 /// than the exact value `1` leaves strict drift checking in force.
 pub const REBASELINE_ENV: &str = "PHOENIX_MIGRATION_REBASELINE";
 
-/// Migration that rewrites only the checksum fields of the seven files whose
-/// owner literals became tokens. It is generated from the embedded files so
+/// Migration that rewrites only the checksum fields of the eight files whose
+/// DDL was rewritten. It is generated from the embedded files so
 /// the new checksums cannot be transcribed incorrectly.
 pub const REBASELINE_MIGRATION_VERSION: u32 = 25;
 pub const REBASELINE_MIGRATION_NAME: &str = "0025_checksum_rebaseline";
 
-/// Exact SHA-256 checksums of the *pre-token* bytes of the seven files changed
-/// by commit `affd903`. Derived by replacing `__PHOENIX_LEGACY_OWNER__` with
+/// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
+/// was rewritten. Version 21 was additionally changed to add `owner_id` to
+/// `unification_audit` (S-07); its pin is the original file at `55c66da^`.
+/// Derived by replacing `__PHOENIX_LEGACY_OWNER__` with
 /// `__legacy__` and `__PHOENIX_OWNER__` with `local-user` in the current file;
 /// the re-baseline path refuses any other recorded value. These are audit
 /// pins, not install-specific values: they describe the released DDL bytes.
@@ -80,6 +82,7 @@ const LEGACY_TOKEN_CHECKSUMS: &[(u32, &str)] = &[
     (4, "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721"),
     (14, "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7"),
     (20, "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0"),
+    (21, "548d9ef1485a0fdda96646a9ddf78c283aeb23b887038d5dd25823301f441855"),
     (22, "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e"),
 ];
 
