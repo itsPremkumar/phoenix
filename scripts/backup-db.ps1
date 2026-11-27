@@ -28,6 +28,16 @@
 #      `phoenix doctor` run against the restored copy.
 #   4. Record the date, export hash, manifest revision and verification result;
 #      remove the disposable QA store only after the report is filed.
+#
+# One-shot migration checksum re-baseline (owner literals -> tokens):
+#   If Phoenix refuses to start with "migration ... uses the audited pre-token
+#   checksum", first confirm the drill's row counts are unchanged and that the
+#   reported version is one of 1, 2, 3, 4, 14, 20 or 22. Then start Phoenix once
+#   with PHOENIX_MIGRATION_REBASELINE=1 in its environment: migration 0025
+#   rewrites only schema_version.checksum rows, guarded by the old checksum and
+#   migration name. Remove the variable afterwards. Any other drift (renamed
+#   migrations, unknown versions or arbitrary checksums) is never re-baselined;
+#   restore the original file or export instead.
 param(
   [string]$Endpoint = "",
   [string]$Namespace = "phoenix",

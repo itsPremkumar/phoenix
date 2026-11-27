@@ -25,13 +25,28 @@
 //! versions/checksums and applies only pending migrations;
 //! [`verify_applied_migrations`] refuses to start when an applied file has
 //! changed. All of that logic is DB-free and unit tested here.
+//!
+//! ## Auditable checksum re-baseline (HC-10 / S-16)
+//!
+//! Commit `affd903` replaced the historical quoted owner literals in seven
+//! `.surql` files with `__PHOENIX_OWNER__` / `__PHOENIX_LEGACY_OWNER__`
+//! tokens. The substituted DDL is byte-identical to the old DDL when the
+//! configured owners are the defaults, but the *raw file* checksums changed,
+//! so existing datastores would fail [`verify_applied_migrations`] forever.
+//!
+//! Re-baselining is never silent. It requires the explicit opt-in
+//! `PHOENIX_MIGRATION_REBASELINE=1` and is only offered when an applied row's
+//! checksum is the exact SHA-256 of the known pre-token file bytes (listed in
+//! [`LEGACY_TOKEN_CHECKSUMS`]). Migration [`REBASELINE_MIGRATION_VERSION`]
+//! then performs a narrow `UPDATE schema_version SET checksum = ...` guarded
+//! by both the old checksum and the migration name: no data row is touched,
+//! so table row counts are unchanged by construction. Any other checksum,
+//! rename or unknown version still fails closed.
 
 use std::fmt;
 use std::fmt::Write as _;
 
-/// Token that is replaced with the configured local owner value. Supported so
-/// future `.surql` files can use an explicit placeholder instead of the
-/// historical literal (the files are intentionally left unchanged for now).
+/// Token that is replaced with the configured local owner value.
 pub const OWNER_TOKEN: &str = "__PHOENIX_OWNER__";
 
 /// Token that is replaced with the configured legacy owner value.
@@ -42,6 +57,31 @@ pub const DEFAULT_LOCAL_OWNER: &str = "local-user";
 
 /// Built-in fallback for `config/owner.json::legacy_owner`.
 pub const DEFAULT_LEGACY_OWNER: &str = "__legacy__";
+
+/// Environment opt-in for the one-shot checksum re-baseline. Anything other
+/// than the exact value `1` leaves strict drift checking in force.
+pub const REBASELINE_ENV: &str = "PHOENIX_MIGRATION_REBASELINE";
+
+/// Migration that rewrites only the checksum fields of the seven files whose
+/// owner literals became tokens. It is generated from the embedded files so
+/// the new checksums cannot be transcribed incorrectly.
+pub const REBASELINE_MIGRATION_VERSION: u32 = 25;
+pub const REBASELINE_MIGRATION_NAME: &str = "0025_checksum_rebaseline";
+
+/// Exact SHA-256 checksums of the *pre-token* bytes of the seven files changed
+/// by commit `affd903`. Derived by replacing `__PHOENIX_LEGACY_OWNER__` with
+/// `__legacy__` and `__PHOENIX_OWNER__` with `local-user` in the current file;
+/// the re-baseline path refuses any other recorded value. These are audit
+/// pins, not install-specific values: they describe the released DDL bytes.
+const LEGACY_TOKEN_CHECKSUMS: &[(u32, &str)] = &[
+    (1, "803fb0ca995971069b3da1b8eaecead99e776603b12fa89465bd463c9b53fb75"),
+    (2, "ebb715a92208fdf55d88a1c3bdb3e1315a38e4c887fc75e13f1176cfb455dc3d"),
+    (3, "ad03be35b87b851c30c40aa253d71055604ebcc1e4b46d8a9f444887513b8bcf"),
+    (4, "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721"),
+    (14, "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7"),
+    (20, "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0"),
+    (22, "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e"),
+];
 
 /// Line that separates statement groups inside a migration file.
 ///
@@ -126,10 +166,9 @@ fn replace_once(input: &str, replacements: &[(&str, &str)]) -> String {
 
 /// Substitute the configured owner values into one loaded statement.
 ///
-/// The checked-in `.surql` files still carry the historical quoted literals
-/// `'local-user'` and `'__legacy__'`; those are the primary tokens replaced
-/// here. Explicit `__PHOENIX_*` placeholders are also honoured so migration
-/// files can be updated in a later release without changing this loader.
+/// Seven checked-in `.surql` files carry the explicit `__PHOENIX_*` tokens;
+/// the historical quoted literals `'local-user'` and `'__legacy__'` are still
+/// honoured so older or third-party migration files keep working.
 pub fn apply_owner_values(statement: &str, owners: OwnerConfig<'_>) -> String {
     let local_literal = format!("'{DEFAULT_LOCAL_OWNER}'");
     let legacy_literal = format!("'{DEFAULT_LEGACY_OWNER}'");
@@ -162,6 +201,10 @@ pub struct Migration {
     /// SHA-256 of the raw embedded file (hex, lowercase). Computed before
     /// owner substitution so changing `owner.json` never looks like drift.
     pub checksum: String,
+    /// For the seven owner-token migrations, the audited checksum of the exact
+    /// pre-token file bytes. `None` for every other migration. Only this value
+    /// may be re-baselined, and only with the explicit env opt-in.
+    pub legacy_checksum: Option<String>,
     pub kind: MigrationKind,
     /// DDL groups, with owner values already substituted.
     pub statements: Vec<String>,
@@ -234,7 +277,7 @@ fn split_statements(file: &'static str) -> impl Iterator<Item = &'static str> {
 /// value so adding a migration always advances the revision; a separately
 /// maintained constant could silently lag behind on-disk layout changes.
 pub const fn latest_base_migration_version() -> u32 {
-    let mut latest = 0;
+    let mut latest = REBASELINE_MIGRATION_VERSION;
     let mut index = 0;
     while index < MIGRATION_FILES.len() {
         let version = MIGRATION_FILES[index].version;
@@ -286,22 +329,91 @@ pub fn substrate_statements() -> Vec<&'static str> {
     split_statements(SUBSTRATE_MIGRATION.content).collect()
 }
 
+fn migration_for_file(file: &MigrationFile, owners: OwnerConfig<'_>) -> Migration {
+    let checksum = sha256_hex(file.content.as_bytes());
+    Migration {
+        version: file.version,
+        name: file.name,
+        legacy_checksum: legacy_token_checksum(file.version, file.content, &checksum),
+        checksum,
+        kind: file.kind,
+        statements: split_statements(file.content)
+            .map(|statement| apply_owner_values(statement, owners))
+            .collect(),
+    }
+}
+
+/// Rebuild the exact pre-token bytes of a migration file and accept the
+/// re-baseline only when they match the audited SHA-256 pin. A file with any
+/// *other* change never gets a free pass, even with the env opt-in set.
+fn legacy_token_checksum(version: u32, content: &str, current_checksum: &str) -> Option<String> {
+    let (_, pinned) = LEGACY_TOKEN_CHECKSUMS
+        .iter()
+        .find(|(pinned_version, _)| *pinned_version == version)?;
+    if !content.contains(OWNER_TOKEN) && !content.contains(LEGACY_OWNER_TOKEN) {
+        return None;
+    }
+    let legacy = replace_once(
+        content,
+        &[
+            (OWNER_TOKEN, DEFAULT_LOCAL_OWNER),
+            (LEGACY_OWNER_TOKEN, DEFAULT_LEGACY_OWNER),
+        ],
+    );
+    let derived = sha256_hex(legacy.as_bytes());
+    if derived.eq_ignore_ascii_case(pinned) && !derived.eq_ignore_ascii_case(current_checksum) {
+        Some(derived)
+    } else {
+        None
+    }
+}
+
+/// One-shot migration that rewrites *only* the checksum column of the seven
+/// audited `schema_version` rows. Every update is guarded by the old checksum
+/// and the migration name, so no data row and no other migration can change.
+fn rebaseline_migration(base: &[Migration]) -> Migration {
+    let mut statements = Vec::new();
+    for migration in base.iter().filter(|m| m.legacy_checksum.is_some()) {
+        let legacy = migration.legacy_checksum.as_ref().expect("filtered above");
+        statements.push(format!(
+            "-- audited owner-token checksum re-baseline for version {} ({})\n\
+             UPDATE schema_version SET checksum = '{}' \
+             WHERE version = {} AND name = '{}' AND checksum = '{}' AND checksum != '{}';",
+            migration.version,
+            migration.name,
+            migration.checksum,
+            migration.version,
+            migration.name,
+            legacy,
+            migration.checksum,
+        ));
+    }
+    let checksum = sha256_hex(statements.join("\n").as_bytes());
+    Migration {
+        version: REBASELINE_MIGRATION_VERSION,
+        name: REBASELINE_MIGRATION_NAME,
+        checksum,
+        legacy_checksum: None,
+        kind: MigrationKind::Base,
+        statements,
+    }
+}
+
 /// Load every embedded migration, computing checksums and substituting owner
 /// values. Sorted by version; the server-permissions file is last (99).
+///
+/// Includes the generated [`REBASELINE_MIGRATION_VERSION`] entry so an opt-in
+/// upgrade can persist the corrected checksums instead of skipping drift.
 pub fn migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
-    MIGRATION_FILES
+    let mut all: Vec<Migration> = MIGRATION_FILES
         .iter()
-        .chain(std::iter::once(&SERVER_PERMISSIONS_FILE))
-        .map(|file| Migration {
-            version: file.version,
-            name: file.name,
-            checksum: sha256_hex(file.content.as_bytes()),
-            kind: file.kind,
-            statements: split_statements(file.content)
-                .map(|statement| apply_owner_values(statement, owners))
-                .collect(),
-        })
-        .collect()
+        .map(|file| migration_for_file(file, owners))
+        .collect();
+    let rebaseline = rebaseline_migration(&all);
+    all.push(rebaseline);
+    all.push(migration_for_file(&SERVER_PERMISSIONS_FILE, owners));
+    all.sort_by_key(|migration| migration.version);
+    all
 }
 
 /// A row read from the store's `schema_version` table.
@@ -323,6 +435,14 @@ pub enum MigrationDrift {
     },
     NameChanged {
         version: u32,
+        expected: String,
+        recorded: String,
+    },
+    /// The row carries the exact audited pre-token checksum, so a safe
+    /// one-shot re-baseline is available but was not explicitly requested.
+    RebaselineRequired {
+        version: u32,
+        name: String,
         expected: String,
         recorded: String,
     },
@@ -349,6 +469,19 @@ impl fmt::Display for MigrationDrift {
                 formatter,
                 "migration {version} was renamed: expected `{expected}`, database records `{recorded}`"
             ),
+            MigrationDrift::RebaselineRequired {
+                version,
+                name,
+                expected,
+                recorded,
+            } => write!(
+                formatter,
+                "migration {version} (`{name}`) uses the audited pre-token checksum {recorded}; \
+                 the current file checksum is {expected}. Phoenix refuses to skip this drift silently: \
+                 after confirming table row counts are unchanged, set {REBASELINE_ENV}=1 for one start \
+                 to record the new checksums via migration {REBASELINE_MIGRATION_VERSION}. \
+                 That migration only updates schema_version.checksum rows guarded by the old checksum and name."
+            ),
             MigrationDrift::UnknownVersion(version) => write!(
                 formatter,
                 "the database records migration version {version}, which this binary does not contain (a downgrade?)"
@@ -357,12 +490,34 @@ impl fmt::Display for MigrationDrift {
     }
 }
 
-/// Fail before touching the schema if any recorded migration disagrees with
-/// the embedded file. This is the append-only guarantee for migration files.
-pub fn verify_applied_migrations(
+/// One planned checksum rewrite, for audit logs and restore drills.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaselineEntry {
+    pub version: u32,
+    pub name: String,
+    pub recorded_checksum: String,
+    pub replacement_checksum: String,
+}
+
+/// The re-baseline migration may only run while it is still pending and is
+/// actually embedded in the set being checked.
+fn rebaseline_available(applied: &[AppliedMigration], embedded: &[Migration]) -> bool {
+    embedded
+        .iter()
+        .any(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
+        && !applied
+            .iter()
+            .any(|row| row.version == REBASELINE_MIGRATION_VERSION)
+}
+
+/// Pure form of the preflight check: `rebaseline_opt_in` mirrors the env var
+/// and is a parameter so it can be tested without process-global state.
+pub fn verify_applied_migrations_with_policy(
     applied: &[AppliedMigration],
     embedded: &[Migration],
+    rebaseline_opt_in: bool,
 ) -> Result<(), MigrationDrift> {
+    let available = rebaseline_available(applied, embedded);
     for row in applied {
         let Some(migration) = embedded.iter().find(|migration| migration.version == row.version)
         else {
@@ -375,16 +530,81 @@ pub fn verify_applied_migrations(
                 recorded: row.name.clone(),
             });
         }
-        if !row.checksum.eq_ignore_ascii_case(&migration.checksum) {
-            return Err(MigrationDrift::ChecksumChanged {
-                version: row.version,
-                name: migration.name.to_string(),
-                expected: migration.checksum.clone(),
-                recorded: row.checksum.clone(),
-            });
+        if row.checksum.eq_ignore_ascii_case(&migration.checksum) {
+            continue;
         }
+        if available {
+            if let Some(legacy) = &migration.legacy_checksum {
+                if row.checksum.eq_ignore_ascii_case(legacy) {
+                    if rebaseline_opt_in {
+                        continue;
+                    }
+                    return Err(MigrationDrift::RebaselineRequired {
+                        version: row.version,
+                        name: migration.name.to_string(),
+                        expected: migration.checksum.clone(),
+                        recorded: row.checksum.clone(),
+                    });
+                }
+            }
+        }
+        return Err(MigrationDrift::ChecksumChanged {
+            version: row.version,
+            name: migration.name.to_string(),
+            expected: migration.checksum.clone(),
+            recorded: row.checksum.clone(),
+        });
     }
     Ok(())
+}
+
+/// Fail before touching the schema if any recorded migration disagrees with
+/// the embedded file. This is the append-only guarantee for migration files.
+///
+/// The only exception is the explicit, audited owner-token re-baseline: with
+/// `PHOENIX_MIGRATION_REBASELINE=1`, checksums that are provably the released
+/// pre-token bytes are accepted once while migration 25 is pending. Migration
+/// 25 then persists the corrected checksums; nothing is ever silently skipped.
+pub fn verify_applied_migrations(
+    applied: &[AppliedMigration],
+    embedded: &[Migration],
+) -> Result<(), MigrationDrift> {
+    let opt_in = std::env::var(REBASELINE_ENV)
+        .ok()
+        .is_some_and(|value| value == "1");
+    verify_applied_migrations_with_policy(applied, embedded, opt_in)
+}
+
+/// Checksums migration 25 would rewrite, in embedded version order. Empty
+/// unless the env opt-in is set and the exact audited legacy rows are present.
+pub fn rebaseline_plan(
+    applied: &[AppliedMigration],
+    embedded: &[Migration],
+    rebaseline_opt_in: bool,
+) -> Vec<RebaselineEntry> {
+    if !rebaseline_opt_in || !rebaseline_available(applied, embedded) {
+        return Vec::new();
+    }
+    embedded
+        .iter()
+        .filter_map(|migration| {
+            let legacy = migration.legacy_checksum.as_ref()?;
+            let row = applied.iter().find(|row| row.version == migration.version)?;
+            if row.name == migration.name
+                && row.checksum.eq_ignore_ascii_case(legacy)
+                && !row.checksum.eq_ignore_ascii_case(&migration.checksum)
+            {
+                Some(RebaselineEntry {
+                    version: migration.version,
+                    name: migration.name.to_string(),
+                    recorded_checksum: row.checksum.clone(),
+                    replacement_checksum: migration.checksum.clone(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// Embedded migrations that have not been recorded yet, in version order.
@@ -579,7 +799,12 @@ mod tests {
         let first = migrations(OwnerConfig::defaults());
         let second = migrations(OwnerConfig::defaults());
         let versions: Vec<u32> = first.iter().map(|migration| migration.version).collect();
-        assert_eq!(versions, (1..=24).chain(std::iter::once(99)).collect::<Vec<_>>());
+        assert_eq!(
+            versions,
+            (1..=REBASELINE_MIGRATION_VERSION)
+                .chain(std::iter::once(99))
+                .collect::<Vec<_>>()
+        );
         for (left, right) in first.iter().zip(second.iter()) {
             assert_eq!(left.name, right.name);
             assert_eq!(left.statements, right.statements);
@@ -662,7 +887,7 @@ mod tests {
     fn embedded_migrations_have_unique_versions_and_stable_checksums() {
         let first = migrations(OwnerConfig::defaults());
         let second = migrations(OwnerConfig::defaults());
-        assert_eq!(first.len(), MIGRATION_FILES.len() + 1);
+        assert_eq!(first.len(), MIGRATION_FILES.len() + 2);
         let mut versions = BTreeSet::new();
         for migration in &first {
             assert!(versions.insert(migration.version));
@@ -694,12 +919,44 @@ mod tests {
     }
 
     #[test]
-    fn default_owner_values_leave_statements_byte_identical() {
-        for statement in migration_statements()
-            .into_iter()
-            .chain(server_permissions_statements())
+    fn default_owner_values_reproduce_the_audited_legacy_statements() {
+        // The seven token migrations substituted with the built-in defaults
+        // must be byte-identical to the released pre-token DDL. Every other
+        // file must be untouched by substitution.
+        let all = migrations(OwnerConfig::defaults());
+        for migration in all
+            .iter()
+            .filter(|migration| migration.version != REBASELINE_MIGRATION_VERSION)
         {
-            assert_eq!(apply_owner_values(statement, OwnerConfig::defaults()), statement);
+            let content = if migration.version == SERVER_PERMISSIONS_FILE.version {
+                SERVER_PERMISSIONS_FILE.content
+            } else {
+                MIGRATION_FILES
+                    .iter()
+                    .find(|file| file.version == migration.version)
+                    .map(|file| file.content)
+                    .expect("embedded migration has source content")
+            };
+            let expected_source = match &migration.legacy_checksum {
+                Some(legacy) => {
+                    let restored = replace_once(
+                        content,
+                        &[
+                            (OWNER_TOKEN, DEFAULT_LOCAL_OWNER),
+                            (LEGACY_OWNER_TOKEN, DEFAULT_LEGACY_OWNER),
+                        ],
+                    );
+                    assert_eq!(sha256_hex(restored.as_bytes()), *legacy);
+                    restored
+                }
+                None => content.to_string(),
+            };
+            let expected: Vec<String> = expected_source
+                .split(STATEMENT_SEPARATOR)
+                .skip(1)
+                .map(str::to_string)
+                .collect();
+            assert_eq!(migration.statements, expected, "version {}", migration.version);
         }
     }
 
@@ -793,5 +1050,163 @@ mod tests {
             verify_applied_migrations(&changed, &all),
             Err(MigrationDrift::UnknownVersion(9999))
         ));
+    }
+
+    #[test]
+    fn token_migrations_have_audited_legacy_checksums() {
+        let all = migrations(OwnerConfig::defaults());
+        let token_migrations: Vec<&Migration> = all
+            .iter()
+            .filter(|migration| migration.legacy_checksum.is_some())
+            .collect();
+        assert_eq!(token_migrations.len(), LEGACY_TOKEN_CHECKSUMS.len());
+        for migration in token_migrations {
+            let legacy = migration.legacy_checksum.as_ref().expect("filtered above");
+            assert!(
+                LEGACY_TOKEN_CHECKSUMS.iter().any(|(version, checksum)| {
+                    *version == migration.version && checksum.eq_ignore_ascii_case(legacy)
+                }),
+                "version {} has an unpinned legacy checksum {legacy}",
+                migration.version
+            );
+            assert_ne!(&migration.checksum, legacy);
+        }
+
+        let rebaseline = all
+            .iter()
+            .find(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
+            .expect("generated re-baseline migration exists");
+        assert_eq!(rebaseline.statements.len(), LEGACY_TOKEN_CHECKSUMS.len());
+        for statement in &rebaseline.statements {
+            assert!(statement.starts_with("-- audited owner-token checksum re-baseline"));
+            assert!(statement.contains("UPDATE schema_version SET checksum = "));
+            assert!(statement.contains("WHERE version = "));
+            assert!(statement.contains("AND name = "));
+            assert!(statement.contains("AND checksum = "));
+            assert!(!statement.contains("DELETE"));
+            assert!(!statement.contains("REMOVE"));
+        }
+        assert_eq!(crate::schema::SCHEMA_REVISION, REBASELINE_MIGRATION_VERSION);
+    }
+
+    #[test]
+    fn rebaseline_requires_explicit_opt_in_and_audited_checksum() {
+        let all = migrations(OwnerConfig::defaults());
+        let applied: Vec<AppliedMigration> = all
+            .iter()
+            .filter(|migration| migration.version != REBASELINE_MIGRATION_VERSION)
+            .map(|migration| AppliedMigration {
+                version: migration.version,
+                name: migration.name.to_string(),
+                checksum: migration
+                    .legacy_checksum
+                    .clone()
+                    .unwrap_or_else(|| migration.checksum.clone()),
+            })
+            .collect();
+
+        // Without the opt-in the drift is reported with an actionable error,
+        // never skipped.
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&applied, &all, false),
+            Err(MigrationDrift::RebaselineRequired { version: 1, .. })
+        ));
+        assert!(rebaseline_plan(&applied, &all, false).is_empty());
+
+        // With the opt-in, only the seven audited rows are tolerated and the
+        // re-baseline migration remains pending so it can persist them.
+        assert!(verify_applied_migrations_with_policy(&applied, &all, true).is_ok());
+        assert!(pending_migrations(&applied, &all)
+            .iter()
+            .any(|migration| migration.version == REBASELINE_MIGRATION_VERSION));
+        let plan = rebaseline_plan(&applied, &all, true);
+        assert_eq!(plan.len(), LEGACY_TOKEN_CHECKSUMS.len());
+        for entry in &plan {
+            let embedded = all
+                .iter()
+                .find(|migration| migration.version == entry.version)
+                .expect("entry has an embedded migration");
+            assert_eq!(entry.name, embedded.name);
+            assert_eq!(entry.replacement_checksum, embedded.checksum);
+            assert_eq!(
+                entry.recorded_checksum,
+                embedded.legacy_checksum.clone().expect("audited legacy")
+            );
+        }
+
+        // Once migration 25 is recorded, an old checksum is real drift again.
+        let rebaseline = all
+            .iter()
+            .find(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
+            .expect("generated migration");
+        let mut already_ran = applied.clone();
+        already_ran.push(AppliedMigration {
+            version: rebaseline.version,
+            name: rebaseline.name.to_string(),
+            checksum: rebaseline.checksum.clone(),
+        });
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&already_ran, &all, true),
+            Err(MigrationDrift::ChecksumChanged { version: 1, .. })
+        ));
+
+        // Arbitrary checksum drift, renames and unknown versions are never
+        // excused by the opt-in.
+        let mut tampered = applied.clone();
+        tampered[0].checksum = "deadbeef".into();
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&tampered, &all, true),
+            Err(MigrationDrift::ChecksumChanged { version: 1, .. })
+        ));
+        let mut renamed = applied.clone();
+        renamed[0].name = "renamed".into();
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&renamed, &all, true),
+            Err(MigrationDrift::NameChanged { version: 1, .. })
+        ));
+        tampered[0].checksum = all[0].checksum.clone();
+        tampered.push(AppliedMigration {
+            version: 9999,
+            name: "ghost".into(),
+            checksum: "0".into(),
+        });
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&tampered, &all, true),
+            Err(MigrationDrift::UnknownVersion(9999))
+        ));
+    }
+
+    #[test]
+    fn rebaseline_env_opt_in_requires_the_exact_value() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let previous = std::env::var_os(REBASELINE_ENV);
+        let all = migrations(OwnerConfig::defaults());
+        let applied: Vec<AppliedMigration> = all
+            .iter()
+            .filter(|migration| migration.version != REBASELINE_MIGRATION_VERSION)
+            .map(|migration| AppliedMigration {
+                version: migration.version,
+                name: migration.name.to_string(),
+                checksum: migration
+                    .legacy_checksum
+                    .clone()
+                    .unwrap_or_else(|| migration.checksum.clone()),
+            })
+            .collect();
+
+        std::env::set_var(REBASELINE_ENV, "1");
+        assert!(verify_applied_migrations(&applied, &all).is_ok());
+        for value in ["true", "1 ", "0", ""] {
+            std::env::set_var(REBASELINE_ENV, value);
+            assert!(matches!(
+                verify_applied_migrations(&applied, &all),
+                Err(MigrationDrift::RebaselineRequired { .. })
+            ));
+        }
+        match previous {
+            Some(value) => std::env::set_var(REBASELINE_ENV, value),
+            None => std::env::remove_var(REBASELINE_ENV),
+        }
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -8,6 +9,15 @@ use sha2::{Digest, Sha256};
 use crate::config::{SurrealConfig, SurrealEndpoint};
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
+
+/// Per-table row counts captured at export time. Older manifests omit this
+/// field; their counts cannot be verified and are reported explicitly rather
+/// than treated as an empty datastore.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupRowCounts {
+    #[serde(default)]
+    pub tables: BTreeMap<String, u64>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Backup {
@@ -20,6 +30,7 @@ pub struct Backup {
     pub namespace: String,
     pub database: String,
     pub owner: String,
+    pub row_counts: BackupRowCounts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,6 +49,10 @@ pub struct BackupManifest {
     pub bytes: u64,
     pub checksum: String,
     pub created_at: String,
+    /// Absent in pre-hardening manifests; restore skips the data comparison
+    /// only in that case and still enforces namespace/database/owner.
+    #[serde(default)]
+    pub row_counts: BackupRowCounts,
 }
 
 fn default_manifest_owner() -> String {
@@ -94,6 +109,86 @@ fn hash_snapshot(path: &Path) -> SurrealResult<(u64, String)> {
     Ok((bytes, format!("{:x}", digest.finalize())))
 }
 
+#[derive(Debug, surrealdb::types::SurrealValue)]
+struct CountRow {
+    total: i64,
+}
+
+/// Snapshot row counts for every table defined in the current database. Done
+/// after the durability barrier so the counts and the dump describe the same
+/// committed state.
+async fn capture_row_counts(engine: &SurrealEngine) -> SurrealResult<BackupRowCounts> {
+    let info: surrealdb::types::Value = engine
+        .db()
+        .query("INFO FOR DB;")
+        .await
+        .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?
+        .check()
+        .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?
+        .take(0)
+        .map_err(|error| SurrealError::Backup(format!("cannot list backup tables: {error}")))?;
+    let Some(surrealdb::types::Value::Object(tables)) = info.get("tables") else {
+        return Ok(BackupRowCounts::default());
+    };
+    let mut snapshot = BTreeMap::new();
+    for name in tables.clone().into_iter().map(|(name, _)| name) {
+        // Table names are interpolated into a backtick-quoted identifier.
+        // Skip anything unusual rather than risk a malformed statement.
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            continue;
+        }
+        let statement = format!("SELECT count() AS total FROM `{name}` GROUP ALL;");
+        let rows: Vec<CountRow> = engine.query(&statement).await?;
+        let total = rows
+            .first()
+            .and_then(|row| u64::try_from(row.total).ok())
+            .unwrap_or(0);
+        snapshot.insert(name.clone(), total);
+    }
+    Ok(BackupRowCounts { tables: snapshot })
+}
+
+/// A restore that imports an empty (or different) datastore must not be
+/// reported healthy just because the checksum and engine marker are present.
+fn verify_row_counts(
+    expected: &BackupRowCounts,
+    actual: &BackupRowCounts,
+) -> SurrealResult<()> {
+    if expected.tables.is_empty() {
+        // Legacy backups carry no attestation; identity checks still apply.
+        return Ok(());
+    }
+    let mut problems = Vec::new();
+    for (table, count) in &expected.tables {
+        match actual.tables.get(table) {
+            Some(actual) if actual == count => {}
+            Some(actual) => problems.push(format!(
+                "table `{table}` expected {count} row(s), found {actual}"
+            )),
+            None => problems.push(format!("table `{table}` is missing after restore")),
+        }
+    }
+    for (table, count) in &actual.tables {
+        if *count > 0 && !expected.tables.contains_key(table) {
+            problems.push(format!(
+                "unexpected table `{table}` holds {count} row(s) after restore"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(SurrealError::Backup(format!(
+            "restored data does not match the backup manifest: {}",
+            problems.join("; ")
+        )))
+    }
+}
+
 pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealResult<Backup> {
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|error| {
@@ -114,6 +209,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     // Consistent export: establish a committed durability barrier before the
     // snapshot so the dump cannot straddle an in-flight write batch.
     engine.checkpoint().await?;
+    let row_counts = capture_row_counts(engine).await?;
     engine
         .db()
         .export(&partial_snapshot)
@@ -143,6 +239,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
         bytes,
         checksum: digest.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
+        row_counts: row_counts.clone(),
     };
     let encoded = serde_json::to_vec_pretty(&backup_manifest)
         .map_err(|error| SurrealError::Backup(format!("cannot encode the manifest: {error}")))?;
@@ -168,6 +265,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
         namespace: backup_manifest.namespace,
         database: backup_manifest.database,
         owner: backup_manifest.owner,
+        row_counts,
     })
 }
 
@@ -225,6 +323,7 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
             parsed.namespace,
             parsed.database,
             parsed.owner,
+            parsed.row_counts,
         )
     } else {
         let mut snapshot_name = None;
@@ -268,10 +367,12 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
             bytes.ok_or_else(|| {
                 SurrealError::Backup("the manifest does not name a byte count".to_string())
             })?,
-            // Legacy manifests carry no target identity; restore rejects them.
+            // Legacy manifests carry no target identity or row counts;
+            // restore rejects the missing identity and cannot compare counts.
             String::new(),
             String::new(),
             String::new(),
+            BackupRowCounts::default(),
         )
     };
 
@@ -309,6 +410,7 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         namespace: parsed.3,
         database: parsed.4,
         owner: parsed.5,
+        row_counts: parsed.6,
     })
 }
 
@@ -388,10 +490,180 @@ pub async fn restore_backup(
         .import(&backup.snapshot)
         .await
         .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))?;
+
+    // Verify the imported data *before* apply_schema can create new migration
+    // rows. A wrong-namespace/owner snapshot that imports as an empty store
+    // must never reach health_check with a green result.
+    let restored_counts = capture_row_counts(&engine).await?;
+    verify_row_counts(&backup.row_counts, &restored_counts)?;
+    if engine.namespace() != backup.namespace || engine.database() != backup.database {
+        return Err(SurrealError::Backup(format!(
+            "restored datastore identity mismatch: imported into {}/{} but the manifest is {}/{}",
+            engine.namespace(),
+            engine.database(),
+            backup.namespace,
+            backup.database
+        )));
+    }
+    if crate::engine::configured_owner() != backup.owner {
+        return Err(SurrealError::Backup(format!(
+            "restored owner mismatch: configured owner `{}` does not match manifest owner `{}`",
+            crate::engine::configured_owner(),
+            backup.owner
+        )));
+    }
+
     engine.apply_schema().await?;
     engine.write_marker().await?;
     engine.health_check().await?;
     Ok(engine)
+}
+
+/// Deterministic plan for swapping a validated, staged restore into the
+/// location the running server reads. The previous store is quarantined, not
+/// deleted, so an operator can roll back after a failed verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveStoreSwitch {
+    pub staged: PathBuf,
+    pub active: PathBuf,
+    pub quarantined: PathBuf,
+    pub receipt: PathBuf,
+}
+
+fn absolute_lexical(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Refuse obviously unsafe switches before any filesystem mutation.
+pub fn plan_active_store_switch(active: &Path, staged: &Path) -> SurrealResult<ActiveStoreSwitch> {
+    if !active.is_dir() {
+        return Err(SurrealError::Backup(format!(
+            "the active datastore `{}` does not exist; refusing to activate a restore",
+            active.display()
+        )));
+    }
+    if !staged.is_dir() {
+        return Err(SurrealError::Backup(format!(
+            "the staged restore `{}` is missing or not a directory",
+            staged.display()
+        )));
+    }
+    let same = std::fs::canonicalize(active)
+        .ok()
+        .zip(std::fs::canonicalize(staged).ok())
+        .is_some_and(|(left, right)| left == right)
+        || absolute_lexical(active) == absolute_lexical(staged);
+    if same {
+        return Err(SurrealError::Backup(
+            "refusing to restore into the active datastore: a validated restore must be staged \
+             in a NEW directory before it can be switched into place"
+                .into(),
+        ));
+    }
+    let file_name = active
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| SurrealError::Backup("the active datastore has no file name".into()))?;
+    let stamp = chrono::Utc::now().timestamp_millis().to_string();
+    let parent = active.parent().unwrap_or_else(|| Path::new("."));
+    let quarantined = parent.join(format!("{file_name}.phoenix-pre-restore-{stamp}"));
+    let receipt = parent.join(format!("{file_name}.phoenix-activation-{stamp}.json"));
+    if quarantined.exists() || receipt.exists() {
+        return Err(SurrealError::Backup(
+            "a restore activation with this timestamp already exists; retry after it is resolved"
+                .into(),
+        ));
+    }
+    Ok(ActiveStoreSwitch {
+        staged: staged.to_path_buf(),
+        active: active.to_path_buf(),
+        quarantined,
+        receipt,
+    })
+}
+
+/// Atomically rename the staged store into the active location, keeping the
+/// previous store as a quarantine directory. A failed publish rolls the swap
+/// back so the old datastore remains the active one.
+pub fn switch_active_store(plan: &ActiveStoreSwitch) -> SurrealResult<()> {
+    std::fs::rename(&plan.active, &plan.quarantined).map_err(|error| {
+        SurrealError::Backup(format!(
+            "cannot quarantine the active datastore `{}` (is the Phoenix service still running?): {error}",
+            plan.active.display()
+        ))
+    })?;
+    if let Err(error) = std::fs::rename(&plan.staged, &plan.active) {
+        let rollback = std::fs::rename(&plan.quarantined, &plan.active);
+        return Err(SurrealError::Backup(format!(
+            "cannot publish the staged restore into `{}`: {error}; active store rollback: {:?}",
+            plan.active.display(),
+            rollback
+        )));
+    }
+    let receipt = format!(
+        "{{\"active\":\"{}\",\"quarantined\":\"{}\",\"switch\":\"switch_active_store\"}}\n",
+        plan.active.display(),
+        plan.quarantined.display()
+    );
+    let write_receipt = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&plan.receipt)
+        .and_then(|mut file| {
+            file.write_all(receipt.as_bytes())?;
+            file.sync_all()
+        });
+    if let Err(error) = write_receipt {
+        // Do not leave an unreported activation: undo both renames.
+        let _ = std::fs::rename(&plan.active, &plan.staged);
+        let _ = std::fs::rename(&plan.quarantined, &plan.active);
+        return Err(SurrealError::Backup(format!(
+            "cannot write the activation receipt `{}`: {error}; the switch was rolled back",
+            plan.receipt.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Validate and restore into a staging directory, then switch it into the
+/// active location. Remote targets are refused: their switch is a config
+/// change to a new database name and must be done by the operator.
+pub async fn restore_backup_and_activate(
+    directory: &Path,
+    target: &SurrealConfig,
+    active: &Path,
+) -> SurrealResult<ActiveStoreSwitch> {
+    let staged = match &target.endpoint {
+        SurrealEndpoint::Local { path } => path.clone(),
+        SurrealEndpoint::Remote { .. } => {
+            return Err(SurrealError::Backup(
+                "atomic active-store switching is only supported for local datastores; \
+                 restore a remote target into a NEW database name and switch configuration \
+                 after verifying the restored database".into(),
+            ))
+        }
+        SurrealEndpoint::Memory => {
+            return Err(SurrealError::Backup(
+                "a restore must target a persistent datastore".into(),
+            ))
+        }
+    };
+    if absolute_lexical(active) == absolute_lexical(&staged) {
+        return Err(SurrealError::Backup(
+            "refusing to restore into the active datastore: a validated restore must be staged \
+             in a NEW directory before it can be switched into place"
+                .into(),
+        ));
+    }
+    let engine = restore_backup(directory, target).await?;
+    engine.shutdown().await?;
+    drop(engine);
+    // Only now does the staged directory exist and the validated restore can
+    // be swapped in. The active path was captured before any mutation.
+    let plan = plan_active_store_switch(active, &staged)?;
+    switch_active_store(&plan)?;
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -478,6 +750,7 @@ mod tests {
                 bytes: data.len() as u64,
                 checksum: checksum.clone(),
                 created_at: chrono::Utc::now().to_rfc3339(),
+                row_counts: BackupRowCounts::default(),
             })
             .expect("serialize manifest")
         };
@@ -508,6 +781,7 @@ mod tests {
             bytes: data.len() as u64,
             checksum: digest.clone(),
             created_at: chrono::Utc::now().to_rfc3339(),
+            row_counts: BackupRowCounts::default(),
         })
         .expect("serialize manifest");
         let current_dir = fixture(&current, data);
@@ -570,6 +844,7 @@ mod tests {
             bytes: data.len() as u64,
             checksum,
             created_at: chrono::Utc::now().to_rfc3339(),
+            row_counts: BackupRowCounts::default(),
         })
         .expect("serialize manifest");
         let directory = fixture(&manifest, data);
@@ -595,6 +870,7 @@ mod tests {
             bytes: data.len() as u64,
             checksum: digest.clone(),
             created_at: chrono::Utc::now().to_rfc3339(),
+            row_counts: BackupRowCounts::default(),
         })
         .expect("serialize manifest");
         let directory = fixture(&manifest, data);
@@ -626,5 +902,147 @@ mod tests {
         std::fs::write(&sentinel, b"existing backup").unwrap();
         assert!(write_backup(&engine, directory.path()).await.is_err());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"existing backup");
+    }
+
+    fn target_manifest(namespace: &str, database: &str, owner: &str) -> String {
+        serde_json::to_string(&BackupManifest {
+            version: MANIFEST_VERSION,
+            snapshot: SNAPSHOT_NAME.to_string(),
+            namespace: namespace.to_string(),
+            database: database.to_string(),
+            owner: owner.to_string(),
+            schema_revision: crate::schema::SCHEMA_REVISION,
+            bytes: 1,
+            checksum: format!("{:x}", Sha256::digest(b"x")),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            row_counts: BackupRowCounts::default(),
+        })
+        .expect("serialize manifest")
+    }
+
+    #[test]
+    fn verification_rejects_database_owner_and_legacy_identity_mismatches() {
+        let data = b"x";
+        let target = SurrealConfig::default();
+        let owner = crate::engine::configured_owner();
+
+        for (namespace, database, owner_value, expected) in [
+            ("phoenix", "other-db", owner.as_str(), "target mismatch"),
+            (
+                "phoenix",
+                "phoenix",
+                "someone-else",
+                "target mismatch",
+            ),
+        ] {
+            let directory = fixture(&target_manifest(namespace, database, owner_value), data);
+            let error = verify_backup_for_target(&directory, &target)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+            remove_fixture(&directory);
+        }
+
+        // A legacy text manifest carries no identity at all: it must be
+        // rejected rather than accepted into an empty target datastore.
+        let digest = format!("{:x}", Sha256::digest(data));
+        let legacy = fixture(
+            &format!(
+                "snapshot={SNAPSHOT_NAME}\ndigest={digest}\nbytes={}\n",
+                data.len()
+            ),
+            data,
+        );
+        let error = verify_backup_for_target(&legacy, &target)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("legacy manifest"), "{error}");
+        remove_fixture(&legacy);
+    }
+
+    #[test]
+    fn row_count_attestation_rejects_empty_and_different_restores() {
+        let expected = BackupRowCounts {
+            tables: BTreeMap::from([
+                ("audit_event".to_string(), 7_u64),
+                ("thread".to_string(), 2_u64),
+            ]),
+        };
+        assert!(verify_row_counts(&expected, &BackupRowCounts::default()).is_err());
+        let empty_thread = BackupRowCounts {
+            tables: BTreeMap::from([
+                ("audit_event".to_string(), 7_u64),
+                ("thread".to_string(), 0_u64),
+            ]),
+        };
+        let error = verify_row_counts(&expected, &empty_thread)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("thread"), "{error}");
+        let extra = BackupRowCounts {
+            tables: BTreeMap::from([
+                ("audit_event".to_string(), 7_u64),
+                ("thread".to_string(), 2_u64),
+                ("foreign_table".to_string(), 99_u64),
+            ]),
+        };
+        assert!(verify_row_counts(&expected, &extra).is_err());
+        assert!(verify_row_counts(&expected, &expected).is_ok());
+    }
+
+    #[test]
+    fn active_store_switch_refuses_same_path_and_keeps_a_quarantine_and_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let active = root.path().join("active-store");
+        let staged = root.path().join("staged-store");
+        std::fs::create_dir(&active).unwrap();
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(active.join("old"), b"old data").unwrap();
+        std::fs::write(staged.join("new"), b"restored data").unwrap();
+
+        assert!(plan_active_store_switch(&active, &active).is_err());
+        let plan = plan_active_store_switch(&active, &staged).unwrap();
+        switch_active_store(&plan).unwrap();
+        assert_eq!(std::fs::read(active.join("new")).unwrap(), b"restored data");
+        assert_eq!(
+            std::fs::read(plan.quarantined.join("old")).unwrap(),
+            b"old data"
+        );
+        assert!(plan.receipt.is_file());
+    }
+
+    #[tokio::test]
+    async fn restore_and_activate_refuses_an_active_or_remote_target() {
+        let root = tempfile::tempdir().unwrap();
+        let active = root.path().join("active-store");
+        std::fs::create_dir(&active).unwrap();
+        let config = SurrealConfig {
+            endpoint: SurrealEndpoint::Local {
+                path: active.clone(),
+            },
+            ..SurrealConfig::default()
+        };
+        let directory = fixture(
+            &target_manifest("phoenix", "phoenix", &crate::engine::configured_owner()),
+            b"x",
+        );
+        let error = restore_backup_and_activate(&directory, &config, &active)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("refusing to restore into the active datastore"), "{error}");
+
+        let remote = SurrealConfig {
+            endpoint: SurrealEndpoint::Remote {
+                url: "ws://localhost:9500".to_string(),
+            },
+            ..SurrealConfig::default()
+        };
+        let error = restore_backup_and_activate(&directory, &remote, &active)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("only supported for local datastores"), "{error}");
+        remove_fixture(&directory);
     }
 }
