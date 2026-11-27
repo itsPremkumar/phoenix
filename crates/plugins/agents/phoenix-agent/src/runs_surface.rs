@@ -18,6 +18,19 @@ use phoenix_storage_surrealdb::{
 };
 use serde_json::{json, Value};
 
+/// Fail-safe default for how long an event stream may stay open for a run
+/// that never reaches a terminal state. It is deliberately finite: a
+/// permanently `running` run must not hold an SSE connection forever.
+pub const DEFAULT_RUN_EVENTS_STREAM_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(900);
+
+fn normalized_stream_deadline(deadline: std::time::Duration) -> std::time::Duration {
+    if deadline.is_zero() {
+        return DEFAULT_RUN_EVENTS_STREAM_DEADLINE;
+    }
+    deadline
+}
+
 pub fn owner_scope_for_principal(principal: &Principal) -> String {
     if principal.can_own_resources() {
         principal.id.to_string()
@@ -131,6 +144,26 @@ pub async fn run_events_stream_response(
     last_event_id: Option<&str>,
     query_cursor: Option<&str>,
 ) -> Response {
+    run_events_stream_response_with_deadline(
+        repository,
+        run_id,
+        last_event_id,
+        query_cursor,
+        DEFAULT_RUN_EVENTS_STREAM_DEADLINE,
+    )
+    .await
+}
+
+/// Same as `run_events_stream_response`, with an explicit finite deadline.
+/// A permanently `running` run emits an honest `error` event at the deadline
+/// and closes instead of hanging the connection forever.
+pub async fn run_events_stream_response_with_deadline(
+    repository: Arc<dyn RunRepository>,
+    run_id: RunId,
+    last_event_id: Option<&str>,
+    query_cursor: Option<&str>,
+    deadline: std::time::Duration,
+) -> Response {
     match repository.get_run(run_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return surface_error(StatusCode::NOT_FOUND, "run not found"),
@@ -162,14 +195,34 @@ pub async fn run_events_stream_response(
             return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
         }
     }
+    let deadline = normalized_stream_deadline(deadline);
+    let deadline_seconds = deadline.as_secs_f64();
+    let expires_at = tokio::time::Instant::now() + deadline;
     // A repository error is a disclosure to the client, not a silent EOF. The
     // last delivered sequence is included so a reader can rejoin without
     // guessing which events it already saw. Never emit a bare `retry` here: a
     // transient read failure must be reported, not disguised as a clean close.
     let stream = async_stream::stream! {
         let mut last_sent = cursor;
+        let deadline_event = |last_seq: i64| {
+            Event::default().event("error").data(json!({
+                "message": "run observation deadline exceeded before a terminal state; reconnect with the last event ID",
+                "last_seq": last_seq,
+                "deadline_seconds": deadline_seconds,
+                "reconnect": true,
+            }).to_string())
+        };
         'stream: loop {
-            match repository.list_events_after(run_id, last_sent, 128).await {
+            // Race every blocking read against the deadline. A reader must
+            // always learn that the stream timed out, never just see it close.
+            let rows = tokio::select! {
+                _ = tokio::time::sleep_until(expires_at) => {
+                    yield Ok::<Event, std::convert::Infallible>(deadline_event(last_sent));
+                    break 'stream;
+                }
+                result = repository.list_events_after(run_id, last_sent, 128) => result,
+            };
+            match rows {
                 Ok(rows) if !rows.is_empty() => {
                     for row in rows {
                         last_sent = row.seq;
@@ -185,15 +238,28 @@ pub async fn run_events_stream_response(
                     // A failed cursor-status read must NOT be treated as
                     // "caught up": only a successful latest-seq observation
                     // may license the terminal-state check below.
-                    let latest = match repository.latest_event_seq(run_id).await {
-                        Ok(seq) => seq,
-                        Err(error) => {
-                            yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                    let latest = tokio::select! {
+                        _ = tokio::time::sleep_until(expires_at) => {
+                            yield Ok::<Event, std::convert::Infallible>(deadline_event(last_sent));
                             break 'stream;
+                        }
+                        result = repository.latest_event_seq(run_id) => match result {
+                            Ok(seq) => seq,
+                            Err(error) => {
+                                yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
+                                break 'stream;
+                            }
                         }
                     };
                     if last_sent >= latest {
-                        match repository.get_run(run_id).await {
+                        let run = tokio::select! {
+                            _ = tokio::time::sleep_until(expires_at) => {
+                                yield Ok::<Event, std::convert::Infallible>(deadline_event(last_sent));
+                                break 'stream;
+                            }
+                            result = repository.get_run(run_id) => result,
+                        };
+                        match run {
                             Ok(Some(run))
                                 if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
                             {
@@ -208,7 +274,14 @@ pub async fn run_events_stream_response(
                     }
                 }
                 Ok(_) => {
-                    match repository.get_run(run_id).await {
+                    let run = tokio::select! {
+                        _ = tokio::time::sleep_until(expires_at) => {
+                            yield Ok::<Event, std::convert::Infallible>(deadline_event(last_sent));
+                            break 'stream;
+                        }
+                        result = repository.get_run(run_id) => result,
+                    };
+                    match run {
                         Ok(Some(run))
                             if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
                         {
@@ -220,7 +293,13 @@ pub async fn run_events_stream_response(
                             break 'stream;
                         }
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(expires_at) => {
+                            yield Ok::<Event, std::convert::Infallible>(deadline_event(last_sent));
+                            break 'stream;
+                        }
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+                    }
                 }
                 Err(error) => {
                     yield Ok(Event::default().event("error").data(json!({"message":error.public_message(),"last_seq":last_sent}).to_string()));
@@ -253,6 +332,7 @@ pub struct RunsSurfacePlugin {
     run_repository: Arc<dyn RunRepository>,
     conversation_repository: Arc<dyn ConversationRepository>,
     tool_ledger_repository: Arc<dyn ToolLedgerRepository>,
+    stream_deadline: std::time::Duration,
 }
 
 impl RunsSurfacePlugin {
@@ -276,7 +356,20 @@ impl RunsSurfacePlugin {
             run_repository,
             conversation_repository,
             tool_ledger_repository,
+            stream_deadline: DEFAULT_RUN_EVENTS_STREAM_DEADLINE,
         }
+    }
+
+    /// Configure the finite deadline after which a still-active event stream
+    /// emits an honest error event and closes. Zero reverts to the fail-safe
+    /// default so nobody can accidentally configure an infinite wait.
+    pub fn with_stream_deadline(mut self, deadline: std::time::Duration) -> Self {
+        self.stream_deadline = normalized_stream_deadline(deadline);
+        self
+    }
+
+    pub fn stream_deadline(&self) -> std::time::Duration {
+        self.stream_deadline
     }
 }
 
@@ -295,6 +388,7 @@ impl PhoenixPlugin for RunsSurfacePlugin {
                     self.run_repository.clone(),
                     self.conversation_repository.clone(),
                     self.tool_ledger_repository.clone(),
+                    self.stream_deadline,
                 ),
             )
             .map_err(|error| error.to_string())
@@ -315,6 +409,7 @@ struct RunSurfaceState {
     run_repository: Arc<dyn RunRepository>,
     conversation_repository: Arc<dyn ConversationRepository>,
     tool_ledger_repository: Arc<dyn ToolLedgerRepository>,
+    stream_deadline: std::time::Duration,
 }
 
 fn create_router(
@@ -322,6 +417,7 @@ fn create_router(
     run_repository: Arc<dyn RunRepository>,
     conversation_repository: Arc<dyn ConversationRepository>,
     tool_ledger_repository: Arc<dyn ToolLedgerRepository>,
+    stream_deadline: std::time::Duration,
 ) -> Router {
     Router::new()
         .route("/runs", get(active_runs))
@@ -336,6 +432,7 @@ fn create_router(
             run_repository,
             conversation_repository,
             tool_ledger_repository,
+            stream_deadline: normalized_stream_deadline(stream_deadline),
         })
 }
 
@@ -498,7 +595,14 @@ async fn run_events_stream(
     let repository = state
         .run_repository
         .scoped_to(&owner_scope_for_principal(&principal));
-    run_events_stream_response(repository, run_id, header_cursor, query_cursor).await
+    run_events_stream_response_with_deadline(
+        repository,
+        run_id,
+        header_cursor,
+        query_cursor,
+        state.stream_deadline,
+    )
+    .await
 }
 
 async fn run_tools(
@@ -934,6 +1038,7 @@ mod tests {
             run_repository: Arc::new(run_repository.clone()),
             conversation_repository: Arc::new(MockConversationRepository),
             tool_ledger_repository: Arc::new(ledger.clone()),
+            stream_deadline: DEFAULT_RUN_EVENTS_STREAM_DEADLINE,
         }
     }
 
@@ -1608,5 +1713,74 @@ mod tests {
             .unwrap();
         assert_eq!(status.state, PluginState::Disabled);
         host.shutdown().await.unwrap();
+    }
+
+    /// A run that stays `running` forever used to hang the SSE connection.
+    /// The configured deadline must emit an honest error event and close.
+    #[tokio::test]
+    async fn a_permanently_running_stream_ends_with_an_error_at_the_deadline() {
+        let runs = MockRunRepository::default();
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "running"));
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        let response = run_events_stream_response_with_deadline(
+            repository,
+            run_id,
+            None,
+            None,
+            std::time::Duration::from_millis(60),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            to_bytes(response.into_body(), 4096),
+        )
+        .await
+        .expect("the stream must terminate at the deadline, not hang")
+        .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(
+            body.contains("event: error"),
+            "a timeout must be disclosed as an error event: {body:?}"
+        );
+        assert!(
+            body.contains("deadline exceeded"),
+            "the error must say why the stream ended: {body:?}"
+        );
+        assert!(
+            body.contains("\"last_seq\":0"),
+            "the error must carry the last delivered sequence: {body:?}"
+        );
+        assert!(
+            !body.contains("retry:"),
+            "a deadline is not a clean retryable close: {body:?}"
+        );
+    }
+
+    #[test]
+    fn the_default_stream_deadline_is_finite_and_fail_safe() {
+        assert!(!DEFAULT_RUN_EVENTS_STREAM_DEADLINE.is_zero());
+        assert!(DEFAULT_RUN_EVENTS_STREAM_DEADLINE < std::time::Duration::from_secs(86_400));
+        assert_eq!(
+            normalized_stream_deadline(std::time::Duration::ZERO),
+            DEFAULT_RUN_EVENTS_STREAM_DEADLINE
+        );
+        let plugin = RunsSurfacePlugin::new(
+            RbacPolicy::default_policy(),
+            Arc::new(MockRunRepository::default()),
+            Arc::new(MockConversationRepository),
+            Arc::new(MockToolLedgerRepository::default()),
+        );
+        assert_eq!(plugin.stream_deadline(), DEFAULT_RUN_EVENTS_STREAM_DEADLINE);
+        assert_eq!(
+            plugin
+                .with_stream_deadline(std::time::Duration::from_millis(25))
+                .stream_deadline(),
+            std::time::Duration::from_millis(25)
+        );
     }
 }

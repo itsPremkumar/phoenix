@@ -14,6 +14,9 @@ pub use phoenix_memory_cognition_engine::cognition_engine;
 pub use failure::FailureRecoveryService;
 pub use phoenix_memory_service::retrieval;
 
+#[path = "confidence.rs"]
+pub mod confidence;
+
 #[path = "cognition/consensus.rs"]
 pub mod consensus;
 #[path = "cognition/consequence.rs"]

@@ -1,6 +1,7 @@
 use phoenix_core::{MemoryId, PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::confidence::{self, ScoredConfidence};
 use crate::consolidation::similarity;
 use crate::service::MemoryService;
 use crate::types::MemoryType;
@@ -40,6 +41,11 @@ pub struct Belief {
     pub proposition: String,
     pub subject: Option<String>,
     pub confidence: f64,
+    /// Why `confidence` has this value. The old implicit `0.6` was presented
+    /// as a measured score; now an omitted caller value is explicitly
+    /// `unmeasured`, and a supplied one is labelled `caller_supplied` (DL-05).
+    #[serde(default = "confidence::basis::unmeasured")]
+    pub confidence_basis: String,
     pub status: BeliefStatus,
     pub evidence: Vec<String>,
     pub contra_evidence: Vec<String>,
@@ -126,7 +132,11 @@ impl EpistemicService {
             ));
         }
         let scope = request.scope.clone().unwrap_or_else(|| "workspace".into());
-        let confidence = request.confidence.unwrap_or(0.6).clamp(0.0, 1.0);
+        // DL-05: keep the caller's honesty envelope. An omitted value stays
+        // unknown with an explicit basis; the numeric fallback only fills a
+        // legacy non-nullable column and is never presented as measurement.
+        let honest = ScoredConfidence::from_option(request.confidence);
+        let confidence = honest.value.unwrap_or(crate::confidence::legacy_value::BELIEF);
         let now = chrono::Utc::now().to_rfc3339();
 
         if let Some(subject) = &request.subject {
@@ -169,9 +179,14 @@ impl EpistemicService {
             revised_at: None,
         };
         self.service.store().insert_belief(&row).await?;
-        self.belief(&id)
+        let mut stored = self
+            .belief(&id)
             .await?
-            .ok_or_else(|| PhoenixError::Storage("the belief could not be read back".into()))
+            .ok_or_else(|| PhoenixError::Storage("the belief could not be read back".into()))?;
+        // The storage row has no basis column; restore the envelope we just
+        // built instead of letting a read-back claim a measured score.
+        stored.confidence_basis = honest.basis.to_string();
+        Ok(stored)
     }
 
     pub async fn revise(
@@ -188,6 +203,7 @@ impl EpistemicService {
                 id: id.to_string(),
             });
         };
+        let prior_basis = belief.confidence_basis.clone();
         let mut merged = belief.evidence.clone();
         for item in evidence {
             if !merged.contains(item) {
@@ -216,9 +232,11 @@ impl EpistemicService {
                 reason.as_deref(),
             )
             .await?;
-        self.belief(id).await?.ok_or_else(|| {
+        let mut revised = self.belief(id).await?.ok_or_else(|| {
             PhoenixError::Storage("the revised belief could not be read back".into())
-        })
+        })?;
+        revised.confidence_basis = prior_basis;
+        Ok(revised)
     }
 
     pub async fn belief(&self, id: &str) -> Result<Option<Belief>> {
@@ -457,10 +475,11 @@ impl EpistemicService {
         let mut lines = Vec::new();
         for belief in beliefs {
             let line = format!(
-                "- [{}] {} (confidence {:.2})",
+                "- [{}] {} (confidence {:.2}, basis {})",
                 belief.status.as_str(),
                 belief.proposition,
-                belief.confidence
+                belief.confidence,
+                belief.confidence_basis
             );
             if used + line.len() + 1 > max_bytes {
                 break;
@@ -530,6 +549,9 @@ fn belief_from_row(row: phoenix_storage_surrealdb::BeliefRow) -> Belief {
         proposition: row.proposition,
         subject: row.subject,
         confidence: row.confidence,
+        // The legacy row has no basis column, so a read-back never gets to
+        // claim its number was measured (DL-05).
+        confidence_basis: confidence::basis::unmeasured(),
         status: BeliefStatus::parse(&row.status).unwrap_or(BeliefStatus::Held),
         evidence: row.evidence,
         contra_evidence: row.contra_evidence,
@@ -559,3 +581,64 @@ fn experience_from_row(row: phoenix_storage_surrealdb::ExperienceRow) -> Experie
 }
 
 pub const EPISTEMIC_TYPES: &[MemoryType] = &[MemoryType::Semantic, MemoryType::Episodic];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_basis(basis: &str) -> Belief {
+        Belief {
+            id: "b-1".into(),
+            scope: "workspace".into(),
+            agent_id: None,
+            proposition: "the sky is blue".into(),
+            subject: None,
+            confidence: confidence::legacy_value::BELIEF,
+            confidence_basis: basis.to_string(),
+            status: BeliefStatus::Held,
+            evidence: Vec::new(),
+            contra_evidence: Vec::new(),
+            reason: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            revised_at: None,
+        }
+    }
+
+    /// DL-05 regression: an omitted caller confidence no longer appears as a
+    /// fabricated measured `0.6`; it has an explicit unknown basis.
+    #[test]
+    fn an_omitted_belief_confidence_has_an_explicit_unmeasured_basis() {
+        let honest = ScoredConfidence::from_option(None);
+        assert_eq!(honest.value, None);
+        assert_eq!(honest.basis, confidence::basis::UNMEASURED);
+
+        let belief = sample_basis(honest.basis);
+        let wire = serde_json::to_value(&belief).unwrap();
+        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_ne!(wire["confidence_basis"], json!("measured"));
+        assert_eq!(wire["confidence"], json!(confidence::legacy_value::BELIEF));
+    }
+
+    #[test]
+    fn a_supplied_belief_confidence_is_labelled_caller_supplied() {
+        let honest = ScoredConfidence::from_option(Some(0.9));
+        assert_eq!(honest.value, Some(0.9));
+        assert_eq!(honest.basis, confidence::basis::CALLER_SUPPLIED);
+        let belief = sample_basis(honest.basis);
+        assert_eq!(belief.confidence_basis, confidence::basis::CALLER_SUPPLIED);
+    }
+
+    #[test]
+    fn the_belief_ledger_discloses_the_basis_alongside_the_number() {
+        let block = EpistemicService::ledger_block(
+            &[sample_basis(confidence::basis::UNMEASURED)],
+            4096,
+        );
+        assert!(
+            block.contains("basis unmeasured"),
+            "a heuristic number must not be shown without its basis: {block:?}"
+        );
+    }
+}

@@ -1,6 +1,7 @@
 use phoenix_core::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::confidence::{self, ScoredConfidence};
 use crate::epistemic::EpistemicService;
 use crate::service::MemoryService;
 use crate::types::MemoryType;
@@ -61,7 +62,13 @@ pub struct Consequence {
     pub id: String,
     pub content: String,
     pub relevance: String,
-    pub confidence: f64,
+    /// `None` when no measurement backs the consequence; the old fabricated
+    /// `0.5` for a failed experience is never invented (DL-05).
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    /// Why `confidence` has this value.
+    #[serde(default = "confidence::basis::unmeasured")]
+    pub confidence_basis: String,
 }
 
 const RELEVANCE_THRESHOLD: f64 = 0.25;
@@ -96,6 +103,9 @@ impl ConsequenceSimulator {
             return Ok(Consequences::default());
         }
         let mut consequences = Consequences::default();
+        // DL-05: a heuristic similarity match is not measured evidence. Keep
+        // an explicit unknown envelope for consequences with no real score.
+        let unmeasured = ScoredConfidence::unmeasured();
 
         for memory_type in [MemoryType::Goal, MemoryType::Task, MemoryType::Prospective] {
             for item in self.records_of(memory_type, scope).await? {
@@ -106,7 +116,8 @@ impl ConsequenceSimulator {
                         id: item.id,
                         content: item.content,
                         relevance: "this action touches a goal the agent is carrying".into(),
-                        confidence: item.confidence,
+                        confidence: Some(item.confidence),
+                        confidence_basis: confidence::basis::STORED_RECORD.to_string(),
                     });
                 }
             }
@@ -120,7 +131,8 @@ impl ConsequenceSimulator {
                     id: item.id,
                     content: item.content,
                     relevance: "there is a learned procedure for this".into(),
-                    confidence: item.confidence,
+                    confidence: Some(item.confidence),
+                    confidence_basis: confidence::basis::STORED_RECORD.to_string(),
                 });
             }
         }
@@ -133,7 +145,8 @@ impl ConsequenceSimulator {
                     id: item.id,
                     content: item.content,
                     relevance: "this action may contradict a recorded fact".into(),
-                    confidence: item.confidence,
+                    confidence: Some(item.confidence),
+                    confidence_basis: confidence::basis::STORED_RECORD.to_string(),
                 });
             }
         }
@@ -154,7 +167,9 @@ impl ConsequenceSimulator {
                         experience.failure_count
                     ),
                     relevance: "a similar action failed before".into(),
-                    confidence: 0.5,
+                    // A count of past failures is not a measured confidence.
+                    confidence: unmeasured.value,
+                    confidence_basis: unmeasured.basis.to_string(),
                 });
             }
         }
@@ -170,7 +185,8 @@ impl ConsequenceSimulator {
                         "the agent believes this with confidence {:.2}",
                         belief.confidence
                     ),
-                    confidence: belief.confidence,
+                    confidence: Some(belief.confidence),
+                    confidence_basis: belief.confidence_basis.clone(),
                 });
             }
         }
@@ -203,5 +219,47 @@ impl ConsequenceSimulator {
 impl crate::MemoryServiceBinding for ConsequenceSimulator {
     fn bind_memory(&self, service: MemoryService) -> Self {
         Self::new(service)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// DL-05 regression: a failed-experience consequence no longer reports
+    /// the invented `0.5` as a measured score.
+    #[test]
+    fn a_failed_experience_consequence_has_no_fabricated_confidence() {
+        let unmeasured = ScoredConfidence::unmeasured();
+        assert_eq!(unmeasured.value, None);
+        assert_eq!(unmeasured.basis, confidence::basis::UNMEASURED);
+
+        let consequence = Consequence {
+            id: "exp-1".into(),
+            content: "a similar action failed before".into(),
+            relevance: "a similar action failed before".into(),
+            confidence: unmeasured.value,
+            confidence_basis: unmeasured.basis.to_string(),
+        };
+        let wire = serde_json::to_value(&consequence).unwrap();
+        assert_eq!(wire["confidence"], serde_json::Value::Null);
+        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_ne!(wire["confidence"], json!(0.5));
+    }
+
+    /// Old wire payloads with a numeric confidence still deserialize, and
+    /// their absent basis never claims measurement.
+    #[test]
+    fn a_legacy_consequence_without_a_basis_defaults_to_unmeasured() {
+        let legacy = json!({
+            "id": "exp-legacy",
+            "content": "a similar action failed before",
+            "relevance": "a similar action failed before",
+            "confidence": 0.5
+        });
+        let decoded: Consequence = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.confidence, Some(0.5));
+        assert_eq!(decoded.confidence_basis, confidence::basis::UNMEASURED);
     }
 }

@@ -1,5 +1,6 @@
 use phoenix_core::{PhoenixError, Result};
 
+use crate::confidence::{self, ScoredConfidence};
 use crate::{
     HybridHit, HybridRetriever, MemoryItem, MemoryService, MemoryType, MemoryWrite, Provenance,
     ProvenanceSource, RetrievalOptions,
@@ -48,13 +49,17 @@ impl FailureRecoveryService {
         let recovery = recovery_summary
             .filter(|summary| !summary.trim().is_empty())
             .unwrap_or("no recovery steps recorded");
-        let content = format!(
-            "Run: {}\nOperation: {}\nOutcome: {}\nFailure: {}\nRecovery: {}",
+        // DL-05: recovery status is an outcome label, not a measured
+        // confidence. The old 0.8/0.55 numbers invented evidence; keep the
+        // value unknown and disclose its basis in the stored record itself.
+        let honest = ScoredConfidence::unmeasured();
+        let content = outcome_content(
             run_ref.trim(),
             operation.trim(),
-            if recovered { "recovered" } else { "unresolved" },
+            recovered,
             failure_summary.trim(),
             recovery.trim(),
+            honest,
         );
         let mut write = MemoryWrite::new(MemoryType::Event, content)
             .in_scope(scope.trim())
@@ -70,7 +75,7 @@ impl FailureRecoveryService {
             "recovery".into(),
             if recovered { "recovered" } else { "unresolved" }.into(),
         ];
-        write.confidence = Some(if recovered { 0.8 } else { 0.55 });
+        write.confidence = honest.value;
         write.importance = Some(0.85);
         write.provenance =
             Provenance::single(ProvenanceSource::new("run").with_reference(run_ref.trim()));
@@ -100,6 +105,27 @@ impl FailureRecoveryService {
     pub fn memory_service(&self) -> &MemoryService {
         &self.memory
     }
+}
+
+/// The stored narrative always discloses the confidence basis so a recovery
+/// outcome is never mistaken for a measured confidence score (DL-05).
+fn outcome_content(
+    run_ref: &str,
+    operation: &str,
+    recovered: bool,
+    failure_summary: &str,
+    recovery: &str,
+    honest: ScoredConfidence,
+) -> String {
+    format!(
+        "Run: {}\nOperation: {}\nOutcome: {}\nFailure: {}\nRecovery: {}\nConfidence basis: {} (not measured evidence)",
+        run_ref,
+        operation,
+        if recovered { "recovered" } else { "unresolved" },
+        failure_summary,
+        recovery,
+        honest.basis,
+    )
 }
 
 fn validate_text(field: &str, value: &str, max_bytes: usize) -> Result<()> {
@@ -165,5 +191,34 @@ mod tests {
             MAX_SUMMARY_BYTES
         )
         .is_err());
+    }
+
+    /// DL-05 regression: neither a recovered nor an unresolved outcome may
+    /// invent a numeric confidence. Both keep the value unknown and disclose
+    /// the basis in the stored narrative.
+    #[test]
+    fn an_outcome_never_invents_a_measured_confidence() {
+        let honest = ScoredConfidence::unmeasured();
+        assert_eq!(honest.value, None);
+        assert_eq!(honest.basis, confidence::basis::UNMEASURED);
+
+        for recovered in [true, false] {
+            let content = outcome_content(
+                "run-42",
+                "git commit",
+                recovered,
+                "the commit was rejected",
+                "fetch and rebase",
+                honest,
+            );
+            assert!(
+                content.contains("Confidence basis: unmeasured (not measured evidence)"),
+                "the basis must be explicit in the stored record: {content:?}"
+            );
+            assert!(
+                !content.contains("0.8") && !content.contains("0.55"),
+                "no fabricated score may appear: {content:?}"
+            );
+        }
     }
 }

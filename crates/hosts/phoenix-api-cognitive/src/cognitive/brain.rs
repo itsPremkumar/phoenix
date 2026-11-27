@@ -63,6 +63,18 @@ fn brain_root(state: &AppState) -> std::path::PathBuf {
     phoenix_memory::brain::resolve_root(&state.config.brain.root)
 }
 
+/// A brain-file write is only a success when both the bytes and their
+/// metadata landed. This body never reports the write as cleanly complete.
+fn metadata_failure_body(name: &str, digest: &str, detail: &str) -> serde_json::Value {
+    json!({
+        "error": "brain file was written but its metadata could not be persisted",
+        "metadata_persisted": false,
+        "name": name,
+        "digest": digest,
+        "detail": detail,
+    })
+}
+
 async fn list_files(State(state): State<AppState>) -> Response {
     let root = brain_root(&state);
     let context = phoenix_memory::brain::discover(
@@ -148,7 +160,7 @@ async fn put_file(
             } else {
                 "contextual"
             };
-            let _ = state
+            let metadata = state
                 .store
                 .upsert_brain_file(
                     &outcome.name,
@@ -163,18 +175,36 @@ async fn put_file(
                         .as_deref(),
                 )
                 .await;
-            Json(json!({
-                "name": outcome.name,
-                "bytes": outcome.bytes,
-                "digest": outcome.digest,
-                "shrank": outcome.shrank,
-                "backup": outcome.backup.map(|backup| json!({
-                    "path": backup.path.display().to_string(),
-                    "created_at": backup.created_at,
-                    "bytes": backup.bytes,
-                })),
-            }))
-            .into_response()
+            match metadata {
+                Ok(_) => Json(json!({
+                    "name": outcome.name,
+                    "bytes": outcome.bytes,
+                    "digest": outcome.digest,
+                    "shrank": outcome.shrank,
+                    "backup": outcome.backup.map(|backup| json!({
+                        "path": backup.path.display().to_string(),
+                        "created_at": backup.created_at,
+                        "bytes": backup.bytes,
+                    })),
+                }))
+                .into_response(),
+                Err(error) => {
+                    // The file reached disk, but claiming an unqualified
+                    // success would hide a failed metadata write. Log it
+                    // visibly and return an honest, non-success response.
+                    tracing::error!(
+                        name = %outcome.name,
+                        digest = %outcome.digest,
+                        error = %error,
+                        "brain file written but its metadata could not be persisted"
+                    );
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(metadata_failure_body(&outcome.name, &outcome.digest, &error.public_message())),
+                    )
+                        .into_response()
+                }
+            }
         }
         Err(error) => {
             let status = match error {
@@ -339,5 +369,23 @@ mod tests {
         );
         assert_eq!(body["confidence"], json!(0.7));
         assert_eq!(body["confidence_basis"], json!("caller_supplied"));
+    }
+
+    /// A failed metadata write must never be reported as a clean success.
+    #[test]
+    fn a_failed_metadata_write_is_disclosed_as_a_failure() {
+        let body = metadata_failure_body("MEMORY.md", "abc123", "database unavailable");
+        assert_eq!(body["metadata_persisted"], json!(false));
+        assert_eq!(body["name"], json!("MEMORY.md"));
+        assert_eq!(body["digest"], json!("abc123"));
+        assert_eq!(body["detail"], json!("database unavailable"));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("could not be persisted"),
+            "the response must not claim a clean write: {body}"
+        );
+        assert!(body.get("bytes").is_none(), "no success-only fields leaked");
     }
 }

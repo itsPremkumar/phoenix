@@ -1,6 +1,7 @@
 use phoenix_core::{MemoryId, PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::confidence::{self, ScoredConfidence};
 use crate::policy::{Consent, Sensitivity};
 use crate::service::MemoryService;
 
@@ -14,7 +15,15 @@ pub struct MemoryPreference {
     pub category: String,
     pub sensitivity: Sensitivity,
     pub consent: Consent,
-    pub confidence: f64,
+    /// `None` unless a real measurement supplied a number. A user-stated
+    /// preference has no measured confidence, so a fabricated `0.8` is not
+    /// invented here (DL-05).
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    /// Why `confidence` has the value it has. Legacy records default to
+    /// `unmeasured` rather than silently claiming measurement.
+    #[serde(default = "confidence::basis::unmeasured")]
+    pub confidence_basis: String,
     pub source_kind: Option<String>,
     pub source_ref: Option<String>,
     pub created_at: String,
@@ -83,6 +92,10 @@ impl PreferenceService {
         }
         let now = chrono::Utc::now().to_rfc3339();
         let id = MemoryId::new().to_string();
+        // DL-05: a user-stated preference carries no measured confidence.
+        // Keep an explicit unknown value plus its basis instead of inventing
+        // a `0.8` that reads as a measured score.
+        let honest = ScoredConfidence::unmeasured();
         let preference = MemoryPreference {
             id: id.clone(),
             scope: scope.to_string(),
@@ -92,7 +105,8 @@ impl PreferenceService {
             category: "general".to_string(),
             sensitivity,
             consent,
-            confidence: 0.8,
+            confidence: honest.value,
+            confidence_basis: honest.basis.to_string(),
             source_kind: Some("user".into()),
             source_ref: None,
             created_at: now.clone(),
@@ -110,7 +124,10 @@ impl PreferenceService {
                 category: preference.category.clone(),
                 sensitivity: preference.sensitivity.as_str().to_string(),
                 consent: preference.consent.as_str().to_string(),
-                confidence: preference.confidence,
+                // Legacy row column is non-nullable; this placeholder is a
+                // schema artifact only and is never evidence. The truthful
+                // value/basis live on `preference` and are returned to callers.
+                confidence: confidence::legacy_value::PREFERENCE,
                 source_kind: preference.source_kind.clone(),
                 source_ref: preference.source_ref.clone(),
                 created_at: preference.created_at.clone(),
@@ -211,11 +228,75 @@ fn preference_from_row(row: phoenix_storage_surrealdb::MemoryPreferenceRow) -> M
         category: row.category,
         sensitivity: Sensitivity::parse(&row.sensitivity).unwrap_or(Sensitivity::Normal),
         consent: Consent::parse(&row.consent).unwrap_or(Consent::Granted),
-        confidence: row.confidence,
+        // The row has no basis column and its number is a legacy placeholder,
+        // so reading it back must not manufacture a measured confidence.
+        confidence: None,
+        confidence_basis: confidence::basis::unmeasured(),
         source_kind: row.source_kind,
         source_ref: row.source_ref,
         created_at: row.created_at,
         updated_at: row.updated_at,
         expires_at: row.expires_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// DL-05 regression: a user-stated preference never reports the old
+    /// fabricated `0.8` as if it were a measured score.
+    #[test]
+    fn a_stated_preference_has_unknown_confidence_with_an_explicit_basis() {
+        let honest = ScoredConfidence::unmeasured();
+        assert_eq!(honest.value, None);
+        assert_eq!(honest.basis, confidence::basis::UNMEASURED);
+
+        let preference = MemoryPreference {
+            id: "pref-1".into(),
+            scope: "workspace".into(),
+            subject: "user".into(),
+            key: "language".into(),
+            value: "Rust".into(),
+            category: "general".into(),
+            sensitivity: Sensitivity::Normal,
+            consent: Consent::Granted,
+            confidence: honest.value,
+            confidence_basis: honest.basis.to_string(),
+            source_kind: Some("user".into()),
+            source_ref: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            expires_at: None,
+        };
+        let wire = serde_json::to_value(&preference).unwrap();
+        assert_eq!(wire["confidence"], serde_json::Value::Null);
+        assert_eq!(wire["confidence_basis"], json!(confidence::basis::UNMEASURED));
+        assert_ne!(wire["confidence"], json!(0.8));
+    }
+
+    /// Old serialized records without a basis field must still deserialize,
+    /// and their missing basis must never claim measurement.
+    #[test]
+    fn a_legacy_preference_without_a_basis_defaults_to_unmeasured() {
+        let legacy = json!({
+            "id": "pref-legacy",
+            "scope": "workspace",
+            "subject": "user",
+            "key": "language",
+            "value": "Rust",
+            "category": "general",
+            "sensitivity": "normal",
+            "consent": "granted",
+            "confidence": 0.8,
+            "source_kind": "user",
+            "source_ref": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "expires_at": null
+        });
+        let decoded: MemoryPreference = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.confidence_basis, confidence::basis::UNMEASURED);
     }
 }
