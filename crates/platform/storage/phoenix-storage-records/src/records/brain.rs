@@ -36,5 +36,7 @@ pub struct NewBrainProposal {
     pub diff: Option<String>,
     pub rationale: String,
     pub evidence_refs: Vec<String>,
-    pub confidence: f64,
+    /// DL-05: a caller-omitted confidence stays `None`; it must never be
+    /// replaced by a neutral 0.5 and presented as measured evidence.
+    pub confidence: Option<f64>,
 }

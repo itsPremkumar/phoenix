@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use phoenix_memory::brain::safety::WriteOptions;
+use phoenix_memory::epistemics::CallerConfidence;
 use phoenix_storage_surrealdb::NewBrainProposal;
 
 use phoenix_api_kernel::AppState;
@@ -233,10 +234,23 @@ async fn list_proposals(
     .into_response()
 }
 
+/// DL-05: build the create response from the caller's honesty envelope. An
+/// omitted confidence stays `null` with an explicit basis; it is never
+/// replaced by a neutral 0.5 and presented as a measured score.
+fn created_proposal_body(id: &str, status: &str, honest: CallerConfidence) -> serde_json::Value {
+    json!({
+        "id": id,
+        "status": status,
+        "confidence": honest.value,
+        "confidence_basis": honest.basis,
+    })
+}
+
 async fn create_proposal(
     State(state): State<AppState>,
     Json(body): Json<CreateProposal>,
 ) -> Response {
+    let honest = CallerConfidence::from_option(body.confidence);
     let proposal = match state
         .store
         .create_brain_proposal(NewBrainProposal {
@@ -246,7 +260,7 @@ async fn create_proposal(
             diff: body.diff,
             rationale: body.rationale,
             evidence_refs: body.evidence_refs,
-            confidence: body.confidence.unwrap_or(0.5),
+            confidence: honest.value,
             ..NewBrainProposal::default()
         })
         .await
@@ -262,7 +276,7 @@ async fn create_proposal(
     };
     (
         StatusCode::CREATED,
-        Json(json!({"id": proposal.id, "status": proposal.status})),
+        Json(created_proposal_body(&proposal.id, &proposal.status, honest)),
     )
         .into_response()
 }
@@ -298,5 +312,32 @@ async fn decide(state: AppState, proposal_id: String, decision: &str) -> Respons
             Json(json!({"error": error.to_string()})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DL-05 regression: a caller-omitted confidence is `null` with an
+    /// explicit basis, never a fabricated neutral 0.5 shown as measured.
+    #[test]
+    fn an_omitted_confidence_is_null_with_an_explicit_basis() {
+        let body = created_proposal_body("p-1", "pending", CallerConfidence::from_option(None));
+        assert_eq!(body["confidence"], serde_json::Value::Null);
+        assert_eq!(body["confidence_basis"], json!("caller_omitted"));
+    }
+
+    /// DL-05 regression: a caller-supplied confidence is preserved exactly
+    /// and labelled as supplied.
+    #[test]
+    fn a_supplied_confidence_is_preserved_with_an_explicit_basis() {
+        let body = created_proposal_body(
+            "p-1",
+            "pending",
+            CallerConfidence::from_option(Some(0.7)),
+        );
+        assert_eq!(body["confidence"], json!(0.7));
+        assert_eq!(body["confidence_basis"], json!("caller_supplied"));
     }
 }
