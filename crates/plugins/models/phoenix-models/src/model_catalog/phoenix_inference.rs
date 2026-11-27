@@ -14,7 +14,39 @@ use crate::model_catalog::cache::{CatalogCache, RefreshOptions};
 use crate::model_catalog::fetch::CatalogFetcher;
 use crate::model_catalog::transports;
 
-pub const PHOENIX_INFERENCE_BASE_URL: &str = "https://api.pinference.ai/api/v1";
+/// Last-resort hard-coded (HC) fallback endpoint.
+///
+/// This is *only* a documented default for deployments that supply no
+/// configuration. New code should resolve the endpoint with
+/// [`phoenix_inference_base_url`] or accept an explicit base URL.
+pub const PHOENIX_INFERENCE_BASE_URL_FALLBACK: &str = "https://api.pinference.ai/api/v1";
+
+/// Backwards-compatible alias for the HC fallback constant.
+///
+/// Kept so existing callers continue to compile; it is not a source of truth
+/// for live deployments.
+pub const PHOENIX_INFERENCE_BASE_URL: &str = PHOENIX_INFERENCE_BASE_URL_FALLBACK;
+
+/// Environment variable that overrides the Phoenix Inference endpoint.
+pub const PHOENIX_INFERENCE_BASE_URL_ENV: &str = "PHOENIX_INFERENCE_BASE_URL";
+
+/// Resolves the catalog endpoint from deployment configuration.
+///
+/// Precedence: the `PHOENIX_INFERENCE_BASE_URL` environment variable, then
+/// [`PHOENIX_INFERENCE_BASE_URL_FALLBACK`]. Empty/whitespace values are
+/// ignored, and a trailing slash is removed because callers append `/models`.
+#[must_use]
+pub fn phoenix_inference_base_url() -> String {
+    base_url_from(|key| std::env::var(key))
+}
+
+fn base_url_from(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> String {
+    lookup(PHOENIX_INFERENCE_BASE_URL_ENV)
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| PHOENIX_INFERENCE_BASE_URL_FALLBACK.to_string())
+}
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -336,6 +368,7 @@ pub fn build_phoenix_inference_models(
         .map(|model| (model.id.to_ascii_lowercase(), model))
         .collect();
     let mut models = Vec::with_capacity(entries.len());
+    let base_url = phoenix_inference_base_url();
     for entry in entries {
         if !include_private && is_private_phoenix_inference_model_id(&entry.id) {
             continue;
@@ -421,7 +454,7 @@ pub fn build_phoenix_inference_models(
                 .unwrap_or_else(|| entry.id.clone()),
             api: "openai-completions".into(),
             provider: "phoenix-inference".into(),
-            base_url: PHOENIX_INFERENCE_BASE_URL.into(),
+            base_url: base_url.clone(),
             reasoning: entry
                 .reasoning
                 .or_else(|| template.map(|t| t.reasoning))
@@ -494,7 +527,7 @@ impl PhoenixInferenceCatalog {
             });
         Self {
             cache: CatalogCache::new(
-                &format!("{PHOENIX_INFERENCE_BASE_URL}/models"),
+                &format!("{}/models", phoenix_inference_base_url()),
                 cache_path,
                 Arc::new(CatalogFetcher::with_limits(
                     crate::model_catalog::fetch::FETCH_TIMEOUT,
@@ -594,6 +627,49 @@ mod tests {
 
     fn payload(ids: &[&str]) -> serde_json::Value {
         json!({"data": ids.iter().map(|id| wire_entry(id, 1.0, 2.0)).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn endpoint_comes_from_the_environment_when_configured() {
+        let _guard = env_lock::lock_env([(
+            PHOENIX_INFERENCE_BASE_URL_ENV,
+            Some("https://gateway.example/api/v1/"),
+        )]);
+        assert_eq!(
+            phoenix_inference_base_url(),
+            "https://gateway.example/api/v1",
+            "a configured endpoint wins and a trailing slash is normalized"
+        );
+    }
+
+    #[test]
+    fn endpoint_falls_back_when_unconfigured() {
+        let _guard = env_lock::lock_env([(PHOENIX_INFERENCE_BASE_URL_ENV, None::<&str>)]);
+        assert_eq!(
+            phoenix_inference_base_url(),
+            PHOENIX_INFERENCE_BASE_URL_FALLBACK
+        );
+    }
+
+    #[test]
+    fn endpoint_falls_back_when_configured_value_is_blank() {
+        let _guard = env_lock::lock_env([(PHOENIX_INFERENCE_BASE_URL_ENV, Some("   "))]);
+        assert_eq!(
+            phoenix_inference_base_url(),
+            PHOENIX_INFERENCE_BASE_URL_FALLBACK
+        );
+    }
+
+    #[test]
+    fn built_models_use_the_configured_endpoint() {
+        let _guard = env_lock::lock_env([(
+            PHOENIX_INFERENCE_BASE_URL_ENV,
+            Some("https://gateway.example/api/v1"),
+        )]);
+        let built =
+            build_phoenix_inference_models(&[], &[route_entry("vendor/new")], false, Some(0))
+                .expect("built");
+        assert_eq!(built[0].base_url, "https://gateway.example/api/v1");
     }
 
     #[test]

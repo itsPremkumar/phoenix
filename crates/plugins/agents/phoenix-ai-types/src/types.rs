@@ -166,9 +166,28 @@ pub fn zero_model_cost() -> ModelCost {
     }
 }
 
+/// Returns an empty, **unreported** usage.
+///
+/// The zero counters are placeholders for "no provider usage was reported",
+/// not an observation that the provider billed zero tokens. Call sites that
+/// decoded a real provider usage object must mark it with
+/// [`Usage::reported`] instead.
 #[must_use]
 pub fn zeroed_usage() -> Usage {
     Usage::default()
+}
+
+#[cfg(test)]
+mod usage_marker_tests {
+    use super::{zeroed_usage, Usage};
+
+    #[test]
+    fn zeroed_usage_is_unknown_rather_than_measured_zero() {
+        let usage = zeroed_usage();
+        assert_eq!(usage.input, 0);
+        assert!(!usage.was_reported());
+        assert!(!Usage::zero().was_reported());
+    }
 }
 
 #[must_use]

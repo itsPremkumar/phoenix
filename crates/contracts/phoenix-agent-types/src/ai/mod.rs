@@ -438,9 +438,21 @@ pub struct Usage {
     #[serde(rename = "totalTokens")]
     pub total_tokens: u64,
     pub cost: UsageCost,
+    /// Distinguishes "the provider reported these counters" from "no usage
+    /// was reported, so the counters happen to be zero".
+    ///
+    /// Serde defaults this to `false` (unknown / not reported). Only real
+    /// provider parsing sites should set it to `true`; synthesized zeros must
+    /// never be presented as measurements.
+    #[serde(default)]
+    pub usage_reported: bool,
 }
 
 impl Usage {
+    /// An explicitly empty, **unreported** usage.
+    ///
+    /// The zero counters here are placeholders, not an observation that the
+    /// provider billed zero tokens.
     #[must_use]
     pub const fn zero() -> Self {
         Self {
@@ -456,7 +468,24 @@ impl Usage {
                 cache_write: JsNumber(0.0),
                 total: JsNumber(0.0),
             },
+            usage_reported: false,
         }
+    }
+
+    /// Marks these counters as a genuine provider observation.
+    ///
+    /// Call this only at a site that actually decoded a provider usage object.
+    #[must_use]
+    pub fn reported(mut self) -> Self {
+        self.usage_reported = true;
+        self
+    }
+
+    /// Whether a provider actually reported these counters (as opposed to
+    /// them being zeroed placeholders).
+    #[must_use]
+    pub const fn was_reported(&self) -> bool {
+        self.usage_reported
     }
 }
 
@@ -806,3 +835,40 @@ pub fn supports_fast_mode(model: &Model) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod usage_reported_tests {
+    use super::Usage;
+
+    #[test]
+    fn a_usage_without_the_marker_is_unknown_not_measured_zero() {
+        let usage: Usage = serde_json::from_str(
+            r#"{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,
+                "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}"#,
+        )
+        .expect("legacy usage payload deserializes");
+        assert!(!usage.usage_reported);
+        assert!(!usage.was_reported());
+    }
+
+    #[test]
+    fn a_reported_zero_is_distinct_from_an_unreported_zero() {
+        let unreported = Usage::zero();
+        let reported = Usage::zero().reported();
+        assert_ne!(
+            unreported, reported,
+            "the marker is part of the observation"
+        );
+        assert_eq!(unreported.total_tokens, reported.total_tokens);
+        assert!(!unreported.was_reported());
+        assert!(reported.was_reported());
+    }
+
+    #[test]
+    fn the_marker_round_trips_through_serde_as_usage_reported() {
+        let json = serde_json::to_string(&Usage::zero().reported()).expect("serializes");
+        assert!(json.contains("\"usageReported\":true"), "{json}");
+        let back: Usage = serde_json::from_str(&json).expect("deserializes");
+        assert!(back.was_reported());
+    }
+}

@@ -85,19 +85,26 @@ pub fn is_free_model(id: &str) -> bool {
         .any(|marker| id.contains(marker))
 }
 
-pub fn price_usage(usage: &Usage, cost: &ModelCost) -> f64 {
+/// Prices a usage record, returning `None` when the price is unknown.
+///
+/// A provider-reported value is trusted only when it is finite and
+/// non-negative. Invalid reports (NaN, infinities, negative amounts) are
+/// discarded rather than silently passed along as a measurement: unknown must
+/// stay unknown instead of turning into a fabricated zero or a made-up number.
+pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
     if let Some(reported) = usage.reported_cost_usd {
-        return reported;
+        return (reported.is_finite() && reported >= 0.0).then_some(reported);
     }
     if cost.is_free() {
-        return 0.0;
+        return Some(0.0);
     }
     let cached = usage.cached_input_tokens.unwrap_or(0);
     let fresh = usage.input_tokens.saturating_sub(cached) as f64;
     let cached = cached as f64;
-    (fresh / 1_000_000.0) * cost.input_per_million
+    let computed = (fresh / 1_000_000.0) * cost.input_per_million
         + (cached / 1_000_000.0) * cost.cache_read_per_million
-        + (usage.output_tokens as f64 / 1_000_000.0) * cost.output_per_million
+        + (usage.output_tokens as f64 / 1_000_000.0) * cost.output_per_million;
+    (computed.is_finite() && computed >= 0.0).then_some(computed)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,17 +117,32 @@ impl RunCost {
         Self { micros: 0 }
     }
 
-    pub fn from_usd(usd: f64) -> Self {
-        if !usd.is_finite() || usd <= 0.0 {
-            return Self::zero();
+    /// Converts a *known* USD amount into micros.
+    ///
+    /// Returns `None` for NaN, infinities, negative amounts and amounts too
+    /// large to represent. Unknown/invalid input is never silently converted
+    /// into [`RunCost::zero()`], which means "measured zero", not "unknown".
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn from_usd(usd: f64) -> Option<Self> {
+        if !usd.is_finite() || usd < 0.0 {
+            return None;
         }
-        Self {
-            micros: (usd * 1_000_000.0).round() as u64,
+        let micros = (usd * 1_000_000.0).round();
+        if !micros.is_finite() || micros < 0.0 || micros > u64::MAX as f64 {
+            return None;
         }
+        Some(Self {
+            micros: micros as u64,
+        })
     }
 
-    pub fn from_usage(usage: &Usage, cost: &ModelCost) -> Self {
-        Self::from_usd(price_usage(usage, cost))
+    /// Prices a usage record while keeping an unknown price unknown.
+    pub fn from_usage(usage: &Usage, cost: &ModelCost) -> Option<Self> {
+        price_usage(usage, cost).and_then(Self::from_usd)
     }
 
     pub fn micros(&self) -> u64 {
@@ -228,7 +250,8 @@ mod tests {
             cached_input_tokens: Some(500_000),
             ..Default::default()
         };
-        assert!((price_usage(&usage, &cost) - 1.65).abs() < 1e-9);
+        let priced = price_usage(&usage, &cost).expect("a known price");
+        assert!((priced - 1.65).abs() < 1e-9);
     }
 
     #[test]
@@ -240,7 +263,8 @@ mod tests {
             reported_cost_usd: Some(1.23),
             ..Default::default()
         };
-        assert!((price_usage(&usage, &cost) - 1.23).abs() < 1e-9);
+        let priced = price_usage(&usage, &cost).expect("a known price");
+        assert!((priced - 1.23).abs() < 1e-9);
     }
 
     #[test]
@@ -251,14 +275,14 @@ mod tests {
             output_tokens: 10_000_000,
             ..Default::default()
         };
-        assert_eq!(price_usage(&usage, &cost), 0.0);
+        assert_eq!(price_usage(&usage, &cost), Some(0.0));
     }
 
     #[test]
     fn a_cost_is_formatted_without_scientific_notation() {
-        assert_eq!(RunCost::from_usd(1.5).format_usd(), "$1.50");
-        assert_eq!(RunCost::from_usd(0.0).format_usd(), "$0.00");
-        let tiny = RunCost::from_usd(0.000002).format_usd();
+        assert_eq!(RunCost::from_usd(1.5).expect("known").format_usd(), "$1.50");
+        assert_eq!(RunCost::from_usd(0.0).expect("known").format_usd(), "$0.00");
+        let tiny = RunCost::from_usd(0.000002).expect("known").format_usd();
         assert!(
             !tiny.contains('e'),
             "a cost must not be in scientific notation: {tiny}"
@@ -270,15 +294,32 @@ mod tests {
     fn costs_add_without_drifting() {
         let mut total = RunCost::zero();
         for _ in 0..1_000 {
-            total.add(RunCost::from_usd(0.000_001));
+            total.add(RunCost::from_usd(0.000_001).expect("known"));
         }
         assert_eq!(total.micros(), 1_000);
     }
 
     #[test]
-    fn a_negative_or_nan_cost_is_zero() {
-        assert_eq!(RunCost::from_usd(-1.0).micros(), 0);
-        assert_eq!(RunCost::from_usd(f64::NAN).micros(), 0);
-        assert_eq!(RunCost::from_usd(f64::INFINITY).micros(), 0);
+    fn an_invalid_usd_amount_is_unknown_not_zero() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(RunCost::from_usd(invalid), None, "{invalid}");
+        }
+        assert_eq!(RunCost::from_usd(0.0), Some(RunCost::zero()));
+        assert_eq!(RunCost::from_usd(f64::MAX), None, "overflow is unknown");
+    }
+
+    #[test]
+    fn an_invalid_reported_cost_is_unknown_not_measured() {
+        let cost = model_cost("gpt-4o");
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let usage = Usage {
+                input_tokens: 1_000_000,
+                output_tokens: 1_000_000,
+                reported_cost_usd: Some(invalid),
+                ..Default::default()
+            };
+            assert_eq!(price_usage(&usage, &cost), None, "{invalid}");
+            assert_eq!(RunCost::from_usage(&usage, &cost), None, "{invalid}");
+        }
     }
 }

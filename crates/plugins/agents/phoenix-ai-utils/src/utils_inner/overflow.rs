@@ -69,7 +69,10 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
         }
     }
 
-    if let Some(context_window) = context_window {
+    // Token counters are only evidence when a provider actually reported
+    // them. A synthesized `Usage::zero()` must not be read as a measured
+    // zero-token request (the "provider did not report usage" case).
+    if let Some(context_window) = context_window.filter(|_| message.usage.was_reported()) {
         if message.stop_reason == StopReason::Stop {
             let input_tokens = message.usage.input + message.usage.cache_read;
             if input_tokens > context_window {
@@ -115,7 +118,7 @@ fn content_text(message: &AssistantMessage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Usage, UsageCost};
+    use crate::types::Usage;
     use serde_json::Map;
 
     fn message(
@@ -145,9 +148,20 @@ mod tests {
             input,
             output,
             cache_read,
-            cache_write: 0,
             total_tokens: input + output + cache_read,
-            cost: UsageCost::default(),
+            ..Usage::default()
+        }
+        // These fixtures simulate a provider that did report its counters.
+        .reported()
+    }
+
+    fn unreported_usage(input: u64, output: u64, cache_read: u64) -> Usage {
+        Usage {
+            input,
+            output,
+            cache_read,
+            total_tokens: input + output + cache_read,
+            ..Usage::default()
         }
     }
 
@@ -212,5 +226,33 @@ mod tests {
     fn normal_success_is_not_overflow() {
         let m = message(StopReason::Stop, None, usage(100, 10, 0));
         assert!(!is_context_overflow(&m, Some(100_000)));
+    }
+
+    #[test]
+    fn unreported_counters_are_not_evidence_of_overflow() {
+        // Even if counters happen to be populated, an unreported Usage is not
+        // a provider observation and must not drive the token heuristics.
+        let m = message(StopReason::Stop, None, unreported_usage(100_001, 10, 0));
+        assert!(!is_context_overflow(&m, Some(100_000)));
+
+        let m = message(StopReason::Length, None, unreported_usage(99_500, 0, 0));
+        assert!(!is_context_overflow(&m, Some(100_000)));
+    }
+
+    #[test]
+    fn an_unreported_zero_usage_is_not_a_measurement() {
+        let m = message(StopReason::Length, None, Usage::zero());
+        assert!(!m.usage.was_reported());
+        assert!(!is_context_overflow(&m, Some(1)));
+    }
+
+    #[test]
+    fn error_text_still_detects_overflow_without_reported_usage() {
+        let m = message(
+            StopReason::Error,
+            Some("prompt is too long: 213462 tokens > 200000 maximum"),
+            Usage::zero(),
+        );
+        assert!(is_context_overflow(&m, None));
     }
 }
