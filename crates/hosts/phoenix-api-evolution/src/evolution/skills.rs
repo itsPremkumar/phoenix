@@ -111,10 +111,17 @@ pub fn router() -> Router<AppState> {
 
 async fn require_skills_permission(
     axum::Extension(state): axum::Extension<AppState>,
-    principal: phoenix_security::identity::Principal,
     request: Request,
     next: Next,
 ) -> Response {
+    // `Principal` implements `FromRequestParts<AppState>` only, while
+    // `from_fn` middlewares run with state `()`. The auth layer has already
+    // placed the principal in the request extensions, so read it there.
+    let principal = request
+        .extensions()
+        .get::<phoenix_security::identity::Principal>()
+        .cloned()
+        .unwrap_or_else(phoenix_security::identity::Principal::anonymous);
     let action = if matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
