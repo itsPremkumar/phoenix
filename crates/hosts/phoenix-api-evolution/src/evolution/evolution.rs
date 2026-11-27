@@ -9,12 +9,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService,
-    EvolutionTarget, TargetKind,
+    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionError,
+    EvolutionService, EvolutionTarget, TargetKind,
 };
 use phoenix_skills::default_skill_dirs;
 
-use phoenix_api_kernel::{memory_owner_for_principal, AppState};
+use phoenix_api_kernel::{memory_owner_for_principal, phoenix_error, AppState};
 use phoenix_security::identity::Principal;
 
 pub fn router() -> Router<AppState> {
@@ -25,6 +25,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/evolution/targets", get(list_targets))
         .route("/api/evolution/config", get(get_config))
+        .route(
+            "/api/evolution/generations/summary",
+            get(get_generations_summary),
+        )
         .route("/api/evolution/versions", get(list_versions))
         .route("/api/evolution/{experiment_id}", get(get_experiment))
         .route(
@@ -268,6 +272,31 @@ async fn get_config(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
+/// Real generation counts from the evolution registry/scheduler. The plugin
+/// router has no host state, so this API surface exposes the same numbers.
+async fn get_generations_summary(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    const EXPERIMENT_LIMIT: usize = 200;
+    match service(&state, &principal)
+        .generations_summary(EXPERIMENT_LIMIT)
+        .await
+    {
+        Ok(summary) => Json(json!({
+            "active_candidates": summary.active_candidates,
+            "promoted_variants": summary.promoted_variants,
+            "running_jobs": summary.running_jobs,
+            "max_concurrent_jobs": summary.max_concurrent_jobs,
+        }))
+        .into_response(),
+        Err(error) => api_error(
+            StatusCode::BAD_GATEWAY,
+            format!("the evolution registry could not be read: {error}"),
+        ),
+    }
+}
+
 async fn list_experiments(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
@@ -498,6 +527,12 @@ async fn start_evolution(
         .await
     {
         Ok(outcome) => outcome,
+        Err(error @ EvolutionError::BudgetExhausted(_)) => {
+            return phoenix_error(error.into());
+        }
+        Err(error @ EvolutionError::TargetBusy { .. }) => {
+            return api_error(StatusCode::CONFLICT, &error.to_string());
+        }
         Err(error) => {
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,

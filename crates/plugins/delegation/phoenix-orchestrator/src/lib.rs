@@ -584,6 +584,8 @@ pub struct WorkerSummary {
     pub tasks_cancelled: u64,
     pub attempts_failed: u64,
     pub claim_errors: u64,
+    /// Parked low-risk tasks resolved by the bounded auto-review sweep.
+    pub tasks_auto_reviewed: u64,
 }
 
 const CLAIM_BACKOFF_FLOOR_MS: u64 = 50;
@@ -611,6 +613,95 @@ enum ClaimOutcome {
     Cancelled,
 }
 
+/// Policy for the bounded auto-review of tasks parked in `verifying`.
+///
+/// Defaults are deliberately conservative: each task must opt in explicitly,
+/// the sweep waits at least 15 minutes after the park event, and never retries
+/// an auto-review more than twice for the same task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoReviewConfig {
+    /// Enable the sweep. Default: `true`, but every task must still opt in
+    /// through the explicit `auto_review` evidence marker.
+    pub enabled: bool,
+    /// Minimum seconds between the park event and auto-review. Default: `900`.
+    pub min_age_secs: u64,
+    /// Maximum auto-review attempts per task. Default: `2`.
+    pub max_attempts: u32,
+}
+
+impl Default for AutoReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_age_secs: AUTO_REVIEW_DEFAULT_MIN_AGE_SECS,
+            max_attempts: AUTO_REVIEW_DEFAULT_MAX_ATTEMPTS,
+        }
+    }
+}
+
+impl AutoReviewConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !(AUTO_REVIEW_MIN_AGE_FLOOR_SECS..=AUTO_REVIEW_MIN_AGE_CEILING_SECS)
+            .contains(&self.min_age_secs)
+        {
+            return Err(PhoenixError::Config(format!(
+                "orchestrator.auto_review.min_age_secs must be {AUTO_REVIEW_MIN_AGE_FLOOR_SECS}..={AUTO_REVIEW_MIN_AGE_CEILING_SECS}"
+            )));
+        }
+        if self.max_attempts > AUTO_REVIEW_MAX_ATTEMPTS_CEILING {
+            return Err(PhoenixError::Config(format!(
+                "orchestrator.auto_review.max_attempts must not exceed {AUTO_REVIEW_MAX_ATTEMPTS_CEILING}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+const AUTO_REVIEW_DEFAULT_MIN_AGE_SECS: u64 = 900;
+const AUTO_REVIEW_DEFAULT_MAX_ATTEMPTS: u32 = 2;
+const AUTO_REVIEW_MIN_AGE_FLOOR_SECS: u64 = 60;
+const AUTO_REVIEW_MIN_AGE_CEILING_SECS: u64 = 86_400;
+const AUTO_REVIEW_MAX_ATTEMPTS_CEILING: u32 = 10;
+/// Reviewer identity recorded in the durable task-event journal.
+pub const AUTO_REVIEW_REVIEWER: &str = "phoenix.auto-review";
+const AUTO_REVIEW_BATCH_LIMIT: usize = 64;
+const AUTO_REVIEW_EVENT_LIMIT: usize = 256;
+
+/// A parked task is eligible only when the verification report *explicitly*
+/// opts in with `{"auto_review":{"eligible":true,"risk":"low"}}`.
+///
+/// Any missing field, unexpected type or higher risk fails closed. A failed
+/// acceptance without this marker is never auto-accepted.
+pub fn auto_review_eligible(report: &Value) -> bool {
+    let Some(policy) = report.get("auto_review").and_then(Value::as_object) else {
+        return false;
+    };
+    policy.get("eligible").and_then(Value::as_bool) == Some(true)
+        && policy.get("risk").and_then(Value::as_str) == Some("low")
+}
+
+fn auto_review_attempts(events: &[phoenix_storage_surrealdb::TaskEventRow]) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            if event.kind != "task.review_resolved"
+                && event.kind != "task.auto_review_attempt"
+            {
+                return false;
+            }
+            // An unparsable detail is counted conservatively so a corrupt
+            // journal can never reset the retry budget.
+            match serde_json::from_str::<Value>(&event.detail) {
+                Ok(detail) => {
+                    detail.get("reviewer").and_then(Value::as_str)
+                        == Some(AUTO_REVIEW_REVIEWER)
+                }
+                Err(_) => true,
+            }
+        })
+        .count()
+}
+
 #[derive(Clone)]
 pub struct TaskScheduler {
     tasks: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
@@ -619,6 +710,7 @@ pub struct TaskScheduler {
     lease_duration: Duration,
     guardian: Option<std::sync::Arc<dyn GuardianReviewer>>,
     collaboration: CollaborationMode,
+    auto_review: AutoReviewConfig,
     /// Test-only injection point for a transient `claim_next_task` failure.
     #[cfg(test)]
     pub(crate) claim_failures: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -641,6 +733,7 @@ impl TaskScheduler {
             lease_duration,
             guardian: None,
             collaboration: CollaborationMode::default(),
+            auto_review: AutoReviewConfig::default(),
             #[cfg(test)]
             claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
@@ -666,9 +759,22 @@ impl TaskScheduler {
             lease_duration,
             guardian: None,
             collaboration: CollaborationMode::default(),
+            auto_review: AutoReviewConfig::default(),
             #[cfg(test)]
             claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
+    }
+
+    /// Enable the policy-gated auto-review sweep. Validation happens here and
+    /// again on every sweep so an invalid policy can never widen the gate.
+    pub fn with_auto_review(mut self, config: AutoReviewConfig) -> Result<Self> {
+        config.validate()?;
+        self.auto_review = config;
+        Ok(self)
+    }
+
+    pub fn auto_review_config(&self) -> AutoReviewConfig {
+        self.auto_review
     }
 
     pub fn with_collaboration(mut self, mode: CollaborationMode) -> Self {
@@ -736,6 +842,127 @@ impl TaskScheduler {
         self.tasks
             .complete_task_claim(task_id, worker_id, result, &verification_evidence)
             .await
+    }
+
+    /// Resolve low-risk tasks that have been parked in `verifying` past the
+    /// configured window. Every task must opt in explicitly in the parked
+    /// verification report; unknown evidence, unparsable timestamps and
+    /// exhausted retry budgets are all skipped (fail closed).
+    ///
+    /// Returns the number of tasks accepted by the durable review API.
+    pub async fn auto_review_stuck_tasks(&self) -> Result<u64> {
+        if !self.auto_review.enabled {
+            return Ok(0);
+        }
+        self.auto_review.validate()?;
+        let tasks = self
+            .tasks
+            .list_tasks_by_state(
+                phoenix_core::TaskState::Verifying,
+                AUTO_REVIEW_BATCH_LIMIT,
+            )
+            .await?;
+        let mut reviewed = 0u64;
+        let now = chrono::Utc::now();
+        for task in tasks {
+            // A still-owned task is not stuck; it is being worked or reviewed.
+            if task.owner_agent.is_some() {
+                continue;
+            }
+            let Ok(task_id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let Ok(events) = self
+                .tasks
+                .list_task_events(task_id, AUTO_REVIEW_EVENT_LIMIT)
+                .await
+            else {
+                continue;
+            };
+            let Some(parked) = events
+                .iter()
+                .rev()
+                .find(|event| event.kind == "task.awaiting_verification")
+            else {
+                continue;
+            };
+            let detail = serde_json::from_str::<Value>(&parked.detail).unwrap_or_default();
+            // Only the evidence attached to the most recent park event counts.
+            let Some(report) = detail.get("verification_report") else {
+                continue;
+            };
+            if !auto_review_eligible(report) {
+                continue;
+            }
+            let Ok(parked_at) = chrono::DateTime::parse_from_rfc3339(&parked.created_at) else {
+                continue;
+            };
+            let age_secs = now
+                .signed_duration_since(parked_at.with_timezone(&chrono::Utc))
+                .num_seconds();
+            if age_secs < self.auto_review.min_age_secs as i64 {
+                continue;
+            }
+            let attempts = auto_review_attempts(&events);
+            if attempts >= self.auto_review.max_attempts as usize {
+                continue;
+            }
+            let evidence = serde_json::json!({
+                "kind": "auto_review",
+                "policy": {"eligible": true, "risk": "low"},
+                "parked_event": parked.id,
+                "task_age_secs": age_secs,
+                "auto_review_attempt": attempts + 1,
+            });
+            let reason = format!(
+                "explicit low-risk auto-review after {age_secs}s (attempt {} of {})",
+                attempts + 1,
+                self.auto_review.max_attempts
+            );
+            match self
+                .tasks
+                .resolve_task_review(
+                    task_id,
+                    phoenix_storage_surrealdb::TaskReviewDecision::Accept,
+                    AUTO_REVIEW_REVIEWER,
+                    &reason,
+                    &evidence,
+                )
+                .await
+            {
+                Ok(phoenix_core::TaskState::Completed) => {
+                    reviewed = reviewed.saturating_add(1);
+                    tracing::info!(task_id = %task_id, %reason, "auto-reviewed a parked low-risk task");
+                }
+                Ok(next) => tracing::warn!(task_id = %task_id, state = next.as_str(),
+                    "auto-review did not complete a parked task"),
+                Err(error) => {
+                    // Journal the failed attempt so the retry budget also
+                    // covers repeated durable API failures, not just success.
+                    let _ = self
+                        .tasks
+                        .append_task_event(&phoenix_storage_surrealdb::TaskEventRow {
+                            id: phoenix_core::EventId::new().simple(),
+                            task_id: task_id.to_string(),
+                            seq: 0,
+                            kind: "task.auto_review_attempt".into(),
+                            from_state: Some(phoenix_core::TaskState::Verifying.as_str().into()),
+                            to_state: Some(phoenix_core::TaskState::Verifying.as_str().into()),
+                            worker_id: Some(AUTO_REVIEW_REVIEWER.into()),
+                            detail: serde_json::json!({
+                                "reviewer": AUTO_REVIEW_REVIEWER,
+                                "error": truncate_chars(&error.to_string(), 512),
+                            })
+                            .to_string(),
+                            created_at: chrono::Utc::now().to_rfc3339(),
+                        })
+                        .await;
+                    tracing::warn!(task_id = %task_id, %error,
+                        "durable auto-review was rejected; the task stays parked");
+                }
+            }
+        }
+        Ok(reviewed)
     }
 
     pub async fn execute_claimed_task(
@@ -846,6 +1073,13 @@ impl TaskScheduler {
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
+            match self.auto_review_stuck_tasks().await {
+                Ok(reviewed) => {
+                    summary.tasks_auto_reviewed = summary.tasks_auto_reviewed.saturating_add(reviewed)
+                }
+                Err(error) => tracing::warn!(%error,
+                    "auto-review sweep was skipped after a policy or repository error"),
+            }
             while !worker_shutdown.is_cancelled() && tasks.len() < self.max_concurrency {
                 match self.claim(&worker_id).await {
                     Err(error) => {
@@ -2406,5 +2640,241 @@ mod tests {
         let summary = worker.await.unwrap().unwrap();
         assert_eq!(summary.claim_errors, 1);
         assert_eq!(summary.tasks_completed, 1);
+    }
+
+    use phoenix_storage_surrealdb::{TaskEventRow, TaskRepository};
+
+    async fn parked_verifying_task(store: &Store, report: Value, created_at: &str) -> TaskId {
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                title: "Parked for review".into(),
+                state: TaskState::Verifying.as_str().into(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                ..TaskRow::default()
+            })
+            .await
+            .unwrap();
+        store
+            .append_task_event(&TaskEventRow {
+                id: phoenix_core::EventId::new().simple(),
+                task_id: task_id.to_string(),
+                seq: 0,
+                kind: "task.awaiting_verification".into(),
+                from_state: Some(TaskState::Running.as_str().into()),
+                to_state: Some(TaskState::Verifying.as_str().into()),
+                worker_id: Some("test-worker".into()),
+                detail: serde_json::json!({
+                    "result": "the worker reported a result",
+                    "verification_report": report,
+                })
+                .to_string(),
+                created_at: created_at.to_string(),
+            })
+            .await
+            .unwrap();
+        task_id
+    }
+
+    #[test]
+    fn auto_review_policy_requires_explicit_low_risk_eligibility() {
+        assert!(auto_review_eligible(&serde_json::json!({
+            "auto_review": {"eligible": true, "risk": "low"}
+        })));
+        assert!(!auto_review_eligible(&serde_json::json!({
+            "passed": false,
+            "refusal_reason": "acceptance criteria were not evaluated"
+        })));
+        assert!(!auto_review_eligible(&serde_json::json!({
+            "auto_review": {"eligible": true, "risk": "high"}
+        })));
+        assert!(!auto_review_eligible(&serde_json::json!({
+            "auto_review": {"eligible": false, "risk": "low"}
+        })));
+        assert!(!auto_review_eligible(&serde_json::json!({
+            "auto_review": "eligible"
+        })));
+    }
+
+    #[test]
+    fn auto_review_defaults_are_conservative_and_validated() {
+        let config = AutoReviewConfig::default();
+        assert!(config.enabled);
+        assert_eq!(config.min_age_secs, 900);
+        assert_eq!(config.max_attempts, 2);
+        config.validate().unwrap();
+        assert!(AutoReviewConfig {
+            min_age_secs: 10,
+            ..config
+        }
+        .validate()
+        .is_err());
+        assert!(AutoReviewConfig {
+            max_attempts: 100,
+            ..config
+        }
+        .validate()
+        .is_err());
+    }
+
+    async fn review_scheduler(store: &Store, config: AutoReviewConfig) -> TaskScheduler {
+        TaskScheduler::with_repository(
+            std::sync::Arc::new(store.clone()),
+            1,
+            Duration::from_secs(6),
+        )
+        .unwrap()
+        .with_auto_review(config)
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn explicit_low_risk_auto_review_completes_an_old_parked_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("auto-review-eligible.db")).unwrap();
+        let task_id = parked_verifying_task(
+            &store,
+            serde_json::json!({
+                "passed": false,
+                "auto_review": {"eligible": true, "risk": "low"}
+            }),
+            "2020-01-01T00:00:00Z",
+        )
+        .await;
+        let scheduler = review_scheduler(
+            &store,
+            AutoReviewConfig {
+                enabled: true,
+                ..AutoReviewConfig::default()
+            },
+        )
+        .await;
+
+        assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 1);
+        assert_eq!(store.get_task(task_id).await.unwrap().unwrap().state, "completed");
+        let events = store.list_task_events(task_id, 20).await.unwrap();
+        assert!(events.iter().any(|event| {
+            event.kind == "task.review_resolved"
+                && event.detail.contains(AUTO_REVIEW_REVIEWER)
+                && event.detail.contains("\"decision\":\"accept\"")
+        }));
+    }
+
+    #[tokio::test]
+    async fn failed_acceptance_without_eligibility_is_never_auto_accepted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("auto-review-ineligible.db")).unwrap();
+        let task_id = parked_verifying_task(
+            &store,
+            serde_json::json!({
+                "criteria": [{"criterion": "the result meets the goal", "verdict": "unverified"}],
+                "passed": false,
+                "refusal_reason": "acceptance criteria were not all evaluated"
+            }),
+            "2020-01-01T00:00:00Z",
+        )
+        .await;
+        let scheduler = review_scheduler(
+            &store,
+            AutoReviewConfig {
+                enabled: true,
+                ..AutoReviewConfig::default()
+            },
+        )
+        .await;
+
+        assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 0);
+        assert_eq!(store.get_task(task_id).await.unwrap().unwrap().state, "verifying");
+    }
+
+    #[tokio::test]
+    async fn auto_review_respects_the_age_window_and_retry_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("auto-review-bounds.db")).unwrap();
+        let eligible = serde_json::json!({"auto_review": {"eligible": true, "risk": "low"}});
+        let recent = parked_verifying_task(
+            &store,
+            eligible.clone(),
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .await;
+        let exhausted = parked_verifying_task(&store, eligible, "2020-01-01T00:00:00Z").await;
+        store
+            .append_task_event(&TaskEventRow {
+                id: phoenix_core::EventId::new().simple(),
+                task_id: exhausted.to_string(),
+                seq: 0,
+                kind: "task.review_resolved".into(),
+                from_state: Some(TaskState::Verifying.as_str().into()),
+                to_state: Some(TaskState::Completed.as_str().into()),
+                worker_id: Some(AUTO_REVIEW_REVIEWER.into()),
+                detail: serde_json::json!({
+                    "decision": "accept",
+                    "reviewer": AUTO_REVIEW_REVIEWER,
+                })
+                .to_string(),
+                created_at: "2020-01-02T00:00:00Z".into(),
+            })
+            .await
+            .unwrap();
+        let scheduler = review_scheduler(
+            &store,
+            AutoReviewConfig {
+                enabled: true,
+                min_age_secs: 900,
+                max_attempts: 1,
+            },
+        )
+        .await;
+
+        assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 0);
+        assert_eq!(store.get_task(recent).await.unwrap().unwrap().state, "verifying");
+        assert_eq!(store.get_task(exhausted).await.unwrap().unwrap().state, "verifying");
+    }
+
+    #[tokio::test]
+    async fn the_worker_loop_runs_the_policy_gated_auto_review_sweep() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("auto-review-worker.db")).unwrap();
+        let task_id = parked_verifying_task(
+            &store,
+            serde_json::json!({"auto_review": {"eligible": true, "risk": "low"}}),
+            "2020-01-01T00:00:00Z",
+        )
+        .await;
+        let scheduler = review_scheduler(
+            &store,
+            AutoReviewConfig {
+                enabled: true,
+                ..AutoReviewConfig::default()
+            },
+        )
+        .await;
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "auto-review-worker",
+                    Duration::from_millis(20),
+                    shutdown,
+                    Arc::new(UnverifiedExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "completed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the auto-review sweep must complete the parked task");
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+        assert!(summary.tasks_auto_reviewed >= 1);
     }
 }

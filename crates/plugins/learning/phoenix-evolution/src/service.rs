@@ -1,6 +1,8 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use phoenix_models::ModelRouter;
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::candidate::{select_best, Candidate, CandidateState};
 use crate::config::{EvolutionConfig, EvolutionTarget, TargetKind};
@@ -9,6 +11,7 @@ use crate::engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionS
 use crate::error::{EvolutionError, Result};
 use crate::promotion::PromotionGate;
 use crate::registry::CandidateRegistry;
+use crate::scheduler::{EvolutionScheduler, JobHandle, JobState};
 use crate::skill;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +35,65 @@ pub struct RollbackResult {
     pub decided_by: String,
 }
 
+/// Real counts for the generations surface. Every field is read from the
+/// registry or the scheduler; no placeholder numbers are invented.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct GenerationsSummary {
+    pub active_candidates: usize,
+    pub promoted_variants: usize,
+    pub running_jobs: usize,
+    pub max_concurrent_jobs: usize,
+}
+
+static SCHEDULERS: OnceLock<Mutex<HashMap<usize, Arc<EvolutionScheduler>>>> = OnceLock::new();
+
+/// Process-wide scheduler for a configured concurrency limit. API handlers
+/// construct short-lived services, so the scheduler must outlive them to
+/// actually bound concurrent evolution runs.
+pub fn shared_scheduler(config: &EvolutionConfig) -> Arc<EvolutionScheduler> {
+    let limit = config.max_concurrent_jobs.max(1);
+    let schedulers = SCHEDULERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut schedulers = schedulers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    schedulers
+        .entry(limit)
+        .or_insert_with(|| Arc::new(EvolutionScheduler::new(limit)))
+        .clone()
+}
+
+/// Owns one bounded job slot and always records a terminal state, including
+/// on cancellation or an early error return.
+struct RunningJob {
+    scheduler: Arc<EvolutionScheduler>,
+    id: String,
+    target: String,
+    handle: JobHandle,
+    permit: OwnedSemaphorePermit,
+    finished: bool,
+}
+
+impl RunningJob {
+    fn finish(&mut self, state: JobState, error: Option<String>) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        self.scheduler.finish(&self.id, &self.target, state, error);
+    }
+}
+
+impl Drop for RunningJob {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finish(
+                JobState::Failed,
+                Some("the evolution job ended without a recorded outcome".into()),
+            );
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct EvolutionService {
     registry: CandidateRegistry,
@@ -39,6 +101,7 @@ pub struct EvolutionService {
     router: Option<ModelRouter>,
     generator: Option<Arc<dyn crate::generator::CandidateSource>>,
     base_bundle: Option<crate::bundles::Bundle>,
+    scheduler: Arc<EvolutionScheduler>,
 }
 
 impl EvolutionService {
@@ -48,12 +111,23 @@ impl EvolutionService {
         router: Option<ModelRouter>,
     ) -> Self {
         Self {
+            scheduler: shared_scheduler(&config),
             registry,
             config,
             router,
             generator: None,
             base_bundle: None,
         }
+    }
+
+    /// Inject a scheduler (used by embedders and tests to isolate job state).
+    pub fn with_scheduler(mut self, scheduler: Arc<EvolutionScheduler>) -> Self {
+        self.scheduler = scheduler;
+        self
+    }
+
+    pub fn scheduler(&self) -> Arc<EvolutionScheduler> {
+        self.scheduler.clone()
     }
 
     pub fn with_base_bundle(mut self, bundle: crate::bundles::Bundle) -> Self {
@@ -88,7 +162,59 @@ impl EvolutionService {
         self
     }
 
+    /// Start a run through the bounded scheduler. The semaphore slot is held
+    /// for the whole run and a terminal job state is always journaled.
     pub async fn start(
+        &self,
+        target: &EvolutionTarget,
+        baseline: &str,
+        source: DatasetSource,
+        golden: Option<&str>,
+        generated: Vec<crate::dataset::EvalExample>,
+        experiment_id: &str,
+    ) -> Result<EvolutionOutcome> {
+        let mut job = self.begin_job(target, experiment_id)?;
+        let result = self
+            .start_inner(
+                target,
+                baseline,
+                source,
+                golden,
+                generated,
+                experiment_id,
+            )
+            .await;
+        let (state, error) = match &result {
+            Ok(outcome) if outcome.stage == EvolutionStage::Failed => {
+                (JobState::Failed, outcome.error.clone())
+            }
+            Ok(_) => (JobState::Completed, None),
+            Err(EvolutionError::Cancelled) => (JobState::Cancelled, None),
+            Err(error) => (JobState::Failed, Some(error.to_string())),
+        };
+        job.finish(state, error);
+        result
+    }
+
+    fn begin_job(&self, target: &EvolutionTarget, experiment_id: &str) -> Result<RunningJob> {
+        self.config
+            .validate()
+            .map_err(|error| EvolutionError::Config(error.to_string()))?;
+        let permit = self.scheduler.try_acquire()?;
+        let id = experiment_id.to_string();
+        let job_target = target.key();
+        let handle = self.scheduler.claim(&id, &job_target)?;
+        Ok(RunningJob {
+            scheduler: self.scheduler.clone(),
+            id,
+            target: job_target,
+            handle,
+            permit,
+            finished: false,
+        })
+    }
+
+    async fn start_inner(
         &self,
         target: &EvolutionTarget,
         baseline: &str,
@@ -444,6 +570,40 @@ impl EvolutionService {
         })
     }
 
+    /// Count real candidates and promotions from the registry, bounded by an
+    /// explicit experiment limit. Used by the plugin generations surface
+    /// instead of hard-coded zeros.
+    pub async fn generations_summary(&self, experiment_limit: usize) -> Result<GenerationsSummary> {
+        let experiments = self
+            .registry
+            .store()
+            .list_evolution_experiments(None, None, experiment_limit.clamp(1, 200))
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        let mut active_candidates = 0usize;
+        let mut promoted_variants = 0usize;
+        for experiment in experiments {
+            for candidate in self.registry.candidates(&experiment.id).await? {
+                match candidate.state {
+                    CandidateState::Proposed
+                    | CandidateState::Evaluated
+                    | CandidateState::Selected
+                    | CandidateState::Approved => active_candidates += 1,
+                    CandidateState::Promoted => promoted_variants += 1,
+                    CandidateState::Rejected
+                    | CandidateState::Superseded
+                    | CandidateState::RolledBack => {}
+                }
+            }
+        }
+        Ok(GenerationsSummary {
+            active_candidates,
+            promoted_variants,
+            running_jobs: self.scheduler.running(),
+            max_concurrent_jobs: self.scheduler.max_concurrent(),
+        })
+    }
+
     pub async fn stage(&self, experiment_id: &str) -> Result<Option<EvolutionStage>> {
         Ok(self
             .registry
@@ -471,4 +631,76 @@ pub fn service_for(
     router: Option<ModelRouter>,
 ) -> EvolutionService {
     EvolutionService::new(CandidateRegistry::new(store), config, router)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_storage_surrealdb::Store;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn a_run_is_refused_when_the_configured_job_slots_are_held() {
+        let directory = tempdir().unwrap();
+        let store = Arc::new(Store::new(&directory.path().join("service-limit.db")).unwrap());
+        let config = EvolutionConfig {
+            max_concurrent_jobs: 1,
+            ..EvolutionConfig::default()
+        };
+        let service = EvolutionService::new(CandidateRegistry::new(store), config, None);
+        let _slot = service.scheduler().try_acquire().unwrap();
+        let target = EvolutionTarget::new(TargetKind::Prompt, "bounded");
+        let error = service
+            .start(
+                &target,
+                "the baseline",
+                DatasetSource::Synthetic,
+                None,
+                Vec::new(),
+                "exp-bounded",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, EvolutionError::BudgetExhausted(_)));
+        assert_eq!(service.scheduler().running(), 0);
+    }
+
+    #[tokio::test]
+    async fn generations_summary_reports_registry_counts() {
+        let directory = tempdir().unwrap();
+        let store = Arc::new(Store::new(&directory.path().join("service-summary.db")).unwrap());
+        let registry = CandidateRegistry::new(store);
+        let target = EvolutionTarget::new(TargetKind::Prompt, "summary");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        for id in ["cand-active", "cand-promoted", "cand-rejected"] {
+            let mut candidate = Candidate::proposed(
+                id,
+                "exp-1",
+                0,
+                TargetKind::Prompt,
+                "summary",
+                "a body",
+            );
+            if id == "cand-rejected" {
+                candidate.state = CandidateState::Rejected;
+            }
+            if id == "cand-promoted" {
+                candidate.state = CandidateState::Promoted;
+            }
+            registry.store_candidate(&candidate).await.unwrap();
+        }
+        let config = EvolutionConfig {
+            max_concurrent_jobs: 2,
+            ..EvolutionConfig::default()
+        };
+        let service = EvolutionService::new(registry, config, None);
+        let summary = service.generations_summary(10).await.unwrap();
+        assert_eq!(summary.active_candidates, 1);
+        assert_eq!(summary.promoted_variants, 1);
+        assert_eq!(summary.running_jobs, 0);
+        assert_eq!(summary.max_concurrent_jobs, 2);
+    }
 }

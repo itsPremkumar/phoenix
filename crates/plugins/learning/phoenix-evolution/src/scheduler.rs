@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{EvolutionError, Result};
 
@@ -48,20 +49,48 @@ pub struct EvolutionScheduler {
     jobs: Arc<Mutex<HashMap<String, JobRecord>>>,
     running: Arc<AtomicUsize>,
     held: Arc<Mutex<Vec<String>>>,
+    /// Bounds in-flight jobs at the semaphore itself, independently of the
+    /// bookkeeping counters. Callers must hold a permit for the whole run.
+    permits: Arc<Semaphore>,
 }
 
 impl EvolutionScheduler {
     pub fn new(max_concurrent: usize) -> Self {
+        let max_concurrent = max_concurrent.max(1);
         Self {
-            max_concurrent: max_concurrent.max(1),
+            max_concurrent,
             jobs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(AtomicUsize::new(0)),
             held: Arc::new(Mutex::new(Vec::new())),
+            permits: Arc::new(Semaphore::new(max_concurrent)),
         }
     }
 
     pub fn max_concurrent(&self) -> usize {
         self.max_concurrent
+    }
+
+    /// Try to take one of the bounded job slots. Fails immediately (never
+    /// queues unboundedly) when `max_concurrent_jobs` slots are in use.
+    pub fn try_acquire(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.permits).try_acquire_owned().map_err(|_| {
+            EvolutionError::BudgetExhausted(format!(
+                "{} evolution jobs are already running; the limit is {}",
+                self.max_concurrent, self.max_concurrent
+            ))
+        })
+    }
+
+    /// Wait for a bounded job slot until the caller's cancellation completes.
+    pub async fn acquire(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.permits)
+            .acquire_owned()
+            .await
+            .map_err(|_| EvolutionError::BudgetExhausted("the scheduler closed its job slots".into()))
+    }
+
+    pub fn available_permits(&self) -> usize {
+        self.permits.available_permits()
     }
 
     pub fn running(&self) -> usize {
@@ -120,7 +149,9 @@ impl EvolutionScheduler {
         if let Ok(mut held) = self.held.lock() {
             held.retain(|entry| entry != target);
         }
-        self.running.fetch_sub(1, Ordering::SeqCst);
+        let _ = self
+            .running
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| value.checked_sub(1));
         self.record(JobRecord {
             id: job_id.to_string(),
             target: target.to_string(),
@@ -206,5 +237,33 @@ mod tests {
         let _handle = scheduler.claim("job-1", "skill:release").unwrap();
         scheduler.finish("job-1", "skill:release", JobState::Completed, None);
         assert!(scheduler.cancel("job-1").is_err());
+    }
+
+    #[test]
+    fn the_semaphore_bounds_in_flight_jobs_without_queueing() {
+        let scheduler = EvolutionScheduler::new(1);
+        let permit = scheduler.try_acquire().unwrap();
+        assert_eq!(scheduler.available_permits(), 0);
+        let error = scheduler.try_acquire().unwrap_err();
+        assert!(matches!(error, EvolutionError::BudgetExhausted(_)));
+        drop(permit);
+        assert_eq!(scheduler.available_permits(), 1);
+        assert!(scheduler.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_job_receives_a_slot_when_the_first_job_finishes() {
+        let scheduler = EvolutionScheduler::new(1);
+        let permit = scheduler.try_acquire().unwrap();
+        let waiter = scheduler.clone();
+        let pending = tokio::spawn(async move { waiter.acquire().await });
+        tokio::task::yield_now().await;
+        scheduler.finish("job-1", "skill:release", JobState::Completed, None);
+        drop(permit);
+        let acquired = tokio::time::timeout(std::time::Duration::from_secs(1), pending)
+            .await
+            .expect("the waiting job must receive a released slot")
+            .unwrap();
+        assert!(acquired.is_ok());
     }
 }
