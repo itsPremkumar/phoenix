@@ -73,28 +73,24 @@ pub trait GroupGraphRepository: Send + Sync {
     ) -> Result<bool>;
     async fn delete_group_message(&self, id: &str) -> Result<bool>;
 
-    /// Owner-scoped message operations. The default shims forward to the
-    /// unscoped methods for compatibility with callers that have not been
-    /// migrated yet; typed repositories enforce owner and group membership.
+    /// Owner-scoped message operations are REQUIRED, with no default shim.
+    /// A default that discards `owner_id`/`bot_name` and forwards to an
+    /// unscoped method turns every message read/write into an IDOR for any
+    /// implementor that forgets to override it. Typed repositories must
+    /// enforce both the owner and (when supplied) group membership.
     async fn get_group_message_for_owner(
         &self,
         id: &str,
         owner_id: &str,
         bot_name: Option<&str>,
-    ) -> Result<Option<GroupMessageRow>> {
-        let _ = (owner_id, bot_name);
-        self.get_group_message(id).await
-    }
+    ) -> Result<Option<GroupMessageRow>>;
     async fn update_group_message_content_for_owner(
         &self,
         id: &str,
         content: &str,
         owner_id: &str,
         bot_name: Option<&str>,
-    ) -> Result<bool> {
-        let _ = (owner_id, bot_name);
-        self.update_group_message_content(id, content).await
-    }
+    ) -> Result<bool>;
     async fn update_group_message_for_owner(
         &self,
         id: &str,
@@ -103,19 +99,13 @@ pub trait GroupGraphRepository: Send + Sync {
         read_at: Option<Option<String>>,
         owner_id: &str,
         bot_name: Option<&str>,
-    ) -> Result<bool> {
-        let _ = (owner_id, bot_name);
-        self.update_group_message(id, status, pinned, read_at).await
-    }
+    ) -> Result<bool>;
     async fn delete_group_message_for_owner(
         &self,
         id: &str,
         owner_id: &str,
         bot_name: Option<&str>,
-    ) -> Result<bool> {
-        let _ = (owner_id, bot_name);
-        self.delete_group_message(id).await
-    }
+    ) -> Result<bool>;
 
     async fn count_group_unread(&self, group_id: &str, bot_name: &str) -> Result<usize>;
     async fn react_to_group_message(

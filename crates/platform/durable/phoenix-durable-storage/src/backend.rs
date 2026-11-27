@@ -171,6 +171,23 @@ fn query_err(e: impl std::fmt::Display) -> StorageError {
     StorageError::Backend(e.to_string())
 }
 
+/// Bounded retry for transient SurrealDB transaction conflicts under burst
+/// load. Only conflict-shaped backend errors are retried; validation and
+/// duplicate-request errors are returned to the caller immediately.
+const MAX_COMMIT_CONFLICT_ATTEMPTS: u32 = 5;
+
+fn is_conflict_error(error: &StorageError) -> bool {
+    let message = error.to_string().to_lowercase();
+    [
+        "write conflict",
+        "transaction conflict",
+        "concurrent write",
+        "lock timeout",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
 async fn apply_schema(db: &Db) -> Result<(), StorageError> {
     let statements = r#"
         DEFINE TABLE IF NOT EXISTS durable_meta SCHEMALESS;
@@ -211,7 +228,7 @@ macro_rules! tx_query {
     }};
 }
 
-async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), StorageError> {
+async fn tx_commit_batch(db: &Db, batch: &CommitBatch) -> Result<Seq, StorageError> {
     let batch_json =
         serde_json::to_string(batch).map_err(|e| StorageError::Backend(e.to_string()))?;
     let mut tx = db
@@ -220,7 +237,53 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
         .await
         .map_err(|e| query_err(format_args!("cannot begin: {e}")))?;
 
-    tx_query!(tx, "UPSERT durable_meta:global SET seq = $seq;", "seq" => seq as i64);
+    // Allocate the sequence INSIDE the transaction. The previous design read
+    // `durable_meta:global.seq` on the connection before `begin()` and wrote
+    // `seq + 1` in the transaction — a non-atomic read-modify-write. Two
+    // concurrent commits could claim the same seq, collide on the
+    // `durable_commit_log` primary key (losing one batch) and publish a
+    // non-monotonic sequence. `UPSERT ... seq = seq + 1 RETURN AFTER` is
+    // atomic under SurrealDB transaction isolation.
+    let mut response = tx
+        .query("UPSERT durable_meta:global SET seq = IF seq = NONE THEN 1 ELSE seq + 1 END RETURN AFTER;")
+        .await
+        .map_err(query_err)?
+        .check()
+        .map_err(query_err)?;
+    let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
+    let seq = rows
+        .first()
+        .map(|row| row.seq as u64)
+        .ok_or_else(|| {
+            StorageError::Backend("durable sequence allocation returned no record".into())
+        })?;
+
+    // Idempotency check inside the same transaction. A SELECT on the bare
+    // connection before `begin()` let a concurrent duplicate slip past and
+    // only fail later on the UNIQUE index as a generic backend error.
+    for submission in &batch.submissions {
+        if let Some(request_id) = &submission.request_id {
+            let mut response = tx
+                .query(
+                    "SELECT id FROM durable_submission \
+                     WHERE conversation_id = $cid AND request_id = $rid AND id != $sid LIMIT 1;",
+                )
+                .bind(("cid", submission.conversation_id.clone()))
+                .bind(("rid", request_id.clone()))
+                .bind(("sid", submission.id.clone()))
+                .await
+                .map_err(query_err)?
+                .check()
+                .map_err(query_err)?;
+            let rows: Vec<serde_json::Value> = response.take(0).map_err(query_err)?;
+            if !rows.is_empty() {
+                return Err(StorageError::DuplicateRequest(
+                    submission.conversation_id.clone(),
+                    request_id.clone(),
+                ));
+            }
+        }
+    }
 
     for conv in &batch.conversations {
         let blob = ConversationBlob {
@@ -330,7 +393,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
     tx.commit()
         .await
         .map_err(|e| query_err(format_args!("cannot commit: {e}")))?;
-    Ok(())
+    Ok(seq)
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -375,33 +438,22 @@ impl StorageBackend for SurrealStorage {
         if batch.is_empty() {
             return self.next_seq().await;
         }
-        for submission in &batch.submissions {
-            if let Some(request_id) = &submission.request_id {
-                let mut response = self
-                    .db
-                    .query(
-                        "SELECT id FROM durable_submission \
-                         WHERE conversation_id = $cid AND request_id = $rid AND id != $sid LIMIT 1;",
-                    )
-                    .bind(("cid", submission.conversation_id.clone()))
-                    .bind(("rid", request_id.clone()))
-                    .bind(("sid", submission.id.clone()))
-                    .await
-                    .map_err(query_err)?
-                    .check()
-                    .map_err(query_err)?;
-                let rows: Vec<serde_json::Value> = response.take(0).map_err(query_err)?;
-                if !rows.is_empty() {
-                    return Err(StorageError::DuplicateRequest(
-                        submission.conversation_id.clone(),
-                        request_id.clone(),
-                    ));
+        // Sequence allocation and the idempotency check both happen inside
+        // the transaction in `tx_commit_batch`; doing either on the bare
+        // connection first was a TOCTOU/non-atomic read-modify-write.
+        let mut attempt = 1;
+        loop {
+            match tx_commit_batch(&self.db, &batch).await {
+                Ok(seq) => return Ok(seq),
+                Err(error) => {
+                    if !is_conflict_error(&error) || attempt >= MAX_COMMIT_CONFLICT_ATTEMPTS {
+                        return Err(error);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(4 * attempt as u64)).await;
+                    attempt += 1;
                 }
             }
         }
-        let seq = self.next_seq().await? + 1;
-        tx_commit_batch(&self.db, seq, &batch).await?;
-        Ok(seq)
     }
 
     async fn load(&self, _ctx: &Ctx) -> Result<SessionSnapshot, StorageError> {
@@ -620,5 +672,90 @@ impl FromStr for SurrealEndpoint {
         } else {
             Err(format!("unsupported surreal endpoint: {s}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_durable_core::storage::StorageBackend;
+    use phoenix_durable_core::task::{Submission, SubmissionPayload, SubmissionStatus};
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn concurrent_commits_allocate_unique_monotonic_sequences() {
+        let storage = Arc::new(
+            SurrealStorage::open(SurrealEndpoint::Memory, "phoenix_test", "phoenix_seq")
+                .await
+                .expect("open in-memory durable store"),
+        );
+        let mut handles = Vec::new();
+        for index in 0..24_u64 {
+            let storage = Arc::clone(&storage);
+            handles.push(tokio::spawn(async move {
+                let mut batch = CommitBatch::default();
+                batch.memos.push(MemoRow {
+                    task_id: format!("task-{index}"),
+                    key: "probe".into(),
+                    value: serde_json::json!(index),
+                });
+                storage.commit(batch, &Ctx::new()).await
+            }));
+        }
+        let mut sequences = Vec::new();
+        for handle in handles {
+            sequences.push(handle.await.expect("task joins").expect("commit succeeds"));
+        }
+        sequences.sort_unstable();
+        let expected: Vec<Seq> = (1..=sequences.len() as u64).collect();
+        assert_eq!(
+            sequences, expected,
+            "commit sequences must be unique and contiguous"
+        );
+        assert_eq!(
+            HashSet::<Seq>::from_iter(sequences.iter().copied()).len(),
+            sequences.len()
+        );
+
+        let snapshot = storage.load(&Ctx::new()).await.expect("load");
+        assert_eq!(snapshot.last_seq, sequences.len() as u64);
+        assert_eq!(snapshot.memos.len(), sequences.len());
+    }
+
+    #[tokio::test]
+    async fn duplicate_request_ids_are_rejected_by_the_commit_path() {
+        let storage = SurrealStorage::open(SurrealEndpoint::Memory, "phoenix_test", "phoenix_dup")
+            .await
+            .expect("open in-memory durable store");
+        let submission = |id: &str| Submission {
+            id: id.to_string(),
+            conversation_id: "conv".to_string(),
+            request_id: Some("same-request".to_string()),
+            payload: SubmissionPayload::Input {
+                content: "hello".into(),
+                attachments: Vec::new(),
+            },
+            status: SubmissionStatus::Pending,
+            trace: None,
+            created_at: 1,
+        };
+        let mut first = CommitBatch::default();
+        first.submissions.push(submission("one"));
+        storage
+            .commit(first, &Ctx::new())
+            .await
+            .expect("first commit");
+
+        let mut duplicate = CommitBatch::default();
+        duplicate.submissions.push(submission("two"));
+        let error = storage
+            .commit(duplicate, &Ctx::new())
+            .await
+            .expect_err("duplicate request id is refused");
+        assert!(
+            matches!(error, StorageError::DuplicateRequest(..)),
+            "{error:?}"
+        );
     }
 }

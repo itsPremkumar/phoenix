@@ -308,6 +308,32 @@ mod tests {
         async fn get(&self, _id: &str) -> Result<Option<crate::AuditRow>> {
             Ok(None)
         }
+        async fn list_after_for_owner(
+            &self,
+            _owner_id: &str,
+            _after: i64,
+            _limit: usize,
+            _kind: Option<AuditKind>,
+        ) -> Result<Vec<crate::AuditRow>> {
+            Ok(Vec::new())
+        }
+        async fn list_recent_for_owner(
+            &self,
+            _owner_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<crate::AuditRow>> {
+            Ok(Vec::new())
+        }
+        async fn latest_cursor_for_owner(&self, _owner_id: &str) -> Result<i64> {
+            Ok(0)
+        }
+        async fn get_for_owner(
+            &self,
+            _owner_id: &str,
+            _id: &str,
+        ) -> Result<Option<crate::AuditRow>> {
+            Ok(None)
+        }
     }
 
     fn event() -> AuditEvent {

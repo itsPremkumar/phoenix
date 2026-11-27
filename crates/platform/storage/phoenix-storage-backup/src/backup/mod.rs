@@ -43,8 +43,11 @@ pub struct BackupManifest {
     pub database: String,
     /// Owner configured when the backup was produced. Older manifests omit
     /// it; they cannot be validated against a target and are rejected on
-    /// restore with an actionable error.
-    #[serde(default = "default_manifest_owner")]
+    /// restore with an actionable error. The default is deliberately EMPTY:
+    /// filling it with the *current* owner would let an owner-less manifest
+    /// from a different install pass `verify_backup_for_target` and be
+    /// restored into the wrong tenant.
+    #[serde(default)]
     pub owner: String,
     pub schema_revision: u32,
     pub bytes: u64,
@@ -54,10 +57,6 @@ pub struct BackupManifest {
     /// only in that case and still enforces namespace/database/owner.
     #[serde(default)]
     pub row_counts: BackupRowCounts,
-}
-
-fn default_manifest_owner() -> String {
-    crate::engine::configured_owner()
 }
 
 pub const MANIFEST_VERSION: u32 = 1;
@@ -960,6 +959,34 @@ mod tests {
             .to_string();
         assert!(error.contains("legacy manifest"), "{error}");
         remove_fixture(&legacy);
+    }
+
+    #[test]
+    fn versioned_manifest_without_owner_is_rejected_not_defaulted() {
+        // A JSON manifest that omits `owner` used to be silently stamped with
+        // the *current* configured owner by serde, so a backup taken under a
+        // different owner could be restored into this install. The empty
+        // serde default must make the target check reject it instead.
+        let data = b"x";
+        let checksum = format!("{:x}", Sha256::digest(data));
+        let manifest = format!(
+            r#"{{"version":{},"snapshot":"{}","namespace":"phoenix","database":"phoenix","schema_revision":{},"bytes":{},"checksum":"{}","created_at":"2026-01-01T00:00:00Z"}}"#,
+            MANIFEST_VERSION,
+            SNAPSHOT_NAME,
+            crate::schema::SCHEMA_REVISION,
+            data.len(),
+            checksum,
+        );
+        let directory = fixture(&manifest, data);
+        let target = SurrealConfig::default();
+        let error = verify_backup_for_target(&directory, &target)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("legacy manifest"),
+            "an owner-less manifest must be rejected, not defaulted: {error}"
+        );
+        remove_fixture(&directory);
     }
 
     #[test]

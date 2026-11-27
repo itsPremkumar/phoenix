@@ -15,9 +15,10 @@ pub trait AuditReadRepository: Send + Sync {
     async fn latest_cursor(&self) -> Result<i64>;
     async fn get(&self, id: &str) -> Result<Option<AuditRow>>;
 
-    /// Owner-scoped variants are REQUIRED: a default that forwards to an
-    /// unscoped method would silently reintroduce cross-tenant reads.
-    /// Every implementor must filter by `owner_id`.
+    /// Owner-scoped variants are REQUIRED, with no default implementation.
+    /// A default that forwards to an unscoped method silently reintroduces
+    /// cross-tenant reads for every implementor that forgets to override it,
+    /// so each typed repository must implement and filter by `owner_id`.
     async fn list_after_for_owner(
         &self,
         owner_id: &str,
