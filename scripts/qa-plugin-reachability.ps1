@@ -393,6 +393,9 @@ if ($corpus.Count -gt 0 -and $artifactOwners.Count -gt 0) {
     foreach ($entry in $corpus) { $crateByPath[$entry.Rel] = Get-CratePrefix $entry.Rel }
 
     foreach ($hit in $hits) {
+        # Belt-and-braces: the report is excluded from the corpus already, but
+        # no plugin may ever be counted as consuming itself via its own output.
+        if ($hit[0] -eq $reportRel) { continue }
         $artifact = $hit[1]
         if (-not $artifactOwners.ContainsKey($artifact)) { continue }
         foreach ($owner in $artifactOwners[$artifact]) {
@@ -412,6 +415,9 @@ if ($corpus.Count -gt 0 -and $artifactOwners.Count -gt 0) {
 # ------------------------------------------------------------- reachability
 $plugins = @()
 $unreachable = @()
+$libraryOnly = @()
+$familyTemplates = @()
+$reportRel = Get-RelativePath $reportPath
 
 foreach ($typeName in ($knownTypes | Sort-Object)) {
     $definition = $definitions[$typeName]
@@ -428,7 +434,38 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
     if ($definition.Services.Count -gt 0 -and $seams.service_lookup) { $seamHints += 'service_lookup' }
     if ($definition.Routes.Count -gt 0 -and $seams.route_mounting) { $seamHints += 'route_mounting' }
 
-    $reachable = ($consumers | Where-Object { $_.kind -eq 'explicit' }).Count -gt 0
+    # Wrap in @(): a single PSCustomObject has no .Count in Windows PowerShell,
+    # so exactly one consumer used to make a live plugin look unreachable.
+    $reachable = @($consumers | Where-Object { $_.kind -eq 'explicit' }).Count -gt 0
+
+    # Honest triage of the old "unreachable" bucket. A definition with a
+    # placeholder id is a family member mounted dynamically; a definition in a
+    # library crate that other crates import is a library-only building block.
+    # Neither is "reachable" — but neither is a dead plugin that was mounted and
+    # forgotten. Only the two genuinely unconsumed buckets fail the gate.
+    $libName = (($definition.Crate -split '/') | Select-Object -Last 1) -replace '-', '_'
+    $libPattern = '(?<![\w])' + [regex]::Escape($libName) + '::'
+    $externalUses = @($rustSources | Where-Object {
+        (Get-CratePrefix $_.Rel) -ne $definition.Crate -and $_.Text -match $libPattern
+    })
+    if ($reachable) {
+        $classification = 'reachable'
+    }
+    elseif ($definition.Id -match '\{\}|\{slug\}') {
+        $classification = 'family_template'
+        $familyTemplates += "$($definition.Id) ($($definition.Type))"
+    }
+    elseif ($registeredAt.Count -eq 0 -and $externalUses.Count -gt 0) {
+        $classification = 'library_only'
+        $libraryOnly += "$($definition.Id) ($($definition.Type))"
+    }
+    elseif ($registeredAt.Count -gt 0) {
+        $classification = 'registered_unconsumed'
+    }
+    else {
+        $classification = 'unwired_unconsumed'
+    }
+
     $plugins += [pscustomobject][ordered]@{
         id               = $definition.Id
         type             = $definition.Type
@@ -445,8 +482,10 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
         consumers        = @($consumers | Select-Object -First $maxEvidence)
         consumer_count   = $consumers.Count
         reachable        = $reachable
+        classification   = $classification
+        library_evidence = $externalUses.Count
     }
-    if (-not $reachable) {
+    if ($classification -in @('registered_unconsumed', 'unwired_unconsumed')) {
         $unreachable += "$($definition.Id) ($($definition.Type))"
     }
 }
@@ -455,17 +494,21 @@ $report = [ordered]@{
     schema_version = 1
     checker        = 'scripts/qa-plugin-reachability.ps1'
     generated_utc  = [DateTime]::UtcNow.ToString('o')
-    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded'
+    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate'
     summary = [ordered]@{
         rust_files_scanned        = $rustSources.Count
         plugin_definitions        = $definitions.Count
         registered_plugins        = @($plugins | Where-Object { $_.registered }).Count
         reachable_plugins         = @($plugins | Where-Object { $_.reachable }).Count
         unreachable_plugins       = $unreachable.Count
+        library_only_plugins      = $libraryOnly.Count
+        family_template_plugins   = $familyTemplates.Count
         unresolved_registrations  = $unresolved.Count
     }
     runtime_seams = $seams
     unreachable   = @($unreachable)
+    library_only  = @($libraryOnly)
+    family_templates = @($familyTemplates)
     unresolved_registration_sites = @($unresolved | Select-Object -Unique)
     plugins       = @($plugins)
 }

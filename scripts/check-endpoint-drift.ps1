@@ -19,18 +19,20 @@ $versionPins = @($versions.node, $versions.rust, $versions.pnpm, $versions.surre
 if ($versionPins.Count -lt 4) { throw 'config/versions.json must define node, rust, pnpm and surrealdb' }
 $versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Escape([string]$_) }) -join '|') + ')(?![\d.])'
 
-# HC-17: an entry in Allow is an exact, reviewed file — never a directory
-# wildcard. A literal planted anywhere else (including a new file under a
-# formerly allowlisted directory) now fails CI. The only directory-scoped
-# entries are generated data (config/catalogs, generated per-run config),
-# which the config-consistency job owns and validates independently.
+# HC-17: an entry in Allow is either an exact, reviewed file — never a
+# directory wildcard — or an exact (file, literal) pair. With a pair, a new
+# detected literal in that same file fails CI too. A literal planted anywhere
+# else (including a new file under a formerly allowlisted directory) now fails
+# CI. The only directory-scoped entries are generated data (config/catalogs,
+# generated per-run config), which the config-consistency job owns and
+# validates independently.
 # Inline `#[cfg(test)]` modules are stripped by line range below; standalone
 # test fixtures are named explicitly rather than hidden by `^tests/`.
 $patterns = @(
   [pscustomobject]@{ Name = 'phoenix-port'; Regex = '(?:\b127\.0\.0\.1:8181\b|\blocalhost:8181\b|\bEXPOSE 8181\b)'; Message = 'hardcoded Phoenix port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
     '^frontend/src/lib/phoenix/endpoints\.ts$', '^llm(\.example)?\.yaml$',
-    '^apps/desktop/src/PhoenixApp\.cs$', # cross-scope: native launcher still reads a fixed probe URL
+    @{ File = '^apps/desktop/src/PhoenixApp\.cs$'; Literal = @('127\.0\.0\.1:8181') }, # reviewed probe URL only
     '^tests/cfg/crates/phoenix-api/src/routes/parity/peer_delivery_tests\.rs$', # test fixture
     '^tests/crates/phoenix-api/surreal_peers\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
@@ -38,7 +40,7 @@ $patterns = @(
   [pscustomobject]@{ Name = 'dev-ui-port'; Regex = '(?:\b127\.0\.0\.1:3000\b|\blocalhost:3000\b|\b127\.0\.0\.1:3001\b|\blocalhost:3001\b|:3001\b)'; Message = 'hardcoded UI port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
     '^frontend/src/lib/phoenix/endpoints\.ts$',
-    '^apps/desktop/src/PhoenixApp\.cs$', # cross-scope: native launcher
+    @{ File = '^apps/desktop/src/PhoenixApp\.cs$'; Literal = @('127\.0\.0\.1:3000') }, # reviewed dev URL only
     '^frontend/tests/unit/phoenix/phoenix\.test\.mjs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
@@ -49,7 +51,7 @@ $patterns = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
     '^config/catalogs/profiles\.toml$', '^config/catalogs/providers/omlx\.json$', # generated catalog data
     '^llm(\.example)?\.yaml$',
-    '^crates/platform/storage/phoenix-surreal-engine/src/connection/mod\.rs$', # cross-scope: operator-facing error hint
+    @{ File = '^crates/platform/storage/phoenix-surreal-engine/src/connection/mod\.rs$'; Literal = @('127\.0\.0\.1:8000') }, # reviewed error hint only
     '^tests/cfg/crates/phoenix-storage-surrealdb/src/config_tests\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
@@ -70,13 +72,14 @@ $patterns = @(
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
   [pscustomobject]@{ Name = 'wildcard-bind'; Regex = '\b0\.0\.0\.0(?::\d+)?\b'; Message = 'hardcoded wildcard bind; use config/endpoints.json or the validation rule'; Allow = @(
-    '^setup\.ps1$', '^crates/hosts/phoenix-api/src/routes/integrations/voice_session\.rs$',
-    '^crates/hosts/phoenix-web/src/web_extract\.rs$',
-    '^crates/plugins/models/phoenix-model-providers/src/providers/openai\.rs$',
-    # cross-scope: the five files above compare against 0.0.0.0 to REJECT it,
-    # not to bind; they are not Phoenix topology defaults.
-    '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_discovery\.rs$', # cross-scope: peer bind patch pending
-    '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_network\.rs$', # cross-scope: validation comparison
+    # These files compare against 0.0.0.0 to REJECT it, not to bind. The exact
+    # literals are pinned so a new bind address in one of them still fails.
+    @{ File = '^setup\.ps1$'; Literal = @('0\.0\.0\.0') },
+    @{ File = '^crates/hosts/phoenix-api/src/routes/integrations/voice_session\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:9009') },
+    @{ File = '^crates/hosts/phoenix-web/src/web_extract\.rs$'; Literal = @('0\.0\.0\.0') },
+    @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/openai\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:3000') },
+    @{ File = '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_discovery\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:0') },
+    @{ File = '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_network\.rs$'; Literal = @('0\.0\.0\.0') },
     '^tests/cfg/crates/phoenix-tools/src/url_policy_tests\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
@@ -84,8 +87,10 @@ $patterns = @(
     '^config/catalogs/', # generated catalog data; config-consistency job is the owner
     '^llm(\.example)?\.yaml$', '^\.phoenix-agent-run\.toml$', # generated per-run config
     '^crates/plugins/agents/phoenix-ai-types/src/models_generated\.rs$', # generated catalog mirror
-    '^crates/plugins/models/phoenix-model-providers/src/providers/(?:google|snowflake)\.rs$', # upstream defaults
-    '^crates/plugins/models/phoenix-models/src/(?:metadata|registry)\.rs$', # upstream model metadata
+    @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/google\.rs$'; Literal = @('gemini-2\.5-pro') }, # upstream default
+    @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/snowflake\.rs$'; Literal = @('claude-3-5-sonnet') }, # upstream default
+    @{ File = '^crates/plugins/models/phoenix-models/src/metadata\.rs$'; Literal = @('gemini-2\.5-pro', 'gpt-4o') }, # upstream metadata
+    @{ File = '^crates/plugins/models/phoenix-models/src/registry\.rs$'; Literal = @('gpt-4o') }, # upstream metadata
     '^frontend/tests/unit/(?:bot-model-config|model-menu)\.test\.mjs$', # test fixtures
     '^tests/cfg/crates/phoenix-cli/src/usage_tests\.rs$',
     '^tests/cfg/crates/phoenix-core/src/cost_tests\.rs$',
@@ -98,13 +103,12 @@ $patterns = @(
   [pscustomobject]@{ Name = 'owner-scope'; Regex = '\b(?:local-user|__legacy__)\b'; Message = 'hardcoded owner scope; use config/owner.json resolver'; Allow = @(
     '^config/owner\.json$', '^config/defaults/memory\.toml$', # sources of truth
     '^crates/kernel/phoenix-config/src/owner\.rs$',
-    '^crates/platform/storage/phoenix-storage-schema/src/migrations\.rs$', # built-in fallback defaults
-    '^crates/platform/storage/phoenix-surreal-engine/src/contracts\.rs$', # cross-scope: fallback constant
-    '^crates/platform/storage/phoenix-storage-contracts/src/contracts/ownership\.rs$', # cross-scope: legacy constant
-    '^crates/platform/storage/phoenix-storage-governance-repos/src/repositories/identity\.rs$', # cross-scope repair query
-    '^crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/proactive_repository\.rs$', # cross-scope
-    '^crates/plugins/work/phoenix-projects/src/api/handlers\.rs$', # cross-scope owner patch pending
-    '^seed/import\.ps1$', # cross-scope seed substitution source
+    @{ File = '^crates/platform/storage/phoenix-storage-schema/src/migrations\.rs$'; Literal = @('local-user', '__legacy__') }, # built-in fallback defaults
+    @{ File = '^crates/platform/storage/phoenix-surreal-engine/src/contracts\.rs$'; Literal = @('local-user') }, # fallback constant
+    @{ File = '^crates/platform/storage/phoenix-storage-contracts/src/contracts/ownership\.rs$'; Literal = @('__legacy__') }, # legacy constant
+    @{ File = '^crates/platform/storage/phoenix-storage-governance-repos/src/repositories/identity\.rs$'; Literal = @('__legacy__') }, # repair query
+    @{ File = '^crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/proactive_repository\.rs$'; Literal = @('__legacy__') },
+    @{ File = '^seed/import\.ps1$'; Literal = @('local-user', '__legacy__') }, # seed substitution source
     '^frontend/tests/unit/goals\.test\.mjs$', # test fixture
     '^tests/cfg/crates/phoenix-cli/src/backup_tests\.rs$',
     '^tests/crates/phoenix-api/(?:harness_experiences|surreal_agent_memory_routes|surreal_approvals|surreal_conversations|surreal_cron|surreal_evolution|surreal_peers|surreal_projects|surreal_queue|surreal_run_messages|surreal_scheduled_jobs|surreal_session_search|surreal_thread_run_inspection)\.rs$', # test fixtures
@@ -123,13 +127,13 @@ $patterns = @(
   [pscustomobject]@{ Name = 'repo-slug'; Regex = 'itsPremkumar'; Message = 'hardcoded repository slug; use config/repo.json or github.repository'; Allow = @(
     '^config/repo\.json$', # source of truth
     '^config/catalogs/providers/(?:aimlapi|eurouter|orcarouter|pleumrouter|vercel_ai_gateway)\.json$', # generated referer data
-    '^frontend/scripts/generate-sitemap\.ts$', # generated sitemap
-    '^crates/contracts/phoenix-provider-contracts/src/canonical/registry\.rs$', # cross-scope upstream URL
-    '^crates/hosts/phoenix-web/src/http\.rs$', # cross-scope user-agent URL
-    '^crates/hosts/phoenix-supervisor/src/service\.rs$', # cross-scope service metadata
-    '^apps/downloader/src/main\.rs$', # cross-scope native downloader
-    '^deploy/winget/itsPremkumar\.Phoenix\.yaml$', # cross-scope manifest rename pending
-    '^frontend/public/browserconfig\.xml$', # cross-scope PWA asset
+    @{ File = '^frontend/scripts/generate-sitemap\.ts$'; Literal = @('itsPremkumar') }, # generated sitemap
+    @{ File = '^crates/contracts/phoenix-provider-contracts/src/canonical/registry\.rs$'; Literal = @('itsPremkumar') }, # upstream URL
+    @{ File = '^crates/hosts/phoenix-web/src/http\.rs$'; Literal = @('itsPremkumar') }, # user-agent URL
+    @{ File = '^crates/hosts/phoenix-supervisor/src/service\.rs$'; Literal = @('itsPremkumar') }, # service metadata
+    @{ File = '^apps/downloader/src/main\.rs$'; Literal = @('itsPremkumar') }, # native downloader
+    '^deploy/winget/itsPremkumar\.Phoenix\.yaml$', # the slug is in the filename itself
+    @{ File = '^frontend/public/browserconfig\.xml$'; Literal = @('itsPremkumar') }, # PWA asset
     '^Cargo\.toml$', '^tests/cfg/crates/phoenix-graphrag/src/(?:extract_tests|service_tests)\.rs$',
     '^tests/crates/phoenix-api/graph_routes\.rs$', # test fixtures
     '^scripts/check-endpoint-drift\.ps1$'
@@ -152,6 +156,34 @@ $patterns = @(
 $rules = @($patterns | ForEach-Object {
   [pscustomobject]@{ Name = $_.Name; Regex = [regex]::new($_.Regex); Message = $_.Message; Allow = $_.Allow }
 })
+
+# HC-18 follow-up: an Allow entry may be an exact (file, literal) pair rather
+# than a file-wide regex. A pair is a hashtable with `File` and `Literal`; the
+# line is approved only when its *matched literal* is one of the reviewed ones.
+# A plain string remains a file-scoped allowance for the documented exceptions
+# (sources of truth, generated data, this checker, named test fixtures). This
+# only ever adds a requirement, so converting an entry cannot weaken the gate.
+function Test-AllowedLiteral([string]$file, [string]$text, $rule) {
+  $matched = @([regex]::Matches($text, $rule.Regex.ToString()) |
+    ForEach-Object { $_.Value } | Sort-Object -Unique)
+  foreach ($literal in $matched) {
+    $approved = $false
+    foreach ($allow in $rule.Allow) {
+      if ($allow -is [System.Collections.IDictionary]) {
+        if ($file -notmatch $allow.File) { continue }
+        foreach ($pattern in @($allow.Literal)) {
+          if ($literal -match $pattern) { $approved = $true; break }
+        }
+      }
+      elseif ($file -match $allow) {
+        $approved = $true
+      }
+      if ($approved) { break }
+    }
+    if (-not $approved) { return $false }
+  }
+  return $true
+}
 
 # One native `git grep` pass finds candidate lines; PowerShell then decides
 # which ones are approved. Scanning every file with Select-String is an order
@@ -202,9 +234,7 @@ foreach ($candidate in $candidates) {
 
   foreach ($rule in $rules) {
     if (-not $rule.Regex.IsMatch($text)) { continue }
-    $allowed = $false
-    foreach ($pattern in $rule.Allow) { if ($file -match $pattern) { $allowed = $true; break } }
-    if ($allowed) { continue }
+    if (Test-AllowedLiteral -file $file -text $text -rule $rule) { continue }
     $violations += "${file}:${lineNumber}: [$($rule.Name)] $($rule.Message) - $($text.Trim())"
   }
 }

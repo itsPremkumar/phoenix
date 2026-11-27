@@ -1,0 +1,9 @@
+{
+  "crates": [
+    "phoenix-agent-terminal-ui",
+    "phoenix-arch-tests",
+    "phoenix-cli",
+    "phoenix-events",
+    "phoenix-workflow"
+  ]
+}

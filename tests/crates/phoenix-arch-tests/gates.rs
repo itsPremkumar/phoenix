@@ -1,5 +1,9 @@
 //! The engineering gates.
 //!
+//! Wired as the `gates-crates` integration target of the restored
+//! `phoenix-arch-tests` workspace crate (see its Cargo.toml), so these
+//! assertions run under `cargo test --workspace`.
+//!
 //! These run as part of `cargo test --workspace`, which is Phoenix's gate. They cannot
 //! be skipped by forgetting to run a script, and they fail with the same output as
 //! every other test.

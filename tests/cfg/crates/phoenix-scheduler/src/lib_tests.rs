@@ -59,8 +59,9 @@
         let now = Utc::now();
         let claimed = scheduler.claim_due(now).await.unwrap();
         assert!(claimed.is_empty(), "the job is not due yet");
-        // Force it due by claiming with a clock far in the future.
-        let future = now + Duration::minutes(10);
+        // Just past the 1m due time but inside the 120s catch-up grace.
+        // A 10-minute jump would be filtered out as a stale backlog.
+        let future = now + Duration::seconds(150);
         let claimed = scheduler.claim_due(future).await.unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].job.id, job.id);
@@ -118,8 +119,9 @@
         let mut second_request = request("every 1m");
         second_request.context_from = Some(first.id.clone());
         let second = scheduler.create_job(&second_request, None).await.unwrap();
-        // Fire the first job so its ledger holds an occurrence with a detail.
-        let future = Utc::now() + Duration::minutes(10);
+        // Fire the first job inside the catch-up grace so both occurrences
+        // remain claimable (a 10-minute jump exceeds the 120s grace).
+        let future = Utc::now() + Duration::seconds(150);
         let claimed = scheduler.claim_due(future).await.unwrap();
         let occurrence = claimed
             .iter()

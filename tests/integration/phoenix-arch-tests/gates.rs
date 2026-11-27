@@ -1,7 +1,7 @@
-// NOTE: this file is not currently wired into any Cargo target: the
-// `phoenix-arch-tests` crate directory has no Cargo.toml or src/ and is not a
-// workspace member. The gates below do not run in `cargo test --workspace`
-// until that crate is restored (see PRODUCTION_READINESS_AUDIT.md, PA-14/G-E).
+// Wired as the `gates-integration` integration target of the restored
+// `phoenix-arch-tests` workspace crate (see its Cargo.toml), so these gates
+// run under `cargo test --workspace`. Baselines live in that crate's
+// `baselines/` directory.
 use std::collections::BTreeMap;
 
 use phoenix_arch_tests::gates::{

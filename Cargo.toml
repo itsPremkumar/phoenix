@@ -92,6 +92,9 @@ members = [
     "crates/plugins/tools/phoenix-skills",
     "crates/plugins/tools/phoenix-office",
     "crates/plugins/learning/phoenix-learning",
+    # Restored gate harness: compiles tests/{crates,integration}/phoenix-arch-tests/gates.rs
+    # as real integration targets so `cargo test --workspace` exercises the gates.
+    "crates/kernel/phoenix-arch-tests",
     "crates/kernel/phoenix-plugins",
     "crates/kernel/phoenix-plugin-sdk",
     "crates/plugins/tools/phoenix-mcp",
@@ -183,6 +186,33 @@ rust-version = "1.82"
 license = "MIT"
 repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
+
+# TODO(PA-10/PA-11, lean build) - verified by source inspection, not by a build:
+# The three heavy tool subsystems are now *optional* dependencies of
+# phoenix-tools (crates/plugins/tools/phoenix-tools/Cargo.toml:14-16,30,46,47)
+# but are still enabled by default there (:13), in phoenix-host-composition
+# (crates/hosts/phoenix-host-composition/Cargo.toml:12) and in phoenix-cli
+# (crates/hosts/phoenix-cli/Cargo.toml:26). Setting `default = []` in any of
+# those breaks compilation: the consumers are NOT cfg-gated, e.g.
+#   crates/hosts/phoenix-host-composition/src/lib.rs:215-228 uses
+#     phoenix_tools::{CodeModeConfig, CodeModeMode} unconditionally;
+#   crates/hosts/phoenix-api/src/routes/integrations/multimodal_voice.rs:14
+#     uses phoenix_tools::wake_word unconditionally;
+#   crates/hosts/phoenix-api-parity-rest/src/office.rs:816,845,907 uses
+#     phoenix_tools::{vision, ocr, audio} unconditionally;
+#   crates/hosts/phoenix-api-execution/src/execution/operator.rs:10 uses
+#     phoenix_tools::computer unconditionally.
+# Gating those host modules is outside this scope and was the earlier failed
+# attempt, so the defaults stay as they are and the workspace members stay.
+# `boa_engine/fuzz` is likewise required by
+# crates/plugins/tools/phoenix-code-mode/src/javascript.rs:266
+# (`.instructions_remaining()`), so it stays enabled at :365.
+# `kv-mem` IS safe off the lean path: this workspace dep (:390-393) has no
+# kv-mem feature, and the in-memory engine is reachable only through
+# phoenix-storage-surrealdb's `embedded-db` feature
+# (crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml:11), enabled by
+# phoenix-cli's `embedded-db` (:22) and host-composition/company-workspace
+# dev-deps. Keep it that way; do not add kv-mem back to the workspace default.
 
 [workspace.dependencies]
 phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }

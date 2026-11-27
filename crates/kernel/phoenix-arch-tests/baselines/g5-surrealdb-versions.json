@@ -1,0 +1,39 @@
+{
+  "requirements": {
+    "=4.0.1": [
+      "phoenix-api",
+      "phoenix-cli",
+      "phoenix-evolution",
+      "phoenix-graph-engine",
+      "phoenix-memory",
+      "phoenix-memory-cognition",
+      "phoenix-memory-cognition-engine",
+      "phoenix-memory-letta",
+      "phoenix-memory-retrieval",
+      "phoenix-memory-service",
+      "phoenix-memory-support",
+      "phoenix-storage-attachments",
+      "phoenix-storage-backup",
+      "phoenix-storage-company-repos",
+      "phoenix-storage-continuity",
+      "phoenix-storage-contracts",
+      "phoenix-storage-core-repos",
+      "phoenix-storage-evolution-repos",
+      "phoenix-storage-facade",
+      "phoenix-storage-governance-repos",
+      "phoenix-storage-live",
+      "phoenix-storage-memory-graph",
+      "phoenix-storage-memory-records",
+      "phoenix-storage-misc-repos",
+      "phoenix-storage-persistence",
+      "phoenix-storage-surrealdb",
+      "phoenix-storage-swarm-repos",
+      "phoenix-storage-work-repos",
+      "phoenix-subagents",
+      "phoenix-superagent",
+      "phoenix-surreal-engine",
+      "phoenix-swarm",
+      "workspace"
+    ]
+  }
+}

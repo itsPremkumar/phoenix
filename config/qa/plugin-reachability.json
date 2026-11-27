@@ -1,14 +1,16 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-11-27T17:43:02.7421778Z",
-    "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e runtime seam or explicit call site; test-only code excluded",
+    "generated_utc":  "2026-11-27T20:31:13.8282239Z",
+    "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate",
     "summary":  {
-                    "rust_files_scanned":  2179,
+                    "rust_files_scanned":  2190,
                     "plugin_definitions":  85,
                     "registered_plugins":  18,
-                    "reachable_plugins":  85,
-                    "unreachable_plugins":  0,
+                    "reachable_plugins":  13,
+                    "unreachable_plugins":  12,
+                    "library_only_plugins":  57,
+                    "family_template_plugins":  3,
                     "unresolved_registrations":  12
                 },
     "runtime_seams":  {
@@ -17,8 +19,83 @@
                           "route_mounting":  true
                       },
     "unreachable":  [
-
+                        "phoenix.observability.audit (AuditRecorderPlugin)",
+                        "phoenix.bots.mode_registry (BotFocusModeRegistryPlugin)",
+                        "phoenix.decisions (DecisionsPlugin)",
+                        "phoenix.subagents.provider_registry (DelegationRegistryPlugin)",
+                        "phoenix.tools.filesystem (FilesystemPlugin)",
+                        "phoenix.goals.core (GoalsPlugin)",
+                        "phoenix.memory.stateful_agent (LettaPlugin)",
+                        "phoenix.link (PhoenixLinkPlugin)",
+                        "phoenix.session.format (SessionFormatPlugin)",
+                        "phoenix.subagents.extension_registry (SubagentExtensionRegistryPlugin)",
+                        "phoenix.subagents.storage.surreal (SurrealSubagentStorePlugin)",
+                        "phoenix.tools.filesystem (ToolBundlePlugin)"
                     ],
+    "library_only":  [
+                         "phoenix.verifier.acceptance (AcceptanceVerifierPlugin)",
+                         "phoenix.agent_eye (AgentEyePlugin)",
+                         "phoenix.agent.runner (AgentRunnerPlugin)",
+                         "phoenix.api.core (ApiPlugin)",
+                         "phoenix.artifact (ArtifactPlugin)",
+                         "phoenix.automation.core (AutomationPlugin)",
+                         "phoenix.bots.directory (BotDirectoryPlugin)",
+                         "phoenix.brain (BrainPlugin)",
+                         "phoenix.browser.core (BrowserPlugin)",
+                         "phoenix.channels.core (ChannelsPlugin)",
+                         "phoenix.codeintel.core (CodeIntelPlugin)",
+                         "phoenix.memory.cognition (CognitionPlugin)",
+                         "phoenix.api.cognitive (CognitiveApiPlugin)",
+                         "phoenix.api.collaboration (CollaborationApiPlugin)",
+                         "phoenix.collaboration.core (CollaborationPlugin)",
+                         "phoenix.company.core (CompanyPlugin)",
+                         "phoenix.concurrency.core (ConcurrencyPlugin)",
+                         "phoenix.continuity.core (ContinuityPlugin)",
+                         "phoenix.api.enterprise (EnterpriseApiPlugin)",
+                         "phoenix.evals.diagnostics (EvalDiagnosticsPlugin)",
+                         "phoenix.api.evolution (EvolutionApiPlugin)",
+                         "phoenix.evolution.core (EvolutionPlugin)",
+                         "phoenix.fleet.core (FleetPlugin)",
+                         "phoenix.api.governance (GovernanceApiPlugin)",
+                         "phoenix.governance.core (GovernancePlugin)",
+                         "phoenix.graph.engine (GraphPlugin)",
+                         "phoenix.journal (JournalPlugin)",
+                         "phoenix.learning.graph (LearningGraphPlugin)",
+                         "phoenix.memory.core (MemoryRerankerPlugin)",
+                         "phoenix.memory.core (MemoryRerankerRegistryPlugin)",
+                         "phoenix.messages.core (MessagesPlugin)",
+                         "phoenix.models.catalog (ModelCatalogPlugin)",
+                         "phoenix.multimodal (MultimodalPlugin)",
+                         "phoenix.persistence.core (PersistencePlugin)",
+                         "phoenix.bot.core (PhoenixBotPlugin)",
+                         "phoenix.projects.core (ProjectsPlugin)",
+                         "phoenix.agent.runs (RunsSurfacePlugin)",
+                         "phoenix.security.core (SecurityPlugin)",
+                         "phoenix.spill (SpillPlugin)",
+                         "phoenix.spill (SpillPolicyPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentCollectorContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentExecutorContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentPlannerContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentPresetContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentRecoveryContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentRoleContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentRuntimePlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentStrategyContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentVerifierContributionPlugin)",
+                         "phoenix.subagents.storage.surreal (SubagentWorkflowContributionPlugin)",
+                         "phoenix.swarms (SwarmsApiPlugin)",
+                         "phoenix.tools.core (ToolsPlugin)",
+                         "phoenix.models.usage (UsagePlugin)",
+                         "phoenix.diagnostics.vitals (VitalsPlugin)",
+                         "phoenix.voice.core (VoicePlugin)",
+                         "phoenix.web (WebPlugin)",
+                         "phoenix.workforce.core (WorkforcePlugin)"
+                     ],
+    "family_templates":  [
+                             "phoenix.bots.modes.{} (BotFocusModePlugin)",
+                             "phoenix.subagents.providers.{slug} (DelegationProviderPlugin)",
+                             "phoenix.subagents.{}.{} (SubagentExtensionPlugin)"
+                         ],
     "unresolved_registration_sites":  [
                                           "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
                                           "crates/hosts/phoenix-host-composition/src/lib.rs:757",
@@ -54,28 +131,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.verifier.acceptance",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  38
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.verifier.acceptance.task_verifier",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  47
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  17
                     },
                     {
                         "id":  "phoenix.agent_eye",
@@ -97,16 +162,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.agent_eye",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  81
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.agent.runner",
@@ -128,16 +193,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.agent.runner",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  112
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.api.core",
@@ -159,16 +224,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  143
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.artifact",
@@ -190,16 +255,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.artifact",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  174
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.observability.audit",
@@ -221,28 +286,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.audit.recorder",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  214
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.observability.audit",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  205
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.automation.core",
@@ -264,40 +317,17 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.automation.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  263
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.automation.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  248
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.automation.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  257
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  5,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  12
                     },
                     {
                         "id":  "phoenix.bots.directory",
@@ -319,22 +349,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.bots.directory",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  303
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  2,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  10
                     },
                     {
                         "id":  "phoenix.bots.modes.{}",
@@ -356,16 +380,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.bots.modes.{}",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  340
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "family_template",
+                        "library_evidence":  10
                     },
                     {
                         "id":  "phoenix.bots.mode_registry",
@@ -387,22 +411,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.bots.mode_registry",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  371
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  2,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  10
                     },
                     {
                         "id":  "phoenix.brain",
@@ -424,16 +442,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.brain",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  408
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.browser.core",
@@ -455,16 +473,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.browser.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  439
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.channels.core",
@@ -486,28 +504,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.channels.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  470
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.channels.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  485
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  7
                     },
                     {
                         "id":  "phoenix.codeintel.core",
@@ -529,28 +535,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.codeintel.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  513
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.codeintel.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  528
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  7
                     },
                     {
                         "id":  "phoenix.memory.cognition",
@@ -572,28 +566,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.cognition.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  565
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.cognition",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  556
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.api.cognitive",
@@ -615,16 +597,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.cognitive",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  599
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.api.collaboration",
@@ -646,16 +628,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.collaboration",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  630
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.collaboration.core",
@@ -677,16 +659,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.collaboration.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  661
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.company.core",
@@ -708,52 +690,18 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.company.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  707
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.company.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  701
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "company_os_manage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  704
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.company.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  692
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.concurrency.core",
@@ -775,28 +723,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.concurrency.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  759
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.concurrency.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  774
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  16
                     },
                     {
                         "id":  "phoenix.continuity.core",
@@ -818,28 +754,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.continuity.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  802
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.continuity.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  817
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  2
                     },
                     {
                         "id":  "phoenix.decisions",
@@ -861,28 +785,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.decisions",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  845
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.decisions.cache.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  854
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.subagents.providers.{slug}",
@@ -904,16 +816,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.providers.{slug}",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  888
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "family_template",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.subagents.provider_registry",
@@ -935,22 +847,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.provider_registry",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  919
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  2,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.durable",
@@ -972,18 +878,21 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  763
+                                              "line":  776
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api-kernel/src/lib.rs",
-                                              "line":  756
+                                              "line":  764
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1008,22 +917,12 @@
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/platform/durable/phoenix-durable-ext/src/coding.rs",
                                               "line":  22
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.durable.harness",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  965
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.durable",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  956
                                           }
                                       ],
-                        "consumer_count":  9,
-                        "reachable":  true
+                        "consumer_count":  6,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.api.enterprise",
@@ -1045,16 +944,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.enterprise",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1029
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.evals.diagnostics",
@@ -1076,28 +975,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.evals.diagnostics",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1060
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.evals.diagnostics/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1075
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  2
                     },
                     {
                         "id":  "phoenix.api.evolution",
@@ -1119,16 +1006,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.evolution",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1103
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.evolution.core",
@@ -1150,28 +1037,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.evolution.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1149
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.evolution.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1134
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.experts.panel",
@@ -1194,28 +1069,21 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.experts.panel",
                                               "path":  "crates/hosts/phoenix-api-collaboration/src/collaboration/experts.rs",
                                               "line":  68
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.experts.panel",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1177
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.tools.filesystem",
@@ -1237,16 +1105,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.tools.filesystem",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1221
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.fleet.core",
@@ -1268,28 +1136,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.fleet.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1252
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.fleet.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1267
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.goals.core",
@@ -1312,28 +1168,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.goals.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1295
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.goals.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1311
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.api.governance",
@@ -1355,16 +1199,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.api.governance",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1339
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.governance.core",
@@ -1386,52 +1230,18 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "governance_estop_status",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1382
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.governance.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1385
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.governance.estop",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1379
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.governance.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1370
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.graph.engine",
@@ -1453,40 +1263,17 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.graph.engine",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1437
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.graph.engine.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1446
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.graph.engine/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1452
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  5,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  7
                     },
                     {
                         "id":  "phoenix.groupchat",
@@ -1508,6 +1295,9 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -1538,28 +1328,12 @@
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/work/phoenix-messages/src/storage/surrealdb.rs",
                                               "line":  123
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.groupchat",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1492
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "group_chat",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1504
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  8,
-                        "reachable":  true
+                        "consumer_count":  5,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.journal",
@@ -1581,16 +1355,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.journal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1565
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.kanban.core",
@@ -1612,58 +1386,23 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.kanban.core",
                                               "path":  "frontend/src/lib/kanban.ts",
                                               "line":  127
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.kanban.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1596
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "kanban_board_manage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1608
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.kanban.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1611
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.kanban.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1605
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  8,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  10
                     },
                     {
                         "id":  "phoenix.learning.graph",
@@ -1685,28 +1424,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.learning.graph",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1669
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.learning.graph/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1684
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.memory.stateful_agent",
@@ -1728,28 +1455,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.letta.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1721
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.stateful_agent",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1712
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.memory.core",
@@ -1776,6 +1491,9 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -1794,40 +1512,12 @@
                                               "artifact":  "phoenix.memory.context",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
                                               "line":  1332
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1755
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.consolidation",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1768
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.preferences",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1769
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.retriever",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1766
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1765
                                           }
                                       ],
-                        "consumer_count":  9,
-                        "reachable":  true
+                        "consumer_count":  3,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.memory.core",
@@ -1849,16 +1539,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1755
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.memory.core",
@@ -1880,28 +1570,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1755
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.reranker.registry.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1873
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.memory.core",
@@ -1923,34 +1601,21 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.retrieval.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
                                               "line":  1328
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.retrieval.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1916
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.memory.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1755
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  4,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.messages.core",
@@ -1972,52 +1637,18 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.messages.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1971
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "messages_room_manage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1968
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.messages.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1956
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.messages.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1965
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.models.catalog",
@@ -2039,40 +1670,17 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.models.catalog",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2023
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.models.catalog.registry",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2032
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.models.catalog/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2038
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  5,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  54
                     },
                     {
                         "id":  "phoenix.multimodal",
@@ -2094,16 +1702,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.multimodal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2078
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  1
                     },
                     {
                         "id":  "phoenix.persistence.core",
@@ -2125,28 +1733,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.persistence.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2124
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.persistence.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2109
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  2
                     },
                     {
                         "id":  "phoenix.bot.core",
@@ -2168,52 +1764,18 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "bot_fleet_manage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2164
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.bot.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2152
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.bot.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2161
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.bot.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2167
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  10
                     },
                     {
                         "id":  "phoenix.link",
@@ -2235,21 +1797,21 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.link",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2219
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.proactive.core",
                         "type":  "ProactivePlugin",
-                        "definition":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs:135",
+                        "definition":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs:141",
                         "registered_at":  [
 
                                           ],
@@ -2267,6 +1829,10 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -2279,46 +1845,12 @@
                                               "artifact":  "phoenix.proactive.core",
                                               "path":  "frontend/src/components/sections/ProactiveSection.tsx",
                                               "line":  393
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.proactive.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2250
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.proactive.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2266
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.proactive.engine",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2260
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.proactive.inbox",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2259
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  8,
-                        "reachable":  true
+                        "consumer_count":  2,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.projects.core",
@@ -2340,52 +1872,18 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.projects.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2339
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.projects.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2333
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.projects.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2324
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "project_manage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2336
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.research",
@@ -2407,27 +1905,26 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.research",
                                               "path":  "crates/plugins/proactive/phoenix-superagent-core/src/plugins/catalog.rs",
                                               "line":  32
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.research",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2391
                                           }
                                       ],
-                        "consumer_count":  2,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  2
                     },
                     {
                         "id":  "phoenix.agent.runs",
                         "type":  "RunsSurfacePlugin",
-                        "definition":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs:278",
+                        "definition":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs:377",
                         "registered_at":  [
 
                                           ],
@@ -2444,28 +1941,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.agent.runs/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2443
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.agent.runs",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2428
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.orchestration.scheduler",
@@ -2488,34 +1973,21 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.scheduler.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
                                               "line":  1234
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.scheduler.service",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2481
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.orchestration.scheduler",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2471
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  4,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  12
                     },
                     {
                         "id":  "phoenix.security.core",
@@ -2537,28 +2009,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.security.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2521
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.security.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2536
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  114
                     },
                     {
                         "id":  "phoenix.session.format",
@@ -2580,28 +2040,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "session.format",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2564
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.session.format",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2564
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "unwired_unconsumed",
+                        "library_evidence":  0
                     },
                     {
                         "id":  "phoenix.spill",
@@ -2623,28 +2071,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.spill",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2607
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "spill.store",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2616
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.spill",
@@ -2666,28 +2102,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.spill",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2607
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "spill.policy",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2659
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2709,16 +2133,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagent.control",
@@ -2740,34 +2164,21 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "subagents.catalog",
                                               "path":  "crates/plugins/memory/phoenix-memory-letta/src/letta/plugin.rs",
                                               "line":  25
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagent.control",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2724
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "subagents.catalog",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2733
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  4,
-                        "reachable":  true
+                        "consumer_count":  1,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2789,16 +2200,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.{}.{}",
@@ -2821,16 +2232,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.{}.{}",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2804
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "family_template",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.extension_registry",
@@ -2852,22 +2263,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.extension_registry",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2836
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  2,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2889,16 +2294,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2920,16 +2325,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2951,16 +2356,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -2982,16 +2387,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -3013,16 +2418,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -3044,16 +2449,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -3075,16 +2480,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -3106,16 +2511,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.superagent",
@@ -3137,6 +2542,9 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -3155,28 +2563,12 @@
                                               "artifact":  "phoenix.superagent",
                                               "path":  "frontend/src/lib/proactive.ts",
                                               "line":  434
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.superagent/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3136
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.superagent",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3121
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  6,
-                        "reachable":  true
+                        "consumer_count":  3,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  5
                     },
                     {
                         "id":  "phoenix.subagents.storage.surreal",
@@ -3199,34 +2591,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.event_sink",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3192
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.run_store",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3191
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.subagents.storage.surreal",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  2693
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  4,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.swarm.core",
@@ -3249,6 +2623,10 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -3267,40 +2645,12 @@
                                               "artifact":  "swarm.config",
                                               "path":  "crates/plugins/proactive/phoenix-superagent/src/delegation.rs",
                                               "line":  197
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "swarm.store",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3241
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.swarm.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3232
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.swarm/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3248
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "swarm.config",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3242
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  9,
-                        "reachable":  true
+                        "consumer_count":  3,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.swarms",
@@ -3322,40 +2672,17 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.swarms",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3306
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.swarms/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3321
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.swarms.context",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3315
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  5,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.tools.filesystem",
@@ -3383,16 +2710,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.tools.filesystem",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  1221
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "registered_unconsumed",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.tools.core",
@@ -3414,40 +2741,17 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.tools.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3398
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.tools.registry",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3407
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.tools.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3413
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  5,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  27
                     },
                     {
                         "id":  "phoenix.models.usage",
@@ -3469,28 +2773,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.models.usage/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3468
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.models.usage",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3453
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  54
                     },
                     {
                         "id":  "phoenix.diagnostics.vitals",
@@ -3512,28 +2804,16 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.diagnostics.vitals",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3496
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.diagnostics.vitals/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3511
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  3,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  8
                     },
                     {
                         "id":  "phoenix.voice.core",
@@ -3555,16 +2835,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.voice.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3539
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.web",
@@ -3586,16 +2866,16 @@
                                                          ]
                                           },
                         "has_contribution":  false,
+                        "runtime_seam_hints":  [
+
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.web",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3570
-                                          }
+
                                       ],
-                        "consumer_count":  1,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  3
                     },
                     {
                         "id":  "phoenix.workforce.core",
@@ -3617,57 +2897,23 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "tool_registry",
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.workforce.roster",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3610
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.workforce.core/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3616
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "workforce_roster_query",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3613
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.workforce.core",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3601
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "tool_registry",
-                                              "path":  "phoenix-tools/ToolRegistry",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
-                                          }
+
                                       ],
-                        "consumer_count":  7,
-                        "reachable":  true
+                        "consumer_count":  0,
+                        "reachable":  false,
+                        "classification":  "library_only",
+                        "library_evidence":  4
                     },
                     {
                         "id":  "phoenix.company.workspace",
                         "type":  "WorkspacePlugin",
-                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2381",
+                        "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2390",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:660"
                                           ],
@@ -3684,6 +2930,10 @@
                                                          ]
                                           },
                         "has_contribution":  true,
+                        "runtime_seam_hints":  [
+                                                   "service_lookup",
+                                                   "route_mounting"
+                                               ],
                         "consumers":  [
                                           {
                                               "kind":  "explicit",
@@ -3702,40 +2952,12 @@
                                               "artifact":  "phoenix.company.workspace",
                                               "path":  "frontend/src/lib/workspace-api.ts",
                                               "line":  9
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "/api/plugins/phoenix.company.workspace/v1",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3683
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "company.workspace",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3668
-                                          },
-                                          {
-                                              "kind":  "explicit",
-                                              "artifact":  "phoenix.company.workspace",
-                                              "path":  "config/qa/plugin-reachability.json",
-                                              "line":  3668
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "PluginContext::service",
-                                              "path":  "phoenix-plugin-sdk/context.rs",
-                                              "line":  0
-                                          },
-                                          {
-                                              "kind":  "runtime_seam",
-                                              "artifact":  "register_plugin_routes",
-                                              "path":  "phoenix-api/plugin.rs",
-                                              "line":  0
                                           }
                                       ],
-                        "consumer_count":  8,
-                        "reachable":  true
+                        "consumer_count":  3,
+                        "reachable":  true,
+                        "classification":  "reachable",
+                        "library_evidence":  1
                     }
                 ]
 }

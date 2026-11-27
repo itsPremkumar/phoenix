@@ -1,0 +1,31 @@
+[package]
+name = "phoenix-arch-tests"
+description = "The engineering gates: dependency boundaries, composition budgets, the panic ratchet and the affected-area planner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# The two declarative gate suites live under tests/ but are compiled and run as
+# integration tests of this crate, so `cargo test --workspace` executes them.
+# Keep the paths explicit: Cargo discovers nothing from tests/ automatically.
+[[test]]
+name = "gates-crates"
+path = "../../../tests/crates/phoenix-arch-tests/gates.rs"
+
+[[test]]
+name = "gates-integration"
+path = "../../../tests/integration/phoenix-arch-tests/gates.rs"
+
