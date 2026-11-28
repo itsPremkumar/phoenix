@@ -33,6 +33,7 @@ members = [
 "crates/hosts/phoenix-api-evolution",
   "crates/contracts/phoenix-provider-contracts",
   "crates/contracts/phoenix-provider-formats",
+  "crates/contracts/phoenix-model-config",
   "crates/plugins/models/phoenix-model-providers",
   "crates/hosts/phoenix-api-company-core",
   "crates/hosts/phoenix-api-parity-peer",
@@ -335,6 +336,7 @@ phoenix-file-search = { path = "crates/plugins/tools/phoenix-file-search" }
 phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" }
 phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
 phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
+phoenix-model-config = { path = "crates/contracts/phoenix-model-config" }
 phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
 phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
 phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
