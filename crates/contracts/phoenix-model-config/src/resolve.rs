@@ -70,7 +70,7 @@ impl ResolvedCatalog {
     }
 
     /// Resolve either an alias or a canonical id to a canonical id.
-    pub fn resolve_alias<'a>(&'a self, alias_or_id: &str) -> Option<&'a str> {
+    pub fn resolve_alias<'a>(&'a self, alias_or_id: &'a str) -> Option<&'a str> {
         if let Some(canonical) = self.alias_to_canonical.get(alias_or_id) {
             return Some(canonical.as_str());
         }
