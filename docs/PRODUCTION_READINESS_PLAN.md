@@ -1,3 +1,4 @@
+Historical snapshot as of 2026-11-25. Current status: docs/STATUS.md.
 # Phoenix AI Agent — Production Readiness & Full Bug-Fix Plan
 
 **Prepared:** 2026-11-25

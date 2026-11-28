@@ -1,3 +1,4 @@
+Historical snapshot as of 2026-11-20. Current status: docs/STATUS.md.
 # Phoenix — Honest Status (what "fully working" really means)
 
 Date: 2026-11-20. This file exists to be straight with the operator.

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "consumer": "scripts/qa-plugin-reachability.ps1",
+  "purpose": "Time-boxed, evidence-backed acceptance of unresolved plugin registration sites that the static reachability checker cannot resolve. There are no active waivers; the register starts empty.",
+  "policy": "Report-only triage. A waiver does not suppress a failing condition: unconsumed plugins and unresolved registration sites still fail scripts/qa-plugin-reachability.ps1 until they are wired to a consumer or removed through the DELETE GATE. An expired or malformed waiver is reported as expired/invalid and is never treated as active.",
+  "required_fields": [
+    "site",
+    "reason",
+    "dynamic_factory_evidence",
+    "runtime_smoke",
+    "expires"
+  ],
+  "field_documentation": {
+    "site": {
+      "type": "string",
+      "format": "<repo-relative source path>:<line>",
+      "required": true,
+      "description": "Exact unresolved registration site as printed in plugin-reachability.json under unresolved_registration_sites. One waiver per site; duplicate sites are reported."
+    },
+    "reason": {
+      "type": "string",
+      "required": true,
+      "description": "Why the static checker cannot resolve this site (for example, plugin instances are built by a dynamic factory). Must name the accepted blind spot, not just 'known issue'."
+    },
+    "dynamic_factory_evidence": {
+      "type": "string",
+      "required": true,
+      "description": "Pointer to the source location and mechanism that proves the plugin is constructed dynamically at runtime (file:line plus factory/registry name)."
+    },
+    "runtime_smoke": {
+      "type": "string",
+      "required": true,
+      "description": "Pointer to the runtime smoke evidence showing the plugin is actually mounted and exercised (report path, command and outcome). Source declarations alone are not evidence."
+    },
+    "expires": {
+      "type": "string",
+      "format": "ISO-8601 timestamp (UTC preferred, e.g. 2026-12-31T00:00:00Z)",
+      "required": true,
+      "description": "UTC expiry after which the waiver is reported as expired and must be renewed with fresh evidence or replaced by a real consumer/wiring fix."
+    }
+  },
+  "expiry_policy": "On each run the checker compares expires with the current UTC time and emits status active, expired or invalid (missing/unparseable required field). Only active waivers are counted as accepted; expired and invalid waivers remain visible in the report.",
+  "waivers": []
+}

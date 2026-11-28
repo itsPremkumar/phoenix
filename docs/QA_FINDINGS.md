@@ -1,3 +1,4 @@
+Historical snapshot as of 2026-11-25. Current status: docs/STATUS.md.
 # QA Findings — Phoenix AI Agent
 
 **Started:** 2026-11-25

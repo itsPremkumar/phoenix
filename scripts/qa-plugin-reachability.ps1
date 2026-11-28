@@ -490,11 +490,162 @@ foreach ($typeName in ($knownTypes | Sort-Object)) {
     }
 }
 
+# ------------------------------------------------------------- governance
+# Report-only triage layer. A waiver records who accepted an unresolved
+# registration site, why, with dynamic-factory evidence, a runtime smoke
+# result and an expiry. It never suppresses a failing condition: the exit
+# checks at the end of this file still fail on any unconsumed plugin and on
+# any unresolved site, waived or not.
+$waiverPath = Join-Path $reportDir 'registration-waivers.json'
+$waiverRel = Get-RelativePath $waiverPath
+$requiredWaiverFields = @('site', 'reason', 'dynamic_factory_evidence', 'runtime_smoke', 'expires')
+$waiverRecords = @()
+$waiverPresent = Test-Path -LiteralPath $waiverPath
+$waiverParseError = $null
+if ($waiverPresent) {
+    try {
+        $waiverDoc = Get-Content -LiteralPath $waiverPath -Raw | ConvertFrom-Json
+        if ($null -ne $waiverDoc -and $waiverDoc.PSObject.Properties['waivers']) {
+            $waiverRecords = @($waiverDoc.waivers)
+        }
+    }
+    catch {
+        $waiverParseError = $_.Exception.Message
+        $waiverRecords = @()
+    }
+}
+
+$waiverEntries = @()
+$waiverBySite = @{}
+$duplicateWaiverSites = @()
+foreach ($waiver in $waiverRecords) {
+    if ($null -eq $waiver -or -not $waiver.PSObject.Properties['site']) { continue }
+    $site = [string]$waiver.site
+    if ([string]::IsNullOrWhiteSpace($site)) { continue }
+    $missing = @($requiredWaiverFields | Where-Object {
+        -not $waiver.PSObject.Properties[$_] -or [string]::IsNullOrWhiteSpace([string]$waiver.$_)
+    })
+    $expiresText = ''
+    if ($waiver.PSObject.Properties['expires']) { $expiresText = [string]$waiver.expires }
+    $expiresUtc = $null
+    $expired = $false
+    if ($missing.Count -eq 0) {
+        try {
+            $parsed = [datetimeoffset]::Parse($expiresText, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+            $expiresUtc = $parsed.UtcDateTime.ToString('o')
+            $expired = $parsed -le [datetimeoffset]::UtcNow
+        }
+        catch {
+            $missing += 'expires (unparseable ISO-8601 timestamp)'
+        }
+    }
+    $status = 'active'
+    if ($missing.Count -gt 0) { $status = 'invalid' }
+    elseif ($expired) { $status = 'expired' }
+    $entry = [pscustomobject][ordered]@{
+        site                     = $site
+        reason                   = [string]$waiver.reason
+        dynamic_factory_evidence = [string]$waiver.dynamic_factory_evidence
+        runtime_smoke            = [string]$waiver.runtime_smoke
+        expires                  = $expiresText
+        expires_utc              = $expiresUtc
+        missing_fields           = @($missing)
+        valid                    = ($missing.Count -eq 0)
+        expired                  = $expired
+        status                   = $status
+    }
+    $waiverEntries += $entry
+    if ($waiverBySite.ContainsKey($site)) {
+        $duplicateWaiverSites += $site
+        continue
+    }
+    $waiverBySite[$site] = $entry
+}
+
+$unresolvedGovernance = @()
+foreach ($site in ($unresolved | Select-Object -Unique)) {
+    $waiver = $null
+    if ($waiverBySite.ContainsKey($site)) { $waiver = $waiverBySite[$site] }
+    $waiverStatus = 'absent'
+    $waiverExpiresUtc = $null
+    $waiverExpired = $null
+    $waiverReason = $null
+    $dynamicFactoryEvidence = $null
+    $runtimeSmoke = $null
+    $waiverValid = $false
+    if ($null -ne $waiver) {
+        $waiverStatus = $waiver.status
+        $waiverExpiresUtc = $waiver.expires_utc
+        $waiverExpired = $waiver.expired
+        $waiverReason = $waiver.reason
+        $dynamicFactoryEvidence = $waiver.dynamic_factory_evidence
+        $runtimeSmoke = $waiver.runtime_smoke
+        $waiverValid = $waiver.valid
+    }
+    $unresolvedGovernance += [pscustomobject][ordered]@{
+        site                     = $site
+        waiver_status            = $waiverStatus
+        waiver_valid             = $waiverValid
+        waiver_expired           = $waiverExpired
+        waiver_expires_utc       = $waiverExpiresUtc
+        waiver_reason            = $waiverReason
+        dynamic_factory_evidence = $dynamicFactoryEvidence
+        runtime_smoke            = $runtimeSmoke
+        # Informational only: waivers never change this gate's exit code.
+        blocking                 = $true
+    }
+}
+
+$classificationCounts = [ordered]@{
+    reachable       = @($plugins | Where-Object { $_.classification -eq 'reachable' }).Count
+    family_template = @($plugins | Where-Object { $_.classification -eq 'family_template' }).Count
+    library_only    = @($plugins | Where-Object { $_.classification -eq 'library_only' }).Count
+    unconsumed      = @($plugins | Where-Object { $_.classification -in @('registered_unconsumed', 'unwired_unconsumed') }).Count
+}
+
+$governance = [ordered]@{
+    classifications = [ordered]@{
+        reachable       = [ordered]@{
+            count       = $classificationCounts.reachable
+            blocking    = $false
+            disposition = 'explicit non-self consumer found; passes'
+        }
+        family_template = [ordered]@{
+            count       = $classificationCounts.family_template
+            blocking    = $false
+            disposition = 'placeholder id mounted dynamically; triage with evidence, non-blocking'
+        }
+        library_only    = [ordered]@{
+            count       = $classificationCounts.library_only
+            blocking    = $false
+            disposition = 'library crate imported elsewhere, never mounted; non-blocking with evidence'
+        }
+        unconsumed      = [ordered]@{
+            count       = $classificationCounts.unconsumed
+            blocking    = $true
+            disposition = 'registered_unconsumed + unwired_unconsumed; blocking until wired or DELETE GATE'
+        }
+    }
+    unresolved_sites = @($unresolvedGovernance)
+    waiver_registry = [ordered]@{
+        path            = $waiverRel
+        present         = $waiverPresent
+        parse_error     = $waiverParseError
+        required_fields = @($requiredWaiverFields)
+        waivers         = @($waiverEntries)
+        duplicate_sites = @($duplicateWaiverSites | Select-Object -Unique)
+        active          = @($waiverEntries | Where-Object { $_.status -eq 'active' }).Count
+        expired         = @($waiverEntries | Where-Object { $_.status -eq 'expired' }).Count
+        invalid         = @($waiverEntries | Where-Object { $_.status -eq 'invalid' }).Count
+    }
+    gate_policy = 'Report-only triage: waivers carry evidence and expiry; they never suppress an unconsumed plugin or an unresolved registration site.'
+}
+
 $report = [ordered]@{
     schema_version = 1
     checker        = 'scripts/qa-plugin-reachability.ps1'
     generated_utc  = [DateTime]::UtcNow.ToString('o')
-    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate'
+    method         = 'PluginSet registration -> PhoenixPlugin::activate() -> register_service/register_tool/register_required_route -> explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage'
     summary = [ordered]@{
         rust_files_scanned        = $rustSources.Count
         plugin_definitions        = $definitions.Count
@@ -510,6 +661,7 @@ $report = [ordered]@{
     library_only  = @($libraryOnly)
     family_templates = @($familyTemplates)
     unresolved_registration_sites = @($unresolved | Select-Object -Unique)
+    governance    = $governance
     plugins       = @($plugins)
 }
 
@@ -524,6 +676,7 @@ if ($unresolved.Count -gt 0) {
     Write-Host '  UNRESOLVED registration sites (the checker cannot see their plugin; hard failure):'
     foreach ($site in ($unresolved | Select-Object -Unique)) { Write-Host "    $site" }
 }
+Write-Host "  Governance triage: reachable=$($classificationCounts.reachable), family_template=$($classificationCounts.family_template), library_only=$($classificationCounts.library_only), unconsumed=$($classificationCounts.unconsumed); waivers active=$($governance.waiver_registry.active) expired=$($governance.waiver_registry.expired) invalid=$($governance.waiver_registry.invalid)"
 Write-Host "  Report: $(Get-RelativePath $reportPath)"
 
 if ($ReportOnly) { exit 0 }

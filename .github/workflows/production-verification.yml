@@ -84,6 +84,19 @@ jobs:
         shell: pwsh
         run: ./scripts/qa-delete-gate.ps1 --check-all
 
+      - name: QA gate negative controls (blocking)
+        # W2 governance: a gate that cannot fail is not a gate. The self-test
+        # builds throwaway trees and asserts each real gate exits non-zero on
+        # a broken state. No -ReportOnly and no continue-on-error.
+        shell: pwsh
+        run: ./tests/qa-gates/gate_self_test.ps1
+
+      - name: Generate governance status from machine reports (blocking)
+        # W2 governance: config/qa/status.json -> generated docs/STATUS.md is
+        # the only current status document. Regenerate from the gate reports;
+        # a generation error fails the job instead of leaving a stale roll-up.
+        run: node scripts/production-inventory.mjs
+
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
       - name: Complete declared workspace check

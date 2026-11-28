@@ -1,3 +1,4 @@
+Historical snapshot as of 2026-11-19. Current status: docs/STATUS.md.
 # Phoenix — Full System Verification Report
 
 Date: 2026-11-19
