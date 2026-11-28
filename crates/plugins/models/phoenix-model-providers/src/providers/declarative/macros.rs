@@ -9,12 +9,11 @@ macro_rules! expose_declarative_provider {
                 declarative::{from_json, KeyResolver},
             };
 
-            pub const JSON: &str = include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../../config/catalogs/providers/",
-                $definition,
-                ".json"
-            ));
+            // Legacy provider JSON deleted in Wave 3. Real definitions come
+            // from config/providers.toml via the model-config service.
+            #[allow(dead_code)]
+            pub const LEGACY_DEFINITION: &str = $definition;
+            pub const JSON: &str = "";
 
             pub fn create(
                 tls_config: Option<TlsConfig>,
