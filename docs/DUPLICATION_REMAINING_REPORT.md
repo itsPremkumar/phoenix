@@ -6,6 +6,12 @@
 (644 clusters). Cross-checked against `SESSION_LEDGER_2026-11-17.md` and
 `DUPLICATE_FEATURES_REPORT.md` so already-fixed items are not re-reported.
 
+> **HISTORICAL ANALYSIS — NOT CURRENT STATUS.** This 2026-11-18 scan, its verdict and its
+> `file:line` values are retained unchanged for history. The single current-status source is
+> `docs/STATUS.md` (generated from `config/qa/status.json`); the live work plan is
+> `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`. **Current disposition** below records what has
+> landed since — do not read the ranked findings as an open to-do list.
+
 ---
 
 ## Verdict on the prior agent's claim
@@ -110,3 +116,42 @@ under `unresolved_registration_sites` for manual review rather than being
 counted as passes. This does not replace the block-level duplicate findings
 above — it complements them with a question hashing cannot ask, and it makes
 "no duplicates" a claim about reachability as well as bytes.
+
+---
+
+## Current disposition (2026-11-28)
+
+This historical analysis is superseded as a status statement by
+**`DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`** (added in commit `0776992`; see its §1 inventory,
+§4 roadmap and §7 progress tracker). Current machine status is `docs/STATUS.md`. Nothing in the
+ranked list above or the PA-14 addendum was deleted; the notes below only say what changed after
+this snapshot.
+
+- **W0 governance / status layer — FIXED.** `e8b0a5f` (DELETE GATE + generated status),
+  `133dd5e` (gate self-test, waiver registry), `0776992` (QA ledgers), `25167d9` (arch-test harness
+  restored and wired at `Cargo.toml:95-97`, exact drift allowlists, honest reachability
+  classification). The PA-14 claim that the checker "could never fail" is obsolete.
+- **W1 additive shims — FIXED.** `fe997ca`, `99f8a15`, `356855a`, `dc86780`, `fcd9cb0`, `6cea256`.
+- **W2 low-risk cutovers — FIXED.** `8884078` (single `parity_helpers` implementation), `b211075`
+  (frontend transport/helpers/formatters/SSE contracts), `079fec7` (config discovery/defaults
+  parity/schema/toolchain pin), `0776992` (formatter routing). Several block-level families above
+  overlap this canonical-helper work (for example the `api_error`/`ErrorProfile` trap at #5);
+  their exact disposition is tracked in the master plan's §1 inventory, not in this historical list.
+- **W3 scheduler + work execution — FIXED.** `f09033f`, `f21139a`, `cc4ab2b`.
+- **W4 storage — PARTIAL.** `0fabb34` (stage migrations 0026–0029), `35d15f3` (opt-in attested
+  staged migrations, fail-closed), `8ce0c53` (backup attestation/conflict-safe commits),
+  `898fd29`/`83719f1` (owner-scoped group graph + admin capability), `82ee8dd` (canonical DTO
+  adapters, durable projection, audit detail), `a6d7465` (mirror triage evidence), `bd112f3`.
+  The dual-read/write cutover is **not** enabled by default: `0026`–`0029` require
+  `PHOENIX_STORAGE_CONSOLIDATION=1` (`crates/platform/storage/phoenix-storage-schema/src/migrations.rs:118-133`,
+  enforced at `crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs:450,542`), and
+  no destructive `0030` migration is checked in.
+- **Mirror deletions — OPEN / plan-only.** `config/qa/mirror-triage.json` and the hardened
+  `scripts/qa-mirror-manifest.ps1` are evidence only (`a6d7465`);
+  `config/qa/delete-gate-check-all.json:5-6` records 0 candidates and 0 failed candidates.
+- **Reachability numbers updated:** `config/qa/plugin-reachability.json` now reports 85
+  definitions / 18 registered / 13 reachable / **12 unreachable** / 57 library-only /
+  3 family-template / 12 unresolved registrations (after `25167d9`), replacing the older
+  "78 unreachable" figure quoted elsewhere.
+- **Still OPEN regardless of consolidation:** binary rebuild + live smoke (no completed build /
+  install / binary-hash evidence) and the 30–90 day soak (no `config/qa/soak/<date>.json`).

@@ -7,6 +7,13 @@
 **Target:** fully working production-grade agent — every feature verified one-by-one,
 no hard-coded values, no fake data, no silent error masking.
 
+> **HISTORICAL SNAPSHOT — NOT THE CURRENT STATUS SOURCE.** The checklist, defect ledger and
+> evidence log below are the 2026-11-26/27 verification snapshot (commits through `bd112f3` are
+> newer). Current machine status is **`docs/STATUS.md`**, generated from `config/qa/status.json`.
+> The live work plan is **`DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`**. Note the numbering clash:
+> "W0–W8" below are *remediation* waves; "W0–W6" in the consolidation plan are *duplication*
+> waves. See **Current disposition** at the end for the reconciliation.
+
 ---
 
 ## STATUS LEGEND
@@ -328,3 +335,47 @@ source defects fixed but not yet live; full production readiness pending G0. QA-
 states; the first two are now tightened and the CRUD smoke is fixed, but the declarative arch
 gates never run (BLOCKED) and N3/A9 remain partial. No item may be upgraded to `[x]` on the
 strength of a report-only or self-referential gate.
+
+---
+
+## CURRENT DISPOSITION — duplication consolidation reconciliation (2026-11-28)
+
+> Historical note. This section does not upgrade any `[ ]`/`[~]`/`[!]` above to `[x]`; it records
+> what the later consolidation commits changed. `docs/STATUS.md` is the single current-status
+> source. Evidence and wave mapping are in `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md` §4/§7 and
+> `PRODUCTION_READINESS_AUDIT.md` §9.
+
+**Plan of record:** `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md` (added by `0776992`). Its W0–W6
+numbering is independent of this document's W0–W8 remediation numbering.
+
+| Consolidation wave | Status | Commit evidence |
+|---|---|---|
+| W0 governance / status layer | **FIXED** | `e8b0a5f`, `133dd5e`, `0776992`, `25167d9` (arch harness now wired at `Cargo.toml:95-97`; exact drift allowlists) |
+| W1 additive shims + characterization | **FIXED** | `fe997ca`, `99f8a15`, `356855a`, `dc86780`, `fcd9cb0`, `6cea256` |
+| W2 low-risk cutovers | **FIXED** | `8884078`, `b211075`, `079fec7`, `0776992` |
+| W3 scheduler + work execution | **FIXED** | `f09033f`, `f21139a`, `cc4ab2b` |
+| W4 storage | **PARTIAL** | `0fabb34`, `35d15f3`, `8ce0c53`, `898fd29`, `83719f1`, `82ee8dd`, `a6d7465`, `bd112f3` — staged, not cut over |
+
+**Corrections to the lines above (with evidence, not a re-verification):**
+- The "arch gates never run (BLOCKED)" claim is obsolete: `25167d9` restored
+  `crates/kernel/phoenix-arch-tests/` as a workspace member and wired the two `gates.rs` files as
+  real test targets (`Cargo.toml:95-97`). N3/A9 are correspondingly less blocked, but still not
+  proven green without a build.
+- `QA-112` and `QA-117` have consolidation work behind them (`f09033f`/`f21139a` and `25167d9`
+  respectively), and `QA-119` has config/drift work (`079fec7`, `25167d9`). None is re-labelled
+  `[x]` here because the installed-binary gate (A10/N4/G-H) is still open. `QA-113`/`QA-114`
+  (stale cron state, disjoint card stores) have no matching consolidation commit in the evidence
+  reviewed for this reconciliation and stay as recorded above.
+
+**Genuinely open (unchanged or newly recorded):**
+- **OPEN — W4 staged migrations opt-in, not enabled by default.** `0026`–`0029` are inert without
+  `PHOENIX_STORAGE_CONSOLIDATION=1`
+  (`crates/platform/storage/phoenix-storage-schema/src/migrations.rs:118-133`;
+  `.../phoenix-surreal-engine/src/connection/mod.rs:450,542`); no `0030` destructive drop exists.
+- **OPEN — mirror deletions are plan-only.** `config/qa/delete-gate-check-all.json:5-6`: 0 candidates,
+  0 failed; `config/qa/mirror-triage.json` is evidence only (`a6d7465`). No mirror was deleted.
+- **OPEN — binary rebuild / live smoke:** A10, N4–N7 and G-H stay blocked; no build/install/hash
+  evidence, so the `[!]`/`[~]` live-binary rows above cannot be upgraded.
+- **OPEN — 30–90 day soak:** no `config/qa/soak/<date>.json` artifacts exist.
+- **PARTIAL — `docs/STATUS.md`:** regenerated in `partial-fallback` mode from `config/qa/status.json`
+  without cargo metadata; four BOM-prefixed reports parse as `{}` (`parse_error` recorded).

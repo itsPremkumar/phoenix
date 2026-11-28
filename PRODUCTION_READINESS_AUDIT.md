@@ -12,6 +12,12 @@ involvement?
 > §8 records the adversarial QA-gate re-check with current code evidence.** Where §7 and §8
 > disagree, §8 wins: several "FIXED" claims were made on the strength of gates that could not
 > fail. No full build/install evidence was found; G-H remains FAIL.
+>
+> **HISTORICAL SNAPSHOT — NOT THE CURRENT STATUS SOURCE.** §5–§8 are point-in-time audit results,
+> not a live dashboard. The single current-status source is **`docs/STATUS.md`** (generated from
+> `config/qa/status.json`); the live consolidation plan is **`DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`**.
+> **§9** reconciles this document with the consolidation commits: W0–W3 landed, W4 is partial,
+> G-H and the 30–90 day soak remain open. Where §5–§8 conflict with §9, §9 wins.
 
 ---
 
@@ -445,3 +451,63 @@ to protect them was largely decorative. After this pass the reachability and par
 and the CRUD smoke can detect a down server; the dead arch-test suite, stale manifest freshness and
 file-wide hardcode allowlists remain open. G-A…G-H are unchanged: no completed build/install
 evidence, no soak, and 78 plugins with no consumer.
+
+---
+
+## 9. Current disposition — duplication consolidation reconciliation (2026-11-28)
+
+> This section supersedes the point-in-time status claims in §5–§8 where those predate the
+> consolidation commits. It is a cross-reference, **not** a new audit. `docs/STATUS.md` remains
+> the only current-status source; it is regenerated in `partial-fallback` mode from
+> `config/qa/status.json` (no cargo metadata), so its zeros are "not parsed", not "clean".
+
+**Plan of record:** `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`, added by commit `0776992`
+(roadmap §4 W0–W6, progress tracker §7). The §7 checkboxes are stale: W0–W3 have landed in the
+commits below.
+
+| Wave (master plan §4) | Status | Commit evidence |
+|---|---|---|
+| W0 governance / status layer | **FIXED** | `e8b0a5f` (DELETE GATE + generated status layer), `133dd5e` (gate self-test, waiver registry), `0776992` (QA ledgers), `25167d9` (arch-test harness restored and wired at `Cargo.toml:95-97`, exact `(file, literal)` drift allowlists, honest reachability classification) |
+| W1 additive shims + characterization | **FIXED** | `fe997ca` (scheduler feature kernel), `99f8a15` (config `DiscoveryPolicy`), `356855a` (work policy hooks), `dc86780` (`ErrorProfile`), `fcd9cb0` (frontend transport options), `6cea256` (canonical event/usage/cost + ACP core types) |
+| W2 low-risk cutovers | **FIXED** | `8884078` (single parity helper), `b211075` (frontend transport/helpers/formatters/SSE), `079fec7` (config discovery, defaults parity, generated schema, toolchain pin), `0776992` (formatter routing) |
+| W3 scheduler + work execution | **FIXED** | `f09033f` (scheduler backoff facade + equivalence tests), `f21139a` (policy hooks + `ClaimService`), `cc4ab2b` (`CancelWait::default`) |
+| W4 storage | **PARTIAL** | `0fabb34` (stage migrations 0026–0029), `35d15f3` (opt-in attested staged migrations, fail-closed verification), `8ce0c53` (backup attestation, conflict-safe commits), `898fd29` + `83719f1` (admin-only unscoped group graph, owner-scoped call sites), `82ee8dd` (canonical DTO adapters, durable projection, audit detail), `bd112f3` (lockfile edges). Cutover itself is still gated off — see below. |
+
+**Corrections to stale §8 gate dispositions (evidence, not a re-audit):**
+- §8 item 5, arch gates **BLOCKED → FIXED**: `25167d9` added `crates/kernel/phoenix-arch-tests/` as a
+  real workspace member and wired the `tests/{crates,integration}/phoenix-arch-tests/gates.rs` targets
+  (`Cargo.toml:95-97`). The "gates never compiled" claim is obsolete.
+- §8 item 4, HC-18 file-wide allowlists **PARTIAL → FIXED for that half**: `25167d9` replaced them
+  with exact `(file, literal)` pairs in `scripts/check-endpoint-drift.ps1` ("no gate weakened").
+- §8 item 1, "78 plugin definitions with no consumer" is superseded by the honest classification in
+  `25167d9`: `config/qa/plugin-reachability.json` now reports 85 definitions, 18 registered,
+  13 reachable, **12 unreachable**, 57 library-only, 3 family-template, 12 unresolved registration
+  sites. The 12 unresolved sites and 12 unreachable definitions are still open work, not a green gate.
+- None of the above constitutes build, install, activation or runtime evidence.
+
+**Genuinely open — do not mark done:**
+- **OPEN — W4 storage cutover / staged migrations opt-in not enabled by default.** Migrations
+  `config/migrations/0026_project_unification.surql` … `0029_canonical_dto_fields.surql` are staged
+  and inert unless `PHOENIX_STORAGE_CONSOLIDATION=1`
+  (`crates/platform/storage/phoenix-storage-schema/src/migrations.rs:118-133`; enforced at
+  `crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs:450,542`). Legacy
+  `PHOENIX_CONSOLIDATION_WRITE_LEGACY` / `_READ_LEGACY` / `_ALLOW_UNSCOPED` default off
+  (`migrations.rs:105-116`). No destructive `0030` migration is checked in, so master-plan §9.4
+  phases 2–6 (backfill verify, dual-read diff, flip reads, stop legacy writes, drop old) are not done.
+- **OPEN — mirror deletions are plan-only.** `config/qa/mirror-triage.json` and the hardened
+  `scripts/qa-mirror-manifest.ps1` are evidence/planning artifacts from `a6d7465`;
+  `config/qa/delete-gate-check-all.json:5-6` records `candidates: 0` / `failed_candidates: 0`.
+  No S5 deletion packet has executed; no mirror has been removed.
+- **OPEN — binary rebuild + live smoke (G-H).** No completed `cargo build -p phoenix-cli`, install,
+  service/tray restart, binary-hash or re-verified live battery evidence exists. The P0/P1 source
+  fixes and the consolidation commits are not known to be in the installed binary.
+- **OPEN — 30–90 day soak.** No `config/qa/soak/<date>.json` artifacts; §6 sign-off condition 4 and
+  the master-plan §4 soak stop-condition are unmet.
+- **PARTIAL — generated status source.** `docs/STATUS.md` is a `partial-fallback` regeneration of
+  `config/qa/status.json`; four BOM-prefixed machine reports carry `parse_error` and render as `{}`.
+  The canonical seven unverified release gates live in `scripts/production-inventory.mjs:271-273`
+  and are empty only in that fallback artifact.
+
+**Net effect on gates:** W0–W3 consolidation is implemented in source; W4 is staged but not cut over.
+G-A…G-H are **not** re-opened as green: build/install, soak, mirror deletions and the unresolved
+reachability registrations keep production readiness unproven.

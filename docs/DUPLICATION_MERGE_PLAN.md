@@ -5,6 +5,13 @@
 **Rule:** one item per commit, `cargo check -p <crate> -j 1` after each, revert on any error.
 **Never** apply during a running build/check. Current tree must be check-clean first.
 
+> **HISTORICAL PLAN — NOT CURRENT STATUS AND NOT THE ACTIVE MERGE SEQUENCE.** This 2026-11-18
+> item-by-item plan is retained unchanged for history. The single current-status source is
+> `docs/STATUS.md` (generated from `config/qa/status.json`); the live work plan is
+> `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`. **Current disposition** below records which
+> consolidation waves actually landed and what remains open — do not execute the unchecked boxes
+> below without reconciling against that plan first.
+
 ---
 
 ## Phase 0 — PREREQUISITES (must be green before any merge)
@@ -100,3 +107,37 @@
 - [ ] Total lines removed reported honestly
 
 **Time estimate:** Phase 1 ≈ 2–4 h of edits + checks; Phase 2 ≈ 2–3 h; all on a 5.9 GB box with `-j 1`. Do not merge into main until the full workspace check and runtime gates are green.
+
+---
+
+## Current disposition (2026-11-28)
+
+This item-by-item plan is a historical artifact; it is superseded as a status statement by
+**`DUPLICATION_CONSOLIDATION_MASTER_PLAN.md`** (added in commit `0776992`; §4 roadmap W0–W6,
+§7 progress tracker). Current machine status is `docs/STATUS.md`. The phases above are kept
+verbatim; the notes below are the only current-status content in this file.
+
+- **W0 governance / status layer — FIXED.** `e8b0a5f`, `133dd5e`, `0776992`, `25167d9`
+  (arch-test harness now a real workspace member, `Cargo.toml:95-97`; exact drift allowlists).
+- **W1 additive shims — FIXED.** `fe997ca`, `99f8a15`, `356855a`, `dc86780`, `fcd9cb0`, `6cea256`.
+- **W2 low-risk cutovers — FIXED.** `8884078` (parity helper), `b211075` (frontend wrappers/SSE),
+  `079fec7` (config/schema/toolchain pin), `0776992` (formatter routing). Some of this canonical
+  work overlaps the item shapes above; exact disposition is tracked in the master plan's §1
+  inventory rather than in this historical checklist.
+- **W3 scheduler + work execution — FIXED.** `f09033f`, `f21139a`, `cc4ab2b`.
+- **W4 storage — PARTIAL.** `0fabb34` (stage migrations 0026–0029), `35d15f3` (opt-in attested
+  staged migrations), `8ce0c53` (backup attestation/conflict-safe commits),
+  `898fd29`/`83719f1` (admin-only unscoped group graph + owner-scoped call sites), `82ee8dd`
+  (canonical DTO adapters, durable projection, audit detail), `a6d7465` (mirror triage), `bd112f3`.
+  The cutover is **not enabled by default**: `PHOENIX_STORAGE_CONSOLIDATION=1` is required
+  (`crates/platform/storage/phoenix-storage-schema/src/migrations.rs:118-133`; gated at
+  `crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs:450,542`); no `0030`
+  destructive drop exists.
+- **Mirror deletions — OPEN / plan-only.** `config/qa/mirror-triage.json` and
+  `scripts/qa-mirror-manifest.ps1` (`a6d7465`) are planning evidence;
+  `config/qa/delete-gate-check-all.json:5-6` = 0 candidates / 0 failed candidates. No S5 deletion
+  has been executed, so the FINAL GATE above is not re-declared green.
+- **Still OPEN:** binary rebuild + live smoke (no completed build/install/hash evidence) and the
+  30–90 day soak (no `config/qa/soak/<date>.json` artifacts). `docs/STATUS.md` is a
+  `partial-fallback` regeneration of `config/qa/status.json` (no cargo metadata; four BOM-prefixed
+  reports render as `{}` with `parse_error`).

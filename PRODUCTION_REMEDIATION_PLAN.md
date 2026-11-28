@@ -9,6 +9,12 @@ without human involvement.
 **Method:** dependency-ordered waves; each wave ends with a gate; no wave starts until the prior
 gate is green; every fix ships with a regression test; commit only green.
 
+> **HISTORICAL SNAPSHOT — NOT THE CURRENT STATUS SOURCE.** The W0–W8 waves below are the
+> 2026-11-27 *remediation* plan; they are **not** the W0–W6 *duplication consolidation* waves in
+> `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md` (added by `0776992`). Current machine status is
+> **`docs/STATUS.md`**, generated from `config/qa/status.json`. **§16** reconciles this plan with
+> the consolidation commits; where §0–§15 disagree with §16, §16 wins.
+
 ---
 
 ## 0. Non-negotiable rules for this remediation
@@ -334,3 +340,50 @@ local cases pass). WIRE THIS INTO CI in the workflow file (out of scope here).
 **Updated G0 requirement:** before Wave 1 starts, plant a literal in a source-of-truth-adjacent
 file **and** in an allowlisted file; both must fail the drift gate. Run the self-test above.
 Re-run plugin reachability; it must fail on the 78 unreachable definitions (W4 owns clearing them).
+
+---
+
+## 16. Current disposition — duplication consolidation reconciliation (2026-11-28)
+
+> Historical plan, not a live checklist. This section records which consolidation waves landed
+> after this document was written. It upgrades **no** G0–G8/G-H gate here: `docs/STATUS.md` is the
+> single current-status source, and `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md` §4/§7 is the live
+> duplication plan. Wave numbers differ by design (see banner).
+
+**Plan of record:** `DUPLICATION_CONSOLIDATION_MASTER_PLAN.md` (added by `0776992`; §4 roadmap
+W0–W6, §7 progress tracker — the §7 boxes are stale relative to the commits below).
+
+| Consolidation wave | Status | Commit evidence |
+|---|---|---|
+| W0 governance / status layer | **FIXED** | `e8b0a5f`, `133dd5e`, `0776992`, `25167d9` |
+| W1 additive shims + characterization | **FIXED** | `fe997ca`, `99f8a15`, `356855a`, `dc86780`, `fcd9cb0`, `6cea256` |
+| W2 low-risk cutovers | **FIXED** | `8884078`, `b211075`, `079fec7`, `0776992` |
+| W3 scheduler + work execution | **FIXED** | `f09033f`, `f21139a`, `cc4ab2b` |
+| W4 storage | **PARTIAL** | `0fabb34`, `35d15f3`, `8ce0c53`, `898fd29`, `83719f1`, `82ee8dd`, `a6d7465`, `bd112f3` |
+
+**Corrections to stale claims in §15 / §14 (evidence only, no new gate verdict):**
+- §15 arch gates "**Blocked** outside this scope" → **FIXED**: `25167d9` added
+  `crates/kernel/phoenix-arch-tests/` with baselines and `src/` and wired it as a workspace member
+  (`Cargo.toml:95-97`); `tests/{crates,integration}/phoenix-arch-tests/gates.rs` are real targets.
+- §15 HC-18 "exact-literal allowlists still required" → **FIXED for the allowlist half** by the
+  same `25167d9` ("exact (file, literal) drift allowlists; no gate weakened").
+- §15's "78 unreachable definitions" is superseded: `config/qa/plugin-reachability.json` after
+  `25167d9` reports 85 definitions / 18 registered / 13 reachable / **12 unreachable** /
+  57 library-only / 3 family-template / 12 unresolved registrations. 12 unreachable + 12
+  unresolved remain open, not cleared.
+- §14 boxes stay unchecked: G-H, soak and the installed-binary re-verification have no evidence.
+
+**Genuinely open (do not mark done):**
+- **OPEN — W4 cutover; staged migrations opt-in, not enabled by default.** `0026`–`0029` are staged
+  and require `PHOENIX_STORAGE_CONSOLIDATION=1`
+  (`crates/platform/storage/phoenix-storage-schema/src/migrations.rs:118-133`; gated in
+  `.../phoenix-surreal-engine/src/connection/mod.rs:450,542`); `PHOENIX_CONSOLIDATION_WRITE_LEGACY`,
+  `_READ_LEGACY`, `_ALLOW_UNSCOPED` default off (`migrations.rs:105-116`); no `0030` destructive drop.
+- **OPEN — mirror deletions plan-only.** `config/qa/delete-gate-check-all.json:5-6` = 0 candidates /
+  0 failed; `config/qa/mirror-triage.json` and the hardened `scripts/qa-mirror-manifest.ps1`
+  (`a6d7465`) are planning evidence only. No S5 deletion executed.
+- **OPEN — binary rebuild + live smoke (§11 / G-H):** no completed build, install, restart, binary
+  hash or re-run live battery evidence.
+- **OPEN — §12 30–90 day soak:** no `config/qa/soak/<date>.json` artifacts.
+- **PARTIAL — `docs/STATUS.md`:** `partial-fallback` regeneration of `config/qa/status.json`
+  (no cargo metadata); four BOM-prefixed reports carry `parse_error` and render as `{}`.

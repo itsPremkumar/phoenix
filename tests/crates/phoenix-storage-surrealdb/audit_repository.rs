@@ -19,6 +19,7 @@ fn event(id: &str, source: &str, sequence: i64) -> AuditEvent {
         summary: "searched the local index".into(),
         source_id: source.to_string(),
         source_sequence: sequence,
+        detail: None,
     }
 }
 

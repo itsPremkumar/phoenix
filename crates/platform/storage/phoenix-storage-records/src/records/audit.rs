@@ -38,6 +38,7 @@ impl AuditRow {
             summary: self.summary.clone(),
             source_id: self.source_id.clone(),
             source_sequence: self.source_sequence,
+            detail: None,
         }
     }
 }
