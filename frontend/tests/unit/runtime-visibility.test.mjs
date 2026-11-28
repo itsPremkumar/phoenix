@@ -61,6 +61,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -161,10 +162,11 @@ function loadIntegration(getImpl) {
   const compiled = ts.transpileModule(read("../../src/lib/integration.ts"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "./http", `integration.ts pulled an unexpected dependency: ${dependency}`);
-    return { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } };
-  });
+  // W2's `./api-envelope` is a pure helper supplied by the shared stub map;
+  // the recording `./http` remains the only transport the client can use.
+  new Function("exports", "require", compiled)(exports, requireStub({
+    "./http": { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } },
+  }));
   return { integration: exports, calls };
 }
 
@@ -172,7 +174,7 @@ function loadIntegration(getImpl) {
 
 const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
 const httpUrl = toDataUrl(transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`));
-const integrationUrl = toDataUrl(transpile(read("../../src/lib/integration.ts")).replace(/from "\.\/http"/g, `from "${httpUrl}"`));
+const integrationUrl = toDataUrl(rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }));
 const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
 const sectionUrl = toDataUrl(
   reactRewrites(transpile(read("../../src/components/sections/IntegrationSection.tsx"), { jsx: ts.JsxEmit.ReactJSX }))

@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const transpile = (file) =>
@@ -26,19 +27,17 @@ const transpile = (file) =>
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
 
-// Load one transpiled CommonJS module with stubbed dependencies. Anything not
-// listed resolves to an empty namespace — correct for type-only imports, which
-// do not exist at runtime.
+// Load one transpiled CommonJS module with stubbed dependencies. Explicit
+// overrides win; every other real lib import (W2's `./api-envelope` in
+// systemMonitor.ts, `./api-client` in external-alpha.ts) resolves to its real
+// transpiled module through the shared helper instead of an empty namespace.
 function load(file, dependencies = {}) {
   const source = transpile(file);
   const exports = {};
   new Function("exports", "module", "require", source)(
     exports,
     { exports },
-    (spec) => {
-      if (Object.hasOwn(dependencies, spec)) return dependencies[spec];
-      return {};
-    },
+    requireStub(dependencies),
   );
   return exports;
 }

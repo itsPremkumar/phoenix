@@ -31,6 +31,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { relativeLibImports, requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -71,7 +72,7 @@ const reactRewrites = (code) =>
 const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
 const httpUrl = toDataUrl(transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`));
 const integrationUrl = toDataUrl(
-  transpile(read("../../src/lib/integration.ts")).replace(/from "\.\/http"/g, `from "${httpUrl}"`),
+  rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
 );
 const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
 const sectionUrl = toDataUrl(
@@ -144,15 +145,20 @@ function loadIntegration(getImpl) {
   const compiled = ts.transpileModule(read("../../src/lib/integration.ts"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "./http", `integration.ts pulled an unexpected dependency: ${dependency}`);
-    return {
+  // W2 added `./api-envelope` (pure scalar readers) beside `./http`. Pin the
+  // import set so the network can still only be reached through the stubbed
+  // `./http`, while the real envelope helpers run unchanged.
+  assert.deepEqual(relativeLibImports(read("../../src/lib/integration.ts")).sort(), [
+    "./api-envelope", "./http",
+  ]);
+  new Function("exports", "require", compiled)(exports, requireStub({
+    "./http": {
       get: (path) => {
         calls.push({ path, method: "GET" });
         return getImpl(path);
       },
-    };
-  });
+    },
+  }));
   return { integration: exports, calls };
 }
 

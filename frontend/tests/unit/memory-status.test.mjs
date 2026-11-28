@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const httpStub = `
 let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
@@ -45,7 +46,9 @@ const source = readFileSync(new URL("../../src/lib/memory.ts", import.meta.url),
 let code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
-code = code.replace(/from\s+"\.\/http"/, `from "${stubUrl}"`);
+// W2's `./sse-channel` is supplied by the shared helper (real source); only
+// the transport is recorded by this harness.
+code = rewriteLibImports(code, { "./http": stubUrl });
 
 const memory = await import(toDataUrl(code));
 const { setHttpHandler, ApiError } = await import(stubUrl);

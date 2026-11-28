@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { moduleUrl } from "../support/test-modules.mjs";
+import { CONFIGURED_FETCH_WITH_TIMEOUT_STUB } from "../support/transitive-import-stubs.mjs";
 
 const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 const transpile = (source) =>
@@ -65,6 +66,7 @@ export async function apiFetch(_path, init) {
   }
   return r;
 }
+${CONFIGURED_FETCH_WITH_TIMEOUT_STUB}
 `;
 const apiClientStubUrl = toDataUrl(apiClientStub);
 

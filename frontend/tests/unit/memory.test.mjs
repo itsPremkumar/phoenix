@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { requireStub } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/memory.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -18,9 +19,10 @@ function loadMemory(getImpl, sendImpl) {
   const calls = [];
   const sends = [];
   const exports = {};
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "./http");
-    return {
+  // W2 also wires `./sse-channel` into the real memory client; the shared
+  // helper supplies it (real source), so only `./http` is recorded here.
+  new Function("exports", "require", compiled)(exports, requireStub({
+    "./http": {
       async get(path, timeoutMs) {
         calls.push({ path, method: "GET", timeoutMs });
         if (!getImpl) throw new Error("unexpected read");
@@ -40,8 +42,8 @@ function loadMemory(getImpl, sendImpl) {
         for (const key of keys) if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
         return fallback;
       },
-    };
-  });
+    },
+  }));
   return { memory: exports, calls, sends };
 }
 

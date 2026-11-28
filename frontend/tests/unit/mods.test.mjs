@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
  * Mod kernel client contract.
@@ -77,15 +78,11 @@ export function errMsg(err) {
 }
 `);
 
-/* `lib/time.ts` is pure, so the real implementation runs — the expiry and age
- * helpers are the behaviour under test, not a stand-in for it. */
-const timeUrl = toDataUrl(transpile(read("../../src/lib/time.ts")));
-
+/* `lib/time.ts` is pure, so the shared helper supplies the real implementation
+ * — the expiry and age helpers are the behaviour under test, not a stand-in. */
 const modsSource = read("../../src/lib/mods.ts");
 const modsUrl = toDataUrl(
-  transpile(modsSource)
-    .replace(/from "\.\/http"/g, `from "${httpStub}"`)
-    .replace(/from "\.\/time"/g, `from "${timeUrl}"`),
+  rewriteLibImports(transpile(modsSource), { "./http": httpStub }),
 );
 
 globalThis.__calls = calls;

@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { relativeLibImports, requireStub } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/intelligence.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -42,10 +43,11 @@ function load(handler) {
       throw new Error("the control-plane client must never send");
     },
   };
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "./http", "the client must reach the network only through lib/http");
-    return http;
-  });
+  // The W2 envelope helpers are pure readers; the only transport-facing import
+  // stays `./http`, which is pinned here together with the full import set.
+  assert.deepEqual(relativeLibImports(source).sort(), ["./api-envelope", "./http"],
+    "the client must reach the network only through lib/http");
+  new Function("exports", "require", compiled)(exports, requireStub({ "./http": http }));
   return { intel: exports, calls };
 }
 

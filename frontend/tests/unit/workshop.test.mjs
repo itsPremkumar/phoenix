@@ -10,9 +10,12 @@
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { afterEach, test } from "node:test";
 import ts from "typescript";
 import { assertRustRoutes, assertParityWired, coreMount, parityMount } from "../support/rust-route-contract.mjs";
+import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+
+afterEach(restoreFetchTransport);
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -46,19 +49,13 @@ const client = load(sources["api-client"]);
 
 function fixture(respond) {
   const calls = [];
-  const api = {
-    ...client,
-    GATEWAY_BASE: "/api",
-    apiFetch: client.createApiClient({
-      baseUrl: "/api",
-      getCookie: () => "",
-      fetch: async (url, init) => {
-        calls.push({ url, ...init });
-        return respond(url, init);
-      },
-    }),
-  };
-  const http = load(sources.http, { "./api-client": api });
+  // W2: http.ts uses createApiClient, whose transport is the per-request global
+  // fetch hook; install the recorder there.
+  installFetchTransport(async (url, init) => {
+    calls.push({ url, ...init });
+    return respond(url, init);
+  });
+  const http = load(sources.http, { "./api-client": client });
   return { calls, workshop: load(sources.workshop, { "./http": http }) };
 }
 

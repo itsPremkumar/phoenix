@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
  * Side-effect journal client contract.
@@ -71,7 +72,7 @@ export function errMsg(err) {
 `);
 
 const source = read("../../src/lib/side-effects.ts");
-const effectsUrl = toDataUrl(transpile(source).replace(/from "\.\/http"/g, `from "${httpStub}"`));
+const effectsUrl = toDataUrl(rewriteLibImports(transpile(source), { "./http": httpStub }));
 
 globalThis.__calls = calls;
 globalThis.__responses = responses;

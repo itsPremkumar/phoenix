@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
  * Completion-engine client contract.
@@ -82,7 +83,7 @@ export function errMsg(err) {
 
 const source = read("../../src/lib/completion.ts");
 const completionUrl = toDataUrl(
-  transpile(source).replace(/from "\.\/http"/g, `from "${httpStub}"`),
+  rewriteLibImports(transpile(source), { "./http": httpStub }),
 );
 
 globalThis.__calls = calls;

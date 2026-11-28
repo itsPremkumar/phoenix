@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
  * Harness Lab client contract (`lib/harness-lab.ts`).
@@ -73,7 +74,7 @@ export function errMsg(err) {
 `);
 
 const source = read("../../src/lib/harness-lab.ts");
-const harnessUrl = toDataUrl(transpile(source).replace(/from "\.\/http"/g, `from "${httpStub}"`));
+const harnessUrl = toDataUrl(rewriteLibImports(transpile(source), { "./http": httpStub }));
 
 globalThis.__calls = calls;
 globalThis.__responses = responses;

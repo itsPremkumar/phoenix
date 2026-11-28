@@ -66,6 +66,10 @@ export async function apiFetch(path, init = {}) {
   if (!res.ok) throw new ApiClientError("http", status, r.detail ?? (r.body && r.body.detail) ?? null);
   return res;
 }
+// W2: http.ts now holds a configured createApiClient instance instead of
+// calling apiFetch itself. Returning the same queue-driven function preserves
+// the recorded route/body assertions and the real non-2xx rejection behaviour.
+export function createApiClient() { return apiFetch; }
 `;
 const apiClientUrl = toDataUrl(apiClientStub);
 

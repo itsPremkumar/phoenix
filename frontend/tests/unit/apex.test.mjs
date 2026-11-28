@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 /*
  * APEX client contract.
@@ -67,10 +68,7 @@ export function errMsg(e) { return e instanceof Error ? e.message : String(e); }
 `);
 
 const apexUrl = toDataUrl(
-  transpile(read("../../src/lib/apex.ts")).replace(
-    /from "\.\/http"/g,
-    `from "${httpStub}"`,
-  ),
+  rewriteLibImports(transpile(read("../../src/lib/apex.ts")), { "./http": httpStub }),
 );
 
 globalThis.__calls = calls;

@@ -19,10 +19,14 @@ const toUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURICompone
 
 test("errMsg splits expired-session 401 from permission 403", () => {
   const src = read("src/lib/http.ts");
+  const client = read("src/lib/api-client.ts");
   assert.match(src, /status === 401\) return "Your session has expired/);
   assert.match(src, /status === 403\) return "Not allowed/);
-  assert.match(src, /notifySessionExpired\(/);
-  assert.match(src, /status === 401\) notifySessionExpired/);
+  // W2 moved the 401 publication behind the shared client: http.ts registers
+  // the callback and api-client.ts fires it on a 401 response. Both halves are
+  // pinned so an expired session is still published, not just paraphrased.
+  assert.match(src, /onSessionExpired: \(\) => notifySessionExpired\(/);
+  assert.match(client, /response\.status === 401\) options\.onSessionExpired\?\.\(\)/);
 });
 
 test("the session gate revalidates on visibility and on a published 401", () => {

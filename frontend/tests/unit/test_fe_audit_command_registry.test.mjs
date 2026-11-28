@@ -22,6 +22,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { moduleUrl } from "../support/test-modules.mjs";
+import { CONFIGURED_FETCH_WITH_TIMEOUT_STUB } from "../support/transitive-import-stubs.mjs";
 
 const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
 const FRONTEND = join(HERE, "..", "..");
@@ -68,6 +69,7 @@ export async function apiFetch(_path, _init) {
   if (!res.ok) throw new ApiClientError("http", status, r.detail ?? null);
   return res;
 }
+${CONFIGURED_FETCH_WITH_TIMEOUT_STUB}
 `;
 const apiClientUrl = toDataUrl(apiClientStub);
 

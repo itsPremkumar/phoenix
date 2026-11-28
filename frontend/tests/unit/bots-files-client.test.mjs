@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { afterEach, test } from "node:test";
 import ts from "typescript";
+import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+
+afterEach(restoreFetchTransport);
 
 const compiled = new Map(["api-client", "http", "bots", "files", "workforce"].map((name) => [name,
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
@@ -36,7 +39,24 @@ function fixture(respond, baseUrl = "/api") {
       return respond(url, init);
     },
   }) };
-  const http = load("http", { "./api-client": api });
+  // W2: http.ts runs createApiClient, whose transport is the per-request global
+  // fetch hook. Clients that still call apiFetch use the configured instance
+  // above; workforce.ts goes through http.ts and needs the hook installed.
+  installFetchTransport(async (url, init) => {
+    calls.push({ url, ...init });
+    return respond(url, init);
+  });
+  // http.ts builds its own configured client, so the CSRF cookie it reads must
+  // be supplied here too; the assertion on X-CSRF-Token stays meaningful.
+  const httpApi = {
+    ...client,
+    GATEWAY_BASE: baseUrl,
+    createApiClient: (options = {}) => client.createApiClient({
+      ...options,
+      getCookie: () => "other=value; csrf_token=test_token-123",
+    }),
+  };
+  const http = load("http", { "./api-client": httpApi });
   const dependencies = { "./api-client": api, "./http": http };
   return { calls, errors, http, bots: load("bots", dependencies, errors), files: load("files", dependencies), workforce: load("workforce", dependencies) };
 }

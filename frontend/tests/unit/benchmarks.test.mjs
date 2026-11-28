@@ -12,9 +12,12 @@
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { afterEach, test } from "node:test";
 import ts from "typescript";
 import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
+import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
+
+afterEach(restoreFetchTransport);
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -48,19 +51,15 @@ const client = load(sources["api-client"]);
 
 function fixture(respond) {
   const calls = [];
-  const api = {
-    ...client,
-    GATEWAY_BASE: "/api",
-    apiFetch: client.createApiClient({
-      baseUrl: "/api",
-      getCookie: () => "",
-      fetch: async (url, init) => {
-        calls.push({ url, ...init });
-        return respond(url, init);
-      },
-    }),
-  };
-  const http = load(sources.http, { "./api-client": api });
+  // W2: http.ts calls createApiClient directly, so the request goes through the
+  // global fetch hook. Installing it here keeps the full /api/... URL and the
+  // production request init under assertion (the old apiFetch-only stub never
+  // saw a call and surfaced as "Network error").
+  installFetchTransport(async (url, init) => {
+    calls.push({ url, ...init });
+    return respond(url, init);
+  });
+  const http = load(sources.http, { "./api-client": client });
   return { calls, benchmarks: load(sources.benchmarks, { "./http": http }) };
 }
 
