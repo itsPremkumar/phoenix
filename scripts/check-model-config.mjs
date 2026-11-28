@@ -4,7 +4,11 @@
  *   node scripts/check-model-config.mjs [repo-root]
  *
  * Exit 1 when any invariant fails. Import `checkModelConfig(root)` to run it
- * from a test harness; it returns { passed, failed, issues }.
+ * from a test harness; it returns { passed, failed, issues, warnings }.
+ *
+ * E_PRICE_KEY_COLLISION is advisory by default: it reports both colliding ids
+ * and both rate objects but never fails CI until an operator signs off by
+ * passing --enforce-price-collision (or enforcePriceCollision: true).
  *
  * Scope note: the legacy config/catalogs/** registries are import-only until
  * stage S5, so I7 rejects embedding/compiling the NEW editable authorities and
@@ -18,12 +22,23 @@ import {
   EXPECTED_PROVIDER_COUNT,
   PATHS,
   SCRIPT_ROOT,
+  SPEC,
   computeArtifacts,
+  findCaseCollisions,
+  formatCaseCollisions,
   parseToml,
   sha256Hex,
 } from "./generate-model-config.mjs";
 
 export const INVARIANTS = Object.freeze(["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10"]);
+
+/**
+ * Every pattern, count and path below comes from the shared invariant spec;
+ * this gate is an interpreter, not a second authority. The only JS-owned
+ * policy is the strict capability subset documented below (kept so the
+ * refactor cannot widen I8) and the legacy E_ALIAS_COLLISION code.
+ */
+const { patterns } = SPEC;
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -34,11 +49,48 @@ const IGNORED_DIRS = new Set([
   ".tmp",
   ".phoenix",
 ]);
-// 302AI_API_KEY legitimately starts with a digit; wafer.ai is a canonical
-// provider prefix from the migration source.
-const ENV_NAME = /^[A-Z0-9][A-Z0-9_]*$/;
-const PROVIDER_ID = /^[a-z0-9][a-z0-9_.-]*$/;
-const CAPABILITY_STATE = new Set(["supported", "not_verified", "unsupported"]);
+// 302AI_API_KEY legitimately starts with a digit (decisions.env_first_digit_allowed);
+// wafer.ai is a canonical provider prefix from the migration source. Both
+// shapes are declared by the spec, never re-declared in this gate.
+const ENV_NAME = new RegExp(patterns.env_name);
+const PROVIDER_ID = new RegExp(patterns.provider_id);
+
+// The registry vocabulary is intentionally broader than the authority gate:
+// "required"/"unknown" describe operator-declared caps, while the canonical
+// TOML authority emits only these three. Keep that intersection so I8 cannot
+// be weakened by the spec refactor.
+const AUTHORITY_CAPABILITY_STATES = new Set(["supported", "unsupported", "not_verified"]);
+const CAPABILITY_STATE = new Set(
+  patterns.capability_state.filter((state) => AUTHORITY_CAPABILITY_STATES.has(state)),
+);
+
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const alternation = (values) => values.map(escapeRegExp).join("|");
+
+// I5: secret-looking literals. The prefix set is the registry's; a word
+// boundary is applied only to prefixes that start with a word character.
+const LEAKED = new RegExp(
+  `(?:${patterns.secret_prefixes
+    .map((prefix) => `${/^[A-Za-z0-9]/.test(prefix) ? "\\b" : ""}${escapeRegExp(prefix)}`)
+    .join("|")})[A-Za-z0-9._-]{12,}`,
+);
+
+// I9: derive key shapes from the registry token lists. Price fields (including
+// the per-million family) are separated from family/substring rule tokens so
+// the exact-id pricing cache is not matched by ordinary price fields.
+const PRICE_FIELDS = [
+  ...new Set([
+    ...patterns.operator_price_tokens,
+    ...patterns.pricing_rule_tokens.filter((token) => token.endsWith("_per_million")),
+    ...patterns.pricing_rule_tokens
+      .filter((token) => token.endsWith("_per_million"))
+      .map((token) => token.slice(0, -"_per_million".length)),
+  ]),
+];
+const OPERATOR_PRICE_KEY = new RegExp(`(?:^|_)(?:${alternation(PRICE_FIELDS)})$`);
+const RULE_TOKENS = patterns.pricing_rule_tokens.filter((token) => !PRICE_FIELDS.includes(token));
+const GENERATED_RULE_KEY = new RegExp(`"(?:${alternation(RULE_TOKENS)})"\\s*:`);
+const AUTHORITY_RULE_KEY = new RegExp(`\\b(?:${alternation(RULE_TOKENS)})\\s*=`);
 
 function walkFiles(root, extensions, maxDepth = 12) {
   const found = [];
@@ -113,9 +165,11 @@ function profileDefaultLines(text) {
   return blocks;
 }
 
-export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
+export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePriceCollision = false } = {}) {
   const issues = [];
+  const warnings = [];
   const log = quiet ? () => {} : (...args) => console.log(...args);
+  const warn = quiet ? () => {} : (...args) => console.warn(...args);
   const add = (code, file, message) => issues.push({ code, file, message });
   const read = (rel) => {
     const file = path.join(root, rel);
@@ -279,7 +333,6 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
     // Match whole key segments so `max_output_tokens` is not read as a token.
     const secretKey = /(?:^|[_-])(?:api[_-]?key|secret|token|password|credential|authorization)(?:$|[_-])/i;
     const allowed = new Set(["", "none", "null", "api_key", "oauth_device_code", "oauth_external", "aws_sdk"]);
-    const leaked = /\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{12,})/;
     const scanTargets = [
       PATHS.models,
       PATHS.providers,
@@ -292,7 +345,7 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
       if (text === null) continue;
       for (const physical of text.split(/\r?\n/)) {
         const line = withoutComment(physical);
-        if (leaked.test(line)) add("E_ENV_VALUE", rel, "secret-looking literal in tracked config");
+        if (LEAKED.test(line)) add("E_ENV_VALUE", rel, "secret-looking literal in tracked config");
         const assignment = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+)$/);
         const jsonAssignment = line.match(/^\s*"([A-Za-z0-9_.-]+)"\s*:\s*"(.*)"\s*,?\s*$/);
         const key = assignment?.[1] ?? jsonAssignment?.[1];
@@ -317,7 +370,8 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
       for (const physical of text.split(/\r?\n/)) {
         const line = physical.trim();
         if (!line || line.startsWith("#")) continue;
-        if (!/^[A-Z][A-Z0-9_]*=\s*(?:"")?\s*$/.test(line)) {
+        const assignment = line.match(/^([A-Z0-9_]+)=\s*(?:"")?\s*$/);
+        if (!assignment || !ENV_NAME.test(assignment[1])) {
           add("E_ENV_VALUE", rel, "tracked .env* templates must contain names with blank values only");
         }
       }
@@ -328,7 +382,8 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
   const checkI6 = () => {
     let artifacts;
     try {
-      artifacts = computeArtifacts(root);
+      // Collision warnings are reported once, by the advisory check below.
+      artifacts = computeArtifacts(root, { reportWarnings: false });
     } catch (error) {
       add("E_HASH_MISMATCH", "", `cannot recompute generated artifacts: ${error.message}`);
       return;
@@ -460,20 +515,19 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
 
   /** I9 — exact-id prices only; no family/contains rules; no prices in operator config. */
   const checkI9 = () => {
-    const priceKey = /(^|_)(input|output|cache_read|cache_write)(_per_million)?$|(^|_)cost_per_million$|(^|_)pric(e|ing)$|(^|_)cost$/;
     for (const physical of raw.operator.split(/\r?\n/)) {
       const line = withoutComment(physical);
       const match = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=/);
-      if (match && match[1] !== "max_cost_usd" && priceKey.test(match[1])) {
+      if (match && match[1] !== "max_cost_usd" && OPERATOR_PRICE_KEY.test(match[1])) {
         add("E_SUBSTRING_PRICING", PATHS.operator, `${match[1]} is a price; operator config may only select and cap`);
       }
     }
     const pricingText = read(PATHS.pricing) ?? "";
-    if (/"(?:families|contains|fallback|free_markers)"\s*:/.test(pricingText)) {
+    if (GENERATED_RULE_KEY.test(pricingText)) {
       add("E_SUBSTRING_PRICING", PATHS.pricing, "generated pricing must be exact-id only (no families/contains rules)");
     }
     for (const rel of [PATHS.models, PATHS.providers]) {
-      if (/\b(?:families|contains)\s*=/.test(read(rel) ?? "")) {
+      if (AUTHORITY_RULE_KEY.test(read(rel) ?? "")) {
         add("E_SUBSTRING_PRICING", rel, "authorities must not contain family/contains price rules");
       }
     }
@@ -516,6 +570,30 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
     }
   };
 
+  /**
+   * I6 advisory — case-insensitive duplicate pricing keys. The registry marks
+   * E_PRICE_KEY_COLLISION as an error, but case_collision_policy defers
+   * enforcement until operator sign-off, so this is a report, not a failure.
+   * No price or authority data is changed here.
+   */
+  const checkPriceCollision = () => {
+    const pricingText = read(PATHS.pricing);
+    if (pricingText === null) return [];
+    let pricing;
+    try {
+      pricing = JSON.parse(pricingText.replace(/^\uFEFF/, ""));
+    } catch {
+      return []; // I1 already reports invalid generated JSON
+    }
+    const collisions = findCaseCollisions(pricing);
+    for (const line of formatCaseCollisions(collisions)) {
+      const warning = { code: "E_PRICE_KEY_COLLISION", file: PATHS.pricing, message: line.trim() };
+      warnings.push(warning);
+      warn(`  [WARN] ${warning.code} ${warning.file}: ${warning.message}`);
+    }
+    return collisions;
+  };
+
   let passed = 0;
   let failed = 0;
   for (const [id, description, check] of [
@@ -545,16 +623,30 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
       log(`  [PASS] ${id} ${description}`);
     }
   }
+  const collisions = checkPriceCollision();
+  if (collisions.length) {
+    if (enforcePriceCollision) {
+      for (const warning of warnings) add(warning.code, warning.file, warning.message);
+      failed++;
+      log(`  [FAIL] I6-advisory E_PRICE_KEY_COLLISION: ${collisions.length} case-insensitive duplicate pricing key group(s)`);
+    } else {
+      log(
+        `  [ADVISORY] I6 E_PRICE_KEY_COLLISION: ${collisions.length} group(s) reported, non-blocking pending operator sign-off`,
+      );
+    }
+  }
   log(`Model-config gates: ${passed} passed, ${failed} failed, ${issues.length} issue(s)`);
-  return { passed, failed, issues };
+  return { passed, failed, issues, warnings };
 }
 
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
-  const positional = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+  const args = process.argv.slice(2);
+  const enforcePriceCollision = args.includes("--enforce-price-collision");
+  const positional = args.find((arg) => !arg.startsWith("--"));
   const root = positional ? path.resolve(positional) : SCRIPT_ROOT;
-  const result = checkModelConfig(root);
+  const result = checkModelConfig(root, { enforcePriceCollision });
   for (const issue of result.issues) console.error(`  [ERROR] ${issue.code} ${issue.file}: ${issue.message}`);
   process.exit(result.issues.length ? 1 : 0);
 }

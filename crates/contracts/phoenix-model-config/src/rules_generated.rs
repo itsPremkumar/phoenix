@@ -1,0 +1,292 @@
+//! GENERATED FILE - DO NOT EDIT.
+//! Produced by scripts/generate-model-rules.mjs from
+//! config/spec/model-config-invariants.json (SHA-256: 3e2dd6501b8b9c65be3f710b1bf3fb25e3b4a952b4e1b4799ab0800b0510770a).
+//! Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
+
+pub const ENV_NAME_PATTERN: &str = "^[A-Z0-9][A-Z0-9_]*$";
+pub const PROVIDER_ID_PATTERN: &str = "^[a-z0-9][a-z0-9_.-]*$";
+pub const CAPABILITY_STATES: &[&str] = &[
+    "unsupported",
+    "supported",
+    "required",
+    "unknown",
+    "not_verified",
+];
+
+pub const SECRET_PREFIXES: &[&str] = &[
+    "sk-",
+    "sk_live_",
+    "sk_test_",
+    "rk_live_",
+    "rk_test_",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "AIza",
+    "AKIA",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "Bearer ",
+    "-----BEGIN ",
+];
+
+pub const PRICING_RULE_TOKENS: &[&str] = &[
+    "families",
+    "contains",
+    "prefix",
+    "pattern",
+    "glob",
+    "wildcard",
+    "regex",
+    "starts_with",
+    "ends_with",
+    "match",
+    "fallback",
+    "free_markers",
+    "input_per_million",
+    "output_per_million",
+    "cache_read_per_million",
+    "cache_write_per_million",
+    "cost_per_million",
+    "price",
+    "pricing",
+    "cost",
+];
+
+pub const OPERATOR_PRICE_TOKENS: &[&str] = &[
+    "price",
+    "prices",
+    "pricing",
+    "cost",
+    "costs",
+    "cost_per_million",
+];
+
+pub const MODEL_COUNT: usize = 8874;
+pub const PROVIDER_COUNT: usize = 205;
+
+pub struct RuleCode {
+    pub code: &'static str,
+    pub invariant: &'static str,
+    pub engines: &'static [&'static str],
+    pub severity: &'static str,
+    pub message: &'static str,
+}
+
+pub static CODES: &[RuleCode] = &[
+    RuleCode {
+        code: "E_MODEL_DUP_ID",
+        invariant: "I1",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "duplicate canonical model id",
+    },
+    RuleCode {
+        code: "E_COUNT_MISMATCH",
+        invariant: "I1",
+        engines: &["js"],
+        severity: "error",
+        message: "model/provider count mismatch",
+    },
+    RuleCode {
+        code: "E_PROVIDER_MULTI_URL",
+        invariant: "I2",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "provider has more than one base URL or a /chat/completions suffix",
+    },
+    RuleCode {
+        code: "E_ENV_KEY_SHAPE",
+        invariant: "I3",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "invalid env variable name",
+    },
+    RuleCode {
+        code: "E_DEFAULT_UNRESOLVED",
+        invariant: "I4",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "default model does not resolve",
+    },
+    RuleCode {
+        code: "E_ENV_VALUE",
+        invariant: "I5",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "secret-looking value in tracked config",
+    },
+    RuleCode {
+        code: "E_HASH_MISMATCH",
+        invariant: "I6",
+        engines: &["js"],
+        severity: "error",
+        message: "generated artifact hash mismatch",
+    },
+    RuleCode {
+        code: "E_EMBEDDED_CONFIG",
+        invariant: "I7",
+        engines: &["js"],
+        severity: "error",
+        message: "editable config embedded at compile time",
+    },
+    RuleCode {
+        code: "E_CAP_OVER_CAP",
+        invariant: "I8",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "operator cap exceeds canonical cap",
+    },
+    RuleCode {
+        code: "E_SUBSTRING_PRICING",
+        invariant: "I9",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "substring/family pricing rule",
+    },
+    RuleCode {
+        code: "E_PLUGIN_FORMAT",
+        invariant: "I10",
+        engines: &["js"],
+        severity: "error",
+        message: "plugin-format ledger has unexplained removals",
+    },
+    RuleCode {
+        code: "E_SCHEMA",
+        invariant: "I8",
+        engines: &["js"],
+        severity: "error",
+        message: "schema validation failure",
+    },
+    RuleCode {
+        code: "E_SCHEMA_VERSION",
+        invariant: "I8",
+        engines: &["rust"],
+        severity: "error",
+        message: "unsupported schema version",
+    },
+    RuleCode {
+        code: "E_MODEL_ID_EMPTY",
+        invariant: "I1",
+        engines: &["rust"],
+        severity: "error",
+        message: "empty canonical model id",
+    },
+    RuleCode {
+        code: "E_UPSTREAM_NAME_EMPTY",
+        invariant: "I1",
+        engines: &["rust"],
+        severity: "error",
+        message: "empty upstream name",
+    },
+    RuleCode {
+        code: "E_LIMIT_INVALID",
+        invariant: "I8",
+        engines: &["rust"],
+        severity: "error",
+        message: "invalid context/output limit",
+    },
+    RuleCode {
+        code: "E_PRICE_INVALID",
+        invariant: "I9",
+        engines: &["rust"],
+        severity: "error",
+        message: "invalid price value",
+    },
+    RuleCode {
+        code: "E_PRICE_KEY_COLLISION",
+        invariant: "I6",
+        engines: &["js"],
+        severity: "error",
+        message: "case-insensitive duplicate pricing key",
+    },
+    RuleCode {
+        code: "E_PROVIDER_ID_EMPTY",
+        invariant: "I2",
+        engines: &["rust"],
+        severity: "error",
+        message: "empty provider id",
+    },
+    RuleCode {
+        code: "E_PROVIDER_URL_MISSING",
+        invariant: "I2",
+        engines: &["rust"],
+        severity: "error",
+        message: "provider base URL missing",
+    },
+    RuleCode {
+        code: "E_PROVIDER_URL_SUFFIX",
+        invariant: "I2",
+        engines: &["rust"],
+        severity: "error",
+        message: "provider base URL has /chat/completions suffix",
+    },
+    RuleCode {
+        code: "E_ALIAS_INVALID",
+        invariant: "I1",
+        engines: &["rust"],
+        severity: "error",
+        message: "invalid alias name",
+    },
+    RuleCode {
+        code: "E_ALIAS_UNRESOLVED",
+        invariant: "I1",
+        engines: &["rust"],
+        severity: "error",
+        message: "alias target unresolved",
+    },
+    RuleCode {
+        code: "E_PROFILE_UNDEFINED",
+        invariant: "I4",
+        engines: &["rust"],
+        severity: "error",
+        message: "operator profile undefined",
+    },
+    RuleCode {
+        code: "E_RETRY_ORDER",
+        invariant: "I4",
+        engines: &["rust"],
+        severity: "error",
+        message: "invalid retry ordering",
+    },
+    RuleCode {
+        code: "E_CAP_INVALID",
+        invariant: "I8",
+        engines: &["rust"],
+        severity: "error",
+        message: "invalid capability value",
+    },
+    RuleCode {
+        code: "E_EVAL_UNDEFINED",
+        invariant: "I4",
+        engines: &["rust"],
+        severity: "error",
+        message: "eval model undefined",
+    },
+    RuleCode {
+        code: "E_JUDGE_UNDEFINED",
+        invariant: "I4",
+        engines: &["rust"],
+        severity: "error",
+        message: "judge model undefined",
+    },
+    RuleCode {
+        code: "E_FK_MODEL_MISSING",
+        invariant: "I8",
+        engines: &["rust"],
+        severity: "error",
+        message: "operator model has no canonical model",
+    },
+    RuleCode {
+        code: "E_FK_PROVIDER_MISSING",
+        invariant: "I8",
+        engines: &["rust"],
+        severity: "error",
+        message: "model provider has no provider record",
+    },
+];

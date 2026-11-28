@@ -86,11 +86,16 @@ jobs:
         # Single gate for the I1-I10 invariants in
         # docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md §8: check-model-config.mjs
         # validates the TOML authority, generate-model-config.mjs --check enforces
-        # that generated JSON is byte-reproducible. No -ReportOnly / no
-        # continue-on-error: either command failing fails this job.
+        # that generated JSON is byte-reproducible, generate-model-rules.mjs --check
+        # proves the checked-in Rust constants still match the invariant spec, and
+        # the node test suite covers the gate's positive and negative controls.
+        # E_PRICE_KEY_COLLISION stays advisory here until operator sign-off.
+        # No -ReportOnly / no continue-on-error: any command failing fails this job.
         run: |
           node scripts/check-model-config.mjs
           node scripts/generate-model-config.mjs --check
+          node scripts/generate-model-rules.mjs --check
+          node --test tests/qa-gates/model-config.test.mjs
 
       - uses: pnpm/action-setup@v4
         with:

@@ -6,12 +6,17 @@
 //! collisions, operator caps) that cannot be checked from a single file.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
-use serde::Serialize;
 use serde_json::Value;
 
+use crate::rules_generated::{
+    CAPABILITY_STATES, ENV_NAME_PATTERN, OPERATOR_PRICE_TOKENS, PRICING_RULE_TOKENS,
+    PROVIDER_ID_PATTERN, SECRET_PREFIXES,
+};
 use crate::schema::{
-    ModelsConfig, OperatorConfig, ProvidersConfig,
+    Budget, Cap, Capabilities, CostPerMillion, Defaults, ModelEntry, ModelsConfig, OperatorConfig,
+    PriceTier, Profile, ProviderEntry, ProvidersConfig,
 };
 
 const EXPECTED_SCHEMA_VERSION: u32 = 1;
@@ -40,14 +45,118 @@ fn issue(
     });
 }
 
-/// `^[A-Z][A-Z0-9_]*$` without a regex dependency.
-fn is_valid_env_name(value: &str) -> bool {
-    let mut chars = value.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_uppercase() => {}
-        _ => return false,
+/// Minimal interpreter for the anchored character-class patterns published by
+/// the invariant spec. It understands `[...]` classes (including ranges) with
+/// `?`, `*` and `+` quantifiers, which covers both `env_name` and
+/// `provider_id`. Keeping the interpreter here means the pattern itself lives
+/// only in the generated rule data, never in this validator.
+fn expand_class(body: &str) -> Option<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut allowed = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if index + 2 < chars.len() && chars[index + 1] == '-' {
+            let start = chars[index] as u32;
+            let end = chars[index + 2] as u32;
+            if start > end {
+                return None;
+            }
+            for code in start..=end {
+                allowed.push(char::from_u32(code)?);
+            }
+            index += 3;
+        } else {
+            if chars[index] == '-' && index != 0 && index + 1 != chars.len() {
+                return None;
+            }
+            allowed.push(chars[index]);
+            index += 1;
+        }
     }
-    chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    Some(allowed)
+}
+
+#[derive(Debug, Clone)]
+struct PatternToken {
+    allowed: String,
+    min: usize,
+    max: Option<usize>,
+}
+
+fn parse_pattern(pattern: &str) -> Option<Vec<PatternToken>> {
+    let body = pattern.strip_prefix('^')?.strip_suffix('$')?;
+    let mut tokens = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        if !rest.starts_with('[') {
+            return None;
+        }
+        let close = rest.find(']')?;
+        let allowed = expand_class(&rest[1..close])?;
+        rest = &rest[close + 1..];
+        let (min, max) = match rest.chars().next() {
+            Some('*') => {
+                rest = &rest[1..];
+                (0, None)
+            }
+            Some('+') => {
+                rest = &rest[1..];
+                (1, None)
+            }
+            Some('?') => {
+                rest = &rest[1..];
+                (0, Some(1))
+            }
+            _ => (1, Some(1)),
+        };
+        tokens.push(PatternToken {
+            allowed,
+            min,
+            max,
+        });
+    }
+    Some(tokens)
+}
+
+fn pattern_matches(tokens: &[PatternToken], chars: &[char], at: usize) -> bool {
+    if tokens.is_empty() {
+        return at == chars.len();
+    }
+    let token = &tokens[0];
+    let limit = token
+        .max
+        .map(|max| at.saturating_add(max))
+        .unwrap_or(chars.len())
+        .min(chars.len());
+    let mut available = 0;
+    while at + available < limit && token.allowed.contains(chars[at + available]) {
+        available += 1;
+    }
+    for take in (token.min..=available).rev() {
+        if pattern_matches(&tokens[1..], chars, at + take) {
+            return true;
+        }
+    }
+    false
+}
+
+fn matches_pattern(pattern: &str, value: &str) -> bool {
+    let Some(tokens) = parse_pattern(pattern) else {
+        return false;
+    };
+    let chars: Vec<char> = value.chars().collect();
+    pattern_matches(&tokens, &chars, 0)
+}
+
+/// Env var NAME gate. The spec explicitly allows a leading digit
+/// (`env_first_digit_allowed = true`, e.g. `302AI_API_KEY`).
+fn is_valid_env_name(value: &str) -> bool {
+    matches_pattern(ENV_NAME_PATTERN, value)
+}
+
+/// Provider ids are short, lower-case identifiers from the generated pattern.
+fn is_valid_provider_id(value: &str) -> bool {
+    matches_pattern(PROVIDER_ID_PATTERN, value)
 }
 
 /// Aliases and provider aliases are short, whitespace-free identifiers. Slash
@@ -72,32 +181,26 @@ fn looks_like_secret(value: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    const PREFIXES: &[&str] = &[
-        "sk-",
-        "sk_live_",
-        "sk_test_",
-        "rk_live_",
-        "rk_test_",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "xoxa-",
-        "xoxr-",
-        "-----begin ",
-        "bearer ",
-    ];
-    if PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
-        return true;
-    }
-    if trimmed.starts_with("AKIA") && trimmed.len() >= 20 {
-        return true;
-    }
-    if trimmed.starts_with("AIza") && trimmed.len() >= 35 {
+    if SECRET_PREFIXES.iter().any(|prefix| {
+        let lowered = prefix.to_ascii_lowercase();
+        // Opaque, separator-free vendor prefixes only count when the token is
+        // long enough to actually be a credential; patterned prefixes (sk-,
+        // ghp_, Bearer , ...) are decisive on their own.
+        let min_len = if prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
+            if prefix.chars().any(|c| c.is_ascii_lowercase()) {
+                35
+            } else {
+                20
+            }
+        } else {
+            0
+        };
+        if min_len == 0 {
+            lower.starts_with(&lowered)
+        } else {
+            trimmed.starts_with(prefix) && trimmed.len() >= min_len
+        }
+    }) {
         return true;
     }
     // Opaque token: long, no URL/canonical-id separators, mixed character
@@ -112,33 +215,108 @@ fn looks_like_secret(value: &str) -> bool {
         && trimmed.chars().any(|c| c.is_ascii_lowercase())
 }
 
+fn collect_keys(value: &Value, keys: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                keys.insert(key.to_ascii_lowercase());
+                collect_keys(child, keys);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_keys(item, keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Field names produced by the typed schema itself. Some generated pricing
+/// tokens (`cost_per_million`) are also legitimate schema fields; those must
+/// never be reported as pattern rules on a well-typed config.
+fn schema_field_keys() -> &'static BTreeSet<String> {
+    static KEYS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let model = ModelEntry {
+            canonical_id: String::new(),
+            provider: String::new(),
+            upstream_name: String::new(),
+            display_name: String::new(),
+            context_window: 0,
+            max_output_tokens: 0,
+            cost_per_million: CostPerMillion::default(),
+            capabilities: Capabilities::default(),
+            tags: Vec::new(),
+            tiers: Vec::new(),
+            enabled: true,
+        };
+        let samples: Vec<Value> = [
+            serde_json::to_value(ModelsConfig::default()),
+            serde_json::to_value(ProvidersConfig::default()),
+            serde_json::to_value(OperatorConfig::default()),
+            serde_json::to_value(model),
+            serde_json::to_value(ProviderEntry {
+                id: String::new(),
+                base_url: String::new(),
+                ..Default::default()
+            }),
+            serde_json::to_value(CostPerMillion::default()),
+            serde_json::to_value(PriceTier {
+                above_input_tokens: 0,
+                input: 0.0,
+                output: 0.0,
+                cache_read: None,
+                cache_write: None,
+            }),
+            serde_json::to_value(Capabilities::default()),
+            serde_json::to_value(Defaults::default()),
+            serde_json::to_value(Budget::default()),
+            serde_json::to_value(Profile::default()),
+            serde_json::to_value(Cap::default()),
+        ]
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+        let mut keys = BTreeSet::new();
+        for sample in &samples {
+            collect_keys(sample, &mut keys);
+        }
+        keys
+    })
+}
+
+/// Generated capability field names, used to check declared states against the
+/// spec's `capability_state` list.
+fn capability_field_keys() -> &'static BTreeSet<String> {
+    static KEYS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let mut keys = BTreeSet::new();
+        if let Ok(value) = serde_json::to_value(Capabilities::default()) {
+            collect_keys(&value, &mut keys);
+        }
+        keys
+    })
+}
+
 /// Keys that would introduce pattern-based (substring/family) pricing.
+/// Legitimate schema fields are exempt so real `cost_per_million` blocks do
+/// not produce false positives.
 fn is_pricing_rule_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
-    [
-        "families",
-        "contains",
-        "prefix",
-        "pattern",
-        "glob",
-        "wildcard",
-        "regex",
-        "starts_with",
-        "ends_with",
-        "match",
-    ]
-    .contains(&lower.as_str())
+    PRICING_RULE_TOKENS
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case(&lower))
+        && !schema_field_keys().contains(&lower)
 }
 
 /// Price fields that are forbidden specifically in operator config. Budget
 /// fields such as `max_cost_usd` are policy caps, not prices, so this uses
 /// exact matches only.
 fn is_operator_price_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "price" | "prices" | "pricing" | "cost" | "costs" | "cost_per_million"
-    )
+    OPERATOR_PRICE_TOKENS
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case(key))
 }
 
 /// Walk the serialized config so the secret and substring-pricing gates cover
@@ -167,6 +345,18 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                         &child_path,
                         format!("operator config must not contain price field '{key}'"),
                     );
+                }
+                if capability_field_keys().contains(&key.to_ascii_lowercase()) {
+                    if let Some(state) = child.as_str() {
+                        if !CAPABILITY_STATES.iter().any(|allowed| *allowed == state) {
+                            issue(
+                                issues,
+                                "E_CAP_INVALID",
+                                &child_path,
+                                format!("capability '{key}' has invalid state '{state}'"),
+                            );
+                        }
+                    }
                 }
                 scan_json(child, &child_path, operator, issues);
             }
@@ -351,6 +541,13 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
                 format!("{path}.id"),
                 "provider id must not be empty",
             );
+        } else if !is_valid_provider_id(provider.id.trim()) {
+            issue(
+                &mut issues,
+                "E_PROVIDER_ID_EMPTY",
+                format!("{path}.id"),
+                format!("provider id '{}' must match {PROVIDER_ID_PATTERN}", provider.id),
+            );
         }
         if !seen_ids.insert(provider.id.as_str()) {
             issue(
@@ -392,7 +589,7 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
                     &mut issues,
                     "E_ENV_KEY_SHAPE",
                     format!("{path}.api_key_env"),
-                    format!("env var name '{env_name}' must match ^[A-Z][A-Z0-9_]*$"),
+                    format!("env var name '{env_name}' must match {ENV_NAME_PATTERN}"),
                 );
             }
         }
@@ -524,10 +721,31 @@ pub fn validate_all(
         .iter()
         .map(|model| (model.canonical_id.as_str(), model))
         .collect();
+    // `alias_bridged_caps = true`: operator caps may address a canonical model
+    // through any alias declared in models.toml.
+    let alias_to_canonical: BTreeMap<&str, &str> = models
+        .aliases
+        .iter()
+        .filter(|(_, target)| canonical_ids.contains(target.as_str()))
+        .map(|(alias, target)| (alias.as_str(), target.as_str()))
+        .collect();
 
-    // I8: every model points at a declared provider.
+    // I8: every model points at a declared provider. The spec's
+    // `model_provider_canonical_prefix_policy = true` accepts a canonical id
+    // prefix when it has no providers.toml record; genuinely malformed ids are
+    // still reported.
     for (index, model) in models.models.iter().enumerate() {
-        if !provider_ids.contains(model.provider.as_str()) {
+        if provider_ids.contains(model.provider.as_str()) {
+            continue;
+        }
+        let (prefix, tail) = model
+            .canonical_id
+            .split_once('/')
+            .unwrap_or((model.canonical_id.as_str(), ""));
+        let canonical_prefix_ok = !tail.is_empty()
+            && prefix == model.provider.trim()
+            && is_valid_provider_id(prefix);
+        if !canonical_prefix_ok {
             issue(
                 &mut issues,
                 "E_FK_PROVIDER_MISSING",
@@ -603,7 +821,11 @@ pub fn validate_all(
 
         for (cap_name, cap) in &profile.models {
             let cap_path = format!("{path}.models.{cap_name}");
-            match models_by_id.get(cap.canonical_id.as_str()) {
+            let cap_target = alias_to_canonical
+                .get(cap.canonical_id.as_str())
+                .copied()
+                .unwrap_or(cap.canonical_id.as_str());
+            match models_by_id.get(cap_target) {
                 Some(model) => {
                     if let Some(limit) = cap.max_output_tokens_cap {
                         if limit > model.max_output_tokens {
@@ -803,8 +1025,8 @@ mod tests {
     fn rejects_bad_env_names_and_accepts_good_ones() {
         assert!(is_valid_env_name("OPENROUTER_API_KEY"));
         assert!(is_valid_env_name("A1"));
+        assert!(is_valid_env_name("302AI_API_KEY")); // env_first_digit_allowed
         assert!(!is_valid_env_name("ollama"));
-        assert!(!is_valid_env_name("1KEY"));
         assert!(!is_valid_env_name("_KEY"));
         assert!(!is_valid_env_name("OPEN-KEY"));
         assert!(!is_valid_env_name(""));
@@ -917,13 +1139,182 @@ mod tests {
     }
 
     #[test]
-    fn env_name_regex_helper_matches_documented_pattern() {
-        // Exercised directly because config holds names, never values.
-        for good in ["A", "Z9", "OPENAI_API_KEY", "KEY_1_2"] {
+    fn env_name_regex_helper_matches_generated_pattern() {
+        // Exercised directly because config holds names, never values. The
+        // leading digit is explicitly allowed by the spec.
+        for good in ["A", "Z9", "302AI_API_KEY", "OPENAI_API_KEY", "KEY_1_2"] {
             assert!(is_valid_env_name(good), "{good} should be valid");
         }
-        for bad in ["", "a", "9KEY", "_KEY", "KEY-VALUE", "KEY VALUE", "clé"] {
+        for bad in ["", "a", "_KEY", "KEY-VALUE", "KEY VALUE", "clé"] {
             assert!(!is_valid_env_name(bad), "{bad} should be invalid");
         }
+    }
+
+    #[test]
+    fn accepts_302ai_api_key_in_provider_config() {
+        assert!(is_valid_env_name("302AI_API_KEY"));
+        assert!(!looks_like_secret("302AI_API_KEY"));
+
+        let mut providers = minimal_providers();
+        providers.providers[0].id = "302ai".into();
+        providers.providers[0].api_key_env = Some("302AI_API_KEY".into());
+        let found = codes(&validate_providers(&providers));
+        assert!(
+            !found.contains(&"E_ENV_KEY_SHAPE"),
+            "302AI_API_KEY must be a legal env NAME: {found:?}"
+        );
+    }
+
+    #[test]
+    fn accepts_canonical_prefix_provider_but_still_rejects_malformed_ids() {
+        let mut models = minimal_models();
+        // No providers.toml record for `openai`; the canonical id prefix
+        // supplies the provider identity (model_provider_canonical_prefix_policy).
+        models.models[0].provider = "openai".into();
+        let issues = validate_all(&models, &minimal_providers(), &minimal_operator());
+        assert!(
+            !codes(&issues).contains(&"E_FK_PROVIDER_MISSING"),
+            "canonical prefix must be accepted: {issues:?}"
+        );
+
+        // A provider string that is not the canonical prefix is still a bad FK.
+        models.models[0].provider = "nowhere".into();
+        assert!(codes(&validate_all(
+            &models,
+            &minimal_providers(),
+            &minimal_operator()
+        ))
+        .contains(&"E_FK_PROVIDER_MISSING"));
+
+        // A prefix-shaped value without a canonical `/<model>` tail is malformed.
+        models.models[0].provider = "openai".into();
+        models.models[0].canonical_id = "openai".into();
+        models.aliases.clear();
+        let mut operator = minimal_operator();
+        operator.profiles.get_mut("default").unwrap().default_model = "openai".into();
+        assert!(codes(&validate_all(
+            &models,
+            &minimal_providers(),
+            &operator
+        ))
+        .contains(&"E_FK_PROVIDER_MISSING"));
+    }
+
+    #[test]
+    fn generated_pricing_tokens_exempt_typed_schema_fields() {
+        assert!(!is_pricing_rule_key("cost_per_million"));
+        assert!(!is_pricing_rule_key("input"));
+        for token in ["families", "contains", "prefix", "fallback", "free_markers"] {
+            assert!(is_pricing_rule_key(token), "{token} must be forbidden");
+        }
+        assert!(is_operator_price_key("cost_per_million"));
+        assert!(!is_operator_price_key("max_cost_usd"));
+
+        let mut models = minimal_models();
+        assert!(!codes(&validate_models(&models)).contains(&"E_SUBSTRING_PRICING"));
+    }
+
+    #[test]
+    fn alias_backed_operator_caps_resolve() {
+        let mut operator = minimal_operator();
+        operator.profiles.get_mut("default").unwrap().models.insert(
+            "alias-cap".into(),
+            serde_json::from_value(json!({
+                "canonical_id": "chat",
+                "max_output_tokens_cap": 16384
+            }))
+            .unwrap(),
+        );
+        let issues = validate_all(
+            &minimal_models(),
+            &minimal_providers(),
+            &operator,
+        );
+        assert!(
+            !codes(&issues).contains(&"E_FK_MODEL_MISSING"),
+            "alias-backed cap must resolve: {issues:?}"
+        );
+    }
+
+    /// The registry is generated from the invariant spec; every code it marks
+    /// for the Rust engine must be emitted by at least one existing check.
+    #[test]
+    fn every_rust_engine_registry_code_is_emitted() {
+        let mut models = minimal_models();
+        let healthy = models.models[0].clone();
+        models.models[0].canonical_id = String::new();
+        models.models[0].provider = "nowhere".into();
+        models.models[0].upstream_name = String::new();
+        models.models[0].context_window = 0;
+        models.models[0].cost_per_million.input = -1.0;
+        models.models.push(models.models[0].clone()); // E_MODEL_DUP_ID
+        models.models.push(healthy); // a real model for the over-cap check
+        models
+            .aliases
+            .insert("bad alias".into(), "missing/id".into());
+        models
+            .aliases
+            .insert("contains".into(), "missing/id".into());
+        models
+            .aliases
+            .insert("openai/gpt-4o-mini".into(), "missing/id".into());
+
+        let mut providers = minimal_providers();
+        providers.schema_version = 2;
+        providers.providers[0].id = String::new();
+        providers.providers[0].base_url = String::new();
+        providers.providers[0].api_key_env = Some("lowercase".into());
+        providers.providers[0].display_name = "sk-abcdef1234567890ABCDEF".into();
+        providers.providers.push(ProviderEntry {
+            id: String::new(),
+            base_url: "https://x/v1/chat/completions".into(),
+            ..Default::default()
+        });
+
+        let mut operator = minimal_operator();
+        operator.schema_version = 2;
+        operator.profile = "absent".into();
+        operator.defaults.default_provider = "nope".into();
+        operator.defaults.retry_base_delay_ms = Some(100);
+        operator.defaults.retry_max_delay_ms = Some(10);
+        let profile = operator.profiles.get_mut("default").unwrap();
+        profile.default_model = "missing-default".into();
+        profile.eval_model = Some("missing-eval".into());
+        profile.judge_model = Some("missing-judge".into());
+        profile.models.insert(
+            "bad-cap".into(),
+            serde_json::from_value(json!({
+                "canonical_id": "missing/id",
+                "context_window_cap": 0
+            }))
+            .unwrap(),
+        );
+        profile.models.insert(
+            "over-cap".into(),
+            serde_json::from_value(json!({
+                "canonical_id": "openai/gpt-4o-mini",
+                "max_output_tokens_cap": 999999
+            }))
+            .unwrap(),
+        );
+        profile.models.insert(
+            "price".into(),
+            serde_json::from_value(json!({ "canonical_id": "" })).unwrap(),
+        );
+
+        let emitted = codes(&validate_all(&models, &providers, &operator));
+        for rule in crate::rules_generated::CODES {
+            if rule.engines.iter().any(|engine| engine == &"rust") {
+                assert!(
+                    emitted.contains(&rule.code),
+                    "registry code {} is not emitted by any check; emitted: {emitted:?}",
+                    rule.code
+                );
+            }
+        }
+        // Round-trip category: both URL codes stay distinct and Rust-specific
+        // where the spec says so.
+        assert!(emitted.contains(&"E_PROVIDER_MULTI_URL"));
+        assert!(emitted.contains(&"E_PROVIDER_URL_SUFFIX"));
     }
 }

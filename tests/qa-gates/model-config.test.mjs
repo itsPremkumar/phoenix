@@ -8,6 +8,7 @@ import test from "node:test";
 import { checkModelConfig } from "../../scripts/check-model-config.mjs";
 import {
   PATHS,
+  SPEC,
   generateModelConfig,
   parseToml,
   stableStringify,
@@ -230,4 +231,84 @@ test("the strict TOML parser rejects duplicate keys and reads arrays/tables", ()
     { name: "b" },
   ]);
   assert.throws(() => parseToml('a = 1\na = 2\n', "dupe.toml"), /duplicate key a/);
+});
+
+test("the spec registry is complete: every code declares at least one engine", () => {
+  assert.equal(SPEC.schema_version, 1);
+  assert.equal(SPEC.codes.length, 30);
+  const byCode = new Map();
+  for (const rule of SPEC.codes) {
+    assert.ok(typeof rule.code === "string" && rule.code, "registry code must be a non-empty string");
+    assert.ok(!byCode.has(rule.code), `registry repeats code ${rule.code}`);
+    byCode.set(rule.code, rule);
+    assert.ok(rule.invariant, `${rule.code} has no invariant`);
+    assert.ok(
+      Array.isArray(rule.engines) && rule.engines.length >= 1,
+      `${rule.code} must declare at least one engine`,
+    );
+    assert.ok(rule.engines.every((engine) => engine === "js" || engine === "rust"), `${rule.code} has an unknown engine`);
+    assert.ok(rule.severity === "error" || rule.severity === "warning", `${rule.code} has no valid severity`);
+    assert.ok(rule.message, `${rule.code} has no message`);
+  }
+  for (const token of [
+    "env_name",
+    "provider_id",
+    "capability_state",
+    "secret_prefixes",
+    "pricing_rule_tokens",
+    "operator_price_tokens",
+  ]) {
+    assert.ok(SPEC.patterns[token], `registry is missing patterns.${token}`);
+  }
+  assert.ok(byCode.has("E_PRICE_KEY_COLLISION"));
+});
+
+test("the spec accepts a leading-digit env name: 302AI_API_KEY", (t) => {
+  const root = fixture(t);
+  assert.equal(SPEC.decisions.env_first_digit_allowed, true);
+  assert.ok(new RegExp(SPEC.patterns.env_name).test("302AI_API_KEY"));
+  assert.match(fs.readFileSync(path.join(root, PATHS.providers), "utf8"), /api_key_env = "302AI_API_KEY"/);
+  const result = gate(root);
+  assert.ok(!hasCode(result, "E_ENV_KEY_SHAPE"), "302AI_API_KEY must not be rejected as an env name");
+  assert.equal(result.failed, 0);
+});
+
+test("the spec accepts the canonical-prefix model provider policy", (t) => {
+  const root = fixture(t);
+  assert.equal(SPEC.decisions.model_provider_canonical_prefix_policy, true);
+  const doc = parseToml(fs.readFileSync(path.join(root, PATHS.models), "utf8"), PATHS.models);
+  assert.ok(doc.models.length > 0);
+  for (const model of doc.models) {
+    assert.equal(
+      model.provider,
+      model.canonical_id.split("/")[0],
+      `${model.canonical_id}.provider must be its canonical prefix`,
+    );
+  }
+  const result = gate(root);
+  assert.ok(!hasCode(result, "E_CAP_OVER_CAP"), "canonical-prefix providers must not be rejected");
+  assert.equal(result.failed, 0);
+});
+
+test("E_PRICE_KEY_COLLISION is advisory by default and reports both ids and rates", (t) => {
+  const root = fixture(t);
+  const result = gate(root);
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.failed, 0);
+  assert.ok(result.warnings.length >= 1, "collisions must be reported");
+  const text = result.warnings.map((warning) => warning.message).join(" ");
+  for (const warning of result.warnings) {
+    assert.equal(warning.code, "E_PRICE_KEY_COLLISION");
+    assert.equal(warning.file, PATHS.pricing);
+    assert.match(warning.message, /-> \{.*"input":/);
+  }
+  assert.match(text, /moark\/DeepSeek-V4-Flash/);
+  assert.match(text, /moark\/deepseek-v4-flash/);
+  assert.match(text, /0\.5/);
+  assert.match(text, /0\.15/);
+
+  // Operator sign-off opts in to enforcement; the default must stay non-blocking.
+  const enforced = checkModelConfig(root, { quiet: true, enforcePriceCollision: true });
+  assert.ok(hasCode(enforced, "E_PRICE_KEY_COLLISION"));
+  assert.ok(enforced.failed > 0);
 });

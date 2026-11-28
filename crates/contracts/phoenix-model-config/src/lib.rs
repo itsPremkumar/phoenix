@@ -8,10 +8,13 @@
 //!   URLs, caps, secrets, and exact-id pricing.
 //! - [`resolve`]: immutable alias/provider/model indices built from validated
 //!   configs, ready to be wrapped in an `Arc` and atomically swapped.
+//! - [`rules_generated`]: rule data generated from the invariant spec, never
+//!   hand-edited.
 //!
 //! The IO/lifecycle layer lives in `phoenix-config::model_config`.
 
 pub mod resolve;
+pub mod rules_generated;
 pub mod schema;
 pub mod validate;
 

@@ -18,8 +18,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use phoenix_model_config::rules_generated::CODES;
+use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, ProvidersConfig};
+use phoenix_model_config::validate::{validate_all, ConfigIssue};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::cli::{
     ConfigModelsArgs, ConfigModelsBuildArgs, ConfigModelsJsonArgs, ConfigModelsListArgs,
@@ -161,6 +164,11 @@ fn delegate(
 }
 
 fn validate(args: ConfigModelsValidateArgs) -> Result<i32> {
+    // Additive surface: `--json` switches to the pure Rust validator; all
+    // legacy flags and output shapes are unchanged.
+    if args.json {
+        return validate_with_rust();
+    }
     println!("Phoenix model configuration validation");
     let mut counts = (0usize, 0usize, 0usize);
     if let Some(file) = args.file.as_deref() {
@@ -267,6 +275,14 @@ struct OperatorProfile {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
+struct OperatorDefaultsFact {
+    default_provider: String,
+    retry_base_delay_ms: Option<u64>,
+    retry_max_delay_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 struct FileFact {
     path: String,
     bytes: u64,
@@ -289,6 +305,7 @@ struct Catalog {
     providers: Vec<ProviderFact>,
     profiles: BTreeMap<String, OperatorProfile>,
     default_profile: String,
+    defaults: OperatorDefaultsFact,
     env_names: Vec<String>,
     template_env_names: Vec<String>,
     sources: BTreeMap<String, FileFact>,
@@ -445,6 +462,14 @@ process.stdout.write(JSON.stringify({
   providers: providers.providers ?? [],
   profiles,
   default_profile: typeof operator.profile === "string" ? operator.profile : "default",
+  defaults: {
+    default_provider: typeof operator.defaults?.default_provider === "string"
+      ? operator.defaults.default_provider : "",
+    retry_base_delay_ms: typeof operator.defaults?.retry_base_delay_ms === "number"
+      ? operator.defaults.retry_base_delay_ms : null,
+    retry_max_delay_ms: typeof operator.defaults?.retry_max_delay_ms === "number"
+      ? operator.defaults.retry_max_delay_ms : null,
+  },
   env_names: envNames,
   template_env_names: [...templateNames].sort(),
   sources,
@@ -478,6 +503,207 @@ fn load_catalog(light: bool) -> Result<Catalog> {
         );
     }
     serde_json::from_slice(&output.stdout).context("invalid model config projection from node")
+}
+
+// ---------------------------------------------------------------------------
+// `validate --json`: the same authority projection, interpreted by the pure
+// Rust validator. No second TOML parser is introduced here.
+// ---------------------------------------------------------------------------
+
+/// Re-type the existing authority projection into the typed contracts so the
+/// shared `validate_all` can run without re-reading or re-parsing any file.
+fn authority_configs(
+    catalog: &Catalog,
+) -> Result<(ModelsConfig, ProvidersConfig, OperatorConfig)> {
+    let model_rows: Vec<Value> = catalog
+        .models
+        .iter()
+        .map(|model| {
+            let capabilities: Map<String, Value> = model
+                .capabilities
+                .first()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, state)| (key, Value::String(state)))
+                .collect();
+            json!({
+                "canonical_id": model.canonical_id,
+                "provider": model.provider,
+                "upstream_name": model.upstream_name,
+                "display_name": model.display_name,
+                "context_window": model.context_window,
+                "max_output_tokens": model.max_output_tokens,
+                "cost_per_million": model.cost_per_million,
+                "capabilities": Value::Object(capabilities),
+                "tags": model.tags,
+                "enabled": model.enabled,
+            })
+        })
+        .collect();
+    let models: ModelsConfig = serde_json::from_value(json!({
+        "schema_version": 1,
+        "models": model_rows,
+        "aliases": &catalog.aliases,
+    }))
+    .context("models authority does not fit the typed model schema")?;
+
+    let provider_rows: Vec<Value> = catalog
+        .providers
+        .iter()
+        .map(|provider| {
+            let mut row = json!({
+                "id": provider.id,
+                "base_url": provider.base_url,
+                "api_key_env": provider.api_key_env,
+                "aliases": provider.aliases,
+            });
+            if let Some(protocol) = provider.wire_protocol.as_deref() {
+                row["wire_protocol"] = json!(protocol);
+            }
+            row
+        })
+        .collect();
+    let providers: ProvidersConfig = serde_json::from_value(json!({
+        "schema_version": 1,
+        "providers": provider_rows,
+    }))
+    .context("providers authority does not fit the typed provider schema")?;
+
+    let profiles: Map<String, Value> = catalog
+        .profiles
+        .iter()
+        .map(|(name, profile)| {
+            let models: Map<String, Value> = profile
+                .local_models
+                .iter()
+                .map(|(local_id, cap)| {
+                    let mut row = json!({ "canonical_id": cap.canonical_id });
+                    if let Some(provider) = cap.provider.as_deref() {
+                        row["provider"] = json!(provider);
+                    }
+                    if let Some(limit) = cap.max_output_tokens_cap {
+                        row["max_output_tokens_cap"] = json!(limit);
+                    }
+                    (local_id.clone(), row)
+                })
+                .collect();
+            let mut row = json!({
+                "default_model": profile.default_model.clone().unwrap_or_default(),
+                "models": Value::Object(models),
+            });
+            if let Some(eval) = profile.eval_model.as_deref() {
+                row["eval_model"] = json!(eval);
+            }
+            if let Some(judge) = profile.judge_model.as_deref() {
+                row["judge_model"] = json!(judge);
+            }
+            (name.clone(), row)
+        })
+        .collect();
+    let operator: OperatorConfig = serde_json::from_value(json!({
+        "schema_version": 1,
+        "profile": catalog.default_profile,
+        "defaults": {
+            "default_provider": catalog.defaults.default_provider,
+            "retry_base_delay_ms": catalog.defaults.retry_base_delay_ms,
+            "retry_max_delay_ms": catalog.defaults.retry_max_delay_ms,
+        },
+        "profiles": Value::Object(profiles),
+    }))
+    .context("operator authority does not fit the typed operator schema")?;
+
+    Ok((models, providers, operator))
+}
+
+/// Best-effort source line for an issue, using the provenance already collected
+/// by the projection script. Zero means "no line was recorded".
+fn issue_line(issue: &ConfigIssue, catalog: &Catalog, models: &ModelsConfig) -> usize {
+    let path = issue.path.as_str();
+    if let Some(text) = path.strip_prefix("models[") {
+        let index = text
+            .split(']')
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let id = models
+            .models
+            .get(index)
+            .map(|model| model.canonical_id.as_str())
+            .unwrap_or("");
+        return catalog.model_lines.get(id).copied().unwrap_or(0);
+    }
+    if let Some(alias) = path.strip_prefix("aliases.") {
+        let name = alias.split('.').next().unwrap_or(alias);
+        return catalog.alias_lines.get(name).copied().unwrap_or(0);
+    }
+    if let Some(text) = path.strip_prefix("providers[") {
+        let index = text
+            .split(']')
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let provider = catalog.providers.get(index);
+        let line = if path.ends_with(".base_url") {
+            provider
+                .and_then(|item| catalog.provider_lines.get(&item.id))
+                .and_then(|lines| lines.base_url)
+        } else if path.ends_with(".api_key_env") {
+            provider
+                .and_then(|item| catalog.provider_lines.get(&item.id))
+                .and_then(|lines| lines.api_key_env)
+        } else {
+            None
+        };
+        return line.unwrap_or(0);
+    }
+    if let Some(rest) = path.strip_prefix("providers.") {
+        let id = rest.split('.').next().unwrap_or(rest);
+        return catalog
+            .provider_lines
+            .get(id)
+            .and_then(|lines| lines.base_url)
+            .unwrap_or(0);
+    }
+    if path.starts_with("profiles.") || path.starts_with("defaults") || path == "profile" {
+        // Operator provenance is not part of the authority projection.
+        return 0;
+    }
+    if path == "schema_version" {
+        return 1;
+    }
+    0
+}
+
+fn validation_json(issues: &[ConfigIssue], catalog: &Catalog, models: &ModelsConfig) -> String {
+    let rows: Vec<Value> = issues
+        .iter()
+        .map(|issue| {
+            let severity = CODES
+                .iter()
+                .find(|rule| rule.code == issue.code)
+                .map(|rule| rule.severity)
+                .unwrap_or("error");
+            json!({
+                "code": issue.code,
+                "severity": severity,
+                "message": issue.message,
+                "path": issue.path,
+                "line": issue_line(issue, catalog, models),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&Value::Array(rows)).unwrap_or_else(|_| "[]".into())
+}
+
+/// `validate --json`: parse via the existing projection, validate with the
+/// shared pure crate, and emit one machine-readable row per issue.
+fn validate_with_rust() -> Result<i32> {
+    let catalog = load_catalog(true)?;
+    let (models, providers, operator) = authority_configs(&catalog)?;
+    let issues = validate_all(&models, &providers, &operator);
+    println!("{}", validation_json(&issues, &catalog, &models));
+    Ok(if issues.is_empty() { 0 } else { 1 })
 }
 
 // ---------------------------------------------------------------------------
@@ -1321,6 +1547,8 @@ mod tests {
             "local_models": {"fast": {"canonical_id": "openai/gpt-4o-mini", "provider": "openrouter",
                 "max_output_tokens_cap": 512}}}},
         "default_profile": "default",
+        "defaults": {"default_provider": "openrouter", "retry_base_delay_ms": 500,
+            "retry_max_delay_ms": 8000},
         "env_names": ["OPENROUTER_API_KEY"],
         "template_env_names": ["OPENROUTER_API_KEY"],
         "sources": {"config/models.toml": {"path": "config/models.toml", "bytes": 100,
@@ -1430,6 +1658,39 @@ mod tests {
         match args.command {
             ConfigModelsSubcommand::Build(build) => assert!(build.check),
             _ => panic!("expected build"),
+        }
+    }
+
+    #[test]
+    fn validate_json_reuses_the_projection_and_rust_validator() {
+        let catalog = fixture();
+        let (models, providers, operator) =
+            authority_configs(&catalog).expect("fixture must retype into the typed contracts");
+        let issues = validate_all(&models, &providers, &operator);
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        let rendered = validation_json(&issues, &catalog, &models);
+        let rows: Value = serde_json::from_str(&rendered).expect("validate JSON must parse");
+        assert!(rows.as_array().expect("JSON array").is_empty());
+    }
+
+    #[test]
+    fn validate_json_rows_have_code_severity_message_path_and_line() {
+        let mut catalog = fixture();
+        catalog.models[0].provider = "nowhere".into();
+        let (models, providers, operator) = authority_configs(&catalog).unwrap();
+        let issues = validate_all(&models, &providers, &operator);
+        let rendered = validation_json(&issues, &catalog, &models);
+        let rows: Vec<Value> = serde_json::from_str(&rendered).expect("validate JSON must parse");
+        let row = rows
+            .iter()
+            .find(|row| row["code"] == "E_FK_PROVIDER_MISSING")
+            .expect("the bad FK must be reported");
+        assert_eq!(row["severity"], "error");
+        assert!(row["message"].as_str().is_some_and(|text| !text.is_empty()));
+        assert_eq!(row["path"], "models[0].provider");
+        assert_eq!(row["line"], 129);
+        for row in &rows {
+            assert!(row.get("file").is_none(), "shape must stay exactly five fields");
         }
     }
 

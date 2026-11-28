@@ -43,6 +43,10 @@ jobs:
         # I6 hash gate: regenerating from config/models.toml and
         # config/providers.toml must reproduce the checked-in JSON byte-for-byte.
         # Single blocking invocation; no -ReportOnly and no continue-on-error.
+        # NOTE: this is the second invocation of generate-model-config.mjs --check
+        # in CI (the first is in .github/workflows/hardcode-check.yml). The two
+        # are pending proof of identical coverage before either is consolidated;
+        # do not remove this check in the meantime.
         run: node scripts/generate-model-config.mjs --check
       - uses: pnpm/action-setup@v4
         with:

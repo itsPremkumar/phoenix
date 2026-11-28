@@ -1910,6 +1910,9 @@ pub struct ConfigModelsTargetArgs {
 
 #[derive(Debug, Args)]
 pub struct ConfigModelsValidateArgs {
+    /// Emit the pure-Rust validator result as JSON (additive; legacy output unchanged)
+    #[arg(long)]
+    pub json: bool,
     /// Validate this file instead of the discovered authority files
     #[arg(long, value_name = "PATH")]
     pub file: Option<PathBuf>,
