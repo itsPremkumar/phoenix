@@ -1,0 +1,66 @@
+{
+  "$comment": "Non-canonical documentation index. Each entry is rewritten as a generated stub by scripts/generate-doc-stubs.mjs. Canonical docs (ARCHITECTURE.md, STATUS.md, DUPLICATION_FULL_AUDIT_REPORT.md, DUPLICATE_FEATURES_REPORT.md) are intentionally absent.",
+  "canonical": "docs/ARCHITECTURE.md",
+  "documents": [
+    {
+      "path": "docs/CONFIGURATION.md",
+      "title": "Configuration guide — where to change things (historical)",
+      "summary": [
+        "Where to change ports, keys, catalogs, limits and database definitions.",
+        "See the authority map, override order and operator UX in the canonical architecture document."
+      ],
+      "anchor": "appendix-a-configuration-guide-historical",
+      "sourceSha256": "05285F5CAAD224FCDCE8205C3633FD0487447DAD70EC644EDF932D013A89231A"
+    },
+    {
+      "path": "docs/CONTINUED_SPLIT_PLAN.md",
+      "title": "Continued crate split plan — dependency-ordered (historical)",
+      "summary": [
+        "Dependency-ordered phases for splitting the remaining Rust monolith crates.",
+        "Historical crate-split phasing; the full text is retained in Appendix B of the canonical architecture document."
+      ],
+      "anchor": "appendix-b-continued-crate-split-plan-historical",
+      "sourceSha256": "176520A881B5D0D7569C4FF361B7211CD95EC4015C2002583A652AE65A2ECC18"
+    },
+    {
+      "path": "docs/LLM_MODEL_CONFIG_DUPLICATION_REPORT.md",
+      "title": "LLM / model configuration duplication report (historical)",
+      "summary": [
+        "Verified audit of five duplication layers and the active configuration forks.",
+        "Findings C1–C7, H1–H9 and the medium-drift list are preserved in Appendix C of the canonical architecture document."
+      ],
+      "anchor": "appendix-c-llm-model-configuration-duplication-report-historical",
+      "sourceSha256": "88538A7A7E95FF1454E41F0C177DEB8083126389EE3BB44AC6A930C488D91A85"
+    },
+    {
+      "path": "docs/MODEL_CONFIG_CONSOLIDATION_PLAN.md",
+      "title": "Model / LLM configuration consolidation plan (historical)",
+      "summary": [
+        "Design-only patches for exact-id cost lookup, one default resolver and endpoint normalisation.",
+        "The full proposed diffs, staged rollout and consumer inventory are retained in Appendix D."
+      ],
+      "anchor": "appendix-d-model-llm-configuration-consolidation-plan-historical",
+      "sourceSha256": "8FC1717ABF7E9038438B88F22E7FA50CA7BDD4F5ACCA801802A8CE6A8D7F869C"
+    },
+    {
+      "path": "docs/MODEL_CONFIG_DUPLICATION_DELETION_PLAN.md",
+      "title": "Model-configuration duplication — deletion plan (historical)",
+      "summary": [
+        "Stages A–F for deleting duplicate registries only after the cutover gates are green.",
+        "The never-delete list, rollback procedure and verification commands are retained in Appendix E."
+      ],
+      "anchor": "appendix-e-model-configuration-duplication-deletion-plan-historical",
+      "sourceSha256": "07BB3F1789BF437061BF8ED4AB2D3129ACFFEBAD4B5AC85952D1CD16841DEC22"
+    },
+    {
+      "path": "docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md",
+      "title": "Professional model-configuration architecture — Phoenix (historical)",
+      "summary": [
+        "Original plan of record for TOML authority, the runtime loader and the plugin seam.",
+        "Its decisions are normative in §§1–13 of the canonical architecture document; the original text is Appendix F."
+      ],
+      "anchor": "appendix-f-professional-model-configuration-architecture-historical",
+      "sourceSha256": "E62542B06B0C641B35D64862DEC9190B597AB4E95D968F66CD411B81832A4809"
+    }
+  ]
+}

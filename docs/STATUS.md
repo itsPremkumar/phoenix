@@ -2,8 +2,8 @@
 
 # Phoenix - generated status
 
-Generated: 2026-11-28T06:48:02.402Z
-Commit: 714e51a4cb36f39dbd744f29d88f557b7c62df05
+Generated: 2026-11-28T14:33:34.458Z
+Commit: 17133b8d8837af4a6a325543c7f2557364e01383
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
@@ -13,8 +13,8 @@ Commit: 714e51a4cb36f39dbd744f29d88f557b7c62df05
 - rust_files_inspected: unknown
 - gate_reports_present: 6
 - plugin_definitions: 85
-- reachable_plugins: 13
-- unreachable_plugins: 12
+- reachable_plugins: 35
+- unreachable_plugins: 0
 - unresolved_plugins: 12
 - plugin_format_failures: 0
 - mirror_manifest_at_risk: 10
@@ -33,10 +33,10 @@ Commit: 714e51a4cb36f39dbd744f29d88f557b7c62df05
 
 | Report | Present | SHA-256 | Summary |
 |---|---|---|---|
-| plugin_reachability | yes | 927bbdc26d17efa2ed29ca6e29587f483d2e22db8c3465156a7984424f549f13 | {"plugin_definitions":85,"registered_plugins":18,"reachable_plugins":13,"unreachable_plugins":12,"library_only_plugins":57,"family_template_plugins":3,"unresolved_plugins":12,"unresolved_registration_sites":12} |
-| plugin_format | yes | 925e3d8380e69afd01f4ae4d9853240f37df395bf77e621fb27154bb5a71d280 | {"plugin_definitions":85,"snapshot_items":160,"baseline_items":160,"removed_items":0,"failures":0} |
+| plugin_reachability | yes | f40fb4652df0ce8f7dfe1b7799aa7b1a3230276bd012f97b1346ebec68e88a84 | {"plugin_definitions":85,"registered_plugins":19,"reachable_plugins":35,"unreachable_plugins":0,"library_only_plugins":47,"family_template_plugins":3,"unresolved_plugins":12,"unresolved_registration_sites":12} |
+| plugin_format | yes | 32d8ff23542f1ae881e6f03eb9c1d55a466f5280fb7a89153119502f593108dd | {"plugin_definitions":85,"snapshot_items":160,"baseline_items":160,"removed_items":0,"failures":0} |
 | mirror_manifest | yes | 2e27f62889663ea40ed03fff35935475e2801a9265a9b7f1d223fdffa6bd93a0 | {"mirror_files":573,"owned_mirrors":52,"at_risk_mirrors":10,"triaged_items":573,"triage_counts":{"M1":480,"M2":0,"M3":11,"M4":68,"M5":14}} |
-| delete_gate | yes | 21246bf6b026606d5704c5e750450316715ac8ffe744e4d9da5d39c54082011d | {"candidates":0,"failed_candidates":0,"results":0} |
+| delete_gate | yes | 9d6f7f2ff00d1b78d5e0fffe89d857a37a8acd8ed04ee357b038873cecb86faa | {"candidates":0,"failed_candidates":0,"results":0} |
 | endpoint_manifest | yes | 7832b75369272ec6e570ea3c8b008d16ee1c060cf3dd5bdca4c16b70cb361594 | {"endpoint_count":839} |
 | baseline_get | yes | aff364cc0c14e98b88fcac48202ca492c08489ac1e8b8251122048557bacfdae | {"result_count":322} |
 
