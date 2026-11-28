@@ -31,7 +31,13 @@ export const PATHS = Object.freeze({
   pricing: "config/generated/model-pricing.json",
   manifest: "config/generated/catalog-manifest.json",
   ledger: "config/qa/plugin-format-ledger.json",
+  canonicalModels: "config/catalogs/canonical/canonical_models.json",
+  canonicalProviders: "config/catalogs/canonical/provider_metadata.json",
 });
+
+/** Exact scale invariants for the migration source (S1/G1). */
+export const EXPECTED_MODEL_COUNT = 8874;
+export const EXPECTED_PROVIDER_COUNT = 205;
 
 const IDENT = /^[A-Za-z0-9_-]+$/;
 
@@ -232,13 +238,18 @@ function parseValue(source, line) {
  * Walk a table path. Array segments carry an index; a plain key encountered
  * while the current node is an array-of-tables descends into its last element.
  */
-function walk(root, segments, { create = false, line = 1 } = {}) {
+function walk(root, segments, { create = false, line = 1, path = null } = {}) {
   let node = root;
-  for (const seg of segments) {
-    while (Array.isArray(node) && seg.index === undefined) {
-      if (!node.length) throw new Error(`line ${line}: empty array-of-tables in path`);
-      node = node[node.length - 1];
+  const descend = () => {
+    if (!node.length) throw new Error(`line ${line}: empty array-of-tables in path`);
+    if (path && path.length) {
+      const last = path[path.length - 1];
+      if (last.index === undefined) path[path.length - 1] = { key: last.key, index: node.length - 1 };
     }
+    node = node[node.length - 1];
+  };
+  for (const seg of segments) {
+    while (Array.isArray(node) && seg.index === undefined) descend();
     if (node === null || typeof node !== "object") {
       throw new Error(`line ${line}: path element ${seg.key} is not a table`);
     }
@@ -255,14 +266,20 @@ function walk(root, segments, { create = false, line = 1 } = {}) {
         array[seg.index] = {};
       }
       node = array[seg.index];
+      if (path) path.push({ key: seg.key, index: seg.index });
     } else {
       if (!Object.prototype.hasOwnProperty.call(node, seg.key)) {
         if (!create) throw new Error(`line ${line}: unknown table ${seg.key}`);
         node[seg.key] = {};
       }
       node = node[seg.key];
+      if (path) path.push({ key: seg.key });
     }
   }
+  // A path ending at an array-of-tables addresses its last element. Without
+  // this, nested [[models.capabilities]] / [[models.tiers]] would be attached
+  // to the models array instead of the current model element.
+  if (Array.isArray(node)) descend();
   return node;
 }
 
@@ -297,12 +314,13 @@ export function parseToml(input, label = "TOML") {
   const process = (statement, line) => {
     if (statement.startsWith("[[") && statement.endsWith("]]")) {
       const segments = splitDotted(statement.slice(2, -2).trim(), line);
-      const parent = walk(root, segments.slice(0, -1), { line });
+      const parentPath = [];
+      const parent = walk(root, segments.slice(0, -1), { line, path: parentPath });
       const key = segments[segments.length - 1].key;
       if (!Object.prototype.hasOwnProperty.call(parent, key)) parent[key] = [];
       if (!Array.isArray(parent[key])) fail(line, `${key} is not an array-of-tables`);
       parent[key].push({});
-      currentPath = [...segments.slice(0, -1), { key, index: parent[key].length - 1 }];
+      currentPath = [...parentPath, { key, index: parent[key].length - 1 }];
       return;
     }
     if (statement.startsWith("[") && statement.endsWith("]")) {
@@ -310,8 +328,9 @@ export function parseToml(input, label = "TOML") {
       const id = tableIdentity(root, segments);
       if (explicitTables.has(id)) fail(line, `duplicate table [${segments.map((s) => s.key).join(".")}]`);
       explicitTables.add(id);
-      walk(root, segments, { create: true, line });
-      currentPath = segments;
+      const path = [];
+      walk(root, segments, { create: true, line, path });
+      currentPath = path;
       return;
     }
     const eq = statement.indexOf("=");
@@ -331,22 +350,33 @@ export function parseToml(input, label = "TOML") {
     node[last] = value;
   };
 
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
+  // Stream physical lines by index instead of materialising a ~150k-element
+  // array of lines for the full-scale authority (memory stays bounded).
+  let cursor = 0;
+  let lineNo = 1;
+  while (cursor <= text.length) {
+    let end = text.indexOf("\n", cursor);
+    if (end === -1) end = text.length;
     let scanned;
     try {
-      scanned = scanLine(lines[i]);
+      scanned = scanLine(text.slice(cursor, end));
     } catch (error) {
-      fail(i + 1, error.message);
+      fail(lineNo, error.message);
     }
-    if (!buffer && !scanned.code) continue;
-    if (!buffer) bufferLine = i + 1;
+    if (!buffer && !scanned.code) {
+      cursor = end + 1;
+      lineNo++;
+      continue;
+    }
+    if (!buffer) bufferLine = lineNo;
     buffer += (buffer ? " " : "") + scanned.code;
     depth += scanned.depth;
     if (depth === 0) {
       process(buffer, bufferLine);
       buffer = "";
     }
+    cursor = end + 1;
+    lineNo++;
   }
   if (depth !== 0 || buffer.trim()) fail(bufferLine, "unbalanced brackets in TOML");
   return root;
@@ -354,26 +384,47 @@ export function parseToml(input, label = "TOML") {
 
 /** Deterministic serializer: recursively sorted keys, 2-space indent, LF, final newline. */
 export function stableStringify(value) {
+  // Chunked emission: the full catalog has ~9k models, so building nested
+  // strings recursively would allocate the whole document many times over.
+  // Chunks are joined once, preserving the exact historical byte layout.
+  const chunks = [];
   const render = (node, level) => {
     const pad = "  ".repeat(level);
     if (Array.isArray(node)) {
-      if (!node.length) return "[]";
-      return "[\n" + node.map((item) => `${pad}  ${render(item, level + 1)}`).join(",\n") + `\n${pad}]`;
+      if (!node.length) {
+        chunks.push("[]");
+        return;
+      }
+      chunks.push("[\n");
+      for (let i = 0; i < node.length; i++) {
+        chunks.push(pad, "  ");
+        render(node[i], level + 1);
+        chunks.push(i === node.length - 1 ? "\n" : ",\n");
+      }
+      chunks.push(pad, "]");
+      return;
     }
     if (node !== null && typeof node === "object") {
       const keys = Object.keys(node).sort();
-      if (!keys.length) return "{}";
-      return (
-        "{\n" +
-        keys
-          .map((key) => `${pad}  ${JSON.stringify(key)}: ${render(node[key], level + 1)}`)
-          .join(",\n") +
-        `\n${pad}}`
-      );
+      if (!keys.length) {
+        chunks.push("{}");
+        return;
+      }
+      chunks.push("{\n");
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        chunks.push(pad, "  ", JSON.stringify(key), ": ");
+        render(node[key], level + 1);
+        chunks.push(i === keys.length - 1 ? "\n" : ",\n");
+      }
+      chunks.push(pad, "}");
+      return;
     }
-    return JSON.stringify(node) ?? "null";
+    chunks.push(JSON.stringify(node) ?? "null");
   };
-  return render(value, 0) + "\n";
+  render(value, 0);
+  chunks.push("\n");
+  return chunks.join("");
 }
 
 export function sha256Hex(bytes) {
@@ -418,6 +469,14 @@ export function computeArtifacts(root = SCRIPT_ROOT) {
   const providerBytes = fs.readFileSync(providerPath);
   const models = requireModelAuthority(parseToml(modelBytes.toString("utf8"), PATHS.models));
   const providers = requireProviderAuthority(parseToml(providerBytes.toString("utf8"), PATHS.providers));
+  // Refuse to emit a partial catalog: a truncated authority would otherwise
+  // produce a perfectly valid but silently incomplete generated cache.
+  if (models.models.length !== EXPECTED_MODEL_COUNT) {
+    throw new Error(`models.toml: expected ${EXPECTED_MODEL_COUNT} models, found ${models.models.length}`);
+  }
+  if (providers.providers.length !== EXPECTED_PROVIDER_COUNT) {
+    throw new Error(`providers.toml: expected ${EXPECTED_PROVIDER_COUNT} providers, found ${providers.providers.length}`);
+  }
 
   const modelList = [...models.models].sort((a, b) => a.canonical_id.localeCompare(b.canonical_id));
   const providerList = [...providers.providers].sort((a, b) => a.id.localeCompare(b.id));

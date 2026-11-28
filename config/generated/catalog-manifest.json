@@ -2,27 +2,27 @@
   "generator": "scripts/generate-model-config.mjs",
   "outputs": {
     "config/generated/model-catalog.json": {
-      "alias_count": 8,
-      "bytes": 7147,
-      "model_count": 9,
-      "provider_count": 7,
-      "sha256": "8b4e0e49332d56ebb66b40ac191809a26d689975d94935794de953458fbd439c"
+      "alias_count": 9,
+      "bytes": 6466525,
+      "model_count": 8874,
+      "provider_count": 205,
+      "sha256": "0feb0f38b5d84c033f9c52043d39f66410b4a57bae3355ce069262614bdc6d81"
     },
     "config/generated/model-pricing.json": {
-      "bytes": 1033,
-      "model_count": 9,
-      "sha256": "4391d2e382de98b5773553893c996b56aaca0b4926d3665791a482926167d871"
+      "bytes": 1104079,
+      "model_count": 8874,
+      "sha256": "d0545a83b3b4311cdde2d7c4969e287ad6165ab596dd43741b7ee35538f26cfe"
     }
   },
   "schema_version": 1,
   "sources": {
     "config/models.toml": {
-      "bytes": 5600,
-      "sha256": "399daa99e0e6b8ba3401b3665d9ece23dfd04bb9ca3cdfdb2587899882c25f98"
+      "bytes": 4346926,
+      "sha256": "a6c9819899bcc055bfb36c9e4c9d31e115a5ecfd189bcb56893eb6fdc51da15d"
     },
     "config/providers.toml": {
-      "bytes": 2673,
-      "sha256": "8eddb74232499a5741a9f11ddfe856049ecfe3cb05494f57984be004b4c941e1"
+      "bytes": 53568,
+      "sha256": "c803d5c5adefefaef6d381931d7030ddc0a994cd33733b1bffc26eeea1f8cd0c"
     }
   }
 }

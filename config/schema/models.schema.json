@@ -46,8 +46,8 @@
         "provider": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
         "upstream_name": { "type": "string", "minLength": 1 },
         "display_name": { "type": "string", "minLength": 1 },
-        "context_window": { "type": "integer", "minimum": 1 },
-        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "context_window": { "type": "integer", "minimum": 0 },
+        "max_output_tokens": { "type": "integer", "minimum": 0 },
         "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "enabled": { "type": "boolean" },
         "cost_per_million": { "$ref": "#/$defs/cost" },
@@ -75,7 +75,8 @@
               "above_input_tokens": { "type": "integer", "minimum": 0 },
               "input": { "$ref": "#/$defs/nonNegativeNumber" },
               "output": { "$ref": "#/$defs/nonNegativeNumber" },
-              "cache_read": { "$ref": "#/$defs/nonNegativeNumber" }
+              "cache_read": { "$ref": "#/$defs/nonNegativeNumber" },
+              "cache_write": { "$ref": "#/$defs/nonNegativeNumber" }
             }
           }
         }

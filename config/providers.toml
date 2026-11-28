@@ -3,93 +3,2292 @@
 #   - exactly ONE base_url per provider id (no /chat/completions suffix; wire
 #     protocol is the typed field, never encoded in a second URL);
 #   - api_key_env stores the NAME of an environment variable, never a value;
-#     omit it (or use auth_type = "none") for keyless providers;
-#   - protocol variants are DISTINCT provider ids, e.g. zai vs zai-anthropic —
-#     this fixes the old alias collision where "zhipu" meant two endpoints.
-# Provider aliases below are unique and must not collide with provider ids.
+#   - protocol variants are DISTINCT provider ids (zai / zai-coding-plan /
+#     zhipuai / zhipuai-coding-plan), so the old `zhipu` alias collision is gone;
+#   - extra_env lists additional env NAMES referenced by templated base URLs.
+#
+# MIGRATED from config/catalogs/canonical/provider_metadata.json (205 providers).
+#   - base_url comes from `api`, api_key_env from `env`, protocol from `npm`,
+#     with the `api` URL cross-checked for an /anthropic marker.
+#   - `ollama` is an alias of ollama-cloud only as a bridge for the tracked
+#     local operator template; no extra local endpoint is invented here.
+#
 # One env name may be shared only when declared in [shared_env] with the exact
 # list of provider ids that use it (I3).
 
 schema_version = 1
 
 [[providers]]
-id = "openrouter"
-display_name = "OpenRouter"
+id = "302ai"
+display_name = "302.AI"
 api = "openai-compatible"
 wire_protocol = "openai_compatible"
-base_url = "https://openrouter.ai/api/v1"
-api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://api.302.ai/v1"
+api_key_env = "302AI_API_KEY"
 auth_type = "api_key"
-aliases = ["or"]
-models_url = "https://openrouter.ai/api/v1/models"
-timeout_ms = 120000
+aliases = []
 enabled = true
 
 [[providers]]
-id = "ollama"
-display_name = "Ollama (local)"
-api = "ollama"
-wire_protocol = "ollama"
-base_url = "http://127.0.0.1:11434"
-auth_type = "none"
-aliases = ["local"]
+id = "abacus"
+display_name = "Abacus"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://routellm.abacus.ai/v1"
+api_key_env = "ABACUS_API_KEY"
+auth_type = "api_key"
+aliases = []
 enabled = true
 
 [[providers]]
-id = "anthropic"
-display_name = "Anthropic"
+id = "abliteration-ai"
+display_name = "abliteration.ai"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.abliteration.ai/v1"
+api_key_env = "ABLIT_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "above"
+display_name = "above.dev"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.above.dev/v1"
+api_key_env = "ABOVE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "agentrouter"
+display_name = "AgentRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://agentrouter.org/v1"
+api_key_env = "AGENTROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "agnes"
+display_name = "Agnes AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://apihub.agnes-ai.com/v1"
+api_key_env = "AGNES_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ai-router"
+display_name = "AI-ROUTER"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.ai-router.dev/v1"
+api_key_env = "AI_ROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ai21"
+display_name = "AI21 Labs"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.ai21.com/studio/v1"
+api_key_env = "AI21_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "aiand"
+display_name = "ai&"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.aiand.com/v1"
+api_key_env = "AIAND_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "aimlapi"
+display_name = "AI/ML API"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.aimlapi.com/v1"
+api_key_env = "AIMLAPI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ainetcafe"
+display_name = "ainetcafe"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://microquickjs.com/v1"
+api_key_env = "AINETCAFE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "aixy"
+display_name = "Aixy"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.aixy-gateway.com/v1"
+api_key_env = "AIXY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "aki-io"
+display_name = "AKI.IO"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://aki.io/v1"
+api_key_env = "AKI_IO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba"
+display_name = "Alibaba"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+api_key_env = "DASHSCOPE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba-cn"
+display_name = "Alibaba (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_key_env = "DASHSCOPE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba-coding-plan"
+display_name = "Alibaba Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://coding-intl.dashscope.aliyuncs.com/v1"
+api_key_env = "ALIBABA_CODING_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba-coding-plan-cn"
+display_name = "Alibaba Coding Plan (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://coding.dashscope.aliyuncs.com/v1"
+api_key_env = "ALIBABA_CODING_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba-token-plan"
+display_name = "Alibaba Token Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+api_key_env = "ALIBABA_TOKEN_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "alibaba-token-plan-cn"
+display_name = "Alibaba Token Plan (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+api_key_env = "ALIBABA_TOKEN_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ambient"
+display_name = "Ambient"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.ambient.xyz/v1"
+api_key_env = "AMBIENT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "amd"
+display_name = "AMD"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://developer.amd.com.cn/radeon/api/v1"
+api_key_env = "AMD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "anyapi"
+display_name = "AnyAPI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.anyapi.ai/v1"
+api_key_env = "ANYAPI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "arcee"
+display_name = "Arcee"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.arcee.ai/api/v1"
+api_key_env = "ARCEE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "atomic-chat"
+display_name = "Atomic Chat"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "http://127.0.0.1:1337/v1"
+api_key_env = "ATOMIC_CHAT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "auriko"
+display_name = "Auriko"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.auriko.ai/v1"
+api_key_env = "AURIKO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "bailing"
+display_name = "Bailing"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.tbox.cn/api/llm/v1"
+api_key_env = "BAILING_API_TOKEN"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "baseten"
+display_name = "Baseten"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.baseten.co/v1"
+api_key_env = "BASETEN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "bee"
+display_name = "Bee by HEOSSI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.bee.heossi.com/bee"
+api_key_env = "BEE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "berget"
+display_name = "Berget.AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.berget.ai/v1"
+api_key_env = "BERGET_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "blueclaw"
+display_name = "Blue Claw"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://openai.blueclaw.network/v1"
+api_key_env = "BLUECLAW_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "bothub"
+display_name = "Bothub"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://openai.bothub.ru/v1"
+api_key_env = "BOTHUB_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "boundless"
+display_name = "Boundless"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inference.boundless.network/v1"
+api_key_env = "BOUNDLESS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "chutes"
+display_name = "Chutes"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://llm.chutes.ai/v1"
+api_key_env = "CHUTES_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "clarifai"
+display_name = "Clarifai"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.clarifai.com/v2/ext/openai/v1"
+api_key_env = "CLARIFAI_PAT"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "claudinio"
+display_name = "Claudinio"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.claudin.io/v1"
+api_key_env = "CLAUDINIO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cline-pass"
+display_name = "ClinePass"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.cline.bot/api/v1"
+api_key_env = "CLINE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cloudferro-sherlock"
+display_name = "CloudFerro Sherlock"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api-sherlock.cloudferro.com/openai/v1/"
+api_key_env = "CLOUDFERRO_SHERLOCK_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cloudflare-workers-ai"
+display_name = "Cloudflare Workers AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1"
+api_key_env = "CLOUDFLARE_API_KEY"
+auth_type = "api_key"
+aliases = []
+extra_env = ["CLOUDFLARE_ACCOUNT_ID"]
+enabled = true
+
+[[providers]]
+id = "commandcode"
+display_name = "CommandCode"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.commandcode.ai/provider/v1"
+api_key_env = "CMD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "coralbricks"
+display_name = "CoralBricks"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.coralbricks.ai/v1"
+api_key_env = "CORAL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cortecs"
+display_name = "Cortecs"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.cortecs.ai/v1"
+api_key_env = "CORTECS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "crof"
+display_name = "CrofAI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://crof.ai/v1"
+api_key_env = "CROF_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "crossmodel"
+display_name = "CrossModel"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.crossmodel.ai/v1"
+api_key_env = "CROSSMODEL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "crusoe"
+display_name = "Crusoe"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inference.crusoecloud.com/v1"
+api_key_env = "CRUSOE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "daoxe"
+display_name = "DaoXE"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://daoxe.com/v1"
+api_key_env = "DAOXE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "databricks"
+display_name = "Databricks"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://${DATABRICKS_HOST}/ai-gateway/mlflow/v1"
+api_key_env = "DATABRICKS_TOKEN"
+auth_type = "api_key"
+aliases = []
+extra_env = ["DATABRICKS_HOST"]
+enabled = true
+
+[[providers]]
+id = "deepseek"
+display_name = "DeepSeek"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "digitalocean"
+display_name = "DigitalOcean"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.do-ai.run/v1"
+api_key_env = "DIGITALOCEAN_ACCESS_TOKEN"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "dinference"
+display_name = "DInference"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.dinference.com/v1"
+api_key_env = "DINFERENCE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "drun"
+display_name = "D.Run (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://chat.d.run/v1"
+api_key_env = "DRUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ebcloud"
+display_name = "EBCloud"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://maas-api.ebcloud.com/v1"
+api_key_env = "EBCLOUD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "echo"
+display_name = "Echo"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://echo.tracerml.ai/v1"
+api_key_env = "ECHO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "edenai"
+display_name = "Eden AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.edenai.run/v3"
+api_key_env = "EDENAI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "empiriolabs"
+display_name = "EmpirioLabs AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.empiriolabs.ai/v1"
+api_key_env = "EMPIRIOLABS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "engy"
+display_name = "engy"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.engy.ai/v1"
+api_key_env = "ENGY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "evroc"
+display_name = "evroc"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://models.think.evroc.com/v1"
+api_key_env = "EVROC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "fastrouter"
+display_name = "FastRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://go.fastrouter.ai/api/v1"
+api_key_env = "FASTROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "fireworks-ai"
+display_name = "Fireworks AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.fireworks.ai/inference/v1/"
+api_key_env = "FIREWORKS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "freemodel"
+display_name = "FreeModel"
 api = "anthropic"
 wire_protocol = "anthropic"
-base_url = "https://api.anthropic.com/v1"
-api_key_env = "ANTHROPIC_API_KEY"
+base_url = "https://cc.freemodel.dev/v1"
+api_key_env = "FREEMODEL_API_KEY"
 auth_type = "api_key"
-aliases = ["claude"]
+aliases = []
 enabled = true
 
 [[providers]]
-id = "openai"
-display_name = "OpenAI"
+id = "friendli"
+display_name = "Friendli"
 api = "openai-compatible"
 wire_protocol = "openai_compatible"
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"
+base_url = "https://api.friendli.ai/serverless/v1"
+api_key_env = "FRIENDLI_TOKEN"
 auth_type = "api_key"
-aliases = ["oai"]
+aliases = []
 enabled = true
 
 [[providers]]
-id = "gemini"
-display_name = "Google Gemini"
-api = "gemini"
-wire_protocol = "gemini"
-base_url = "https://generativelanguage.googleapis.com/v1beta"
-api_key_env = "GEMINI_API_KEY"
+id = "frogbot"
+display_name = "FrogBot"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://app.frogbot.ai/api/v1"
+api_key_env = "FROGBOT_API_KEY"
 auth_type = "api_key"
-aliases = ["google"]
+aliases = []
+enabled = true
+
+[[providers]]
+id = "github-copilot"
+display_name = "GitHub Copilot"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.githubcopilot.com"
+api_key_env = "GITHUB_TOKEN"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "gmicloud"
+display_name = "GMI Cloud"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.gmi-serving.com/v1"
+api_key_env = "GMICLOUD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "greenpt"
+display_name = "GreenPT"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.greenpt.ai/v1"
+api_key_env = "GREENPT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "helicone"
+display_name = "Helicone"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai-gateway.helicone.ai/v1"
+api_key_env = "HELICONE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "hetzner"
+display_name = "Hetzner"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.hetzner.com/api/v1"
+api_key_env = "HETZNER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "hpc-ai"
+display_name = "HPC-AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.hpc-ai.com/inference/v1"
+api_key_env = "HPC_AI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "huggingface"
+display_name = "Hugging Face"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://router.huggingface.co/v1"
+api_key_env = "HF_TOKEN"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "hyper"
+display_name = "Charm Hyper"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://hyper.charm.land/v1"
+api_key_env = "HYPER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "iflowcn"
+display_name = "iFlow"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://apis.iflow.cn/v1"
+api_key_env = "IFLOW_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "impossibl"
+display_name = "Impossibl"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.impossibl.com/v1"
+api_key_env = "IMPOSSIBL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inception"
+display_name = "Inception"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inceptionlabs.ai/v1/"
+api_key_env = "INCEPTION_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inceptron"
+display_name = "Inceptron"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inceptron.io/v1"
+api_key_env = "INCEPTRON_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inco"
+display_name = "Inco"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inco.ai/v1"
+api_key_env = "INCO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "infer"
+display_name = "Infer by Flow7"
+api = "openai"
+wire_protocol = "openai_compatible"
+base_url = "https://infer.flow7.org/v1"
+api_key_env = "INFER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inference"
+display_name = "Inference"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.net/v1"
+api_key_env = "INFERENCE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inferx"
+display_name = "InferX"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://model.inferx.net/endpoints/v1"
+api_key_env = "INFERX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "infomaniak"
+display_name = "Infomaniak"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.infomaniak.com/2/ai/${INFOMANIAK_PRODUCT_ID}/openai/v1"
+api_key_env = "INFOMANIAK_API_KEY"
+auth_type = "api_key"
+aliases = []
+extra_env = ["INFOMANIAK_PRODUCT_ID"]
+enabled = true
+
+[[providers]]
+id = "io-net"
+display_name = "IO.NET"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.intelligence.io.solutions/api/v1"
+api_key_env = "IOINTELLIGENCE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "iteracompute"
+display_name = "IteraCompute"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.iteracompute.com/v1"
+api_key_env = "ITERACOMPUTE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "jalapeno"
+display_name = "Jalapeno Cloud"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.jalapeno-cloud.ai/v1"
+api_key_env = "JALAPENO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "jiekou"
+display_name = "Jiekou.AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.jiekou.ai/openai"
+api_key_env = "JIEKOU_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kenari"
+display_name = "Kenari"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://kenari.id/v1"
+api_key_env = "KENARI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kilo"
+display_name = "Kilo Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.kilo.ai/api/gateway"
+api_key_env = "KILO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kimi-code-plan-cn"
+display_name = "Kimi For Coding (kimi.com)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.kimi.com/coding/v1"
+api_key_env = "KIMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kimi-code-plan-global"
+display_name = "Kimi For Coding (kimi.ai)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.kimi.ai/coding/v1"
+api_key_env = "KIMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "klokintegration"
+display_name = "klokintegration.se"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api-gw.klok.ipaas.se/proxy/kloker-key/v1"
+api_key_env = "KLOKINTEGRATION_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kosmik"
+display_name = "Kosmik Compute"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.koscompute.com/v1"
+api_key_env = "KOSMIK_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kuae-cloud-coding-plan"
+display_name = "KUAE Cloud Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://coding-plan-endpoint.kuaecloud.net/v1"
+api_key_env = "KUAE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "lilac"
+display_name = "Lilac"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.getlilac.com/v1"
+api_key_env = "LILAC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "llmgateway"
+display_name = "DevPass (LLM Gateway)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.llmgateway.io/v1"
+api_key_env = "LLMGATEWAY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "llmgateway-providers"
+display_name = "LLM Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.llmgateway.io/v1"
+api_key_env = "LLMGATEWAY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "llmtech"
+display_name = "LLM Tech"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.llmtech.eu/v1"
+api_key_env = "LLMTECH_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "llmtr"
+display_name = "LLMTR"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://llmtr.com/v1"
+api_key_env = "LLMTR_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "lmstudio"
+display_name = "LMStudio"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "http://127.0.0.1:1234/v1"
+api_key_env = "LMSTUDIO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "longcat"
+display_name = "LongCat"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.longcat.chat/openai"
+api_key_env = "LONGCAT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "lowrouter"
+display_name = "LowRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.lowrouter.ai/v1"
+api_key_env = "LOWROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "lucidquery"
+display_name = "LucidQuery"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.lucidquery.com/v1"
+api_key_env = "LUCIDQUERY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "lynkr"
+display_name = "Lynkr"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "http://127.0.0.1:8081/v1"
+api_key_env = "LYNKR_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "meganova"
+display_name = "Meganova"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.meganova.ai/v1"
+api_key_env = "MEGANOVA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "melious"
+display_name = "Melious"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.melious.ai/v1"
+api_key_env = "MELIOUS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "meta"
+display_name = "Meta"
+api = "openai"
+wire_protocol = "openai_compatible"
+base_url = "https://api.meta.ai/v1"
+api_key_env = "META_MODEL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "meta-llama"
+display_name = "Llama"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.llama.com/compat/v1/"
+api_key_env = "LLAMA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "minimax"
+display_name = "MiniMax (minimax.io)"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.minimax.io/anthropic/v1"
+api_key_env = "MINIMAX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "minimax-cn"
+display_name = "MiniMax (minimax.cn)"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.minimax.cn/anthropic/v1"
+api_key_env = "MINIMAX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "minimax-cn-coding-plan"
+display_name = "MiniMax Token Plan (minimax.cn)"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.minimax.cn/anthropic/v1"
+api_key_env = "MINIMAX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "minimax-coding-plan"
+display_name = "MiniMax Token Plan (minimax.io)"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.minimax.io/anthropic/v1"
+api_key_env = "MINIMAX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "mixlayer"
+display_name = "Mixlayer"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://models.mixlayer.ai/v1"
+api_key_env = "MIXLAYER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "moark"
+display_name = "Moark"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://moark.com/v1"
+api_key_env = "MOARK_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "modal"
+display_name = "Modal"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.us-west.modal.direct/v1"
+api_key_env = "MODAL_PROXY_TOKEN"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "model-oracle-ai"
+display_name = "Model Oracle AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.modeloracle.com/api/v1"
+api_key_env = "MODEL_ORACLE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "modelis"
+display_name = "Modelis"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://modelishub.com/v1"
+api_key_env = "MODELIS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "modelscope"
+display_name = "ModelScope"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api-inference.modelscope.cn/v1"
+api_key_env = "MODELSCOPE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "moonshotai"
+display_name = "Moonshot AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.moonshot.ai/v1"
+api_key_env = "MOONSHOT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "moonshotai-cn"
+display_name = "Moonshot AI (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.moonshot.cn/v1"
+api_key_env = "MOONSHOT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "morph"
+display_name = "Morph"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.morphllm.com/v1"
+api_key_env = "MORPH_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nan"
+display_name = "NaN"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.nan.builders/v1"
+api_key_env = "NAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nano-gpt"
+display_name = "NanoGPT"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://nano-gpt.com/api/v1"
+api_key_env = "NANO_GPT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nearai"
+display_name = "NEAR AI Cloud"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://cloud-api.near.ai/v1"
+api_key_env = "NEARAI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nebius"
+display_name = "Nebius Token Factory"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.tokenfactory.nebius.com/v1"
+api_key_env = "NEBIUS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "neon"
+display_name = "Neon"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "${NEON_AI_GATEWAY_BASE_URL}/v1"
+api_key_env = "NEON_AI_GATEWAY_TOKEN"
+auth_type = "api_key"
+aliases = []
+extra_env = ["NEON_AI_GATEWAY_BASE_URL"]
+enabled = true
+
+[[providers]]
+id = "neosmith"
+display_name = "NeoSmith"
+api = "openai"
+wire_protocol = "openai_compatible"
+base_url = "https://router.neosmith.ai/v1"
+api_key_env = "NEOSMITH_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "neuralwatt"
+display_name = "Neuralwatt"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.neuralwatt.com/v1"
+api_key_env = "NEURALWATT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nova"
+display_name = "Nova"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.nova.amazon.com/v1"
+api_key_env = "NOVA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "novita-ai"
+display_name = "Novita AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.novita.ai/openai"
+api_key_env = "NOVITA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "nvidia"
+display_name = "Nvidia"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://integrate.api.nvidia.com/v1"
+api_key_env = "NVIDIA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "oci"
+display_name = "OCI Generative AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1"
+api_key_env = "OCI_GENAI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ofox"
+display_name = "Ofox"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.ofox.ai/v1"
+api_key_env = "OFOX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ollama-cloud"
+display_name = "Ollama Cloud"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ollama.com/v1"
+api_key_env = "OLLAMA_API_KEY"
+auth_type = "api_key"
+aliases = ["ollama"]
+enabled = true
+
+[[providers]]
+id = "opencode"
+display_name = "OpenCode"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://opencode.ai/inference/openai/v1"
+api_key_env = "OPENCODE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "opencode-go"
+display_name = "OpenCode Go"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://opencode.ai/inference/go/openai/v1"
+api_key_env = "OPENCODE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "openreason"
+display_name = "OpenReason"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.openreason.app/v1"
+api_key_env = "OPENREASON_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "opper"
+display_name = "Opper"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.opper.ai/v3/compat"
+api_key_env = "OPPER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "orcarouter"
+display_name = "OrcaRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.orcarouter.ai/v1"
+api_key_env = "ORCAROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ovhcloud"
+display_name = "OVHcloud AI Endpoints"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
+api_key_env = "OVHCLOUD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "pareto"
+display_name = "Pareto Inference"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.paretoinference.com/v1"
+api_key_env = "PARETO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "pendra"
+display_name = "Pendra"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.pendra.ai/api/v1"
+api_key_env = "PENDRA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "perplexity-agent"
+display_name = "Perplexity Agent"
+api = "openai"
+wire_protocol = "openai_compatible"
+base_url = "https://api.perplexity.ai/v1"
+api_key_env = "PERPLEXITY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "pioneer"
+display_name = "Pioneer"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.fastino.ai/v1"
+api_key_env = "PIONEER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "poe"
+display_name = "Poe"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.poe.com/v1"
+api_key_env = "POE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "poolside"
+display_name = "Poolside"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.poolside.ai/v1"
+api_key_env = "POOLSIDE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "prime"
+display_name = "Prime Inference"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.pinference.ai/api/v1"
+api_key_env = "PRIME_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "privatemode-ai"
+display_name = "Privatemode AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "http://localhost:8080/v1"
+api_key_env = "PRIVATEMODE_API_KEY"
+auth_type = "api_key"
+aliases = []
+extra_env = ["PRIVATEMODE_ENDPOINT"]
+enabled = true
+
+[[providers]]
+id = "qihang-ai"
+display_name = "QiHang"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.qhaigc.net/v1"
+api_key_env = "QIHANG_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "qiniu-ai"
+display_name = "Qiniu"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.qnaigc.com/v1"
+api_key_env = "QINIU_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "reflection"
+display_name = "Reflection"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.reflection.ai/openai/v1"
+api_key_env = "REFLECTION_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "regolo-ai"
+display_name = "Regolo AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.regolo.ai/v1"
+api_key_env = "REGOLO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "requesty"
+display_name = "Requesty"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://router.requesty.ai/v1"
+api_key_env = "REQUESTY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "routing-run"
+display_name = "routing.run"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.routing.run/v1"
+api_key_env = "ROUTING_RUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "runinfra"
+display_name = "RunInfra"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.runinfra.ai/v1"
+api_key_env = "RUNINFRA_GATEWAY_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sakana"
+display_name = "Sakana AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.sakana.ai/v1"
+api_key_env = "SAKANA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sambanova"
+display_name = "SambaNova"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.sambanova.ai/v1"
+api_key_env = "SAMBANOVA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sarvam"
+display_name = "Sarvam AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.sarvam.ai/v1"
+api_key_env = "SARVAM_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "scaleway"
+display_name = "Scaleway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.scaleway.ai/v1"
+api_key_env = "SCALEWAY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "scnet-token-plan"
+display_name = "SCNet Token Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.scnet.cn/api/llm/v1"
+api_key_env = "SCNET_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "scx-ai"
+display_name = "SCX.ai"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.scx.ai/v1"
+api_key_env = "SCX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sensenova"
+display_name = "SenseNova (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token.sensenova.cn/v1"
+api_key_env = "SENSENOVA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "siliconflow"
+display_name = "SiliconFlow"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.siliconflow.com/v1"
+api_key_env = "SILICONFLOW_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "siliconflow-cn"
+display_name = "SiliconFlow (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.siliconflow.cn/v1"
+api_key_env = "SILICONFLOW_CN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "snowflake-cortex"
+display_name = "Snowflake Cortex"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://${SNOWFLAKE_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1"
+api_key_env = "SNOWFLAKE_CORTEX_PAT"
+auth_type = "api_key"
+aliases = []
+extra_env = ["SNOWFLAKE_ACCOUNT"]
+enabled = true
+
+[[providers]]
+id = "stackit"
+display_name = "STACKIT"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1"
+api_key_env = "STACKIT_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "standardcompute"
+display_name = "Standard Compute"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.stdcmpt.com/v1"
+api_key_env = "STANDARDCOMPUTE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "stepfun"
+display_name = "StepFun (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.stepfun.com/v1"
+api_key_env = "STEPFUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "stepfun-ai"
+display_name = "StepFun (Global)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.stepfun.ai/v1"
+api_key_env = "STEPFUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "stepfun-ai-step-plan"
+display_name = "StepFun Step Plan (Global)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.stepfun.ai/step_plan/v1"
+api_key_env = "STEPFUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "stepfun-step-plan"
+display_name = "StepFun Step Plan (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.stepfun.com/step_plan/v1"
+api_key_env = "STEPFUN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "subconscious"
+display_name = "Subconscious"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.subconscious.dev/v1"
+api_key_env = "SUBCONSCIOUS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "submodel"
+display_name = "submodel"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://llm.submodel.ai/v1"
+api_key_env = "SUBMODEL_INSTAGEN_ACCESS_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "synthetic"
+display_name = "Synthetic"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.synthetic.new/openai/v1"
+api_key_env = "SYNTHETIC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tempr"
+display_name = "Tempr Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.temprhq.io/v1"
+api_key_env = "TEMPR_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tencent-coding-plan"
+display_name = "Tencent Coding Plan (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.lkeap.cloud.tencent.com/coding/v3"
+api_key_env = "TENCENT_CODING_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tencent-token-plan"
+display_name = "Tencent Token Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.lkeap.cloud.tencent.com/plan/v3"
+api_key_env = "TENCENT_TOKEN_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tencent-tokenhub"
+display_name = "Tencent TokenHub"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://tokenhub.tencentmaas.com/v1"
+api_key_env = "TENCENT_TOKENHUB_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tensorx"
+display_name = "TensorX"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.tensorx.ai/v1"
+api_key_env = "TENSORX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "the-grid-ai"
+display_name = "The Grid AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.thegrid.ai/v1"
+api_key_env = "THEGRID_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "thinkingmachines"
+display_name = "Thinking Machines"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1"
+api_key_env = "TINKER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tinfoil"
+display_name = "Tinfoil"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference.tinfoil.sh/v1"
+api_key_env = "TINFOIL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tokengo"
+display_name = "TokenGo"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.tokengo.com/v1"
+api_key_env = "TOKENGO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "tokenrouter"
+display_name = "TokenRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.tokenrouter.com/v1"
+api_key_env = "TOKENROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "trustedrouter"
+display_name = "TrustedRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.trustedrouter.com/v1"
+api_key_env = "TRUSTEDROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "umans-ai"
+display_name = "Umans AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.code.umans.ai/v1"
+api_key_env = "UMANS_AI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "umans-ai-coding-plan"
+display_name = "Umans AI Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.code.umans.ai/v1"
+api_key_env = "UMANS_AI_CODING_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "unorouter"
+display_name = "UnoRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.unorouter.com/v1"
+api_key_env = "UNOROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "upstage"
+display_name = "Upstage"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.upstage.ai/v1/solar"
+api_key_env = "UPSTAGE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "vancine"
+display_name = "Vancine"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://vancine.com/v1"
+api_key_env = "VANCINE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "vispark"
+display_name = "Vispark"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.lab.vispark.in/v1"
+api_key_env = "VISPARK_LAB_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "vivgrid"
+display_name = "Vivgrid"
+api = "openai"
+wire_protocol = "openai_compatible"
+base_url = "https://api.vivgrid.com/v1"
+api_key_env = "VIVGRID_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "volcengine"
+display_name = "Volcengine Ark"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+api_key_env = "ARK_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "volcengine-coding-plan"
+display_name = "Volcengine Ark Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ark.cn-beijing.volces.com/api/coding/v3"
+api_key_env = "ARK_CODING_PLAN_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "vultr"
+display_name = "Vultr"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.vultrinference.com/v1"
+api_key_env = "VULTR_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "wafer.ai"
+display_name = "Wafer"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://pass.wafer.ai/v1"
+api_key_env = "WAFER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "wallaby"
+display_name = "Wallaby"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.wallabytoken.com/v1"
+api_key_env = "WALLABY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "wandb"
+display_name = "CoreWeave"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inference.wandb.ai/v1"
+api_key_env = "WANDB_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "xiaomi"
+display_name = "Xiaomi"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.xiaomimimo.com/v1"
+api_key_env = "XIAOMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "xiaomi-token-plan-ams"
+display_name = "Xiaomi Token Plan (Europe)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token-plan-ams.xiaomimimo.com/v1"
+api_key_env = "XIAOMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "xiaomi-token-plan-cn"
+display_name = "Xiaomi Token Plan (China)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token-plan-cn.xiaomimimo.com/v1"
+api_key_env = "XIAOMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "xiaomi-token-plan-sgp"
+display_name = "Xiaomi Token Plan (Singapore)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://token-plan-sgp.xiaomimimo.com/v1"
+api_key_env = "XIAOMI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "xpersona"
+display_name = "Xpersona"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://www.xpersona.co/v1"
+api_key_env = "XPERSONA_API_KEY"
+auth_type = "api_key"
+aliases = []
 enabled = true
 
 [[providers]]
 id = "zai"
-display_name = "Z.ai (OpenAI-compatible)"
+display_name = "Z.AI"
 api = "openai-compatible"
 wire_protocol = "openai_compatible"
 base_url = "https://api.z.ai/api/paas/v4"
 api_key_env = "ZHIPU_API_KEY"
 auth_type = "api_key"
-aliases = ["zhipu"]
+aliases = []
 enabled = true
 
 [[providers]]
-id = "zai-anthropic"
-display_name = "Z.ai (Anthropic-compatible)"
-api = "anthropic"
-wire_protocol = "anthropic"
-base_url = "https://api.z.ai/api/anthropic"
+id = "zai-coding-plan"
+display_name = "Z.AI Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.z.ai/api/coding/paas/v4"
 api_key_env = "ZHIPU_API_KEY"
 auth_type = "api_key"
-aliases = ["zhipu-anthropic"]
+aliases = []
+enabled = true
+
+[[providers]]
+id = "zeldoc"
+display_name = "Zeldoc"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.zeldoc.ai/v1"
+api_key_env = "ZELDOC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "zenifra"
+display_name = "Zenifra"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai.zenifra.com/v1"
+api_key_env = "ZENIFRA_AI_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "zenmux"
+display_name = "ZenMux"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://zenmux.ai/api/v1"
+api_key_env = "ZENMUX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "zhipuai"
+display_name = "Zhipu AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+api_key_env = "ZHIPU_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "zhipuai-coding-plan"
+display_name = "Zhipu AI Coding Plan"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://open.bigmodel.cn/api/coding/paas/v4"
+api_key_env = "ZHIPU_API_KEY"
+auth_type = "api_key"
+aliases = []
 enabled = true
 
 # Intentional shared credentials must be declared with the exact provider set.
 [shared_env]
-ZHIPU_API_KEY = ["zai", "zai-anthropic"]
+ALIBABA_CODING_PLAN_API_KEY = ["alibaba-coding-plan", "alibaba-coding-plan-cn"]
+ALIBABA_TOKEN_PLAN_API_KEY = ["alibaba-token-plan", "alibaba-token-plan-cn"]
+DASHSCOPE_API_KEY = ["alibaba", "alibaba-cn"]
+KIMI_API_KEY = ["kimi-code-plan-cn", "kimi-code-plan-global"]
+LLMGATEWAY_API_KEY = ["llmgateway", "llmgateway-providers"]
+MINIMAX_API_KEY = ["minimax", "minimax-cn", "minimax-cn-coding-plan", "minimax-coding-plan"]
+MOONSHOT_API_KEY = ["moonshotai", "moonshotai-cn"]
+OPENCODE_API_KEY = ["opencode", "opencode-go"]
+STEPFUN_API_KEY = ["stepfun", "stepfun-ai", "stepfun-ai-step-plan", "stepfun-step-plan"]
+XIAOMI_API_KEY = ["xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp"]
+ZHIPU_API_KEY = ["zai", "zai-coding-plan", "zhipuai", "zhipuai-coding-plan"]

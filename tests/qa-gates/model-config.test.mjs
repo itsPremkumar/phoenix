@@ -53,11 +53,38 @@ function appendTo(root, rel, addition) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8") + addition);
 }
 
+function removeFirstBlock(root, rel, header) {
+  const file = path.join(root, rel);
+  const text = fs.readFileSync(file, "utf8");
+  const marker = `\n${header}\n`;
+  const start = text.indexOf(marker);
+  assert.ok(start >= 0, `fixture ${rel} has no ${header} block`);
+  const next = text.indexOf(marker, start + marker.length);
+  assert.ok(next > start, `fixture ${rel} has fewer than two ${header} blocks`);
+  fs.writeFileSync(file, text.slice(0, start) + text.slice(next));
+}
+
 test("the gate accepts the tracked authorities and generated artifacts", (t) => {
   const result = gate(fixture(t));
   assert.deepEqual(result.issues, []);
   assert.equal(result.failed, 0);
   assert.equal(result.passed, 10);
+});
+
+test("the gate enforces the exact 8,874/205 migration counts", (t) => {
+  const root = fixture(t);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, PATHS.manifest), "utf8"));
+  assert.equal(manifest.outputs[PATHS.catalog].model_count, 8874);
+  assert.equal(manifest.outputs[PATHS.catalog].provider_count, 205);
+  assert.equal(manifest.outputs[PATHS.pricing].model_count, 8874);
+
+  const shortModels = fixture(t);
+  removeFirstBlock(shortModels, PATHS.models, "[[models]]");
+  assert.ok(hasCode(gate(shortModels), "E_COUNT_MISMATCH"));
+
+  const shortProviders = fixture(t);
+  removeFirstBlock(shortProviders, PATHS.providers, "[[providers]]");
+  assert.ok(hasCode(gate(shortProviders), "E_COUNT_MISMATCH"));
 });
 
 test("the generator is byte-reproducible and --check reports no drift", (t) => {
@@ -83,8 +110,8 @@ test("I2 negative control: two base URLs and a request-path suffix", (t) => {
   replaceIn(
     root,
     PATHS.providers,
-    'base_url = "https://openrouter.ai/api/v1"',
-    'base_url = "https://openrouter.ai/api/v1"\nbase_url = "https://openrouter.ai/api/v2"',
+    'base_url = "https://api.z.ai/api/paas/v4"',
+    'base_url = "https://api.z.ai/api/paas/v4"\nbase_url = "https://api.z.ai/api/paas/v2"',
   );
   assert.ok(hasCode(gate(root), "E_PROVIDER_MULTI_URL"));
 
@@ -92,19 +119,19 @@ test("I2 negative control: two base URLs and a request-path suffix", (t) => {
   replaceIn(
     suffixRoot,
     PATHS.providers,
-    'base_url = "https://openrouter.ai/api/v1"',
-    'base_url = "https://openrouter.ai/api/v1/chat/completions"',
+    'base_url = "https://api.z.ai/api/paas/v4"',
+    'base_url = "https://api.z.ai/api/paas/v4/chat/completions"',
   );
   assert.ok(hasCode(gate(suffixRoot), "E_PROVIDER_MULTI_URL"));
 });
 
 test("I3 negative control: malformed env name and undeclared shared env", (t) => {
   const root = fixture(t);
-  replaceIn(root, PATHS.providers, 'api_key_env = "OPENROUTER_API_KEY"', 'api_key_env = "openrouter-key"');
+  replaceIn(root, PATHS.providers, 'api_key_env = "302AI_API_KEY"', 'api_key_env = "openrouter-key"');
   assert.ok(hasCode(gate(root), "E_ENV_KEY_SHAPE"));
 
   const sharedRoot = fixture(t);
-  replaceIn(sharedRoot, PATHS.providers, 'api_key_env = "ZHIPU_API_KEY"\nauth_type = "api_key"\naliases = ["zhipu-anthropic"]', 'api_key_env = "OPENROUTER_API_KEY"\nauth_type = "api_key"\naliases = ["zhipu-anthropic"]');
+  replaceIn(sharedRoot, PATHS.providers, 'api_key_env = "302AI_API_KEY"', 'api_key_env = "ZHIPU_API_KEY"');
   assert.ok(hasCode(gate(sharedRoot), "E_ENV_KEY_SHAPE"));
 });
 
@@ -160,7 +187,7 @@ test("I8 negative control: cap over canonical and alias/id collision", (t) => {
   assert.ok(hasCode(gate(root), "E_CAP_OVER_CAP"));
 
   const aliasRoot = fixture(t);
-  replaceIn(aliasRoot, PATHS.models, '[aliases]\nchat = "openai/gpt-4o-mini"', '[aliases]\nopenrouter = "openai/gpt-4o-mini"\nchat = "openai/gpt-4o-mini"');
+  replaceIn(aliasRoot, PATHS.models, '[aliases]\nchat = "openai/gpt-4o-mini"', '[aliases]\nzai = "openai/gpt-4o-mini"\nchat = "openai/gpt-4o-mini"');
   assert.ok(hasCode(gate(aliasRoot), "E_ALIAS_COLLISION"));
 });
 

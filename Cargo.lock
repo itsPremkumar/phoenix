@@ -8377,6 +8377,7 @@ dependencies = [
  "phoenix-environments",
  "phoenix-hooks",
  "phoenix-mcp",
+ "phoenix-model-config",
  "phoenix-plugin-sdk",
  "phoenix-sandbox",
  "phoenix-security",
@@ -8384,8 +8385,10 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio-util",
  "toml",
  "tracing",
  "url",
@@ -9287,6 +9290,15 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-model-config"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

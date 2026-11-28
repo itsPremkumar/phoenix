@@ -20,7 +20,7 @@
         "type": "array",
         "minItems": 2,
         "uniqueItems": true,
-        "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" }
+        "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$" }
       }
     }
   },
@@ -30,7 +30,7 @@
       "additionalProperties": false,
       "required": ["id", "display_name", "api", "wire_protocol", "base_url", "enabled"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$" },
         "display_name": { "type": "string", "minLength": 1 },
         "api": { "type": "string", "minLength": 1 },
         "wire_protocol": {
@@ -39,21 +39,28 @@
         "base_url": {
           "type": "string",
           "format": "uri",
-          "pattern": "^(https?://)[^\\s]+$",
+          "pattern": "^(\\$\\{[A-Z0-9_]+\\}|https?://)[^\\s]+$",
           "not": { "pattern": "/chat/completions/?$" },
-          "description": "Exactly one base URL; request paths are derived from wire_protocol."
+          "description": "Exactly one base URL (plain URL or ${ENV}-templated); request paths are derived from wire_protocol."
         },
         "api_key_env": {
           "oneOf": [
             { "type": "null" },
-            { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+            { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_]*$" }
           ],
-          "description": "Environment variable NAME only; omitted/null means keyless."
+          "description": "Environment variable NAME only (leading digits allowed, e.g. 302AI_API_KEY); omitted/null means keyless."
         },
         "auth_type": {
           "enum": ["api_key", "oauth_device_code", "oauth_external", "aws_sdk", "none"]
         },
         "aliases": { "type": "array", "items": { "type": "string" } },
+        "extra_env": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_]*$" },
+          "description": "Additional env NAMES (never values) referenced by a templated base_url."
+        },
         "models_url": { "type": "string", "format": "uri" },
         "timeout_ms": { "type": "integer", "minimum": 1 },
         "enabled": { "type": "boolean" }

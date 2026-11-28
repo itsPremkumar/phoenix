@@ -13,7 +13,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PATHS, SCRIPT_ROOT, computeArtifacts, parseToml, sha256Hex } from "./generate-model-config.mjs";
+import {
+  EXPECTED_MODEL_COUNT,
+  EXPECTED_PROVIDER_COUNT,
+  PATHS,
+  SCRIPT_ROOT,
+  computeArtifacts,
+  parseToml,
+  sha256Hex,
+} from "./generate-model-config.mjs";
 
 export const INVARIANTS = Object.freeze(["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10"]);
 
@@ -26,8 +34,10 @@ const IGNORED_DIRS = new Set([
   ".tmp",
   ".phoenix",
 ]);
-const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
-const PROVIDER_ID = /^[a-z0-9][a-z0-9_-]*$/;
+// 302AI_API_KEY legitimately starts with a digit; wafer.ai is a canonical
+// provider prefix from the migration source.
+const ENV_NAME = /^[A-Z0-9][A-Z0-9_]*$/;
+const PROVIDER_ID = /^[a-z0-9][a-z0-9_.-]*$/;
 const CAPABILITY_STATE = new Set(["supported", "not_verified", "unsupported"]);
 
 function walkFiles(root, extensions, maxDepth = 12) {
@@ -144,6 +154,13 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
 
   /** I1 — unique canonical id; generated pricing keys equal the source set. */
   const checkI1 = () => {
+    if (canonicalIds.length !== EXPECTED_MODEL_COUNT) {
+      add(
+        "E_COUNT_MISMATCH",
+        PATHS.models,
+        `expected exactly ${EXPECTED_MODEL_COUNT} models, found ${canonicalIds.length}`,
+      );
+    }
     const seen = new Set();
     for (const [index, line] of raw.models.split(/\r?\n/).entries()) {
       const match = line.match(/^\s*canonical_id\s*=\s*"([^"]+)"/);
@@ -163,17 +180,24 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
       add("E_MODEL_DUP_ID", PATHS.pricing, `invalid generated JSON: ${error.message}`);
       return;
     }
-    const keys = Object.keys(pricing);
-    for (const key of keys) {
+    const keySet = new Set(Object.keys(pricing));
+    for (const key of keySet) {
       if (!canonicalSet.has(key)) add("E_MODEL_DUP_ID", PATHS.pricing, `price key ${key} has no source model`);
     }
     for (const id of canonicalSet) {
-      if (!keys.includes(id)) add("E_MODEL_DUP_ID", PATHS.pricing, `missing generated price for ${id}`);
+      if (!keySet.has(id)) add("E_MODEL_DUP_ID", PATHS.pricing, `missing generated price for ${id}`);
     }
   };
 
   /** I2 — one base URL per provider; no request-path suffix; distinct protocol ids. */
   const checkI2 = () => {
+    if (providerIds.length !== EXPECTED_PROVIDER_COUNT) {
+      add(
+        "E_COUNT_MISMATCH",
+        PATHS.providers,
+        `expected exactly ${EXPECTED_PROVIDER_COUNT} providers, found ${providerIds.length}`,
+      );
+    }
     const blocks = providerBlocks(raw.providers);
     for (const block of blocks) {
       const urlLines = block.lines.filter(({ text }) =>
@@ -365,8 +389,16 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
   /** I8 — FK/cap/alias/schema integrity; operator caps never exceed canonical limits. */
   const checkI8 = () => {
     for (const model of models) {
-      if (!providerSet.has(model.provider)) {
-        add("E_CAP_OVER_CAP", PATHS.models, `${model.canonical_id} references unknown provider ${model.provider}`);
+      // The canonical catalog is the authority for provider identity: 27
+      // canonical prefixes have no endpoint metadata, so `provider` must match
+      // the canonical id prefix rather than requiring a providers.toml FK.
+      const prefix = typeof model.canonical_id === "string" ? model.canonical_id.split("/")[0] : null;
+      if (!PROVIDER_ID.test(model.provider ?? "") || model.provider !== prefix) {
+        add(
+          "E_CAP_OVER_CAP",
+          PATHS.models,
+          `${model.canonical_id}.provider must be its canonical prefix (${prefix})`,
+        );
       }
       for (const capability of model.capabilities ?? []) {
         for (const [name, state] of Object.entries(capability)) {
@@ -390,12 +422,21 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false } = {}) {
     }
     for (const [name, profile] of Object.entries(profiles)) {
       for (const [localId, operatorModel] of Object.entries(profile?.models ?? {})) {
-        const canonical = modelById.get(operatorModel.canonical_id);
+        // Operator selections may point at an alias as well as a canonical id;
+        // this bridges the tracked local template after the canonical migration.
+        const bridged = typeof aliases[operatorModel.canonical_id] === "string"
+          ? aliases[operatorModel.canonical_id]
+          : operatorModel.canonical_id;
+        const canonical = modelById.get(bridged);
         if (!canonical) {
           add("E_CAP_OVER_CAP", PATHS.operator, `profile ${name}.${localId} points at unknown canonical id ${operatorModel.canonical_id}`);
           continue;
         }
-        if (operatorModel.provider !== undefined && !providerSet.has(operatorModel.provider)) {
+        if (
+          operatorModel.provider !== undefined &&
+          !providerSet.has(operatorModel.provider) &&
+          !providerAliases.has(operatorModel.provider)
+        ) {
           add("E_CAP_OVER_CAP", PATHS.operator, `profile ${name}.${localId} references unknown provider ${operatorModel.provider}`);
         }
         if (
