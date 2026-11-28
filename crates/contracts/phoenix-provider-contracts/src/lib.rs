@@ -20,3 +20,8 @@ pub mod thinking;
 pub mod utils;
 
 pub mod model_helpers;
+
+// Additive W2 provider contracts (no existing type or field changes).
+pub mod cost;
+pub mod events;
+pub mod usage_marker;

@@ -1,3 +1,4 @@
+pub mod core;
 pub mod error;
 pub mod protocol;
 pub mod rpc;
@@ -19,3 +20,9 @@ pub use server::{
     session_info, tool_call_status, AcpBackend, AcpEvent, AcpEventStream, AcpRole, AcpServer,
 };
 pub use transport::serve;
+
+// Additive W2 protocol core; existing server/router are untouched.
+pub use core::{
+    method_role, AcpCore, AgentCardView, MethodRole, WireProfile, ACP_METHOD_COUNT, ACP_METHODS,
+    EXTRA_METHODS, OUTBOUND_METHODS, UNION_METHOD_COUNT, UNION_METHODS,
+};
