@@ -87,6 +87,7 @@ try {
 
     # --- plugin format: a removed plugin ID without a migration entry fails
     $qaDir = Join-Path $tmp 'config/qa'
+    New-Item -ItemType Directory -Force -Path $qaDir, (Split-Path -Parent $tmp\docs\PLUGIN_MIGRATIONS.md) | Out-Null
     $ledger = Join-Path $qaDir 'plugin-format-ledger.json'
     $migrations = Join-Path $tmp 'docs/PLUGIN_MIGRATIONS.md'
     $baseline = @{
