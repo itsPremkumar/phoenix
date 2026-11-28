@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
+phoenix-acp.workspace = true
 phoenix-plugin-sdk.workspace = true
 async-trait.workspace = true
 axum.workspace = true

@@ -5,7 +5,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::core::{AcpCore, CoreRoute, WireProfile};
+use phoenix_acp::{AcpCore, CoreRoute, WireProfile};
 use crate::{
     AcpAgent, AgentCard, Dispatch, Error, Request, Response, JSONRPC_VERSION, PROTOCOL_VERSION,
 };
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn legacy_path_is_kept_without_the_core_flag() {
-        crate::core::flags::set_use_core(WireProfile::A2aHttp, false);
+        phoenix_acp::flags::set_use_core(WireProfile::A2aHttp, false);
         let initialize = legacy_json_rpc(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"}))
             .expect("a response")
             .0;
@@ -224,7 +224,7 @@ mod tests {
             .0;
         assert_eq!(unknown["error"]["code"], json!(-32601));
         assert_eq!(unknown["error"]["message"], json!("Method 'nope' not implemented"));
-        crate::core::flags::clear_use_core(WireProfile::A2aHttp);
+        phoenix_acp::flags::clear_use_core(WireProfile::A2aHttp);
     }
 
     #[test]

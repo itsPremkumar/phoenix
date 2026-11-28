@@ -38,11 +38,11 @@ impl PhoenixPlugin for CollaborationPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         // `collaboration.a2a.use_core` comes from the plugin settings object.
         // Absence keeps the legacy HTTP dispatch path.
-        if let Some(enabled) = crate::core::flags::from_settings(
+        if let Some(enabled) = phoenix_acp::flags::from_settings(
             context.settings(),
-            crate::core::WireProfile::A2aHttp,
+            phoenix_acp::WireProfile::A2aHttp,
         ) {
-            crate::core::flags::set_use_core(crate::core::WireProfile::A2aHttp, enabled);
+            phoenix_acp::flags::set_use_core(phoenix_acp::WireProfile::A2aHttp, enabled);
         }
         context
             .register_route(
