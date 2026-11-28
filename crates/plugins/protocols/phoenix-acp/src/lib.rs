@@ -21,8 +21,32 @@ pub use server::{
 };
 pub use transport::serve;
 
-// Additive W2 protocol core; existing server/router are untouched.
+/// Plugin id preserved for the stdio ACP surface (alias used by the A2A HTTP plugin).
+pub const ACP_PLUGIN_ID: &str = "phoenix.protocols.acp";
+
+// W3 protocol core: shared vocabulary plus flag-gated dispatch in both transports.
 pub use core::{
-    method_role, AcpCore, AgentCardView, MethodRole, WireProfile, ACP_METHOD_COUNT, ACP_METHODS,
-    EXTRA_METHODS, OUTBOUND_METHODS, UNION_METHOD_COUNT, UNION_METHODS,
+    flags, method_role, AcpCore, AgentCardView, CoreRoute, MethodRole, WireProfile,
+    ACP_METHOD_COUNT, ACP_METHODS, EXTRA_METHODS, OUTBOUND_METHODS, UNION_METHOD_COUNT,
+    UNION_METHODS,
 };
+
+#[cfg(test)]
+mod plugin_format_tests {
+    use super::*;
+
+    #[test]
+    fn acp_plugin_id_is_stable() {
+        assert_eq!(ACP_PLUGIN_ID, "phoenix.protocols.acp");
+    }
+
+    #[test]
+    fn advertised_method_counts_are_stable() {
+        assert_eq!(ACP_METHODS.len(), ACP_METHOD_COUNT);
+        assert_eq!(ACP_METHOD_COUNT, 19);
+        assert_eq!(
+            AcpCore::new(WireProfile::A2aHttp).advertised_methods().len(),
+            10
+        );
+    }
+}

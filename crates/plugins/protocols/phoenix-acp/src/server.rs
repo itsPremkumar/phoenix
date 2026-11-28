@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::core::{flags, AcpCore, CoreRoute, WireProfile};
 use crate::error::{code, AcpError};
 use crate::protocol::{
     method, ContentBlock, ElicitationOutcome, Implementation, InitializeRequest,
@@ -97,6 +98,9 @@ struct ServerState<B: AcpBackend> {
 pub struct AcpServer<B: AcpBackend> {
     state: Arc<ServerState<B>>,
     outbound: mpsc::UnboundedSender<Outbound>,
+    /// Per-server override for `protocols.acp.use_core`. `None` resolves via
+    /// `core::flags` (process override, then env var, then legacy default).
+    use_core: Option<bool>,
 }
 
 impl<B: AcpBackend> AcpServer<B> {
@@ -111,6 +115,7 @@ impl<B: AcpBackend> AcpServer<B> {
                 ),
             }),
             outbound,
+            use_core: None,
         }
     }
 
@@ -118,7 +123,21 @@ impl<B: AcpBackend> AcpServer<B> {
         Self {
             state: self.state.clone(),
             outbound,
+            use_core: self.use_core,
         }
+    }
+
+    /// Turns the core-backed dispatch on or off for this server instance.
+    pub fn with_use_core(mut self, enabled: bool) -> Self {
+        self.use_core = Some(enabled);
+        self
+    }
+
+    /// Effective flag value for this server.
+    #[must_use]
+    pub fn uses_core(&self) -> bool {
+        self.use_core
+            .unwrap_or_else(|| flags::use_core(WireProfile::AcpStdio))
     }
 
     pub fn backend(&self) -> &Arc<B> {
@@ -192,7 +211,45 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
+    /// Flag-gated entry point. With `protocols.acp.use_core=false` (the
+    /// default) every request takes the legacy path unchanged. When enabled,
+    /// `AcpCore` resolves the method family and profile policy before the
+    /// existing backend is invoked; pending one-shot correlation for
+    /// permission/elicitation round-trips is untouched.
     async fn dispatch(&self, method_name: &str, params: Value) -> Result<Value, AcpError> {
+        let core = AcpCore::new(WireProfile::AcpStdio);
+        if self.uses_core() {
+            return self.dispatch_core(core, method_name, params).await;
+        }
+        self.dispatch_legacy(method_name, params).await
+    }
+
+    async fn dispatch_core(
+        &self,
+        core: AcpCore,
+        method_name: &str,
+        params: Value,
+    ) -> Result<Value, AcpError> {
+        let route = core.route(method_name);
+        if !core.accepts_inbound(method_name) {
+            return Err(AcpError::method_not_found(method_name));
+        }
+        match route {
+            CoreRoute::SessionSetMode => Ok(json!({})),
+            CoreRoute::TerminalUnsupported => Err(AcpError::new(
+                code::INVALID_PARAMS,
+                format!("`{method_name}` is not supported by this agent"),
+            )),
+            CoreRoute::ElicitationOutbound => Err(AcpError::new(
+                code::INVALID_PARAMS,
+                "elicitation is sent by the agent, not requested by the client",
+            )),
+            CoreRoute::Ping => Err(AcpError::method_not_found(method_name)),
+            _ => self.dispatch_legacy(method_name, params).await,
+        }
+    }
+
+    async fn dispatch_legacy(&self, method_name: &str, params: Value) -> Result<Value, AcpError> {
         match method_name {
             method::INITIALIZE => {
                 let request: InitializeRequest = parse_params(params)?;
@@ -933,5 +990,111 @@ mod tests {
         );
         let outcome = handle.await.expect("joins").expect("an outcome");
         assert_eq!(outcome, crate::protocol::ElicitationOutcome::Declined);
+    }
+
+    async fn response_for(request: &str, use_core: bool) -> Option<Value> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut server = AcpServer::new(Arc::new(Scripted), tx);
+        if use_core {
+            server = server.with_use_core(true);
+        }
+        server
+            .handle(parse_request(request).expect("a request"))
+            .await;
+        while let Ok(message) = rx.try_recv() {
+            if let Outbound::Response(response) = message {
+                return Some(serde_json::to_value(response).expect("serializes"));
+            }
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn core_and_legacy_paths_agree_method_by_method() {
+        let requests = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/tmp"}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"s1"}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"session/list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"session/delete","params":{"sessionId":"s1"}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"method":"session/fork","params":{"sessionId":"s1"}}"#,
+            r#"{"jsonrpc":"2.0","id":8,"method":"session/close","params":{"sessionId":"s1"}}"#,
+            r#"{"jsonrpc":"2.0","id":9,"method":"session/set_mode","params":{"modeId":"auto"}}"#,
+            r#"{"jsonrpc":"2.0","id":10,"method":"fs/read_text_file","params":{"path":"/tmp/a"}}"#,
+            r#"{"jsonrpc":"2.0","id":11,"method":"fs/write_text_file","params":{"path":"/tmp/a","content":"x"}}"#,
+            r#"{"jsonrpc":"2.0","id":12,"method":"terminal/create","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":13,"method":"elicitation/create","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":14,"method":"session/set_model","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":15,"method":"ping","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":16,"method":"nope","params":{}}"#,
+        ];
+        for request in requests {
+            let legacy = response_for(request, false).await;
+            let core = response_for(request, true).await;
+            assert_eq!(legacy, core, "profile divergence for {request}");
+        }
+    }
+
+    #[tokio::test]
+    async fn core_path_uses_golden_initialize_and_profile_error_codes() {
+        let initialize = response_for(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            true,
+        )
+        .await
+        .expect("a response");
+        let agent_capabilities = &initialize["result"]["agentCapabilities"];
+        assert_eq!(initialize["result"]["protocolVersion"], json!(1));
+        assert_eq!(agent_capabilities["loadSession"], json!(true));
+        assert_eq!(agent_capabilities["sessionCapabilities"]["list"], json!({}));
+        assert_eq!(agent_capabilities["promptCapabilities"]["image"], json!(true));
+        assert_eq!(agent_capabilities["promptCapabilities"]["audio"], json!(false));
+        assert_eq!(initialize["result"]["agentInfo"]["name"], json!("phoenix"));
+
+        for (method, expected_code) in [
+            ("terminal/create", code::INVALID_PARAMS),
+            ("elicitation/create", code::INVALID_PARAMS),
+            ("nope", code::METHOD_NOT_FOUND),
+        ] {
+            let response = response_for(
+                &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{}}}}"#),
+                true,
+            )
+            .await
+            .expect("a response");
+            assert_eq!(response["error"]["code"], json!(expected_code), "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn core_path_keeps_pending_permission_correlation() {
+        let (server, mut rx) = server();
+        let server = Arc::new(server.with_use_core(true));
+        let request = RequestPermissionRequest {
+            session_id: "s1".into(),
+            tool_call: tool_call_status("t1", ToolCallStatus::Pending),
+            options: default_permission_options(),
+        };
+        let resolver = server.clone();
+        let handle = tokio::spawn(async move { resolver.request_permission(request).await });
+        let Outbound::Request { id, method: name, .. } = rx.recv().await.expect("a request") else {
+            panic!("expected a request");
+        };
+        assert_eq!(name, method::SESSION_REQUEST_PERMISSION);
+        server.resolve_permission(
+            id.as_i64().expect("an id"),
+            RequestPermissionResponse {
+                outcome: PermissionOutcome::Selected {
+                    option_id: "allow_once".into(),
+                },
+            },
+        );
+        assert_eq!(
+            handle.await.expect("joins").expect("an outcome"),
+            PermissionOutcome::Selected {
+                option_id: "allow_once".into()
+            }
+        );
     }
 }

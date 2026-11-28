@@ -1,0 +1,19 @@
+{
+  "agent_id": "",
+  "capabilities": [],
+  "card_type": "application/alpha-peer-card+json",
+  "description": "",
+  "issued_at": null,
+  "name": "phoenix",
+  "pairing_required": true,
+  "preferred_transport": "HTTP",
+  "protocol": "alpha-a2a",
+  "protocol_version": "1.0",
+  "skills": [],
+  "source": "",
+  "supports": [],
+  "trust": "discovered",
+  "url": "",
+  "version": "unknown",
+  "websocket_url": ""
+}

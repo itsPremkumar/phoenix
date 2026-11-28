@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 /// The 19 methods advertised by the ACP stdio transport.
 pub const ACP_METHODS: &[&str] = crate::protocol::SUPPORTED_METHODS;
 
+/// Number of ACP methods; re-exported from `lib.rs`, so it must exist here.
+pub const ACP_METHOD_COUNT: usize = 19;
+
 /// Extra methods that exist on one transport but are missing from the 19-method
 /// advertisement (`session/set_model`) or are only ever sent by the agent
 /// (`ping`).
@@ -104,16 +107,153 @@ impl WireProfile {
     pub const fn advertised_methods(self) -> &'static [&'static str] {
         match self {
             Self::AcpStdio => crate::protocol::SUPPORTED_METHODS,
+            // phoenix-a2a's nine `SUPPORTED_METHODS` plus the `ping` extension.
             Self::A2aHttp => &[
                 "initialize",
-                "ping",
+                "authenticate",
                 "session/new",
+                "session/load",
                 "session/prompt",
                 "session/cancel",
                 "session/set_mode",
                 "session/set_model",
                 "session/list",
+                "ping",
             ],
+        }
+    }
+}
+
+/// Runtime flag plumbing for `protocols.acp.use_core` and
+/// `collaboration.a2a.use_core`.
+///
+/// Both transports default to their legacy dispatch. A host can flip a flag in
+/// one of three ways, in priority order:
+///   1. `flags::set_use_core(profile, true)` / `false` (process override);
+///   2. the environment variables `PHOENIX_PROTOCOLS_ACP_USE_CORE` /
+///      `PHOENIX_COLLABORATION_A2A_USE_CORE` (`1`, `true`, `yes`, `on`);
+///   3. `flags::from_settings(&context.settings(), profile)` at plugin
+///      activation, which reads the dotted config path and calls
+///      `set_use_core`.
+pub mod flags {
+    use std::sync::atomic::{AtomicI8, Ordering};
+
+    use super::WireProfile;
+
+    /// Env fallback for `protocols.acp.use_core`.
+    pub const ACP_USE_CORE_ENV: &str = "PHOENIX_PROTOCOLS_ACP_USE_CORE";
+    /// Env fallback for `collaboration.a2a.use_core`.
+    pub const A2A_USE_CORE_ENV: &str = "PHOENIX_COLLABORATION_A2A_USE_CORE";
+
+    // -1 = no override, 0 = forced legacy, 1 = forced core.
+    static ACP_OVERRIDE: AtomicI8 = AtomicI8::new(-1);
+    static A2A_OVERRIDE: AtomicI8 = AtomicI8::new(-1);
+
+    fn slot(profile: WireProfile) -> &'static AtomicI8 {
+        match profile {
+            WireProfile::AcpStdio => &ACP_OVERRIDE,
+            WireProfile::A2aHttp => &A2A_OVERRIDE,
+        }
+    }
+
+    fn env_name(profile: WireProfile) -> &'static str {
+        match profile {
+            WireProfile::AcpStdio => ACP_USE_CORE_ENV,
+            WireProfile::A2aHttp => A2A_USE_CORE_ENV,
+        }
+    }
+
+    /// Force the flag on or off for this process.
+    pub fn set_use_core(profile: WireProfile, enabled: bool) {
+        slot(profile).store(i8::from(enabled), Ordering::SeqCst);
+    }
+
+    /// Restore env/default resolution for this profile.
+    pub fn clear_use_core(profile: WireProfile) {
+        slot(profile).store(-1, Ordering::SeqCst);
+    }
+
+    /// True only when the flag is explicitly enabled; legacy is the default.
+    #[must_use]
+    pub fn use_core(profile: WireProfile) -> bool {
+        match slot(profile).load(Ordering::SeqCst) {
+            1 => true,
+            0 => false,
+            _ => parse_flag(std::env::var(env_name(profile)).ok().as_deref()),
+        }
+    }
+
+    fn parse_flag(raw: Option<&str>) -> bool {
+        raw.is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+    }
+
+    /// Reads `protocols.acp.use_core` / `collaboration.a2a.use_core` from a
+    /// plugin settings object, accepting nested, dotted and bare spellings.
+    #[must_use]
+    pub fn from_settings(settings: &serde_json::Value, profile: WireProfile) -> Option<bool> {
+        let dotted = match profile {
+            WireProfile::AcpStdio => "protocols.acp.use_core",
+            WireProfile::A2aHttp => "collaboration.a2a.use_core",
+        };
+        let pointer = format!("/{}", dotted.replace('.', "/"));
+        settings
+            .pointer(&pointer)
+            .or_else(|| settings.get(dotted))
+            .or_else(|| settings.get("use_core"))
+            .and_then(serde_json::Value::as_bool)
+    }
+}
+
+/// The method family a profile-selected dispatch must execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreRoute {
+    Initialize,
+    Authenticate,
+    SessionNew,
+    SessionLoad,
+    SessionList,
+    SessionDelete,
+    SessionFork,
+    SessionClose,
+    SessionSetMode,
+    SessionSetModel,
+    SessionPrompt,
+    SessionCancel,
+    FsRead,
+    FsWrite,
+    TerminalUnsupported,
+    ElicitationOutbound,
+    Ping,
+    Unknown,
+}
+
+impl CoreRoute {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Initialize => "initialize",
+            Self::Authenticate => "authenticate",
+            Self::SessionNew => "session/new",
+            Self::SessionLoad => "session/load",
+            Self::SessionList => "session/list",
+            Self::SessionDelete => "session/delete",
+            Self::SessionFork => "session/fork",
+            Self::SessionClose => "session/close",
+            Self::SessionSetMode => "session/set_mode",
+            Self::SessionSetModel => "session/set_model",
+            Self::SessionPrompt => "session/prompt",
+            Self::SessionCancel => "session/cancel",
+            Self::FsRead => "fs/read_text_file",
+            Self::FsWrite => "fs/write_text_file",
+            Self::TerminalUnsupported => "terminal/unsupported",
+            Self::ElicitationOutbound => "elicitation/outbound",
+            Self::Ping => "ping",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -153,6 +293,67 @@ impl AcpCore {
     #[must_use]
     pub const fn refused_code(self) -> i32 {
         self.profile.refused_code()
+    }
+
+    /// Resolves `protocols.acp.use_core` / `collaboration.a2a.use_core` for this
+    /// profile. Both profiles default to `false` (their legacy dispatch).
+    #[must_use]
+    pub fn use_core(self) -> bool {
+        flags::use_core(self.profile)
+    }
+
+    /// Resolves a wire method to one shared method family.
+    ///
+    /// The union table is the single vocabulary: a method outside it is always
+    /// `Unknown`, while `ping` and the outbound-only methods are recognised
+    /// here so each transport can apply its own profile policy.
+    #[must_use]
+    pub fn route(self, method: &str) -> CoreRoute {
+        if !self.methods.contains(&method) {
+            return CoreRoute::Unknown;
+        }
+        match method {
+            crate::protocol::method::INITIALIZE => CoreRoute::Initialize,
+            crate::protocol::method::AUTHENTICATE => CoreRoute::Authenticate,
+            crate::protocol::method::SESSION_NEW => CoreRoute::SessionNew,
+            crate::protocol::method::SESSION_LOAD => CoreRoute::SessionLoad,
+            crate::protocol::method::SESSION_LIST => CoreRoute::SessionList,
+            crate::protocol::method::SESSION_DELETE => CoreRoute::SessionDelete,
+            crate::protocol::method::SESSION_FORK => CoreRoute::SessionFork,
+            crate::protocol::method::SESSION_CLOSE => CoreRoute::SessionClose,
+            crate::protocol::method::SESSION_SET_MODE => CoreRoute::SessionSetMode,
+            "session/set_model" => CoreRoute::SessionSetModel,
+            crate::protocol::method::SESSION_PROMPT => CoreRoute::SessionPrompt,
+            crate::protocol::method::SESSION_CANCEL => CoreRoute::SessionCancel,
+            crate::protocol::method::FS_READ_TEXT_FILE => CoreRoute::FsRead,
+            crate::protocol::method::FS_WRITE_TEXT_FILE => CoreRoute::FsWrite,
+            crate::protocol::method::TERMINAL_CREATE
+            | crate::protocol::method::TERMINAL_OUTPUT
+            | crate::protocol::method::TERMINAL_WAIT_FOR_EXIT
+            | crate::protocol::method::TERMINAL_KILL
+            | crate::protocol::method::TERMINAL_RELEASE => CoreRoute::TerminalUnsupported,
+            crate::protocol::method::ELICITATION_CREATE => CoreRoute::ElicitationOutbound,
+            "ping" => CoreRoute::Ping,
+            crate::protocol::method::SESSION_UPDATE
+            | crate::protocol::method::SESSION_REQUEST_PERMISSION => CoreRoute::Unknown,
+            _ => CoreRoute::Unknown,
+        }
+    }
+
+    /// Whether this profile accepts the method as an inbound request.
+    ///
+    /// `ping` is an A2A-only extension; terminal and elicitation methods are
+    /// deliberately routed to their `INVALID_PARAMS` answers instead.
+    #[must_use]
+    pub fn accepts_inbound(self, method: &str) -> bool {
+        match self.route(method) {
+            CoreRoute::Unknown => false,
+            CoreRoute::Ping => self.profile == WireProfile::A2aHttp,
+            CoreRoute::TerminalUnsupported | CoreRoute::ElicitationOutbound => {
+                self.advertises(method)
+            }
+            _ => self.advertises(method),
+        }
     }
 }
 
@@ -483,5 +684,131 @@ mod tests {
             AgentCardView::AlphaPeerCard.to_value(),
             AgentCardView::AlphaPeerCard.alpha_peer_card()
         );
+    }
+
+    fn golden(name: &str) -> Value {
+        match name {
+            "acp_initialize" => {
+                let text = include_str!("golden/acp_initialize.json")
+                    .replace("__VERSION__", phoenix_core::VERSION);
+                serde_json::from_str(&text).expect("golden JSON parses")
+            }
+            "a2a_card" => serde_json::from_str(include_str!("golden/a2a_card.json"))
+                .expect("golden JSON parses"),
+            "a2a_wrapped" => serde_json::from_str(include_str!("golden/a2a_wrapped.json"))
+                .expect("golden JSON parses"),
+            "a2a_capabilities" => {
+                serde_json::from_str(include_str!("golden/a2a_capabilities.json"))
+                    .expect("golden JSON parses")
+            }
+            "alpha_peer_card" => {
+                serde_json::from_str(include_str!("golden/alpha_peer_card.json"))
+                    .expect("golden JSON parses")
+            }
+            "methods_acp_stdio" => {
+                serde_json::from_str(include_str!("golden/methods_acp_stdio.json"))
+                    .expect("golden JSON parses")
+            }
+            "methods_a2a_http" => {
+                serde_json::from_str(include_str!("golden/methods_a2a_http.json"))
+                    .expect("golden JSON parses")
+            }
+            "error_codes" => {
+                serde_json::from_str(include_str!("golden/error_codes.json"))
+                    .expect("golden JSON parses")
+            }
+            other => panic!("unknown golden fixture {other}"),
+        }
+    }
+
+    #[test]
+    fn card_factories_match_their_golden_json_snapshots() {
+        assert_eq!(AgentCardView::AcpInitialize.to_value(), golden("acp_initialize"));
+        assert_eq!(AgentCardView::A2aCard.to_value(), golden("a2a_card"));
+        assert_eq!(AgentCardView::A2aWrapped.to_value(), golden("a2a_wrapped"));
+        assert_eq!(
+            AgentCardView::A2aCapabilities.to_value(),
+            golden("a2a_capabilities")
+        );
+        assert_eq!(AgentCardView::AlphaPeerCard.to_value(), golden("alpha_peer_card"));
+    }
+
+    #[test]
+    fn method_contracts_match_golden_json_under_both_profiles() {
+        for (profile, fixture) in [
+            (WireProfile::AcpStdio, "methods_acp_stdio"),
+            (WireProfile::A2aHttp, "methods_a2a_http"),
+        ] {
+            let core = AcpCore::new(profile);
+            let expected = golden(fixture);
+            for (method, contract) in expected.as_object().expect("an object") {
+                assert_eq!(
+                    core.route(method).as_str(),
+                    contract["route"].as_str().expect("a route"),
+                    "{profile:?} route for {method}"
+                );
+                assert_eq!(
+                    core.accepts_inbound(method),
+                    contract["inbound"].as_bool().expect("a bool"),
+                    "{profile:?} inbound acceptance for {method}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn error_code_golden_keeps_the_per_profile_differences() {
+        let codes = golden("error_codes");
+        assert_eq!(
+            AcpCore::new(WireProfile::AcpStdio).refused_code() as i64,
+            codes["acp-stdio"]["refused"].as_i64().expect("a code")
+        );
+        assert_eq!(
+            AcpCore::new(WireProfile::A2aHttp).refused_code() as i64,
+            codes["a2a-http"]["refused"].as_i64().expect("a code")
+        );
+        assert_eq!(crate::error::code::SESSION_NOT_FOUND as i64, -32002);
+    }
+
+    #[test]
+    fn flags_default_to_legacy_and_override_explicitly() {
+        for profile in [WireProfile::AcpStdio, WireProfile::A2aHttp] {
+            flags::clear_use_core(profile);
+            flags::set_use_core(profile, true);
+            assert!(flags::use_core(profile));
+            assert!(AcpCore::new(profile).use_core());
+            flags::set_use_core(profile, false);
+            assert!(!flags::use_core(profile));
+            flags::clear_use_core(profile);
+        }
+    }
+
+    #[test]
+    fn settings_flags_read_dotted_and_nested_paths() {
+        let nested = serde_json::json!({
+            "protocols": {"acp": {"use_core": true}},
+            "collaboration": {"a2a": {"use_core": false}}
+        });
+        assert_eq!(
+            flags::from_settings(&nested, WireProfile::AcpStdio),
+            Some(true)
+        );
+        assert_eq!(
+            flags::from_settings(&nested, WireProfile::A2aHttp),
+            Some(false)
+        );
+        let flat = serde_json::json!({
+            "protocols.acp.use_core": false,
+            "collaboration.a2a.use_core": true
+        });
+        assert_eq!(
+            flags::from_settings(&flat, WireProfile::AcpStdio),
+            Some(false)
+        );
+        assert_eq!(
+            flags::from_settings(&flat, WireProfile::A2aHttp),
+            Some(true)
+        );
+        assert_eq!(flags::from_settings(&serde_json::json!({}), WireProfile::AcpStdio), None);
     }
 }

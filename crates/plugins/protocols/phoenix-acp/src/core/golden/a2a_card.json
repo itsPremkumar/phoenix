@@ -1,0 +1,26 @@
+{
+  "capabilities": {
+    "extendedAgentCard": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": false,
+    "streaming": true
+  },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "description": "Phoenix collaborative agent",
+  "name": "phoenix",
+  "provider": {
+    "organization": "Phoenix",
+    "url": "http://localhost:7421/"
+  },
+  "skills": [],
+  "supportedInterfaces": [
+    {
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0",
+      "url": "http://localhost:7421/"
+    }
+  ],
+  "url": "http://localhost:7421/",
+  "version": "1.0.0"
+}

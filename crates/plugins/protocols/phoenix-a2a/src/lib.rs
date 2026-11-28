@@ -4,9 +4,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+pub mod core;
 pub mod plugin;
 pub mod router;
 pub use plugin::CollaborationPlugin;
+
+/// Source-local mirror of the canonical ACP core facade is exposed here so
+/// hosts can flip `collaboration.a2a.use_core` through the same API shape.
+pub use core::{flags as core_flags, AcpCore, CoreRoute, WireProfile};
+
+/// Plugin id preserved for the A2A HTTP surface (alias `phoenix.protocols.acp`).
+pub const A2A_PLUGIN_ID: &str = "phoenix.collaboration.core";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 

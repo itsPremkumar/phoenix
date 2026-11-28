@@ -1,0 +1,11 @@
+{
+  "protocol_version": 1,
+  "jsonrpc": "2.0",
+  "capabilities": {
+    "loadSession": true,
+    "resumeSession": true,
+    "forkSession": true,
+    "planUpdates": true,
+    "promptCapabilities": ["text"]
+  }
+}

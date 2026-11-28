@@ -1,0 +1,27 @@
+{
+  "agentCapabilities": {
+    "loadSession": true,
+    "promptCapabilities": {
+      "audio": false,
+      "embeddedContext": true,
+      "image": true
+    },
+    "sessionCapabilities": {
+      "close": {},
+      "delete": {},
+      "list": {}
+    }
+  },
+  "agentInfo": {
+    "name": "phoenix",
+    "version": "__VERSION__"
+  },
+  "authMethods": [
+    {
+      "description": "Phoenix uses the provider configured in phoenix.toml.",
+      "id": "phoenix-provider",
+      "name": "Configure a provider"
+    }
+  ],
+  "protocolVersion": 1
+}

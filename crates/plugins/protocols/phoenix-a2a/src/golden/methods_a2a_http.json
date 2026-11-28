@@ -1,0 +1,8 @@
+{
+  "ping": {"result": "pong"},
+  "nope": {"error": {"code": -32601}},
+  "session/load": {"error": {"code": -32000}},
+  "session/prompt": {"error": {"code": -32002}},
+  "terminal/create": {"error": {"code": -32602}},
+  "elicitation/create": {"error": {"code": -32602}}
+}

@@ -1,0 +1,22 @@
+{
+  "card": {
+    "agentCapabilities": {
+      "forkSession": true,
+      "loadSession": true,
+      "planUpdates": true,
+      "promptCapabilities": ["text"],
+      "resumeSession": true
+    },
+    "models": [],
+    "modes": [
+      {
+        "description": "Read, change and verify code in the workspace.",
+        "id": "code",
+        "name": "Code"
+      }
+    ],
+    "name": "phoenix",
+    "protocolVersion": 1
+  },
+  "status": "active"
+}

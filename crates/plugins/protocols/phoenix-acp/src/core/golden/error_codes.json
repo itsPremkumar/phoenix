@@ -1,0 +1,21 @@
+{
+  "acp-stdio": {
+    "parse": -32700,
+    "invalid_request": -32600,
+    "method_not_found": -32601,
+    "invalid_params": -32602,
+    "internal": -32603,
+    "session_not_found": -32002,
+    "refused": -32003
+  },
+  "a2a-http": {
+    "parse": -32700,
+    "invalid_request": -32600,
+    "method_not_found": -32601,
+    "invalid_params": -32602,
+    "internal": -32603,
+    "session_not_found": -32002,
+    "busy": -32001,
+    "refused": -32000
+  }
+}

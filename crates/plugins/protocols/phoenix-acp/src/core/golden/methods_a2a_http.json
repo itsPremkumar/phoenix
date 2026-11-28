@@ -1,0 +1,20 @@
+{
+  "initialize": {"route": "initialize", "inbound": true},
+  "authenticate": {"route": "authenticate", "inbound": true},
+  "session/new": {"route": "session/new", "inbound": true},
+  "session/load": {"route": "session/load", "inbound": true},
+  "session/prompt": {"route": "session/prompt", "inbound": true},
+  "session/cancel": {"route": "session/cancel", "inbound": true},
+  "session/set_mode": {"route": "session/set_mode", "inbound": true},
+  "session/set_model": {"route": "session/set_model", "inbound": true},
+  "session/list": {"route": "session/list", "inbound": true},
+  "ping": {"route": "ping", "inbound": true},
+  "session/delete": {"route": "session/delete", "inbound": false},
+  "session/fork": {"route": "session/fork", "inbound": false},
+  "session/close": {"route": "session/close", "inbound": false},
+  "fs/read_text_file": {"route": "fs/read_text_file", "inbound": false},
+  "terminal/create": {"route": "terminal/unsupported", "inbound": false},
+  "elicitation/create": {"route": "elicitation/outbound", "inbound": false},
+  "session/update": {"route": "unknown", "inbound": false},
+  "session/nope": {"route": "unknown", "inbound": false}
+}
