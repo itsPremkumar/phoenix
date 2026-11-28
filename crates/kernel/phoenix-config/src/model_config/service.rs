@@ -137,7 +137,12 @@ impl ModelConfigHandle {
 
 impl ReloadSink for ModelConfigHandle {
     fn current_hashes(&self) -> BTreeMap<PathBuf, String> {
-        self.snapshot().provenance.provenance.clone()
+        self.snapshot()
+            .provenance
+            .provenance
+            .iter()
+            .map(|(path, stamp)| (path.clone(), stamp.sha256.clone()))
+            .collect()
     }
 
     fn reload(&self) -> ReloadReport {

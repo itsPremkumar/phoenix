@@ -53,6 +53,16 @@ pub enum SourceKind {
     Operator,
 }
 
+impl std::fmt::Display for SourceKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Models => f.write_str("models"),
+            Self::Providers => f.write_str("providers"),
+            Self::Operator => f.write_str("operator"),
+        }
+    }
+}
+
 impl SourceKind {
     pub const fn env_key(self) -> &'static str {
         match self {

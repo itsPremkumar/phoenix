@@ -90,17 +90,19 @@ fn read_source(path: &Path) -> Result<LoadedFile, LoadError> {
             path: path.to_path_buf(),
         });
     }
+    let len = bytes.len() as u64;
+    let sha256 = sha256_hex(&bytes);
     Ok(LoadedFile {
         path: path.to_path_buf(),
         bytes,
         stamp: SourceStamp {
-            len: bytes.len() as u64,
+            len,
             mtime_ms: unix_millis(
                 metadata
                     .modified()
                     .unwrap_or(SystemTime::UNIX_EPOCH),
             ),
-            sha256: sha256_hex(&bytes),
+            sha256,
         },
     })
 }
