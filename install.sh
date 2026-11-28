@@ -56,7 +56,7 @@ tar -xzf "$TMP_TAR" -C "$INSTALL_DIR"
 rm -f "$TMP_TAR"
 chmod +x "${INSTALL_DIR}/phoenix" || true
 
-for pair in "phoenix.toml.example:phoenix.toml" "llm.example.yaml:llm.yaml" ".env.example:.env"; do
+for pair in "phoenix.toml.example:phoenix.toml" ".env.example:.env"; do
   src="${pair%%:*}"
   dst="${pair##*:}"
   if [ ! -f "${CONFIG_DIR}/${dst}" ]; then

@@ -97,7 +97,7 @@ if ($UserPath -notlike "*$InstallDir*") {
     Write-Host "Added $InstallDir to user PATH." -ForegroundColor Green
 }
 
-foreach ($f in @("phoenix.toml.example:phoenix.toml", "llm.example.yaml:llm.yaml", ".env.example:.env")) {
+foreach ($f in @("phoenix.toml.example:phoenix.toml", ".env.example:.env")) {
     $parts = $f -split ":"
     $target = Join-Path $ConfigDir $parts[1]
     if (-not (Test-Path $target)) {

@@ -56,7 +56,7 @@ test("local compose preserves loopback without pretending bridge publishing can 
   assert.match(compose, /PHOENIX_API_KEY=\$\{PHOENIX_API_KEY:\?/);
   assert.match(compose, /read_only: true/);
   assert.match(compose, /no-new-privileges:true/);
-  const profile = read("config/phoenix.production.toml");
+  const profile = read("deploy/phoenix.production.toml");
   assert.match(profile, /\[auth\]\s+enabled = true/);
   assert.match(profile, /allow_registration = false/);
   assert.match(profile, /bind = "127\.0\.0\.1"/);

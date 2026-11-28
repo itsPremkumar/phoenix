@@ -5,7 +5,7 @@
 .DESCRIPTION
   Sets up Phoenix from source on Windows with zero external database installation:
     1. Verifies Rust (cargo), Node.js, and pnpm
-    2. Copies .env.example, phoenix.toml.example, and llm.example.yaml if missing
+    2. Copies .env.example and phoenix.toml.example if missing
     3. Installs and builds the frontend (frontend/dist)
     4. Installs the SurrealDB version pinned in config/versions.json when it
        is missing or the wrong version
@@ -434,8 +434,7 @@ else {
 Write-Step "Bootstrapping local configuration files"
 $configs = @(
     @{ Example = ".env.example"; Target = ".env" },
-    @{ Example = "phoenix.toml.example"; Target = "phoenix.toml" },
-    @{ Example = "llm.example.yaml"; Target = "llm.yaml" }
+    @{ Example = "phoenix.toml.example"; Target = "phoenix.toml" }
 )
 foreach ($c in $configs) {
     if (-not (Test-Path $c.Target)) {

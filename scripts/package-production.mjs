@@ -1,15 +1,20 @@
 /** Package a completed build without overwriting an install, its data, or its assets. */
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ROOT, inspectRepository } from "./production-inventory.mjs";
 import { verificationFrontendArtifact } from "./frontend-artifact.mjs";
+import { fileDigest } from "./lib/digest.mjs";
 
 const MANIFEST = "build-manifest.json";
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MUTABLE_ENTRIES = new Set(["state", "workspace", "phoenix.toml"]);
+// The tracked reference profile lives under deploy/. The legacy config/ path
+// is kept as a hermetic-fixture fallback only; both candidates are
+// fingerprinted so a write to either during packaging is still detected.
+const PRODUCTION_PROFILE_CANDIDATES = ["deploy/phoenix.production.toml", "config/phoenix.production.toml"];
 
 export function parseOptions(args) {
   const options = { profile: "debug", frontendDist: null, outputRoot: join(ROOT, "target", "production"), pnpmVersion: null };
@@ -36,21 +41,6 @@ function refuseLinks(path) {
   for (let current = resolve(path); ; current = dirname(current)) {
     if (existsSync(current) && lstatSync(current).isSymbolicLink()) throw new Error("Package paths must not use symbolic links or junctions");
     if (dirname(current) === current) break;
-  }
-}
-
-function fileDigest(path) {
-  const descriptor = openSync(path, "r");
-  try {
-    const hash = createHash("sha256");
-    const buffer = Buffer.alloc(64 * 1024);
-    for (;;) {
-      const count = readSync(descriptor, buffer, 0, buffer.length, null);
-      if (!count) return hash.digest("hex");
-      hash.update(buffer.subarray(0, count));
-    }
-  } finally {
-    closeSync(descriptor);
   }
 }
 
@@ -90,7 +80,7 @@ function copy(source, destination) {
 function packagingFingerprint(root) {
   // The source inventory intentionally has a narrower boundary than deployment
   // packaging. Bind configuration, launch/build definitions and instructions too.
-  const paths = ["config/phoenix.production.toml", "docs/implementation/PRODUCTION_PACKAGING.md",
+  const paths = [...PRODUCTION_PROFILE_CANDIDATES, "docs/implementation/PRODUCTION_PACKAGING.md",
     "Dockerfile", "Dockerfile.production", ".dockerignore", "docker-compose.yml", "scripts/build-production.ps1",
     "frontend/Dockerfile", ".github/workflows/production-verification.yml"];
   return createHash("sha256").update(paths.map((path) => {
@@ -160,7 +150,9 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   const frontendReceipt = JSON.parse(readFileSync(join(artifact.directory, "artifact.json"), "utf8"));
   for (const file of frontendReceipt.files) copy(join(artifact.directory, file.path), join(directory, "frontend", "dist", file.path));
   copy(join(artifact.directory, "artifact.json"), join(directory, "frontend", "artifact.json"));
-  copy(join(root, "config", "phoenix.production.toml"), join(directory, "phoenix.toml.example"));
+  const profileSource = PRODUCTION_PROFILE_CANDIDATES.map((rel) => join(root, rel)).find((file) => existsSync(file));
+  if (!profileSource) throw new Error("deploy/phoenix.production.toml is required for packaging");
+  copy(profileSource, join(directory, "phoenix.toml.example"));
   // Runtime-editable model/provider/voice authorities (Wave 3: no longer compiled in).
   mkdirSync(join(directory, "config"), { recursive: true });
   copy(join(root, "config", "models.toml"), join(directory, "config", "models.toml"));

@@ -23,5 +23,17 @@ Deletion is blocked because the two formats are **not interchangeable**:
 - No cargo run is permitted in this cleanup, so a rewrite of the Rust assertions
   (1,197/31 counts and the `headers.is_none()` check) cannot be verified.
 
+## Provenance / integrity note
+
+- Fixture: `tests/integration/phoenix-models/fixtures/catalog.v1.json` — legacy
+  `schemaVersion: 1` payload (1,197 entries, 31 providers), intentionally KEEP.
+- SHA-256 of the exact fixture bytes:
+  `6b79a1edce9e5b203d4ef53e65363d8801247ef6690ca991d038e589dbc185ed`.
+- Reason: `parity.rs` parses this payload with `include_str!` and asserts the
+  legacy counts and headers behavior. The byte hash is recorded here, not in
+  the JSON: a comment/provenance field is not valid JSON, and adding a key would
+  change the parsed bytes the fixture tests assert against. The fixture is
+  never edited as part of config cleanup.
+
 When the parser tests are migrated to the canonical adapter, delete this file and
 this note together.

@@ -41,7 +41,7 @@ if [ "$SKIP_FRONTEND" -eq 0 ]; then
 fi
 
 step "Bootstrapping local configuration files"
-for pair in ".env.example:.env" "phoenix.toml.example:phoenix.toml" "llm.example.yaml:llm.yaml"; do
+for pair in ".env.example:.env" "phoenix.toml.example:phoenix.toml"; do
   src="${pair%%:*}"
   dst="${pair##*:}"
   if [ ! -f "$dst" ]; then
