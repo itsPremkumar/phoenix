@@ -49,6 +49,9 @@ phoenix-session-format.workspace = true
 phoenix-plugins.workspace = true
 phoenix-proactive.workspace = true
 phoenix-projects.workspace = true
+# Wave 2: the config plugin contributes a real axum Router through the SDK's
+# typed route seam (phoenix-api-kernel downcasts it to axum::Router).
+axum.workspace = true
 phoenix-sandbox.workspace = true
 
 phoenix-scheduler.workspace = true
@@ -69,3 +72,6 @@ tracing.workspace = true
 # for tests after `kv-mem` was removed from the lean production dependency.
 phoenix-storage-surrealdb = { workspace = true, features = ["embedded-db"] }
 tempfile.workspace = true
+# Wave 2: exercise the plugin's real axum router and a recording SDK backend.
+tower.workspace = true
+tokio-util.workspace = true

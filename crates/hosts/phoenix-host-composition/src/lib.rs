@@ -525,6 +525,58 @@ pub async fn build_tooling_with(
     ),
     Box<dyn std::error::Error + Send + Sync>,
 > {
+    build_tooling_with_inner(
+        config,
+        store,
+        ignore_rules,
+        extra_plugins,
+        model_config_plugin::ModelConfigPlugin::new(),
+    )
+    .await
+}
+
+/// Wave 2 composition entry point: inject the handle built at host startup so
+/// the single `phoenix.config.models` plugin registers it exactly once during
+/// `activate()` (the actual composition API is
+/// `PluginContext::register_service_key`, called from that plugin).
+pub async fn build_tooling_with_model_config(
+    config: &Config,
+    store: Store,
+    ignore_rules: bool,
+    extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>>,
+    model_config_handle: Arc<phoenix_config::model_config::ModelConfigHandle>,
+) -> Result<
+    (
+        phoenix_tools::ToolRegistry,
+        phoenix_plugins::PluginHost,
+        Vec<phoenix_plugins::PluginStatus>,
+    ),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    build_tooling_with_inner(
+        config,
+        store,
+        ignore_rules,
+        extra_plugins,
+        model_config_plugin::ModelConfigPlugin::with_handle(model_config_handle),
+    )
+    .await
+}
+
+async fn build_tooling_with_inner(
+    config: &Config,
+    store: Store,
+    ignore_rules: bool,
+    extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>>,
+    config_plugin: model_config_plugin::ModelConfigPlugin,
+) -> Result<
+    (
+        phoenix_tools::ToolRegistry,
+        phoenix_plugins::PluginHost,
+        Vec<phoenix_plugins::PluginStatus>,
+    ),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
     let mut tool_policy = tool_policy_config(config)?;
     tool_policy.rules = rules;
@@ -668,12 +720,14 @@ pub async fn build_tooling_with(
             Some(bot_service),
         ),
     )?;
-    // Additive Wave 1 seam: publish the runtime model-config handle and the
-    // config.models read/reload capabilities. No loader is duplicated here.
+    // Wave 2 seam: publish the runtime model-config handle and the
+    // config.models read/reload capabilities. The handle is injected by the
+    // host (or built once here for the legacy composition entry point); no
+    // loader is duplicated and the service is registered once in activate().
     add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        model_config_plugin::ModelConfigPlugin::new(),
+        config_plugin,
     )?;
     // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.

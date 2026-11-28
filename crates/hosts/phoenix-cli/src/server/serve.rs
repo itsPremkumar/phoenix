@@ -111,6 +111,28 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .filter(|path| !path.trim().is_empty())
         .map(std::path::PathBuf::from);
     let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
+    // Wave 2: build and watch the single runtime model-config handle before
+    // the plugin host is composed. `load_handle()` uses the one loader in
+    // `phoenix-config`; a missing/invalid config only sets `LoadStatus` and
+    // logs a warning, so legacy configuration keeps serving and startup is
+    // never aborted. The watcher applies fixes to the last-good snapshot.
+    let model_config_handle = setup::model_config_plugin::load_handle();
+    let model_config_cancel = tokio_util::sync::CancellationToken::new();
+    let _model_config_watcher = match phoenix_config::model_config::discover() {
+        Ok(sources) => Some(phoenix_config::model_config::spawn_watcher(
+            sources,
+            model_config_cancel.clone(),
+            model_config_handle.clone(),
+            phoenix_config::model_config::WatchParams::default(),
+        )),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "runtime model config sources are unavailable; continuing with legacy configuration"
+            );
+            None
+        }
+    };
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
@@ -654,11 +676,12 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         automation_service.clone(),
     ));
     host_plugins.push(automation_plugin);
-    let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with(
+    let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with_model_config(
         &config,
         store.clone(),
          false,
         host_plugins,
+        model_config_handle.clone(),
     )
     .await
     .map_err(|error| error.to_string())?;
@@ -1481,6 +1504,15 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         autopilot_engine.clone(),
         health_signal_layer,
     ));
+    // Wave 2: the SDK forbids contributing `/api/config/...` as a plugin
+    // namespace (`ApiRouteContribution::describe` checks the bound), so the
+    // canonical operator paths are aliased here with the plugin's own
+    // handlers. GET /api/config/models -> models; POST
+    // /api/config/models/reload -> reload. The plugin-namespaced routes are
+    // mounted by `router_with_extras` from the plugin's route contribution.
+    let router = router.merge(setup::model_config_plugin::canonical_router(
+        model_config_handle.clone(),
+    ));
     tracing::info!("startup checkpoint 7: router built");
     // Phoenix Link: announce the agent's profile so peers can find it by
     // handle without a manual command. One-shot and non-blocking — relay
@@ -1538,6 +1570,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(30),
     )
     .await;
+    model_config_cancel.cancel();
     cancellation.cancel();
     if let Err(error) = surreal_changefeed_worker.await {
         tracing::error!(%error, "memory changefeed worker panicked");
