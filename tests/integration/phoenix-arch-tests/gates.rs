@@ -214,8 +214,9 @@ fn g12_every_shared_name_has_a_decision() {
     // the freshly-built baseline was thrown away (`let _ = baseline;`).
     // Compare the two sets exactly in both directions instead.
     let recorded = load_vocabulary_baseline();
-    let mut expected = recorded.names.clone();
-    expected.sort();
+    // BTreeSet iteration is already sorted; collect into a Vec for an exact
+    // two-way comparison against the sorted findings.
+    let expected: Vec<String> = recorded.names.iter().cloned().collect();
     let mut actual: Vec<String> = findings.iter().map(|finding| finding.name.clone()).collect();
     actual.sort();
     assert_eq!(
