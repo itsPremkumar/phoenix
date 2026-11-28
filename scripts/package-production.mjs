@@ -161,6 +161,16 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   for (const file of frontendReceipt.files) copy(join(artifact.directory, file.path), join(directory, "frontend", "dist", file.path));
   copy(join(artifact.directory, "artifact.json"), join(directory, "frontend", "artifact.json"));
   copy(join(root, "config", "phoenix.production.toml"), join(directory, "phoenix.toml.example"));
+  // Runtime-editable model/provider/voice authorities (Wave 3: no longer compiled in).
+  mkdirSync(join(directory, "config"), { recursive: true });
+  copy(join(root, "config", "models.toml"), join(directory, "config", "models.toml"));
+  copy(join(root, "config", "providers.toml"), join(directory, "config", "providers.toml"));
+  copy(join(root, "config", "generated", "model-catalog.json"), join(directory, "config", "model-catalog.json"));
+  copy(join(root, "config", "generated", "model-pricing.json"), join(directory, "config", "model-pricing.json"));
+  copy(join(root, "config", "generated", "catalog-manifest.json"), join(directory, "config", "catalog-manifest.json"));
+  copy(join(root, "config", "operator", "models.example.toml"), join(directory, "config", "operator.toml.example"));
+  mkdirSync(join(directory, "config", "catalogs"), { recursive: true });
+  copy(join(root, "config", "catalogs", "voice_models.json"), join(directory, "config", "catalogs", "voice_models.json"));
   copy(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), join(directory, "README.md"));
   const launcher = platform === "win32" ? "start.ps1" : "start.sh";
   writeFileSync(join(directory, launcher), platform === "win32" ? WINDOWS_LAUNCHER : UNIX_LAUNCHER, { flag: "wx" });

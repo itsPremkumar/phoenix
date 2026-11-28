@@ -1,0 +1,19 @@
+{
+  "_comment": "Engine model/voice defaults for phoenix-voice. Operators override these in phoenix.toml; no engine default is embedded in Rust.",
+  "stt_models": {
+    "openai_compatible": "whisper-1",
+    "groq": "whisper-large-v3-turbo",
+    "voicebox": "whisper-1",
+    "local_whisper": "base"
+  },
+  "tts_models": {
+    "openai_compatible": "gpt-4o-mini-tts",
+    "voicebox": "gpt-4o-mini-tts",
+    "local_piper": "en_US-ryan-medium"
+  },
+  "tts_voices": {
+    "openai_compatible": "alloy",
+    "voicebox": "alloy",
+    "local_piper": "ryan"
+  }
+}
