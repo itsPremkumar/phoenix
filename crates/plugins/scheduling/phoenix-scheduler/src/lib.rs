@@ -480,3 +480,18 @@ mod tests {
         assert_eq!(scheduler.claim_due(future).await.unwrap().len(), 2);
     }
 }
+
+// --- Consolidation kernel (additive; DUPLICATION_CONSOLIDATION_MASTER_PLAN.md §3.1) ---
+
+/// Kernel type surface for the consolidated scheduler.
+pub mod kernel;
+/// Canonical pluggable scheduling feature surface.
+pub use crate::kernel::features::SchedulerFeature;
+/// Claim-time policy bundle.
+pub use crate::kernel::features::ClaimPolicy;
+/// Retry/backoff curve data type.
+pub use crate::kernel::features::BackoffPolicy;
+/// Terminal/dead-letter policy data type.
+pub use crate::kernel::features::TerminalPolicy;
+/// Manual-trigger mode data type.
+pub use crate::kernel::features::ManualMode;
