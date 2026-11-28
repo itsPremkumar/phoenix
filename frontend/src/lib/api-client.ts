@@ -170,10 +170,12 @@ export function createApiClient(options: ClientOptions = {}) {
   const retryDelay = options.retry?.delayMs ?? 0;
   const retryTimeoutMessage = options.retry?.timeoutMessage;
   const attempts = retryCount + 1;
-  const phoenixFetch = (globalThis as { __phoenixFetch__?: (path: string, init?: RequestInit) => Promise<Response> }).__phoenixFetch__;
-  const transport = options.request || phoenixFetch;
 
   const attempt = async (path: string, init: RequestInit): Promise<Response> => {
+    // Resolve the test/QA transport per request: callers install
+    // `globalThis.__phoenixFetch__` after this module is imported.
+    const phoenixFetch = (globalThis as { __phoenixFetch__?: (path: string, init?: RequestInit) => Promise<Response> }).__phoenixFetch__;
+    const transport = options.request || phoenixFetch;
     const headers = new Headers(init.headers);
     const method = (init.method || "GET").toUpperCase();
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
