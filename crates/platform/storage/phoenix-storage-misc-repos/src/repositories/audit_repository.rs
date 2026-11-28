@@ -245,9 +245,13 @@ impl SurrealAuditRepository {
 #[async_trait]
 impl AuditReadRepository for SurrealAuditRepository {
     async fn append(&self, owner_id: &str, event: &AuditEvent) -> Result<i64> {
-        // `AuditEvent` has no structured detail field; callers that carry one
-        // use `append_with_detail`. The caller timestamp remains `event.at`.
-        self.append_with_detail(owner_id, event, None).await
+        // `AuditEvent` now carries the optional structured detail, so the
+        // canonical trait path forwards it instead of hardcoding `None`.
+        // `append_with_detail` remains available for callers that pass the
+        // payload separately (e.g. the legacy endpoint). The caller timestamp
+        // remains `event.at`.
+        let detail = event.detail.clone().map(value);
+        self.append_with_detail(owner_id, event, detail).await
     }
 
     async fn list_after(
@@ -512,5 +516,134 @@ mod tests {
         let stored = rows.first().expect("audit row exists");
         assert_eq!(stored.detail, Some(detail));
         assert_eq!(stored.created_at.to_string(), expected_at.to_string());
+    }
+
+    #[tokio::test]
+    async fn append_carries_event_detail_into_the_stored_row() {
+        #[derive(Debug, SurrealValue)]
+        struct StoredDetail {
+            detail: Option<Value>,
+        }
+
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
+        let detail = serde_json::json!({"tool": "search", "hits": 3});
+        let event = AuditEvent::new(
+            AuditKind::ToolAction,
+            AuditOutcome::Succeeded,
+            "tool.called",
+            "detail-source",
+            1,
+        )
+        .with_detail(detail.clone());
+
+        repo.append("owner-a", &event)
+            .await
+            .expect("detailed append succeeds");
+
+        let stored: Vec<StoredDetail> = engine
+            .query_with(
+                "SELECT detail FROM $id;",
+                vec![(
+                    "id",
+                    value(RecordId::new("audit_event", event.id.as_str())),
+                )],
+            )
+            .await
+            .expect("stored row is readable");
+        assert_eq!(
+            stored.first().expect("audit row exists").detail,
+            Some(value(detail)),
+            "the trait append persists the event detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn append_without_detail_stores_none() {
+        #[derive(Debug, SurrealValue)]
+        struct StoredDetail {
+            detail: Option<Value>,
+        }
+
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
+        let event = AuditEvent::new(
+            AuditKind::AgentRun,
+            AuditOutcome::Started,
+            "run.started",
+            "no-detail-source",
+            1,
+        );
+        assert_eq!(event.detail, None, "new() leaves detail unset");
+
+        repo.append("owner-b", &event)
+            .await
+            .expect("plain append succeeds");
+
+        let stored: Vec<StoredDetail> = engine
+            .query_with(
+                "SELECT detail FROM $id;",
+                vec![(
+                    "id",
+                    value(RecordId::new("audit_event", event.id.as_str())),
+                )],
+            )
+            .await
+            .expect("stored row is readable");
+        assert_eq!(
+            stored.first().expect("audit row exists").detail,
+            None,
+            "no detail is written when the event carries none"
+        );
+    }
+
+    #[tokio::test]
+    async fn owner_scoped_replay_still_works_with_detail() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine));
+        let event = AuditEvent::new(
+            AuditKind::ToolAction,
+            AuditOutcome::Succeeded,
+            "replay.with.detail",
+            "shared-detail-source",
+            7,
+        )
+        .with_detail(serde_json::json!({"attempt": 1}));
+
+        let first = repo
+            .append("owner-a", &event)
+            .await
+            .expect("owner-a append");
+        let mut replay = event.clone();
+        replay.detail = Some(serde_json::json!({"attempt": 2}));
+        let replayed = repo
+            .append("owner-a", &replay)
+            .await
+            .expect("owner-a replay is idempotent");
+        assert_eq!(replayed, first, "replay returns the original sequence");
+
+        let mut other_owner = event.clone();
+        other_owner.id = format!("aud_{}", uuid::Uuid::new_v4().simple());
+        let other = repo
+            .append("owner-b", &other_owner)
+            .await
+            .expect("another owner can use the same replay key");
+        assert!(other > first, "the global cursor stays monotonic");
+
+        assert_eq!(
+            repo.list_recent_for_owner("owner-a", 10).await.unwrap().len(),
+            1,
+            "replay did not create a second row"
+        );
+        assert_eq!(
+            repo.list_recent_for_owner("owner-b", 10).await.unwrap().len(),
+            1
+        );
     }
 }

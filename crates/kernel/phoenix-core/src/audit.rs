@@ -119,6 +119,11 @@ pub struct AuditEvent {
     pub summary: String,
     pub source_id: String,
     pub source_sequence: i64,
+    /// Optional structured payload carried by the legacy `append_audit`
+    /// endpoint. `default` keeps old serialized events decodable and
+    /// `skip_serializing_if` keeps the unset wire shape identical to before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<serde_json::Value>,
 }
 
 impl AuditEvent {
@@ -145,6 +150,7 @@ impl AuditEvent {
             summary: String::new(),
             source_id: source_id.into(),
             source_sequence,
+            detail: None,
         }
     }
 
@@ -171,6 +177,11 @@ impl AuditEvent {
 
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = summary.into();
+        self
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<serde_json::Value>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 }
@@ -222,5 +233,32 @@ mod tests {
         assert!(AuditOutcome::TimedOut.is_failure());
         assert!(!AuditOutcome::Blocked.is_failure());
         assert!(!AuditOutcome::Succeeded.is_failure());
+    }
+
+    #[test]
+    fn detail_is_wire_compatible_and_round_trips() {
+        let plain = AuditEvent::new(
+            AuditKind::Message,
+            AuditOutcome::Succeeded,
+            "message.sent",
+            "wire-source",
+            1,
+        );
+        assert_eq!(plain.detail, None, "the constructor leaves detail unset");
+
+        let plain_json = serde_json::to_value(&plain).expect("event serializes");
+        assert!(
+            plain_json.get("detail").is_none(),
+            "unset detail is absent from the wire shape"
+        );
+        let decoded: AuditEvent =
+            serde_json::from_value(plain_json).expect("legacy payload without detail decodes");
+        assert_eq!(decoded.detail, None);
+
+        let with_detail = plain.with_detail(serde_json::json!({"tool": "search", "hits": 3}));
+        let json = serde_json::to_value(&with_detail).expect("detailed event serializes");
+        assert_eq!(json["detail"], serde_json::json!({"tool": "search", "hits": 3}));
+        let decoded: AuditEvent = serde_json::from_value(json).expect("detailed payload decodes");
+        assert_eq!(decoded.detail, with_detail.detail);
     }
 }
