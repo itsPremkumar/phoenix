@@ -1829,6 +1829,8 @@ pub enum ConfigSubcommand {
     Validate(ConfigValidateArgs),
     /// Print the effective configuration to stdout (TOML)
     Dump(ConfigDumpArgs),
+    /// Inspect and validate the editable runtime model configuration
+    Models(ConfigModelsArgs),
 }
 
 #[derive(Debug, Args)]
@@ -1854,6 +1856,90 @@ pub struct ConfigDumpArgs {
     /// Profile name (PHOENIX_PROFILE); config/profiles/<NAME>.toml is shown when present, otherwise defaults apply
     #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
     pub profile: Option<String>,
+}
+
+/// Arguments for `phoenix config models` (additive Wave 1 CLI surface).
+#[derive(Debug, Args)]
+pub struct ConfigModelsArgs {
+    #[command(subcommand)]
+    pub command: ConfigModelsSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigModelsSubcommand {
+    /// List configured models and aliases
+    List(ConfigModelsListArgs),
+    /// Show one resolved model or alias
+    Show(ConfigModelsTargetArgs),
+    /// Show the resolution trace and provenance for one model or alias
+    Explain(ConfigModelsTargetArgs),
+    /// Validate the editable model/provider/operator TOML files
+    Validate(ConfigModelsValidateArgs),
+    /// Show generation, status and last error from a running host
+    Status(ConfigModelsJsonArgs),
+    /// Ask a running host to reload the model configuration
+    Reload(ConfigModelsReloadArgs),
+    /// Regenerate the deterministic JSON artifacts (or check their hashes)
+    Build(ConfigModelsBuildArgs),
+    /// Report env names, drift, caps, aliases and freshness
+    Doctor(ConfigModelsJsonArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsListArgs {
+    /// Profile name (PHOENIX_PROFILE)
+    #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
+    pub profile: Option<String>,
+    /// Emit JSON instead of a table
+    #[arg(long)]
+    pub json: bool,
+    /// Include source provenance for each entry
+    #[arg(long)]
+    pub source: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsTargetArgs {
+    /// A canonical model id or a configured alias
+    #[arg(value_name = "ID_OR_ALIAS")]
+    pub target: String,
+    /// Emit JSON instead of a table
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsValidateArgs {
+    /// Validate this file instead of the discovered authority files
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+    /// Treat warnings and generated-artifact drift as errors
+    #[arg(long)]
+    pub strict: bool,
+    /// Check that every api_key_env name is present in the process environment
+    #[arg(long)]
+    pub check_env: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsJsonArgs {
+    /// Emit JSON instead of a table
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsReloadArgs {
+    /// Maximum time to wait for a running host to acknowledge the reload
+    #[arg(long, default_value_t = 2000, value_name = "MILLISECONDS")]
+    pub wait_ms: u64,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigModelsBuildArgs {
+    /// Check that committed artifacts are byte-identical instead of rewriting them
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Args)]

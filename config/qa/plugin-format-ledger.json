@@ -978,6 +978,36 @@
                       "value":  "workforce_roster_query",
                       "plugin":  "phoenix.workforce.core",
                       "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.config.models",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "phoenix.model-config",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/config/models",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/config/models/reload",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.config.models/v1",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
                   }
               ]
 }

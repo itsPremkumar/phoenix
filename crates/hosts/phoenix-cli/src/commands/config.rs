@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::cli::{ConfigArgs, ConfigDumpArgs, ConfigSubcommand, ConfigValidateArgs};
 
+mod models;
+
 const OWNER_FIELDS: [&str; 4] = [
     "local_owner_scope",
     "legacy_owner",
@@ -22,6 +24,7 @@ pub fn run(args: ConfigArgs) -> Result<i32> {
     match args.command {
         ConfigSubcommand::Validate(args) => validate(args),
         ConfigSubcommand::Dump(args) => dump(args),
+        ConfigSubcommand::Models(args) => models::run(args),
     }
 }
 

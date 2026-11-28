@@ -1,3 +1,4 @@
+pub mod model_config_plugin;
 pub mod usage;
 
 mod plugin_surface;
@@ -666,6 +667,13 @@ pub async fn build_tooling_with(
             store.clone(),
             Some(bot_service),
         ),
+    )?;
+    // Additive Wave 1 seam: publish the runtime model-config handle and the
+    // config.models read/reload capabilities. No loader is duplicated here.
+    add_builtin_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        model_config_plugin::ModelConfigPlugin::new(),
     )?;
     // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
