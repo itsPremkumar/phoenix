@@ -210,7 +210,7 @@ pub fn parse_provider_overlay(catalog_json: &str) -> Result<Vec<DeclarativeProvi
     let value: serde_json::Value = serde_json::from_str(catalog_json)
         .map_err(|error| anyhow::anyhow!("invalid runtime provider overlay: {error}"))?;
     let providers = match &value {
-        serde_json::Value::Array(_) => value,
+        serde_json::Value::Array(_) => &value,
         serde_json::Value::Object(_) => value
             .get("providers")
             .ok_or_else(|| anyhow::anyhow!("runtime provider overlay has no `providers` array"))?,
@@ -261,6 +261,7 @@ fn provider_from_toml_record(entry: &serde_json::Value) -> Result<DeclarativePro
         .and_then(|value| serde_json::from_value(value).ok());
     let mut config = DeclarativeProviderConfig {
         name: id.to_string(),
+        preserves_thinking: should_preserve_thinking_by_default(engine),
         engine,
         display_name: text("display_name").unwrap_or(id).to_string(),
         description: text("description").map(str::to_string),
@@ -287,7 +288,6 @@ fn provider_from_toml_record(entry: &serde_json::Value) -> Result<DeclarativePro
         model_doc_link: None,
         setup_steps: Vec::new(),
         toolshim: false,
-        preserves_thinking: should_preserve_thinking_by_default(&engine),
         emit_clear_thinking: false,
         setup: None,
     };
