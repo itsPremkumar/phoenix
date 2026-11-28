@@ -1,0 +1,95 @@
+#:schema ./schema/providers.schema.json
+# AUTHORITY for provider identities (architecture doc §3/§4.2).
+#   - exactly ONE base_url per provider id (no /chat/completions suffix; wire
+#     protocol is the typed field, never encoded in a second URL);
+#   - api_key_env stores the NAME of an environment variable, never a value;
+#     omit it (or use auth_type = "none") for keyless providers;
+#   - protocol variants are DISTINCT provider ids, e.g. zai vs zai-anthropic —
+#     this fixes the old alias collision where "zhipu" meant two endpoints.
+# Provider aliases below are unique and must not collide with provider ids.
+# One env name may be shared only when declared in [shared_env] with the exact
+# list of provider ids that use it (I3).
+
+schema_version = 1
+
+[[providers]]
+id = "openrouter"
+display_name = "OpenRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+auth_type = "api_key"
+aliases = ["or"]
+models_url = "https://openrouter.ai/api/v1/models"
+timeout_ms = 120000
+enabled = true
+
+[[providers]]
+id = "ollama"
+display_name = "Ollama (local)"
+api = "ollama"
+wire_protocol = "ollama"
+base_url = "http://127.0.0.1:11434"
+auth_type = "none"
+aliases = ["local"]
+enabled = true
+
+[[providers]]
+id = "anthropic"
+display_name = "Anthropic"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+api_key_env = "ANTHROPIC_API_KEY"
+auth_type = "api_key"
+aliases = ["claude"]
+enabled = true
+
+[[providers]]
+id = "openai"
+display_name = "OpenAI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+auth_type = "api_key"
+aliases = ["oai"]
+enabled = true
+
+[[providers]]
+id = "gemini"
+display_name = "Google Gemini"
+api = "gemini"
+wire_protocol = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key_env = "GEMINI_API_KEY"
+auth_type = "api_key"
+aliases = ["google"]
+enabled = true
+
+[[providers]]
+id = "zai"
+display_name = "Z.ai (OpenAI-compatible)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.z.ai/api/paas/v4"
+api_key_env = "ZHIPU_API_KEY"
+auth_type = "api_key"
+aliases = ["zhipu"]
+enabled = true
+
+[[providers]]
+id = "zai-anthropic"
+display_name = "Z.ai (Anthropic-compatible)"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.z.ai/api/anthropic"
+api_key_env = "ZHIPU_API_KEY"
+auth_type = "api_key"
+aliases = ["zhipu-anthropic"]
+enabled = true
+
+# Intentional shared credentials must be declared with the exact provider set.
+[shared_env]
+ZHIPU_API_KEY = ["zai", "zai-anthropic"]

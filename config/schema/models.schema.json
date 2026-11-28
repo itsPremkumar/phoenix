@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phoenix.local/schema/models.schema.json",
+  "title": "Phoenix model authority (config/models.toml)",
+  "description": "JSON Schema 2020-12 for the parsed TOML. config/models.toml is the single editable authority for identity, limits, price and capabilities.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "models", "aliases"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/model" }
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Global Phoenix-local aliases. Keys must not equal any canonical id or provider id; values must be canonical ids.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "nonNegativeNumber": { "type": "number", "minimum": 0 },
+    "capabilityState": { "enum": ["supported", "not_verified", "unsupported"] },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "canonical_id",
+        "provider",
+        "upstream_name",
+        "display_name",
+        "context_window",
+        "max_output_tokens",
+        "tags",
+        "enabled",
+        "cost_per_million",
+        "capabilities"
+      ],
+      "properties": {
+        "canonical_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:-]+$",
+          "description": "Unique identity: <provider>/<model>[:free]."
+        },
+        "provider": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "upstream_name": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string", "minLength": 1 },
+        "context_window": { "type": "integer", "minimum": 1 },
+        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "enabled": { "type": "boolean" },
+        "cost_per_million": { "$ref": "#/$defs/cost" },
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "text_input": { "$ref": "#/$defs/capabilityState" },
+              "tool_calling": { "$ref": "#/$defs/capabilityState" },
+              "streaming": { "$ref": "#/$defs/capabilityState" },
+              "reasoning": { "$ref": "#/$defs/capabilityState" }
+            }
+          }
+        },
+        "tiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["above_input_tokens", "input", "output"],
+            "properties": {
+              "above_input_tokens": { "type": "integer", "minimum": 0 },
+              "input": { "$ref": "#/$defs/nonNegativeNumber" },
+              "output": { "$ref": "#/$defs/nonNegativeNumber" },
+              "cache_read": { "$ref": "#/$defs/nonNegativeNumber" }
+            }
+          }
+        }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "cache_read", "cache_write"],
+      "properties": {
+        "input": { "$ref": "#/$defs/nonNegativeNumber" },
+        "output": { "$ref": "#/$defs/nonNegativeNumber" },
+        "cache_read": { "$ref": "#/$defs/nonNegativeNumber" },
+        "cache_write": { "$ref": "#/$defs/nonNegativeNumber" }
+      }
+    }
+  }
+}

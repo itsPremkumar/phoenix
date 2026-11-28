@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { checkModelConfig } from "../../scripts/check-model-config.mjs";
+import {
+  PATHS,
+  generateModelConfig,
+  parseToml,
+  stableStringify,
+} from "../../scripts/generate-model-config.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const GENERATOR = path.join(REPO_ROOT, "scripts/generate-model-config.mjs");
+const GATE = path.join(REPO_ROOT, "scripts/check-model-config.mjs");
+
+function fixture(t) {
+  const parent = process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, "Temp/opencode")
+    : path.join(tmpdir(), "opencode");
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, "phoenix-model-config-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const rel of [PATHS.models, PATHS.providers, PATHS.operator, PATHS.ledger]) {
+    const target = path.join(root, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, rel), target);
+  }
+  generateModelConfig(root, { quiet: true });
+  return root;
+}
+
+function gate(root) {
+  return checkModelConfig(root, { quiet: true });
+}
+
+function hasCode(result, code) {
+  return result.issues.some((issue) => issue.code === code);
+}
+
+function replaceIn(root, rel, from, to) {
+  const file = path.join(root, rel);
+  const text = fs.readFileSync(file, "utf8");
+  assert.ok(text.includes(from), `fixture ${rel} does not contain ${JSON.stringify(from)}`);
+  fs.writeFileSync(file, text.replace(from, to));
+}
+
+function appendTo(root, rel, addition) {
+  const file = path.join(root, rel);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8") + addition);
+}
+
+test("the gate accepts the tracked authorities and generated artifacts", (t) => {
+  const result = gate(fixture(t));
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.failed, 0);
+  assert.equal(result.passed, 10);
+});
+
+test("the generator is byte-reproducible and --check reports no drift", (t) => {
+  const root = fixture(t);
+  const first = generateModelConfig(root, { check: true, quiet: true });
+  assert.deepEqual(first.drift, []);
+  const before = fs.readFileSync(path.join(root, PATHS.catalog), "utf8");
+  generateModelConfig(root, { quiet: true });
+  assert.equal(fs.readFileSync(path.join(root, PATHS.catalog), "utf8"), before);
+  assert.deepEqual(generateModelConfig(root, { check: true, quiet: true }).drift, []);
+  const cli = spawnSync(process.execPath, [GENERATOR, "--check", root], { encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr);
+});
+
+test("I1 negative control: duplicate canonical id", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.models, 'canonical_id = "openai/o3"', 'canonical_id = "openai/gpt-4o-mini"');
+  assert.ok(hasCode(gate(root), "E_MODEL_DUP_ID"));
+});
+
+test("I2 negative control: two base URLs and a request-path suffix", (t) => {
+  const root = fixture(t);
+  replaceIn(
+    root,
+    PATHS.providers,
+    'base_url = "https://openrouter.ai/api/v1"',
+    'base_url = "https://openrouter.ai/api/v1"\nbase_url = "https://openrouter.ai/api/v2"',
+  );
+  assert.ok(hasCode(gate(root), "E_PROVIDER_MULTI_URL"));
+
+  const suffixRoot = fixture(t);
+  replaceIn(
+    suffixRoot,
+    PATHS.providers,
+    'base_url = "https://openrouter.ai/api/v1"',
+    'base_url = "https://openrouter.ai/api/v1/chat/completions"',
+  );
+  assert.ok(hasCode(gate(suffixRoot), "E_PROVIDER_MULTI_URL"));
+});
+
+test("I3 negative control: malformed env name and undeclared shared env", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.providers, 'api_key_env = "OPENROUTER_API_KEY"', 'api_key_env = "openrouter-key"');
+  assert.ok(hasCode(gate(root), "E_ENV_KEY_SHAPE"));
+
+  const sharedRoot = fixture(t);
+  replaceIn(sharedRoot, PATHS.providers, 'api_key_env = "ZHIPU_API_KEY"\nauth_type = "api_key"\naliases = ["zhipu-anthropic"]', 'api_key_env = "OPENROUTER_API_KEY"\nauth_type = "api_key"\naliases = ["zhipu-anthropic"]');
+  assert.ok(hasCode(gate(sharedRoot), "E_ENV_KEY_SHAPE"));
+});
+
+test("I4 negative control: unresolved eval_model and duplicate default_model", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.operator, 'eval_model = "chat"', 'eval_model = "no-such-model"');
+  assert.ok(hasCode(gate(root), "E_DEFAULT_UNRESOLVED"));
+
+  const duplicateRoot = fixture(t);
+  replaceIn(duplicateRoot, PATHS.operator, 'eval_model = "chat"', 'default_model = "chat"\neval_model = "chat"');
+  assert.ok(hasCode(gate(duplicateRoot), "E_DEFAULT_UNRESOLVED"));
+});
+
+test("I5 negative control: literal secret in config and non-blank .env template", (t) => {
+  const root = fixture(t);
+  appendTo(root, PATHS.providers, '\napi_key = "sk-abcdefghijklmnopqrstuvwxyz"\n');
+  assert.ok(hasCode(gate(root), "E_ENV_VALUE"));
+
+  const envRoot = fixture(t);
+  fs.writeFileSync(path.join(envRoot, ".env.example"), "OPENROUTER_API_KEY=sk-live-abc123def456\n");
+  assert.ok(hasCode(gate(envRoot), "E_ENV_VALUE"));
+});
+
+test("I6 negative control: drifted generated artifact fails gate and --check CLI", (t) => {
+  const root = fixture(t);
+  const file = path.join(root, PATHS.pricing);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"input": 1', '"input": 99'));
+  assert.ok(hasCode(gate(root), "E_HASH_MISMATCH"));
+  const cli = spawnSync(process.execPath, [GENERATOR, "--check", root], { encoding: "utf8" });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /DRIFT/);
+});
+
+test("I7 negative control: embedded TOML and build.rs catalog generation", (t) => {
+  const root = fixture(t);
+  const source = path.join(root, "crates/demo/src/lib.rs");
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  // Built in pieces so this test file is not itself flagged by the I7 scanner.
+  const embed = ["include_", "str!(", '"../../../config/models.toml");'].join("");
+  fs.writeFileSync(source, `pub const X: &str = ${embed}\n`);
+  assert.ok(hasCode(gate(root), "E_EMBEDDED_CONFIG"));
+
+  const buildRoot = fixture(t);
+  const build = path.join(buildRoot, "crates/demo/build.rs");
+  fs.mkdirSync(path.dirname(build), { recursive: true });
+  fs.writeFileSync(build, 'fn main() { let _ = "config/generated/model-catalog.json"; }\n');
+  assert.ok(hasCode(gate(buildRoot), "E_EMBEDDED_CONFIG"));
+});
+
+test("I8 negative control: cap over canonical and alias/id collision", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.operator, "max_output_tokens_cap = 512", "max_output_tokens_cap = 99999");
+  assert.ok(hasCode(gate(root), "E_CAP_OVER_CAP"));
+
+  const aliasRoot = fixture(t);
+  replaceIn(aliasRoot, PATHS.models, '[aliases]\nchat = "openai/gpt-4o-mini"', '[aliases]\nopenrouter = "openai/gpt-4o-mini"\nchat = "openai/gpt-4o-mini"');
+  assert.ok(hasCode(gate(aliasRoot), "E_ALIAS_COLLISION"));
+});
+
+test("I9 negative control: prices in operator config and families in generated pricing", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.operator, "[defaults.budget]", "input_per_million = 0.15\n\n[defaults.budget]");
+  assert.ok(hasCode(gate(root), "E_SUBSTRING_PRICING"));
+
+  const pricingRoot = fixture(t);
+  const file = path.join(pricingRoot, PATHS.pricing);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("{\n", '{\n  "families": [],\n'));
+  assert.ok(hasCode(gate(pricingRoot), "E_SUBSTRING_PRICING"));
+});
+
+test("I10 negative control: unexplained removal in the plugin-format ledger", (t) => {
+  const root = fixture(t);
+  const file = path.join(root, PATHS.ledger);
+  const ledger = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  ledger.removed.push({ kind: "plugin_id", value: "phoenix.removed.without.migration" });
+  ledger.summary.removed_items = ledger.removed.length;
+  fs.writeFileSync(file, stableStringify(ledger));
+  assert.ok(hasCode(gate(root), "E_PLUGIN_FORMAT"));
+});
+
+test("the gate CLI exits 1 with an error code on a failing tree", (t) => {
+  const root = fixture(t);
+  replaceIn(root, PATHS.operator, 'eval_model = "chat"', 'eval_model = "missing"');
+  const cli = spawnSync(process.execPath, [GATE, root], { encoding: "utf8" });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /E_DEFAULT_UNRESOLVED/);
+});
+
+test("the strict TOML parser rejects duplicate keys and reads arrays/tables", () => {
+  const doc = parseToml(
+    'schema_version = 1\n[[items]]\nname = "a"\ntags = ["x", "y"]\nopt = { enabled = true }\n[[items]]\nname = "b"\n',
+    "sample.toml",
+  );
+  assert.deepEqual(doc.items, [
+    { name: "a", tags: ["x", "y"], opt: { enabled: true } },
+    { name: "b" },
+  ]);
+  assert.throws(() => parseToml('a = 1\na = 2\n', "dupe.toml"), /duplicate key a/);
+});

@@ -1,0 +1,47 @@
+#:schema ./schema/operator.schema.json
+# OPERATOR SELECTIONS template (architecture doc §3/§4.3) — copy to
+# $PHOENIX_HOME/operator.toml or .phoenix/operator.toml and edit there.
+# This file may POINT at models/providers and set caps/budgets/retries ONLY.
+# It deliberately contains NO prices, upstream wire names as identity,
+# authoritative context_window/max_output_tokens, base URLs or secret values.
+#   identity/cost/limits/capabilities -> config/models.toml
+#   one base url / env NAME           -> config/providers.toml
+#   secret VALUES                    -> .env (gitignored)
+# `eval_model`/`judge_model` must resolve to an alias in models.toml, a canonical
+# id, or a model declared inside the SAME profile (never a dangling pointer).
+
+schema_version = 1
+profile = "default"
+
+[defaults]
+default_provider = "openrouter"
+timeout_ms = 120000
+max_retries = 2
+retry_base_delay_ms = 500
+retry_max_delay_ms = 8000
+
+[defaults.budget]
+max_total_tokens = 200000
+max_cost_usd = 1.00
+max_steps = 40
+max_tool_calls = 80
+max_wall_clock_secs = 600
+
+[profiles.default]
+default_model = "chat"
+eval_model = "chat"
+judge_model = "chat"
+
+[profiles.default.models.fast]
+canonical_id = "openai/gpt-4o-mini"
+max_output_tokens_cap = 512
+tags = ["chat", "cheap"]
+
+[profiles.local]
+default_model = "local-chat"
+
+[profiles.local.models.local-chat]
+canonical_id = "qwen/qwen3.8-27b"
+provider = "ollama"
+max_output_tokens_cap = 4096
+tags = ["chat", "local"]

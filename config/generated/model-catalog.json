@@ -1,0 +1,288 @@
+{
+  "aliases": {
+    "chat": "openai/gpt-4o-mini",
+    "chat-fast": "anthropic/claude-haiku-4.5",
+    "nemotron": "nvidia/nemotron-3.5-lightning:free",
+    "nemotron-ultra": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "premium": "openai/gpt-5-pro",
+    "reasoning": "openai/o3",
+    "sonnet": "anthropic/claude-sonnet-4.5",
+    "vision": "google/gemini-2.5-pro"
+  },
+  "models": [
+    {
+      "canonical_id": "anthropic/claude-haiku-4.5",
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "input": 1,
+        "output": 5
+      },
+      "display_name": "Claude Haiku 4.5",
+      "enabled": true,
+      "max_output_tokens": 64000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "fast",
+        "cheap"
+      ],
+      "upstream_name": "anthropic/claude-haiku-4.5"
+    },
+    {
+      "canonical_id": "anthropic/claude-sonnet-4.5",
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "input": 3,
+        "output": 15
+      },
+      "display_name": "Claude Sonnet 4.5",
+      "enabled": true,
+      "max_output_tokens": 64000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision"
+      ],
+      "upstream_name": "anthropic/claude-sonnet-4.5"
+    },
+    {
+      "canonical_id": "google/gemini-2.5-pro",
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0.125,
+        "cache_write": 0,
+        "input": 1.25,
+        "output": 10
+      },
+      "display_name": "Gemini 2.5 Pro",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision"
+      ],
+      "upstream_name": "google/gemini-2.5-pro"
+    },
+    {
+      "canonical_id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Ultra free (OpenRouter)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning"
+      ],
+      "upstream_name": "nvidia/nemotron-3-ultra-550b-a55b:free"
+    },
+    {
+      "canonical_id": "nvidia/nemotron-3.5-lightning:free",
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Lightning free (OpenRouter)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-lightning:free"
+    },
+    {
+      "canonical_id": "openai/gpt-4o-mini",
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0.075,
+        "cache_write": 0,
+        "input": 0.15,
+        "output": 0.6
+      },
+      "display_name": "GPT-4o mini",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "vision",
+        "cheap"
+      ],
+      "upstream_name": "openai/gpt-4o-mini"
+    },
+    {
+      "canonical_id": "openai/gpt-5-pro",
+      "context_window": 400000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 15,
+        "output": 120
+      },
+      "display_name": "GPT-5 Pro",
+      "enabled": true,
+      "max_output_tokens": 272000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "reasoning",
+        "premium"
+      ],
+      "upstream_name": "openai/gpt-5-pro"
+    },
+    {
+      "canonical_id": "openai/o3",
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0.5,
+        "cache_write": 0,
+        "input": 2,
+        "output": 8
+      },
+      "display_name": "o3",
+      "enabled": true,
+      "max_output_tokens": 100000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "reasoning"
+      ],
+      "upstream_name": "openai/o3"
+    },
+    {
+      "canonical_id": "qwen/qwen3.8-27b",
+      "context_window": 65536,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen 3.8 27B (local Ollama)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "ollama",
+      "tags": [
+        "chat",
+        "free",
+        "local"
+      ],
+      "upstream_name": "Qwen3.8-27B"
+    }
+  ],
+  "providers": [
+    {
+      "aliases": [
+        "claude"
+      ],
+      "api": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.anthropic.com/v1",
+      "display_name": "Anthropic",
+      "enabled": true,
+      "id": "anthropic",
+      "wire_protocol": "anthropic"
+    },
+    {
+      "aliases": [
+        "google"
+      ],
+      "api": "gemini",
+      "api_key_env": "GEMINI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "display_name": "Google Gemini",
+      "enabled": true,
+      "id": "gemini",
+      "wire_protocol": "gemini"
+    },
+    {
+      "aliases": [
+        "local"
+      ],
+      "api": "ollama",
+      "auth_type": "none",
+      "base_url": "http://127.0.0.1:11434",
+      "display_name": "Ollama (local)",
+      "enabled": true,
+      "id": "ollama",
+      "wire_protocol": "ollama"
+    },
+    {
+      "aliases": [
+        "oai"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "OPENAI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.openai.com/v1",
+      "display_name": "OpenAI",
+      "enabled": true,
+      "id": "openai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "or"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://openrouter.ai/api/v1",
+      "display_name": "OpenRouter",
+      "enabled": true,
+      "id": "openrouter",
+      "models_url": "https://openrouter.ai/api/v1/models",
+      "timeout_ms": 120000,
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "zhipu"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "ZHIPU_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.z.ai/api/paas/v4",
+      "display_name": "Z.ai (OpenAI-compatible)",
+      "enabled": true,
+      "id": "zai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "zhipu-anthropic"
+      ],
+      "api": "anthropic",
+      "api_key_env": "ZHIPU_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.z.ai/api/anthropic",
+      "display_name": "Z.ai (Anthropic-compatible)",
+      "enabled": true,
+      "id": "zai-anthropic",
+      "wire_protocol": "anthropic"
+    }
+  ],
+  "schema_version": 1
+}

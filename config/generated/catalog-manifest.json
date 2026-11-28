@@ -1,0 +1,28 @@
+{
+  "generator": "scripts/generate-model-config.mjs",
+  "outputs": {
+    "config/generated/model-catalog.json": {
+      "alias_count": 8,
+      "bytes": 7147,
+      "model_count": 9,
+      "provider_count": 7,
+      "sha256": "8b4e0e49332d56ebb66b40ac191809a26d689975d94935794de953458fbd439c"
+    },
+    "config/generated/model-pricing.json": {
+      "bytes": 1033,
+      "model_count": 9,
+      "sha256": "4391d2e382de98b5773553893c996b56aaca0b4926d3665791a482926167d871"
+    }
+  },
+  "schema_version": 1,
+  "sources": {
+    "config/models.toml": {
+      "bytes": 5600,
+      "sha256": "399daa99e0e6b8ba3401b3665d9ece23dfd04bb9ca3cdfdb2587899882c25f98"
+    },
+    "config/providers.toml": {
+      "bytes": 2673,
+      "sha256": "8eddb74232499a5741a9f11ddfe856049ecfe3cb05494f57984be004b4c941e1"
+    }
+  }
+}

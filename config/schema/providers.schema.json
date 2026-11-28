@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phoenix.local/schema/providers.schema.json",
+  "title": "Phoenix provider authority (config/providers.toml)",
+  "description": "JSON Schema 2020-12 for the parsed TOML. One base URL and one optional env NAME per provider id; protocol variants are distinct ids.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "providers"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "providers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/provider" }
+    },
+    "shared_env": {
+      "type": "object",
+      "description": "Names intentionally shared by multiple providers; each value lists the exact provider ids that use the name.",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 2,
+        "uniqueItems": true,
+        "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" }
+      }
+    }
+  },
+  "$defs": {
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "display_name", "api", "wire_protocol", "base_url", "enabled"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "display_name": { "type": "string", "minLength": 1 },
+        "api": { "type": "string", "minLength": 1 },
+        "wire_protocol": {
+          "enum": ["openai_compatible", "anthropic", "gemini", "bedrock", "ollama"]
+        },
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^(https?://)[^\\s]+$",
+          "not": { "pattern": "/chat/completions/?$" },
+          "description": "Exactly one base URL; request paths are derived from wire_protocol."
+        },
+        "api_key_env": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+          ],
+          "description": "Environment variable NAME only; omitted/null means keyless."
+        },
+        "auth_type": {
+          "enum": ["api_key", "oauth_device_code", "oauth_external", "aws_sdk", "none"]
+        },
+        "aliases": { "type": "array", "items": { "type": "string" } },
+        "models_url": { "type": "string", "format": "uri" },
+        "timeout_ms": { "type": "integer", "minimum": 1 },
+        "enabled": { "type": "boolean" }
+      }
+    }
+  }
+}

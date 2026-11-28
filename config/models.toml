@@ -1,0 +1,223 @@
+#:schema ./schema/models.schema.json
+# AUTHORITY for model facts (architecture doc §3/§4.1, "one source per fact").
+#   - canonical_id, upstream_name, context_window, max_output_tokens, cost,
+#     capabilities and tiers are defined HERE and nowhere else.
+#   - generated/config JSON files are deterministic caches of this file; never edit them.
+#   - operator selections (config/operator/models.example.toml) may only POINT at
+#     ids here and apply caps that are <= the limits below.
+#   - adding a model = one [[models]] block + optional alias line; no Rust edit,
+#     no provider edit, no recompile. Validate with `node scripts/check-model-config.mjs`.
+# Prices are USD per 1,000,000 tokens. cache_write = 0.0 means "use the input
+# rate" (single documented policy), not "free".
+# NOTE: this is a representative set of real models from the current config,
+# not the full 8,874-id catalog (S1 scale-out happens in a later wave).
+
+schema_version = 1
+
+[[models]]
+canonical_id = "anthropic/claude-haiku-4.5"
+provider = "openrouter"
+upstream_name = "anthropic/claude-haiku-4.5"
+display_name = "Claude Haiku 4.5"
+context_window = 200000
+max_output_tokens = 64000
+tags = ["chat", "fast", "cheap"]
+enabled = true
+
+[models.cost_per_million]
+input = 1.0
+output = 5.0
+cache_read = 0.1
+cache_write = 1.25
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "anthropic/claude-sonnet-4.5"
+provider = "openrouter"
+upstream_name = "anthropic/claude-sonnet-4.5"
+display_name = "Claude Sonnet 4.5"
+context_window = 200000
+max_output_tokens = 64000
+tags = ["chat", "reasoning", "vision"]
+enabled = true
+
+[models.cost_per_million]
+input = 3.0
+output = 15.0
+cache_read = 0.3
+cache_write = 3.75
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "google/gemini-2.5-pro"
+provider = "openrouter"
+upstream_name = "google/gemini-2.5-pro"
+display_name = "Gemini 2.5 Pro"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision"]
+enabled = true
+
+[models.cost_per_million]
+input = 1.25
+output = 10.0
+cache_read = 0.125
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models.tiers]]
+above_input_tokens = 200000
+input = 2.5
+output = 15.0
+cache_read = 0.25
+
+[[models]]
+canonical_id = "nvidia/nemotron-3-ultra-550b-a55b:free"
+provider = "openrouter"
+upstream_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
+display_name = "Nemotron 3 Ultra free (OpenRouter)"
+context_window = 1000000
+max_output_tokens = 4096
+tags = ["chat", "free", "reasoning"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0
+output = 0.0
+cache_read = 0.0
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "nvidia/nemotron-3.5-lightning:free"
+provider = "openrouter"
+upstream_name = "nvidia/nemotron-3.5-lightning:free"
+display_name = "Nemotron 3.5 Lightning free (OpenRouter)"
+context_window = 1000000
+max_output_tokens = 4096
+tags = ["chat", "free", "reasoning"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0
+output = 0.0
+cache_read = 0.0
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "openai/gpt-4o-mini"
+provider = "openrouter"
+upstream_name = "openai/gpt-4o-mini"
+display_name = "GPT-4o mini"
+context_window = 128000
+max_output_tokens = 16384
+tags = ["chat", "vision", "cheap"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.15
+output = 0.60
+cache_read = 0.075
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "openai/gpt-5-pro"
+provider = "openrouter"
+upstream_name = "openai/gpt-5-pro"
+display_name = "GPT-5 Pro"
+context_window = 400000
+max_output_tokens = 272000
+tags = ["chat", "reasoning", "premium"]
+enabled = true
+
+[models.cost_per_million]
+input = 15.0
+output = 120.0
+cache_read = 0.0
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "openai/o3"
+provider = "openrouter"
+upstream_name = "openai/o3"
+display_name = "o3"
+context_window = 200000
+max_output_tokens = 100000
+tags = ["chat", "reasoning"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.0
+output = 8.0
+cache_read = 0.5
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+[[models]]
+canonical_id = "qwen/qwen3.8-27b"
+provider = "ollama"
+upstream_name = "Qwen3.8-27B"
+display_name = "Qwen 3.8 27B (local Ollama)"
+context_window = 65536
+max_output_tokens = 4096
+tags = ["chat", "free", "local"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0
+output = 0.0
+cache_read = 0.0
+cache_write = 0.0
+
+[[models.capabilities]]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+
+# Global Phoenix-local aliases. Keys are unique and MUST NOT equal a canonical
+# id or a provider id; values must resolve to a canonical id above. Aliases are
+# NOT pricing identities — resolve to canonical_id before looking up prices.
+[aliases]
+chat = "openai/gpt-4o-mini"
+chat-fast = "anthropic/claude-haiku-4.5"
+nemotron = "nvidia/nemotron-3.5-lightning:free"
+nemotron-ultra = "nvidia/nemotron-3-ultra-550b-a55b:free"
+premium = "openai/gpt-5-pro"
+reasoning = "openai/o3"
+sonnet = "anthropic/claude-sonnet-4.5"
+vision = "google/gemini-2.5-pro"
