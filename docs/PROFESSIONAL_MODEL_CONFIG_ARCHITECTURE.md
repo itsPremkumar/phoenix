@@ -256,6 +256,8 @@ Invalid candidate → **keep last-good**, set `LoadStatus::Rejected { issues, ke
 
 Registered once in composition: `context.register_service_key(&MODEL_CONFIG_SERVICE, Arc::new(handle))?`. Plugins call `ctx.service_key(&MODEL_CONFIG_SERVICE)` with `services.read`. The new `phoenix.config.models` plugin owns routes `/api/config/models` (GET) and `/api/config/models/reload` (POST), plus `health_check()` = Applied / Degraded(last-good) / NoConfig. All IDs/routes/services are added to `config/qa/plugin-format-ledger.json` (additive).
 
+**Plugin-relative config (Hermes addendum):** copy both halves of the Hermes seam — (a) a plugin-scoped `get_config`/`set_config` that may write **only** `plugins.entries.<id>.settings` (never arbitrary model/provider config), and (b) typed registrar methods that snapshot the previous registration and **lease** the slot so plugin unload restores it. This gives plugins safe local settings and replaceable provider slots without exposing a raw mutable global config handle. `ctx.llm` stays a lazy, trust-gated facade constructed per plugin id.
+
 ---
 
 ## 6. Authority map — one source per fact
