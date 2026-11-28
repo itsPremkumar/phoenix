@@ -13,6 +13,8 @@ phoenix-storage-core-repos = { workspace = true }
 phoenix-surreal-engine = { workspace = true }
 phoenix-storage-records = { workspace = true }
 phoenix-storage-schema = { workspace = true }
+phoenix-storage-backup = { workspace = true }
+phoenix-storage-artifacts = { workspace = true }
 phoenix-plugin-sdk.workspace = true
 axum.workspace = true
 tracing.workspace = true

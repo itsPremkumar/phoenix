@@ -88,15 +88,13 @@ pub fn validate_token_response(
     previous_refresh: Option<&str>,
 ) -> Result<ValidatedTokenFields, TokenFieldError> {
     let non_empty = |field: &str| -> Option<&str> {
-        json.get(field)
-            .and_then(Value::as_str)
-            .filter(|value| {
-                if options.trim_tokens {
-                    !value.trim().is_empty()
-                } else {
-                    !value.is_empty()
-                }
-            })
+        json.get(field).and_then(Value::as_str).filter(|value| {
+            if options.trim_tokens {
+                !value.trim().is_empty()
+            } else {
+                !value.is_empty()
+            }
+        })
     };
     let access = non_empty("access_token")
         .ok_or(TokenFieldError::AccessToken)?
@@ -154,11 +152,19 @@ mod tests {
             assert_eq!(fields.ttl_seconds, 3600.0);
 
             assert_eq!(
-                validate_token_response(&json!({"refresh_token": "r", "expires_in": 1}), options, Some("old")),
+                validate_token_response(
+                    &json!({"refresh_token": "r", "expires_in": 1}),
+                    options,
+                    Some("old")
+                ),
                 Err(TokenFieldError::AccessToken)
             );
             assert_eq!(
-                validate_token_response(&json!({"access_token": "a", "expires_in": 1}), options, Some("old")),
+                validate_token_response(
+                    &json!({"access_token": "a", "expires_in": 1}),
+                    options,
+                    Some("old")
+                ),
                 Err(TokenFieldError::RefreshToken),
                 "the strict flows never fall back to a previous refresh token"
             );

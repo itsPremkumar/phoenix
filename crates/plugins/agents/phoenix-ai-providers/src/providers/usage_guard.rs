@@ -25,12 +25,15 @@ const I32_MAX_U64: u64 = i32::MAX as u64;
 /// deliberately ignored; callers that need more keep their own list.
 fn canonical_from_fields(usage: &Value, fields: &[&str]) -> CanonicalUsage {
     let counter = |index: usize| {
-        fields.get(index).and_then(|name| usage.get(*name)).map(|value| {
-            let raw = value.as_u64().unwrap_or(0);
-            // Presence is what matters for the guard; saturate rather than
-            // turn a huge observation into an absent one.
-            i32::try_from(raw).unwrap_or(i32::MAX)
-        })
+        fields
+            .get(index)
+            .and_then(|name| usage.get(*name))
+            .map(|value| {
+                let raw = value.as_u64().unwrap_or(0);
+                // Presence is what matters for the guard; saturate rather than
+                // turn a huge observation into an absent one.
+                i32::try_from(raw).unwrap_or(i32::MAX)
+            })
     };
     CanonicalUsage {
         input_tokens: counter(0),

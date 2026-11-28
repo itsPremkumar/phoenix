@@ -26,7 +26,11 @@ const fn clamp_counter(value: u64) -> i32 {
 }
 
 const fn unclamp_counter(value: i32) -> u64 {
-    if value < 0 { 0 } else { value as u64 }
+    if value < 0 {
+        0
+    } else {
+        value as u64
+    }
 }
 
 /// Legacy `Usage` → canonical `Usage`.
@@ -93,7 +97,9 @@ fn stop_reason_from_canonical(reason: canonical::StopReason) -> StopReason {
     }
 }
 
-fn diagnostic_to_canonical(diagnostic: &AssistantMessageDiagnostic) -> canonical::AssistantMessageDiagnostic {
+fn diagnostic_to_canonical(
+    diagnostic: &AssistantMessageDiagnostic,
+) -> canonical::AssistantMessageDiagnostic {
     canonical::AssistantMessageDiagnostic {
         type_: diagnostic.type_.clone(),
         timestamp: diagnostic.timestamp,
@@ -313,15 +319,13 @@ pub fn event_to_canonical(event: &AssistantMessageEvent) -> canonical::Assistant
             },
             message: message_to_canonical(message),
         },
-        AssistantMessageEvent::Error { reason, error } => {
-            canonical::AssistantMessageEvent::Error {
-                reason: match reason {
-                    ErrorStopReason::Aborted => canonical::ErrorStopReason::Aborted,
-                    ErrorStopReason::Error => canonical::ErrorStopReason::Error,
-                },
-                error: message_to_canonical(error),
-            }
-        }
+        AssistantMessageEvent::Error { reason, error } => canonical::AssistantMessageEvent::Error {
+            reason: match reason {
+                ErrorStopReason::Aborted => canonical::ErrorStopReason::Aborted,
+                ErrorStopReason::Error => canonical::ErrorStopReason::Error,
+            },
+            error: message_to_canonical(error),
+        },
     }
 }
 
@@ -413,25 +417,21 @@ pub fn event_from_canonical(event: &canonical::AssistantMessageEvent) -> Assista
             },
             partial: message_from_canonical(partial),
         },
-        canonical::AssistantMessageEvent::Done { reason, message } => {
-            AssistantMessageEvent::Done {
-                reason: match reason {
-                    canonical::DoneStopReason::Stop => DoneStopReason::Stop,
-                    canonical::DoneStopReason::Length => DoneStopReason::Length,
-                    canonical::DoneStopReason::ToolUse => DoneStopReason::ToolUse,
-                },
-                message: message_from_canonical(message),
-            }
-        }
-        canonical::AssistantMessageEvent::Error { reason, error } => {
-            AssistantMessageEvent::Error {
-                reason: match reason {
-                    canonical::ErrorStopReason::Aborted => ErrorStopReason::Aborted,
-                    canonical::ErrorStopReason::Error => ErrorStopReason::Error,
-                },
-                error: message_from_canonical(error),
-            }
-        }
+        canonical::AssistantMessageEvent::Done { reason, message } => AssistantMessageEvent::Done {
+            reason: match reason {
+                canonical::DoneStopReason::Stop => DoneStopReason::Stop,
+                canonical::DoneStopReason::Length => DoneStopReason::Length,
+                canonical::DoneStopReason::ToolUse => DoneStopReason::ToolUse,
+            },
+            message: message_from_canonical(message),
+        },
+        canonical::AssistantMessageEvent::Error { reason, error } => AssistantMessageEvent::Error {
+            reason: match reason {
+                canonical::ErrorStopReason::Aborted => ErrorStopReason::Aborted,
+                canonical::ErrorStopReason::Error => ErrorStopReason::Error,
+            },
+            error: message_from_canonical(error),
+        },
     }
 }
 
@@ -439,7 +439,9 @@ pub fn event_from_canonical(event: &canonical::AssistantMessageEvent) -> Assista
 /// legacy producer. Terminal events are forwarded first and close the
 /// canonical stream in exactly the same position.
 #[must_use]
-pub fn upgrade_stream(legacy: AssistantMessageEventStream) -> canonical::AssistantMessageEventStream {
+pub fn upgrade_stream(
+    legacy: AssistantMessageEventStream,
+) -> canonical::AssistantMessageEventStream {
     let (writer, upgraded) = canonical::create_assistant_message_event_stream();
     tokio::spawn(async move {
         let mut legacy = legacy;
@@ -574,7 +576,10 @@ mod tests {
             let back = event_from_canonical(&canonical);
             assert_eq!(back.event_type(), expected_type);
             assert_eq!(back.content_index(), event.content_index());
-            assert_eq!(back.delta().map(str::to_string), event.delta().map(str::to_string));
+            assert_eq!(
+                back.delta().map(str::to_string),
+                event.delta().map(str::to_string)
+            );
         }
     }
 

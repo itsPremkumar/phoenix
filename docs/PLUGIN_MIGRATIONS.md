@@ -29,3 +29,46 @@ old-to-new rename; the gate matches the left-hand side against the ledger.
 |---|---|---|---|---|
 
 _No migrations are registered yet. The table is intentionally empty._
+
+## Mirror retirement notes (W3 / M1-M5)
+
+A mirror under `tests/cfg` is retired only through the M1-M5 triage emitted by
+`scripts/qa-mirror-manifest.ps1` into `config/qa/mirror-triage.json`. That file
+carries a `staged_plan` with `status: PLAN_ONLY` and `deletions_executed: 0`.
+Mirror rows are additive documentation: they do not change the plugin-surface
+ledger gate, whose `Kind` values stay `plugin_id`, `route`, `tool`, `service` or
+`health_endpoint`.
+
+### Mirror-note schema
+
+| Column | Required | Meaning |
+|---|---|---|
+| Mirror | yes | Exact `tests/cfg/...` path from `mirror-triage.json` |
+| Triage class | yes | `M1` duplicate, `M2` unique/source-exists, `M3` unique/stale-source, `M4` zero tests, `M5` drift-allowlisted fixture |
+| Replacement / coverage pointer | yes | Wired `[[test]]` target, source-inline test or canonical test that now covers the case |
+| Stage | yes | Triage class plus master-plan stage, for example `M3/S3` |
+| Evidence | yes | `mirror-triage.json` decision; for M4 the symbol-usage command output; for all classes a CI run of the wired target |
+| Allowlist update | yes for M5 | Exact `scripts/check-endpoint-drift.ps1` allowlist entry kept/removed in the same PR; `n/a` for M1-M4 |
+
+Rules for retirement rows:
+
+1. **M1** - delete only when every test name from the mirror exists in a wired
+   target; name that target in Replacement.
+2. **M2** - add the exact `[[test]]` entry from `staged_plan.m2_test_targets`
+   first, regenerate from the recorded header source, then re-run triage until
+   the mirror is M1.
+3. **M3** - port unique tests into source-inline tests, or retire the mirror and
+   point to the canonical coverage.
+4. **M4** - run `staged_plan.m4_symbol_check_commands`; delete only when there
+   are zero call sites outside the mirror.
+5. **M5** - keep the endpoint-drift allowlist entry; if the fixture is retired
+   in the same PR, update `scripts/check-endpoint-drift.ps1` in that PR and
+   record the new coverage pointer here.
+
+### Mirror retirement register
+
+| Mirror | Triage class | Replacement / coverage pointer | Stage | Evidence | Allowlist update |
+|---|---|---|---|---|---|
+
+_No mirror is retired in this change: the triage output is a staged plan, not a
+deletion list._
