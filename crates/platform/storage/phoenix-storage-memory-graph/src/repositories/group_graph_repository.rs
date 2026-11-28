@@ -8,6 +8,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
+use phoenix_storage_contracts::contracts::group_graph_repository::GroupGraphAdminRepository;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::SurrealEngine;
@@ -438,6 +439,131 @@ impl SurrealGroupGraphRepository {
     }
 }
 
+/// Installation-wide group/message bodies. They are deliberately kept as
+/// inherent methods so the only public route to them is the capability-gated
+/// `GroupGraphAdminRepository`; the owner-scoped `GroupGraphRepository` bound
+/// into normal plugin stores cannot reach them.
+impl SurrealGroupGraphRepository {
+    /// Installation-level lookup only. Never use this on a request path with a
+    /// principal: it matches a name across every owner. Use
+    /// `get_group_by_name_for_owner` for tenant-scoped callers.
+    async fn get_group_by_name_unscoped(&self, name: &str) -> Result<Option<GroupRow>> {
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE name = $name LIMIT 1;",
+                vec![("name", crate::engine::value(name.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(GroupRecord::into_row))
+    }
+
+    async fn list_groups_unscoped(
+        &self,
+        parent_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<GroupRow>> {
+        let limit = limit.min(10_000) as i64;
+        let rows: Vec<GroupRecord> = match parent_id {
+            Some(parent) => self.engine.query_with(
+                "SELECT * FROM phoenix_group WHERE parent_id = $parent ORDER BY created_at ASC LIMIT $limit;",
+                vec![("parent", crate::engine::value(parent.to_owned())), ("limit", crate::engine::value(limit))],
+            ).await.map_err(Self::storage)?,
+            None => self.engine.query_with(
+                "SELECT * FROM phoenix_group WHERE parent_id IS NONE ORDER BY created_at ASC LIMIT $limit;",
+                vec![("limit", crate::engine::value(limit))],
+            ).await.map_err(Self::storage)?,
+        };
+        Ok(rows.into_iter().map(GroupRecord::into_row).collect())
+    }
+
+    async fn get_group_message_unscoped(&self, id: &str) -> Result<Option<GroupMessageRow>> {
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "SELECT * FROM agent_message WHERE record_id = $id LIMIT 1;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(Self::message_row))
+    }
+
+    async fn update_group_message_content_unscoped(
+        &self,
+        id: &str,
+        content: &str,
+    ) -> Result<bool> {
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "UPDATE agent_message SET content = $content WHERE record_id = $id RETURN AFTER;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("content", crate::engine::value(content.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn update_group_message_unscoped(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+    ) -> Result<bool> {
+        let Some(mut row) = self.get_group_message_unscoped(id).await? else {
+            return Ok(false);
+        };
+        if let Some(status) = status {
+            row.status = status.to_owned();
+        }
+        if let Some(pinned) = pinned {
+            row.pinned = pinned;
+        }
+        if let Some(Some(read_at)) = read_at {
+            row.read_at = Some(read_at);
+        }
+        let owner = self.message_owner(&row.group_id).await?;
+        self.write_message(&row, &owner).await?;
+        Ok(true)
+    }
+
+    async fn delete_group_message_unscoped(&self, id: &str) -> Result<bool> {
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "DELETE agent_message WHERE record_id = $id RETURN BEFORE;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        for domain in ["reaction", "read"] {
+            let rows: Vec<GroupDocument> = self.engine.query_with(
+                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
+                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
+            ).await.map_err(Self::storage)?;
+            let _ = rows;
+        }
+        let _: Vec<RelayRecord> = self
+            .engine
+            .query_with(
+                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
+                vec![("message", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(true)
+    }
+}
+
 #[async_trait]
 impl GroupGraphRepository for SurrealGroupGraphRepository {
     /// Owner-scoped name lookup. Request handlers must use this variant; the
@@ -478,21 +604,6 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
-    /// Installation-level lookup only. Never use this on a request path with a
-    /// principal: it matches a name across every owner. Use
-    /// `get_group_by_name_for_owner` for tenant-scoped callers.
-    async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
-        let rows: Vec<GroupRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM phoenix_group WHERE name = $name LIMIT 1;",
-                vec![("name", crate::engine::value(name.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
-        Ok(rows.into_iter().next().map(GroupRecord::into_row))
-    }
-
     async fn insert_group(&self, group: &GroupRow) -> Result<()> {
         let record = GroupRecord {
             id: RecordId::new("phoenix_group", group.id.as_str()),
@@ -516,21 +627,6 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             .await
             .map_err(Self::storage)?;
         Ok(())
-    }
-
-    async fn list_groups(&self, parent_id: Option<&str>, limit: usize) -> Result<Vec<GroupRow>> {
-        let limit = limit.min(10_000) as i64;
-        let rows: Vec<GroupRecord> = match parent_id {
-            Some(parent) => self.engine.query_with(
-                "SELECT * FROM phoenix_group WHERE parent_id = $parent ORDER BY created_at ASC LIMIT $limit;",
-                vec![("parent", crate::engine::value(parent.to_owned())), ("limit", crate::engine::value(limit))],
-            ).await.map_err(Self::storage)?,
-            None => self.engine.query_with(
-                "SELECT * FROM phoenix_group WHERE parent_id IS NONE ORDER BY created_at ASC LIMIT $limit;",
-                vec![("limit", crate::engine::value(limit))],
-            ).await.map_err(Self::storage)?,
-        };
-        Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
     async fn list_groups_by_project(&self, project_id: &str) -> Result<Vec<GroupRow>> {
@@ -661,7 +757,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let mut frontier = vec![id.to_owned()];
         for _ in 0..64 {
             let Some(parent) = frontier.pop() else { break };
-            let children = self.list_groups(Some(&parent), 1000).await?;
+            let children = self.list_groups_unscoped(Some(&parent), 1000).await?;
             frontier.extend(children.iter().map(|row| row.id.clone()));
             output.extend(children);
         }
@@ -770,87 +866,6 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::message_row).collect())
-    }
-
-    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> {
-        let rows: Vec<MessageDocument> = self
-            .engine
-            .query_with(
-                "SELECT * FROM agent_message WHERE record_id = $id LIMIT 1;",
-                vec![("id", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
-        Ok(rows.into_iter().next().map(Self::message_row))
-    }
-
-    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
-        let rows: Vec<MessageDocument> = self
-            .engine
-            .query_with(
-                "UPDATE agent_message SET content = $content WHERE record_id = $id RETURN AFTER;",
-                vec![
-                    ("id", crate::engine::value(id.to_owned())),
-                    ("content", crate::engine::value(content.to_owned())),
-                ],
-            )
-            .await
-            .map_err(Self::storage)?;
-        Ok(!rows.is_empty())
-    }
-
-    async fn update_group_message(
-        &self,
-        id: &str,
-        status: Option<&str>,
-        pinned: Option<bool>,
-        read_at: Option<Option<String>>,
-    ) -> Result<bool> {
-        let Some(mut row) = self.get_group_message(id).await? else {
-            return Ok(false);
-        };
-        if let Some(status) = status {
-            row.status = status.to_owned();
-        }
-        if let Some(pinned) = pinned {
-            row.pinned = pinned;
-        }
-        if let Some(Some(read_at)) = read_at {
-            row.read_at = Some(read_at);
-        }
-        let owner = self.message_owner(&row.group_id).await?;
-        self.write_message(&row, &owner).await?;
-        Ok(true)
-    }
-
-    async fn delete_group_message(&self, id: &str) -> Result<bool> {
-        let rows: Vec<MessageDocument> = self
-            .engine
-            .query_with(
-                "DELETE agent_message WHERE record_id = $id RETURN BEFORE;",
-                vec![("id", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
-        if rows.is_empty() {
-            return Ok(false);
-        }
-        for domain in ["reaction", "read"] {
-            let rows: Vec<GroupDocument> = self.engine.query_with(
-                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
-                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
-            ).await.map_err(Self::storage)?;
-            let _ = rows;
-        }
-        let _: Vec<RelayRecord> = self
-            .engine
-            .query_with(
-                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
-                vec![("message", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
-        Ok(true)
     }
 
     async fn get_group_message_for_owner(
@@ -1617,6 +1632,44 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 }
 
+/// Installation-wide surface. Binding this trait is only permitted for callers
+/// holding the `storage.admin.unscoped` capability; the bodies are the exact
+/// pre-split implementations, kept as inherent methods above and unchanged.
+#[async_trait]
+#[allow(deprecated)]
+impl GroupGraphAdminRepository for SurrealGroupGraphRepository {
+    async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
+        self.get_group_by_name_unscoped(name).await
+    }
+
+    async fn list_groups(&self, parent_id: Option<&str>, limit: usize) -> Result<Vec<GroupRow>> {
+        self.list_groups_unscoped(parent_id, limit).await
+    }
+
+    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> {
+        self.get_group_message_unscoped(id).await
+    }
+
+    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
+        self.update_group_message_content_unscoped(id, content).await
+    }
+
+    async fn update_group_message(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+    ) -> Result<bool> {
+        self.update_group_message_unscoped(id, status, pinned, read_at)
+            .await
+    }
+
+    async fn delete_group_message(&self, id: &str) -> Result<bool> {
+        self.delete_group_message_unscoped(id).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1643,6 +1696,132 @@ mod tests {
             .content(row)
             .await
             .unwrap();
+    }
+
+    async fn seed_group_for_owner(engine: &SurrealEngine, id: &str, owner: &str, name: &str) {
+        let row = GroupRecord {
+            id: RecordId::new("phoenix_group", id),
+            record_id: id.to_owned(),
+            name: name.to_owned(),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: Some(owner.to_owned()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        };
+        let _: Option<GroupRecord> = engine
+            .db()
+            .create(RecordId::new("phoenix_group", id))
+            .content(row)
+            .await
+            .unwrap();
+    }
+
+    /// Two-owner regression: a message owned by `owner-a` is invisible and
+    /// immutable to `owner-b`, while every `*_for_owner` variant succeeds for
+    /// the real owner. The installation-wide trait is checked separately.
+    #[tokio::test]
+    async fn wrong_owner_cannot_get_update_or_delete_another_owners_message() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        seed_group_for_owner(&engine, "alice-group", "owner-a", "shared-room").await;
+        seed_group_for_owner(&engine, "bob-group", "owner-b", "shared-room").await;
+        let message = GroupMessageRow {
+            id: "message-1".into(),
+            group_id: "alice-group".into(),
+            from_bot: "alice-bot".into(),
+            to_bot: None,
+            kind: "note".into(),
+            content: "private".into(),
+            payload: "{}".into(),
+            correlation_id: None,
+            reply_to: None,
+            status: "unread".into(),
+            pinned: false,
+            read_at: None,
+            acked_at: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        repository.insert_group_message(&message).await.unwrap();
+
+        // Wrong owner: read, both update forms and delete all refuse the row.
+        assert!(repository
+            .get_group_message_for_owner("message-1", "owner-b", None)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(!repository
+            .update_group_message_content_for_owner("message-1", "tampered", "owner-b", None)
+            .await
+            .unwrap());
+        assert!(!repository
+            .update_group_message_for_owner(
+                "message-1",
+                None,
+                Some(true),
+                None,
+                "owner-b",
+                None,
+            )
+            .await
+            .unwrap());
+        assert!(!repository
+            .delete_group_message_for_owner("message-1", "owner-b", None)
+            .await
+            .unwrap());
+
+        // Owner-scoped variants succeed and see the untouched row.
+        let owned = repository
+            .get_group_message_for_owner("message-1", "owner-a", None)
+            .await
+            .unwrap()
+            .expect("owner-a can read its own message");
+        assert_eq!(owned.content, "private");
+        assert!(repository
+            .update_group_message_content_for_owner("message-1", "edited", "owner-a", None)
+            .await
+            .unwrap());
+        assert!(repository
+            .update_group_message_for_owner(
+                "message-1",
+                None,
+                Some(true),
+                None,
+                "owner-a",
+                None,
+            )
+            .await
+            .unwrap());
+        let edited = repository
+            .get_group_message_for_owner("message-1", "owner-a", None)
+            .await
+            .unwrap()
+            .expect("owner-a still sees its own message");
+        assert_eq!(edited.content, "edited");
+        assert!(edited.pinned);
+
+        // The capability-gated admin trait still delegates to the original
+        // installation-wide implementation.
+        #[allow(deprecated)]
+        let global = GroupGraphAdminRepository::get_group_message(&repository, "message-1")
+            .await
+            .unwrap()
+            .expect("admin binding can read across owners");
+        assert_eq!(global.content, "edited");
+
+        assert!(repository
+            .delete_group_message_for_owner("message-1", "owner-a", None)
+            .await
+            .unwrap());
+        assert!(repository
+            .get_group_message_for_owner("message-1", "owner-a", None)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -1749,5 +1928,12 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+        // The installation-wide lookup is preserved, but only reachable through
+        // the explicit capability-gated admin binding.
+        #[allow(deprecated)]
+        let global = GroupGraphAdminRepository::get_group_by_name(&repository, "shared-room")
+            .await
+            .unwrap();
+        assert!(global.is_some());
     }
 }

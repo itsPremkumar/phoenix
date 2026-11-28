@@ -60,6 +60,11 @@ pub type CouncilRegistry = std::sync::Arc<tokio::sync::RwLock<BTreeMap<String, V
 pub const DISCOVERY_PORT: u16 = 8743;
 pub const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
+/// Capability that unlocks installation-wide (unscoped) storage traits such as
+/// `phoenix_storage_surrealdb::group_graph_repository::GroupGraphAdminRepository`.
+/// Normal plugin stores bind owner-scoped traits only.
+pub const STORAGE_ADMIN_UNSCOPED_CAPABILITY: &str = "storage.admin.unscoped";
+
 #[derive(Default)]
 pub struct PeerDiscoveryRuntime {
     pub enabled: AtomicBool,

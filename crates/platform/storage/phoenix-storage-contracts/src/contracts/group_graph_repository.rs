@@ -8,29 +8,27 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::Result;
 
+/// Owner-scoped group graph surface bound to normal (plugin-facing) stores.
+///
+/// Installation-wide lookups and message mutations are deliberately *not* part
+/// of this trait: they live in [`GroupGraphAdminRepository`], which is only
+/// bound for callers holding the `storage.admin.unscoped` capability.
 #[async_trait]
 pub trait GroupGraphRepository: Send + Sync {
+    /// Owner-scoped name lookup is REQUIRED, with no default implementation.
+    /// A default that forwards to an installation-wide lookup and filters the
+    /// result reintroduces cross-tenant reads for every implementor that
+    /// forgets to override it (S-08). Typed repositories must filter by
+    /// `owner_id` in the query itself.
     async fn get_group_by_name_for_owner(
         &self,
         name: &str,
         owner_id: &str,
-    ) -> Result<Option<GroupRow>> {
-        let Some(group) = self.get_group_by_name(name).await? else {
-            return Ok(None);
-        };
-        Ok((group.owner_id.as_deref() == Some(owner_id)).then_some(group))
-    }
-    async fn list_groups_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<GroupRow>> {
-        Ok(self
-            .list_groups(None, limit)
-            .await?
-            .into_iter()
-            .filter(|group| group.owner_id.as_deref() == Some(owner_id))
-            .collect())
-    }
+    ) -> Result<Option<GroupRow>>;
+    /// Owner-scoped listing is REQUIRED for the same reason: a forward-and-
+    /// filter default cannot be used as a safe fallback on a request path.
+    async fn list_groups_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<GroupRow>>;
     async fn insert_group(&self, group: &GroupRow) -> Result<()>;
-    async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>>;
-    async fn list_groups(&self, parent_id: Option<&str>, limit: usize) -> Result<Vec<GroupRow>>;
     async fn list_groups_by_project(&self, project_id: &str) -> Result<Vec<GroupRow>>;
     async fn update_group(
         &self,
@@ -62,16 +60,6 @@ pub trait GroupGraphRepository: Send + Sync {
         group_id: &str,
         limit: usize,
     ) -> Result<Vec<GroupMessageRow>>;
-    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>>;
-    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool>;
-    async fn update_group_message(
-        &self,
-        id: &str,
-        status: Option<&str>,
-        pinned: Option<bool>,
-        read_at: Option<Option<String>>,
-    ) -> Result<bool>;
-    async fn delete_group_message(&self, id: &str) -> Result<bool>;
 
     /// Owner-scoped message operations are REQUIRED, with no default shim.
     /// A default that discards `owner_id`/`bot_name` and forwards to an
@@ -198,4 +186,49 @@ pub trait GroupGraphRepository: Send + Sync {
         to_group_id: &str,
         max_hops: usize,
     ) -> Result<GroupRelayRow>;
+}
+
+/// Installation-wide group/message operations extracted from
+/// [`GroupGraphRepository`]. Every method here bypasses `owner_id`, so this
+/// trait must only be bound for callers holding the `storage.admin.unscoped`
+/// capability; normal plugin stores bind [`GroupGraphRepository`] instead and
+/// therefore cannot reach any of these methods.
+#[async_trait]
+pub trait GroupGraphAdminRepository: Send + Sync {
+    /// Installation-wide lookup; matches a name across every owner.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::get_group_by_name_for_owner on request paths"
+    )]
+    async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>>;
+    /// Installation-wide listing; does not filter by owner.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::list_groups_for_owner on request paths"
+    )]
+    async fn list_groups(&self, parent_id: Option<&str>, limit: usize) -> Result<Vec<GroupRow>>;
+    /// Installation-wide message read; no owner or membership check.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::get_group_message_for_owner on request paths"
+    )]
+    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>>;
+    /// Installation-wide content edit; no owner or membership check.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::update_group_message_content_for_owner on request paths"
+    )]
+    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool>;
+    /// Installation-wide message update; no owner or membership check.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::update_group_message_for_owner on request paths"
+    )]
+    async fn update_group_message(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+    ) -> Result<bool>;
+    /// Installation-wide message delete; no owner or membership check.
+    #[deprecated(
+        note = "requires capability `storage.admin.unscoped`; use GroupGraphRepository::delete_group_message_for_owner on request paths"
+    )]
+    async fn delete_group_message(&self, id: &str) -> Result<bool>;
 }

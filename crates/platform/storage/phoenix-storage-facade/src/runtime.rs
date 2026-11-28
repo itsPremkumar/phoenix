@@ -111,6 +111,21 @@ pub struct SurrealRepositories {
 }
 
 impl SurrealRepositories {
+    /// Plugin-facing binding: only the owner-scoped group graph trait is
+    /// exposed. Installation-wide operations were moved to
+    /// `GroupGraphAdminRepository`, which is a separate capability-gated
+    /// surface (`storage.admin.unscoped`) and is never bound here.
+    ///
+    /// ```compile_fail
+    /// use std::sync::Arc;
+    /// use phoenix_storage_facade::GroupGraphRepository;
+    ///
+    /// fn unscoped_is_unreachable(repo: &Arc<dyn GroupGraphRepository>) {
+    ///     // No such method on the owner-scoped trait; it requires the admin
+    ///     // capability and its own trait object.
+    ///     let _ = repo.get_group_by_name("room");
+    /// }
+    /// ```
     pub fn storage_contracts(&self) -> crate::Repositories {
         crate::Repositories {
             engine: self.engine.clone(),
@@ -566,6 +581,39 @@ mod tests {
         ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow, NotificationRepository,
         OperationsRepository,
     };
+    use std::any::{Any, TypeId};
+
+    /// A normal plugin store receives only `Arc<dyn GroupGraphRepository>`.
+    /// The admin trait is a distinct type, so none of its installation-wide
+    /// methods can be called without explicitly binding it after checking the
+    /// `storage.admin.unscoped` capability.
+    #[tokio::test]
+    async fn normal_plugin_store_never_binds_the_unscoped_group_graph_trait() {
+        let repositories = SurrealRepositories::open_in_memory("owner-a")
+            .await
+            .expect("repositories open over one in-memory database");
+        let store = repositories.store_for_owner("owner-a");
+        let normal: Arc<dyn GroupGraphRepository> = store.repositories().group_graph.clone();
+
+        assert_eq!(
+            normal.type_id(),
+            TypeId::of::<Arc<dyn GroupGraphRepository>>()
+        );
+        assert_ne!(
+            TypeId::of::<Arc<dyn GroupGraphRepository>>(),
+            TypeId::of::<
+                Arc<
+                    dyn phoenix_storage_contracts::contracts::group_graph_repository::GroupGraphAdminRepository,
+                >,
+            >()
+        );
+        // The owner-scoped binding remains usable on the normal store path.
+        assert!(normal
+            .list_groups_for_owner("owner-a", 10)
+            .await
+            .expect("owner-scoped listing is available")
+            .is_empty());
+    }
 
     #[tokio::test]
     async fn surreal_expert_catalog_round_trips_ordered_configuration() {
