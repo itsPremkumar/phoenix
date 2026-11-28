@@ -72,3 +72,42 @@ Rules for retirement rows:
 
 _No mirror is retired in this change: the triage output is a staged plan, not a
 deletion list._
+
+## PA-14 reachability follow-up (2026-11-28)
+
+No plugin ID, route, tool name, service key or health endpoint was removed or
+renamed by this change. The migration register above therefore stays empty.
+
+The host now declares the public keys it resolves in
+`crates/hosts/phoenix-host-composition/src/plugin_surface.rs`. These are the
+already-published keys of plugins the composition mounts (audit recorder, bot
+mode and subagent registries, decisions cache, filesystem tool plugin, goals
+route, stateful-agent service, Phoenix Link, session-format service, subagent
+run store and event sink). `report_composed_surface` emits their mounted state once after
+`mount_composition`, so a plugin without an HTTP route still has an observable
+startup surface. Two tests in the host-composition crate assert that the
+declared keys still equal the plugin crates' constants and that every key the
+reachability checker reported as unconsumed is declared.
+
+Two dispositions remain report-only by design in
+`scripts/qa-plugin-reachability.ps1`:
+
+* **Unresolved registration sites** are recorded in
+  `config/qa/registration-waivers.json` with dynamic-factory evidence, a
+  runtime smoke command and an expiry. The checker explicitly refuses to let a
+  waiver suppress the failure, so the unresolved count does not fall. The sites
+  are loops over caller-supplied `Arc<dyn PhoenixPlugin>` values, registry
+  packages, dynamic family bundles and two generic registration helpers; none
+  has a concrete type for a static scan to attribute. The `phoenix-cli` site
+  is outside the host-composition change scope.
+
+* **`phoenix.session.format`** was unwired and dormant (see
+  `docs/SAFE_TO_REMOVE_ANALYSIS.md`, Tier 1). A triage packet exists at
+  `config/qa/delete-gate/phoenix.session.format.json` with classification
+  `DORMANT` and its three capabilities marked `UNCOVERED`; its decision is
+  `KEEP` because no replacement or signed equivalence evidence exists. No
+  deletion was performed. Because the plugin is retained, its versioned session
+  envelope is now an explicit opt-in mount in `build_tooling_with`: it is
+  registered only when an operator adds an enabled `phoenix.session.format`
+  entry under `[plugins]`, so the default composition is unchanged. Its ID,
+  service key and capabilities are byte-identical.

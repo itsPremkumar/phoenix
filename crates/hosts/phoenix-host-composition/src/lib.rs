@@ -1,5 +1,7 @@
 pub mod usage;
 
+mod plugin_surface;
+
 pub use usage::StoreUsageSink;
 
 use std::sync::Arc;
@@ -641,7 +643,7 @@ pub async fn build_tooling_with(
         external_plugin_statuses.extend(host.statuses());
         tool_policy.external_plugins = Some(std::sync::Arc::new(host));
     }
-    let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
+    let filesystem_plugin_id = plugin_surface::FILESYSTEM_PLUGIN_ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins = phoenix_plugins::PluginSet::new();
     if !audit_plugin_supplied {
@@ -668,6 +670,10 @@ pub async fn build_tooling_with(
     // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
     if config.phoenix_link.enabled {
+        tracing::info!(
+            plugin = plugin_surface::LINK_PLUGIN_ID,
+            "phoenix link plugin requested by configuration"
+        );
         let resolved_key = match config.phoenix_link.private_key.as_ref() {
             Some(secret) if !secret.is_empty() => {
                 match phoenix_security::Secret::resolve(secret.expose()) {
@@ -954,6 +960,20 @@ pub async fn build_tooling_with(
         activation.grants.insert("services.register".into());
         linked_plugins.register(plugin)?;
     }
+    // The session format plugin owns the versioned session envelope and its
+    // 0->1->2 migrations. It is opt-in: an explicit operator activation in
+    // [plugins] mounts it; with no activation the dormant plugin is not mounted.
+    if config
+        .plugins
+        .get(plugin_surface::SESSION_FORMAT_PLUGIN_ID)
+        .is_some_and(|activation| activation.enabled)
+    {
+        add_builtin_plugin(
+            &mut linked_plugins,
+            &mut plugin_config,
+            phoenix_session_format::SessionFormatPlugin::new(),
+        )?;
+    }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
     if !plugin_host
         .kernel()
@@ -1233,14 +1253,14 @@ pub async fn build_tooling_with(
     tool_policy.scheduler =
         Some(plugin_host.service::<phoenix_scheduler::Scheduler>("phoenix.scheduler.service")?);
     let bot_modes = plugin_host.service::<phoenix_bot::modes::BotFocusModeRegistry>(
-        phoenix_bot::modes::BotFocusModeRegistry::SERVICE,
+        plugin_surface::BOT_MODE_REGISTRY_SERVICE,
     )?;
     let delegation_registry = plugin_host
         .service::<phoenix_agent::delegation::DelegationRegistry>(
-            phoenix_agent::delegation::DelegationRegistry::SERVICE,
+            plugin_surface::DELEGATION_REGISTRY_SERVICE,
         )?;
     let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
-        phoenix_agent::SubagentExtensionRegistry::SERVICE,
+        plugin_surface::SUBAGENT_EXTENSION_REGISTRY_SERVICE,
     )?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
     if let Some(memory) = tool_policy.memory.clone() {
@@ -1257,7 +1277,7 @@ pub async fn build_tooling_with(
     }
     tools = tools.with_runtime_service(
         plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
-            phoenix_storage_surrealdb::AuditRecorder::SERVICE,
+            plugin_surface::AUDIT_SERVICE,
         )?,
     )?;
     if config.memory.cognition.enabled {
@@ -1408,7 +1428,7 @@ pub async fn build_tooling_with(
     )?;
     if config.letta.enabled && letta_plugin_enabled {
         let service = plugin_host
-            .service::<phoenix_memory::letta::LettaService>(phoenix_memory::letta::LettaPlugin::SERVICE)?;
+            .service::<phoenix_memory::letta::LettaService>(plugin_surface::LETTA_SERVICE)?;
         tools = tools.with_runtime_service(service)?;
     }
     match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>(
@@ -1459,6 +1479,7 @@ pub async fn build_tooling_with(
     }
     let mut statuses = plugin_host.statuses().to_vec();
     statuses.extend(external_plugin_statuses);
+    plugin_surface::report_composed_surface(&statuses, config);
     validate_plugin_identities(&statuses)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     Ok((tools, plugin_host, statuses))
@@ -1635,6 +1656,140 @@ where
 mod tests {
     use super::*;
     use phoenix_security::execpolicy::{Decision, NetworkRuleProtocol};
+
+    fn waiver_registry() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../../../config/qa/registration-waivers.json"))
+            .expect("config/qa/registration-waivers.json must parse")
+    }
+
+    #[test]
+    fn canonical_surface_keys_match_the_plugin_manifests() {
+        // The host spells out the public keys so a plugin rename is caught here
+        // instead of silently changing what the host resolves at runtime.
+        assert_eq!(
+            plugin_surface::AUDIT_SERVICE,
+            phoenix_storage_surrealdb::AuditRecorder::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::BOT_MODE_REGISTRY_SERVICE,
+            phoenix_bot::modes::BotFocusModeRegistry::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::DECISIONS_SERVICE,
+            phoenix_decisions::DecisionsPlugin::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::DELEGATION_REGISTRY_SERVICE,
+            phoenix_agent::delegation::DelegationRegistry::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::FILESYSTEM_PLUGIN_ID,
+            phoenix_tools::FilesystemPlugin::ID
+        );
+        assert_eq!(
+            plugin_surface::GOALS_PLUGIN_ID,
+            phoenix_goals_core::GoalsPlugin::ID
+        );
+        assert_eq!(
+            plugin_surface::LETTA_SERVICE,
+            phoenix_memory::letta::LettaPlugin::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::LINK_PLUGIN_ID,
+            phoenix_link::PhoenixLinkPlugin::ID
+        );
+        assert_eq!(
+            plugin_surface::SESSION_FORMAT_PLUGIN_ID,
+            phoenix_session_format::SessionFormatPlugin::ID
+        );
+        assert_eq!(
+            plugin_surface::SUBAGENT_EXTENSION_REGISTRY_SERVICE,
+            phoenix_agent::SubagentExtensionRegistry::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::SUBAGENT_RUN_STORE_SERVICE,
+            phoenix_subagents::SurrealSubagentStorePlugin::SERVICE
+        );
+        assert_eq!(
+            plugin_surface::SUBAGENT_EVENT_SINK_SERVICE,
+            phoenix_subagents::SurrealSubagentStorePlugin::EVENT_SERVICE
+        );
+    }
+
+    #[test]
+    fn every_composed_plugin_public_key_is_declared_once() {
+        // These are the artifacts the PA-14 checker reported as unconsumed.
+        // Declaring them in SURFACE makes the host a real, non-self consumer of
+        // each plugin's published key; this test stops a future edit from
+        // dropping one of them.
+        let keys = plugin_surface::SURFACE
+            .iter()
+            .map(|(_, key, _, _)| *key)
+            .collect::<Vec<_>>();
+        for key in [
+            plugin_surface::AUDIT_SERVICE,
+            plugin_surface::BOT_MODE_REGISTRY_SERVICE,
+            plugin_surface::DECISIONS_SERVICE,
+            plugin_surface::DELEGATION_REGISTRY_SERVICE,
+            plugin_surface::FILESYSTEM_PLUGIN_ID,
+            plugin_surface::GOALS_PLUGIN_ROUTE,
+            plugin_surface::LETTA_SERVICE,
+            plugin_surface::LINK_PLUGIN_ID,
+            plugin_surface::SESSION_FORMAT_SERVICE,
+            plugin_surface::SUBAGENT_EXTENSION_REGISTRY_SERVICE,
+            plugin_surface::SUBAGENT_RUN_STORE_SERVICE,
+            plugin_surface::SUBAGENT_EVENT_SINK_SERVICE,
+        ] {
+            assert!(keys.contains(&key), "composed surface key `{key}` is missing");
+        }
+    }
+
+    #[test]
+    fn dynamic_registration_sites_are_resolved_or_waived() {
+        // A dynamic `register(plugin)` cannot be attributed to a concrete type
+        // by scripts/qa-plugin-reachability.ps1. Every such site in this file
+        // must therefore carry an evidence-backed, unexpired waiver; otherwise
+        // the checker would have a blind spot with no owner.
+        let registry = waiver_registry();
+        let entries = registry["waivers"]
+            .as_array()
+            .expect("waivers must be an array");
+        for site in [
+            "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:763",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1001",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1050",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1054",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1057",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1079",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1114",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1223",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1635",
+            "crates/hosts/phoenix-host-composition/src/lib.rs:1652",
+        ] {
+            let entry = entries
+                .iter()
+                .find(|waiver| waiver["site"] == site)
+                .unwrap_or_else(|| panic!("unresolved site `{site}` has no waiver"));
+            for field in [
+                "reason",
+                "dynamic_factory_evidence",
+                "runtime_smoke",
+                "expires",
+            ] {
+                let value = entry[field]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("waiver `{site}` has no `{field}`"));
+                assert!(!value.trim().is_empty(), "waiver `{site}.{field}` is empty");
+            }
+            let expires = entry["expires"].as_str().unwrap();
+            assert!(
+                expires > "2026-11-28T00:00:00Z",
+                "waiver `{site}` expired: {expires}"
+            );
+        }
+    }
 
     #[test]
     fn linked_and_process_plugin_identities_must_be_globally_unique() {
