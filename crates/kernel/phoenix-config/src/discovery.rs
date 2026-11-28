@@ -296,7 +296,9 @@ pub fn apply_env_overrides(
             continue;
         }
 
-        let mut target = base;
+        // Borrow (do not move) `base`: each key in the loop needs to start
+        // from the same root object.
+        let mut target: &mut serde_json::Value = base;
         let mut parts = key.split('.').peekable();
         while let Some(part) = parts.next() {
             if parts.peek().is_none() {
