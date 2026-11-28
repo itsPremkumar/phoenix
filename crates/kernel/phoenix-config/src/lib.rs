@@ -12,6 +12,7 @@ use phoenix_security::Secret;
 
 pub mod catalog_loader;
 pub mod defaults;
+pub mod discovery;
 pub mod owner;
 pub mod ports;
 pub mod profile;

@@ -369,4 +369,55 @@ memory_retrieval_limit = 9
         ));
         assert!(lib.contains("const fn default_voice_max_sessions()"));
     }
+
+    /// Value-level counterpart to `generated_toml_matches_lib_rs_wrappers`:
+    /// the generated TOML files must still mirror the Rust literals handed to
+    /// `crate::defaults::configured` for a representative set of keys.
+    #[test]
+    fn defaults_values_match_rust_literals_when_available() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let workspace = crate_dir
+            .parent()
+            .and_then(Path::parent)
+            .expect("crate dir has two parents");
+        let defaults_dir = workspace.join("config").join("defaults");
+
+        struct DefaultsDirGuard(Option<std::ffi::OsString>);
+        impl Drop for DefaultsDirGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => env::set_var(DEFAULTS_DIR_ENV, value),
+                    None => env::remove_var(DEFAULTS_DIR_ENV),
+                }
+            }
+        }
+        let _dir_guard = DefaultsDirGuard(env::var_os(DEFAULTS_DIR_ENV));
+        env::set_var(DEFAULTS_DIR_ENV, &defaults_dir);
+
+        fn assert_literal<T>(key: &str, literal: T)
+        where
+            T: DeserializeOwned + PartialEq + std::fmt::Debug + Clone,
+        {
+            assert_eq!(
+                configured(key, literal.clone()),
+                literal,
+                "configured({key}) diverged from its Rust literal"
+            );
+            assert_eq!(
+                get::<T>(key),
+                Some(literal.clone()),
+                "TOML has no value for {key} matching the Rust literal"
+            );
+        }
+
+        assert_literal("defaults.peer_agent_turn_limit", 4usize);
+        assert_literal("defaults.harness_split", "all".to_string());
+        assert_literal("defaults.harness_modes", vec!["agg".to_string()]);
+        assert_literal("defaults.service_enabled", true);
+        assert_literal("defaults.service_backoff_multiplier", 2.0f64);
+        assert_literal("defaults.brain_root", PathBuf::from("brain"));
+        assert_literal("defaults.service_log_max_bytes", 64u64 * 1024 * 1024);
+        assert_literal("defaults.harness_max_steps", 24usize);
+    }
 }
