@@ -624,14 +624,14 @@ impl CompanyWorkspace {
     ) -> Result<phoenix_storage_surrealdb::groups::GroupRow, WorkspaceError> {
         let group_name = Self::company_group_name(company_id, &room.name);
         let owner = phoenix_storage_surrealdb::configured_owner();
-        let existing = match groups.get_group_by_name_for_owner(&group_name, &owner).await {
-            Ok(Some(row)) => Some(row),
-            Ok(None) => groups
-                .get_group_by_name(&group_name)
-                .await
-                .map_err(|error| WorkspaceError::Storage(error.to_string()))?,
-            Err(error) => return Err(WorkspaceError::Storage(error.to_string())),
-        };
+        // Company rooms belong to the configured owner. The previous
+        // installation-wide fallback reused a same-named room from another
+        // owner, which is exactly the cross-tenant lookup the owner-scoped
+        // trait removes; a missing row is now created for this owner instead.
+        let existing = groups
+            .get_group_by_name_for_owner(&group_name, &owner)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
         let policy = json!({
             "mode": room.mode,
             "category": room.category,

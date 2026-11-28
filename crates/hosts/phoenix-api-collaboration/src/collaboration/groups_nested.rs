@@ -6,13 +6,14 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::{AppState, Principal};
 
 async fn resolve(
     state: &AppState,
     name: &str,
+    owner: &str,
 ) -> Result<phoenix_storage_surrealdb::groups::GroupRow, Response> {
-    match state.group_graph().get_group_by_name(name).await {
+    match state.group_graph().get_group_by_name_for_owner(name, owner).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "group not found")),
         Err(error) => Err(phoenix_api_kernel::api_error(
@@ -63,10 +64,12 @@ pub struct RelayRequest {
 
 async fn list_parents(
     State(state): State<AppState>,
+    principal: Principal,
     Path(name): Path<String>,
     Query(query): Query<KindQuery>,
 ) -> Response {
-    let group = match resolve(&state, &name).await {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    let group = match resolve(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -85,10 +88,12 @@ async fn list_parents(
 
 async fn add_parent(
     State(state): State<AppState>,
+    principal: Principal,
     Path(name): Path<String>,
     Json(body): Json<ParentRequest>,
 ) -> Response {
-    let group = match resolve(&state, &name).await {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    let group = match resolve(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -115,11 +120,13 @@ async fn add_parent(
 
 async fn remove_parent(
     State(state): State<AppState>,
+    principal: Principal,
     Path((name, parent_id)): Path<(String, String)>,
     Query(query): Query<KindQuery>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     let kind = query.kind.unwrap_or_else(|| "visibility".into());
-    let group = match resolve(&state, &name).await {
+    let group = match resolve(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -134,8 +141,13 @@ async fn remove_parent(
     }
 }
 
-async fn get_authority_parent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let group = match resolve(&state, &name).await {
+async fn get_authority_parent(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(name): Path<String>,
+) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
+    let group = match resolve(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };

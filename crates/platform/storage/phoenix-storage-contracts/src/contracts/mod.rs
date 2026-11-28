@@ -164,7 +164,32 @@ pub use self::file_intent_repository::{FileIntentRepository, FileWriteIntentRow}
 pub use self::goal_contract_repository::GoalContractRepository;
 pub use self::goal_repository::GoalRepository;
 pub use self::goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
+pub use self::group_graph_repository::GroupGraphAdminRepository;
 pub use self::group_graph_repository::GroupGraphRepository;
+
+/// Capability that unlocks installation-wide (unscoped) storage traits.
+/// Mirrors `phoenix_api_kernel::STORAGE_ADMIN_UNSCOPED_CAPABILITY` without
+/// making the storage layer depend on a host crate.
+pub const STORAGE_ADMIN_UNSCOPED_CAPABILITY: &str = "storage.admin.unscoped";
+
+/// The single supported gate for binding the unscoped group graph surface.
+///
+/// `GroupGraphAdminRepository` has no owner filter, so normal plugin stores
+/// never bind it. Installation/startup callers build the concrete repository
+/// and must present `storage.admin.unscoped` here; keeping the check in one
+/// helper avoids scattering it across those call sites.
+pub fn require_admin_group_graph(
+    capability: &str,
+    repository: std::sync::Arc<dyn GroupGraphAdminRepository>,
+) -> phoenix_core::Result<std::sync::Arc<dyn GroupGraphAdminRepository>> {
+    if capability != STORAGE_ADMIN_UNSCOPED_CAPABILITY {
+        return Err(phoenix_core::PhoenixError::PermissionDenied(
+            "storage.admin.unscoped capability is required for installation-wide group access"
+                .into(),
+        ));
+    }
+    Ok(repository)
+}
 pub use self::groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,

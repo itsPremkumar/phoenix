@@ -3109,10 +3109,16 @@ async fn teamwork_preview(state: &AppState, owner: &str) -> Result<Value, Respon
         }
     }
 
-    match state.groups().list_groups(None, 200).await {
+    // Count this owner's root rooms, matching the old `list_groups(None, ..)`
+    // filter that the unscoped surface applied inside its query.
+    match state.groups().list_groups_for_owner(owner, 200).await {
         Ok(groups) => {
+            let roots = groups
+                .into_iter()
+                .filter(|group| group.parent_id.is_none())
+                .count();
             lines.push(String::new());
-            lines.push(format!("Group rooms recorded: {}", groups.len()));
+            lines.push(format!("Group rooms recorded: {roots}"));
         }
         Err(error) => disclosures.push(format!("group rooms unavailable: {error}")),
     }

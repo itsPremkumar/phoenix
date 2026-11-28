@@ -76,6 +76,10 @@ pub use repositories::graph_repository::{
     SurrealGraphRepository,
 };
 pub use repositories::group_graph_repository::SurrealGroupGraphRepository;
+// Root re-export so callers can import the capability-gated surface as
+// `phoenix_storage_surrealdb::GroupGraphAdminRepository` (and the same path on
+// this facade) without reaching into the contracts module.
+pub use phoenix_storage_contracts::contracts::group_graph_repository::GroupGraphAdminRepository;
 pub use repositories::identity::SurrealIdentityRepository;
 pub use repositories::job_repository::SurrealJobRepository;
 pub use repositories::learning_repository::SurrealLearningRepository;
@@ -133,3 +137,9 @@ pub use compat::store::{Repositories, Store};
 
 pub mod runtime;
 pub mod support;
+
+// `STORAGE_ADMIN_UNSCOPED_CAPABILITY` and `require_admin_group_graph` are
+// re-exported from `phoenix_storage_contracts` via the glob above, so both
+// `phoenix_storage_facade::require_admin_group_graph` and
+// `phoenix_storage_surrealdb::require_admin_group_graph` resolve to the same
+// single capability gate.

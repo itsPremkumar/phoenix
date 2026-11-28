@@ -2514,13 +2514,14 @@ async fn merge_group(
     if into == name {
         return bad("a group cannot be merged into itself");
     }
+    let owner = crate::memory_owner_for_principal(&principal);
     let repository = state.groups();
-    let source = match repository.get_group_by_name(&name).await {
+    let source = match repository.get_group_by_name_for_owner(&name, &owner).await {
         Ok(Some(group)) => group,
         Ok(None) => return not_found(format!("group `{name}`")),
         Err(error) => return map_error(error),
     };
-    let target = match repository.get_group_by_name(&into).await {
+    let target = match repository.get_group_by_name_for_owner(&into, &owner).await {
         Ok(Some(group)) => group,
         Ok(None) => return not_found(format!("group `{into}`")),
         Err(error) => return map_error(error),

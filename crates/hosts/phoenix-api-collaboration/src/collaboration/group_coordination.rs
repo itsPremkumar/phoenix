@@ -94,10 +94,11 @@ async fn get_room_coordination(
     principal: Principal,
     Path(name): Path<String>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     if let Err(response) = require(&state, &principal, Action::Read) {
         return response;
     }
-    let group = match resolve_group(&state, &name).await {
+    let group = match resolve_group(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -215,10 +216,11 @@ async fn create_claim(
     Path(name): Path<String>,
     Json(body): Json<ClaimRequest>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     if let Err(response) = require(&state, &principal, Action::Write) {
         return response;
     }
-    let group = match resolve_group(&state, &name).await {
+    let group = match resolve_group(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -396,10 +398,11 @@ async fn release_claim(
     Path((name, claim_id)): Path<(String, String)>,
     Json(body): Json<ReleaseRequest>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     if let Err(response) = require(&state, &principal, Action::Write) {
         return response;
     }
-    let group = match resolve_group(&state, &name).await {
+    let group = match resolve_group(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -471,10 +474,11 @@ async fn reclaim_claim(
     Path((name, claim_id)): Path<(String, String)>,
     Json(body): Json<ReclaimRequest>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     if let Err(response) = require(&state, &principal, Action::Write) {
         return response;
     }
-    let group = match resolve_group(&state, &name).await {
+    let group = match resolve_group(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -574,10 +578,11 @@ async fn reconcile_room(
     Path(name): Path<String>,
     Json(body): Json<ReconcileRequest>,
 ) -> Response {
+    let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     if let Err(response) = require(&state, &principal, Action::Write) {
         return response;
     }
-    let group = match resolve_group(&state, &name).await {
+    let group = match resolve_group(&state, &name, &owner).await {
         Ok(group) => group,
         Err(response) => return response,
     };
@@ -731,12 +736,12 @@ fn require(state: &AppState, principal: &Principal, action: Action) -> Result<()
     phoenix_api_kernel::require_permission(state, principal, Resource::Threads, action)
 }
 
-async fn resolve_group(state: &AppState, name: &str) -> Result<GroupRow, Response> {
+async fn resolve_group(state: &AppState, name: &str, owner: &str) -> Result<GroupRow, Response> {
     let name = name.trim();
     if name.is_empty() || name.len() > 200 {
         return Err(bad("room name must be 1-200 bytes"));
     }
-    match state.groups().get_group_by_name(name).await {
+    match state.groups().get_group_by_name_for_owner(name, owner).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(not_found(format!("Room '{name}'"))),
         Err(error) => Err(map_error(error)),

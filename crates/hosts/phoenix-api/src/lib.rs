@@ -300,6 +300,16 @@ pub fn router_with_extras(
             .clone()
             .unwrap_or_else(|| store.repositories().group_graph.clone());
     let middleware_group_repository = group_repository.clone();
+    // The group auth middleware keeps one installation-scoped binding solely
+    // for pre-scoping rooms that predate owner_id. It is created through the
+    // capability gate, so no request handler can reach it.
+    let admin_group_repository = phoenix_storage_surrealdb::require_admin_group_graph(
+        phoenix_api_kernel::STORAGE_ADMIN_UNSCOPED_CAPABILITY,
+        std::sync::Arc::new(phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(
+            store.repositories().engine.clone(),
+        )),
+    )
+    .expect("the auth middleware holds the storage.admin.unscoped capability");
     let memory_plugin_available = if plugin_statuses.is_empty() {
         true
     } else {
@@ -332,6 +342,7 @@ pub fn router_with_extras(
         let middleware_tickets = middleware_voice_tickets.clone();
         let middleware_ownership = ownership_repository.clone();
         let middleware_groups = middleware_group_repository.clone();
+        let middleware_admin_groups = admin_group_repository.clone();
         let middleware_origin_policy = browser_origin_policy.clone();
         middleware::from_fn(move |headers: HeaderMap, request, next: Next| {
             let static_token = static_token.clone();
@@ -339,6 +350,7 @@ pub fn router_with_extras(
             let middleware_tickets = middleware_tickets.clone();
             let middleware_ownership = middleware_ownership.clone();
             let middleware_groups = middleware_groups.clone();
+            let middleware_admin_groups = middleware_admin_groups.clone();
             let middleware_origin_policy = middleware_origin_policy.clone();
             async move {
                 let mut response = authenticate(
@@ -349,6 +361,7 @@ pub fn router_with_extras(
                     middleware_auth,
                     middleware_ownership,
                     middleware_groups,
+                    middleware_admin_groups,
                     auth_enabled,
                     middleware_tickets,
                     middleware_origin_policy,
@@ -1288,6 +1301,7 @@ async fn authenticate(
     auth: AuthService,
     ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
+    admin_group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphAdminRepository>,
     auth_enabled: bool,
     voice_tickets: routes::voice_session::VoiceTickets,
     browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
@@ -1428,12 +1442,18 @@ async fn authenticate(
                         Ok(None) => {
                             // Rows written before owner scoping have no owner;
                             // keep them readable instead of breaking installs.
-                            let legacy = group_repository
-                                .get_group_by_name(room)
-                                .await
-                                .ok()
-                                .flatten()
-                                .is_some_and(|group| group.owner_id.is_none());
+                            // This is an installation-level lookup, so it goes
+                            // through the capability-gated admin binding instead
+                            // of the owner-scoped repository used above.
+                            #[allow(deprecated)]
+                            let legacy = phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
+                                admin_group_repository.as_ref(),
+                                room,
+                            )
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_some_and(|group| group.owner_id.is_none());
                             if !legacy {
                                 return api_error(StatusCode::NOT_FOUND, "group not found");
                             }

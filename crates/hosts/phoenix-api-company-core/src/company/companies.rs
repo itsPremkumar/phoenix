@@ -2588,7 +2588,9 @@ async fn list_company_groups(
         Ok(repository) => repository,
         Err(error) => return respond(error),
     };
-    let rooms = match repository.list_groups(None, 10_000).await {
+    // The owner-scoped listing has no parent filter; reproduce the root-only
+    // filter that `list_groups(None, ..)` applied in its query.
+    let rooms = match repository.list_groups_for_owner(&owner, 10_000).await {
         Ok(rooms) => rooms,
         Err(error) => {
             return respond(fail(
@@ -2599,6 +2601,7 @@ async fn list_company_groups(
     };
     let live: HashMap<String, GroupRow> = rooms
         .into_iter()
+        .filter(|room| room.parent_id.is_none())
         .filter(|room| room.owner_id.as_deref() == Some(owner.as_str()))
         .map(|room| (room.id.clone(), room))
         .collect();
@@ -2732,12 +2735,21 @@ async fn find_company_group(
     owner: &str,
 ) -> Result<Option<GroupRow>, RouteError> {
     let groups = company_group_repository(state)?;
-    let mut pending = groups.list_groups(None, 10_000).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The group store could not be read: {error}"),
-        )
-    })?;
+    // Walk this owner's room graph only. `list_groups_for_owner` replaces the
+    // removed installation-wide traversal; the root/child filters are applied
+    // here to preserve the old walk order and limit.
+    let mut pending: Vec<GroupRow> = groups
+        .list_groups_for_owner(owner, 10_000)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The group store could not be read: {error}"),
+            )
+        })?
+        .into_iter()
+        .filter(|group| group.parent_id.is_none())
+        .collect();
     let mut seen = HashSet::new();
     while let Some(group) = pending.pop() {
         if !seen.insert(group.id.clone()) {
@@ -2747,14 +2759,17 @@ async fn find_company_group(
             return Ok((group.owner_id.as_deref() == Some(owner)).then_some(group));
         }
         let children = groups
-            .list_groups(Some(&group.id), 10_000)
+            .list_groups_for_owner(owner, 10_000)
             .await
             .map_err(|error| {
                 fail(
                     StatusCode::SERVICE_UNAVAILABLE,
                     format!("The group store could not be read: {error}"),
                 )
-            })?;
+            })?
+            .into_iter()
+            .filter(|child| child.parent_id.as_deref() == Some(group.id.as_str()))
+            .collect::<Vec<_>>();
         pending.extend(children);
     }
     Ok(None)

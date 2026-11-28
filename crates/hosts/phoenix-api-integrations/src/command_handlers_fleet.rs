@@ -272,13 +272,13 @@ pub(crate) async fn execute_fleet(
         "recurring:list" => recurring_list(state).await,
         "recurring:set" => recurring_set(state, arguments).await,
         "recurring:instantiate" => recurring_instantiate(state, first).await,
-        "rooms" => rooms(state).await,
+        "rooms" => rooms(state, &owner).await,
         "room:create" => room_create(state, arguments).await,
-        "say" => say(state, arguments, context).await,
+        "say" => say(state, &owner, arguments, context).await,
         "escalate" => escalate(state, arguments, &thread_id).await,
         "poll" => poll(state, arguments, &thread_id).await,
         "pin" => pin(state, arguments, &thread_id).await,
-        "routemode" => routemode(state, first, &rest).await,
+        "routemode" => routemode(state, &owner, first, &rest).await,
         "projects" => projects(state, &owner).await,
         "project:bind" => project_bind(state, &owner, arguments).await,
         "files" => files(state, first).await,
@@ -1052,8 +1052,17 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
     }
 }
 
-async fn rooms(state: &AppState) -> Response {
-    let groups = state.store.list_groups(None, 50).await.unwrap_or_default();
+async fn rooms(state: &AppState, owner: &str) -> Response {
+    // Only root rooms of the caller's owner are listed, as with the previous
+    // `list_groups(None, 50)` call.
+    let groups = state
+        .groups()
+        .list_groups_for_owner(owner, 50)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|group| group.parent_id.is_none())
+        .collect::<Vec<_>>();
     let rows: Vec<Value> = groups
         .iter()
         .map(|group| json!({ "name": group.name, "state": group.state, "description": group.description }))
@@ -1108,7 +1117,7 @@ async fn room_create(state: &AppState, arguments: &str) -> Response {
     }
 }
 
-async fn say(state: &AppState, arguments: &str, context: Option<&Value>) -> Response {
+async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Value>) -> Response {
     let ctx_room = context
         .and_then(|v| v.get("room").or_else(|| v.get("room_name")))
         .and_then(Value::as_str)
@@ -1131,7 +1140,7 @@ async fn say(state: &AppState, arguments: &str, context: Option<&Value>) -> Resp
         }
         (room.to_string(), content)
     };
-    let Some(group) = state.groups().get_group_by_name(&room).await.ok().flatten() else {
+    let Some(group) = state.groups().get_group_by_name_for_owner(&room, owner).await.ok().flatten() else {
         return fail("say", format!("room '{room}' not found"), json!({ "room": room }));
     };
     let message = phoenix_storage_surrealdb::GroupMessageRow {
@@ -1263,7 +1272,7 @@ async fn pin(state: &AppState, arguments: &str, thread_room: &str) -> Response {
     }
 }
 
-async fn routemode(state: &AppState, mode: Option<&str>, room: &str) -> Response {
+async fn routemode(state: &AppState, owner: &str, mode: Option<&str>, room: &str) -> Response {
     let Some(room) = room.split_whitespace().next().filter(|room| !room.is_empty()) else {
         return fail("routemode", "open a room first, then /routemode <lead|everyone|auto|broadcast>".into(), json!({}));
     };
@@ -1273,7 +1282,7 @@ async fn routemode(state: &AppState, mode: Option<&str>, room: &str) -> Response
     if !matches!(mode, "lead" | "everyone" | "auto" | "broadcast") {
         return fail("routemode", format!("unknown mode '{mode}'"), json!({ "mode": mode }));
     }
-    match state.groups().get_group_by_name(room).await {
+    match state.groups().get_group_by_name_for_owner(room, owner).await {
         Ok(Some(group)) => {
             let mut policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
             if mode == "broadcast" {
