@@ -7,6 +7,10 @@ pub use phoenix_api_kernel::*;
 
 pub mod parity_helpers;
 
+/// Additive convenience re-export; the full set stays available under
+/// `parity_helpers::*` (and kernel items via the glob above).
+pub use parity_helpers::{ErrorField, ResponseProfile};
+
 /// Shared read-only permission check used by enterprise/parity route modules.
 pub fn require_workflows_read(
     state: &AppState,

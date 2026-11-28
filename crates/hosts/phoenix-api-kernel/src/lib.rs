@@ -1493,3 +1493,239 @@ mod scoped_state_tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Error-response profiles (additive configuration seam).
+//
+// These helpers make the historically divergent error contracts selectable
+// without changing any existing handler or mapper. Every status code and JSON
+// key below is a characterization snapshot: changing one would break clients.
+// ---------------------------------------------------------------------------
+
+/// Selects one of the historical HTTP error response contracts.
+///
+/// The default ([`ErrorProfile::Main`]) is the main API's `{"detail": ...}`
+/// contract. The route-family variants use `{"error": ...}`;
+/// [`ErrorProfile::Browser`] uses the browser capability-unavailable envelope.
+/// [`ErrorProfile::Graph`] is the only profile whose "unavailable" response is
+/// a 501 rather than a 503.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorProfile {
+    #[default]
+    Main,
+    RouteFamily,
+    Graph,
+    Parity,
+    Browser,
+    Autopilot,
+    SurrealRequired,
+}
+
+/// Build the exact JSON body for a profile without constructing a `Response`.
+///
+/// Shape preservation: `Main` emits the `detail` key; every route-family
+/// variant (`RouteFamily`, `Parity`, `Autopilot`, `SurrealRequired`) and `Graph`
+/// emit the `error` key; `Browser` emits the capability-unavailable envelope
+/// with the `browser` capability.
+pub fn error_body(profile: ErrorProfile, message: impl AsRef<str>) -> Value {
+    let message = message.as_ref();
+    match profile {
+        ErrorProfile::Main => json!({"detail": message}),
+        ErrorProfile::RouteFamily
+        | ErrorProfile::Graph
+        | ErrorProfile::Parity
+        | ErrorProfile::Autopilot
+        | ErrorProfile::SurrealRequired => json!({"error": message}),
+        ErrorProfile::Browser => browser_unavailable_body("browser", message),
+    }
+}
+
+/// Build the browser capability-unavailable envelope with an explicit
+/// `capability` value (for example `"navigation"` or `"screenshots"`).
+///
+/// The keys and the `use` sentence are preserved verbatim from the standalone
+/// browser plugin router.
+pub fn browser_unavailable_body(capability: impl AsRef<str>, message: impl AsRef<str>) -> Value {
+    json!({
+        "status": "unavailable",
+        "capability": capability.as_ref(),
+        "message": message.as_ref(),
+        "use": "/api/threads/{thread_id}/browser/*",
+    })
+}
+
+/// Build an "unavailable" response for a profile, preserving the historical
+/// status code exactly: 503 for `Main`, `RouteFamily`, `Parity`, `Browser`,
+/// `Autopilot` and `SurrealRequired`; 501 for `Graph`.
+///
+/// The body is exactly [`error_body`] for the same profile, so no key is
+/// merged, renamed or added relative to the existing handlers.
+pub fn unavailable_with(profile: ErrorProfile, message: impl AsRef<str>) -> Response {
+    let status = match profile {
+        ErrorProfile::Graph => StatusCode::NOT_IMPLEMENTED,
+        ErrorProfile::Main
+        | ErrorProfile::RouteFamily
+        | ErrorProfile::Parity
+        | ErrorProfile::Browser
+        | ErrorProfile::Autopilot
+        | ErrorProfile::SurrealRequired => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    (status, Json(error_body(profile, message))).into_response()
+}
+
+/// Map a [`PhoenixError`] using a profile.
+///
+/// `Main` delegates to the existing [`phoenix_error`] unchanged (including its
+/// rate-limit `Retry-After` header). The remaining profiles use the historical
+/// parity-style mapping: `version_conflict` invalids are 409, other invalids
+/// 400, not-found 404, permission denied 403, everything else 500 — each with
+/// the `error` key and the exact original message text.
+pub fn map_error_with(profile: ErrorProfile, error: PhoenixError) -> Response {
+    match profile {
+        ErrorProfile::Main => phoenix_error(error),
+        _ => parity_style_error(error),
+    }
+}
+
+/// Local copy of the parity mapper's exact status/body decisions, kept private
+/// so the existing `phoenix_error` / `map_error` implementations stay untouched.
+fn parity_style_error(error: PhoenixError) -> Response {
+    match &error {
+        PhoenixError::Invalid(message) if message.starts_with("version_conflict") => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": message.clone()})),
+        )
+            .into_response(),
+        PhoenixError::Invalid(message) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": message.clone()})),
+        )
+            .into_response(),
+        PhoenixError::NotFound { entity, id } => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("{entity} `{id}` not found")})),
+        )
+            .into_response(),
+        PhoenixError::PermissionDenied(message) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": message.clone()})),
+        )
+            .into_response(),
+        other => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": other.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod error_profile_tests {
+    use super::*;
+
+    async fn body_json(response: Response) -> Value {
+        let (_, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .expect("read response body");
+        serde_json::from_slice(&bytes).expect("response body is JSON")
+    }
+
+    #[test]
+    fn error_body_preserves_each_profiles_exact_keys() {
+        assert_eq!(
+            error_body(ErrorProfile::Main, "boom"),
+            json!({"detail": "boom"})
+        );
+        for profile in [
+            ErrorProfile::RouteFamily,
+            ErrorProfile::Graph,
+            ErrorProfile::Parity,
+            ErrorProfile::Autopilot,
+            ErrorProfile::SurrealRequired,
+        ] {
+            assert_eq!(error_body(profile, "boom"), json!({"error": "boom"}));
+        }
+        assert_eq!(
+            error_body(ErrorProfile::Browser, "boom"),
+            json!({
+                "status": "unavailable",
+                "capability": "browser",
+                "message": "boom",
+                "use": "/api/threads/{thread_id}/browser/*"
+            })
+        );
+        assert_eq!(
+            browser_unavailable_body("navigation", "boom"),
+            json!({
+                "status": "unavailable",
+                "capability": "navigation",
+                "message": "boom",
+                "use": "/api/threads/{thread_id}/browser/*"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_with_preserves_each_profiles_status() {
+        for profile in [
+            ErrorProfile::Main,
+            ErrorProfile::RouteFamily,
+            ErrorProfile::Parity,
+            ErrorProfile::Browser,
+            ErrorProfile::Autopilot,
+            ErrorProfile::SurrealRequired,
+        ] {
+            assert_eq!(
+                unavailable_with(profile, "down").status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        assert_eq!(
+            unavailable_with(ErrorProfile::Graph, "down").status(),
+            StatusCode::NOT_IMPLEMENTED
+        );
+    }
+
+    #[tokio::test]
+    async fn map_error_with_main_keeps_detail_shape() {
+        let response = map_error_with(ErrorProfile::Main, PhoenixError::Invalid("bad".into()));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(response).await,
+            json!({"detail": "invalid input: bad"})
+        );
+    }
+
+    #[tokio::test]
+    async fn map_error_with_parity_family_keeps_error_shape() {
+        for profile in [ErrorProfile::RouteFamily, ErrorProfile::Parity] {
+            let response = map_error_with(profile, PhoenixError::Invalid("bad".into()));
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(body_json(response).await, json!({"error": "bad"}));
+
+            let response = map_error_with(
+                profile,
+                PhoenixError::Invalid("version_conflict: expected 1".into()),
+            );
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert_eq!(
+                body_json(response).await,
+                json!({"error": "version_conflict: expected 1"})
+            );
+
+            let response = map_error_with(
+                profile,
+                PhoenixError::NotFound {
+                    entity: "task",
+                    id: "t_1".into(),
+                },
+            );
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(
+                body_json(response).await,
+                json!({"error": "task `t_1` not found"})
+            );
+        }
+    }
+}

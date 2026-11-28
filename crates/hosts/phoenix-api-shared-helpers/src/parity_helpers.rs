@@ -340,3 +340,159 @@ pub fn required_str(body: &Value, field: &str) -> Result<String, Response> {
         ))),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Configurable response contract (additive configuration seam).
+//
+// The default profile is the canonical parity contract; alternate profiles
+// reproduce the divergent shapes without ever merging `detail` and `error`.
+// ---------------------------------------------------------------------------
+
+/// Which key carries the human-readable error text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorField {
+    #[default]
+    Error,
+    Detail,
+}
+
+/// Selects a historical parity error-response contract.
+///
+/// The derived `ResponseProfile::default()` is the sentinel that delegates to
+/// the canonical `{"error": ...}` `map_error` contract (including its 409
+/// `version_conflict`); non-default profiles keep the same status decisions but
+/// emit the configured key set and `version_conflict` status. Note that the
+/// derived default's `version_conflict_status` field is `StatusCode::OK`; the
+/// delegated mapper, not the field, supplies the canonical status.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ResponseProfile {
+    pub error_field: ErrorField,
+    pub extra_fields: bool,
+    pub version_conflict_status: StatusCode,
+}
+
+impl ResponseProfile {
+    fn body(&self, message: impl Into<String>) -> Value {
+        let message = message.into();
+        match (self.error_field, self.extra_fields) {
+            (ErrorField::Error, false) => json!({"error": message}),
+            (ErrorField::Detail, false) => json!({"detail": message}),
+            (ErrorField::Error, true) => json!({
+                "error": message, "backend": "surrealdb", "durable": false
+            }),
+            (ErrorField::Detail, true) => json!({
+                "detail": message, "backend": "surrealdb", "durable": false
+            }),
+        }
+    }
+}
+
+/// Map a [`PhoenixError`] through a [`ResponseProfile`].
+///
+/// The default profile delegates to the unchanged [`map_error`]. Other profiles
+/// reproduce its exact status/body decisions with the configured error field,
+/// optional SurrealDB markers and configured `version_conflict` status.
+pub fn map_error_with(profile: ResponseProfile, error: PhoenixError) -> Response {
+    if profile == ResponseProfile::default() {
+        return map_error(error);
+    }
+    match &error {
+        PhoenixError::Invalid(message) if message.starts_with("version_conflict") => (
+            profile.version_conflict_status,
+            Json(profile.body(message.clone())),
+        )
+            .into_response(),
+        PhoenixError::Invalid(message) => (
+            StatusCode::BAD_REQUEST,
+            Json(profile.body(message.clone())),
+        )
+            .into_response(),
+        PhoenixError::NotFound { entity, id } => (
+            StatusCode::NOT_FOUND,
+            Json(profile.body(format!("{entity} `{id}` not found"))),
+        )
+            .into_response(),
+        PhoenixError::PermissionDenied(message) => (
+            StatusCode::FORBIDDEN,
+            Json(profile.body(message.clone())),
+        )
+            .into_response(),
+        other => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(profile.body(other.to_string())),
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod response_profile_tests {
+    use super::*;
+
+    async fn body_json(response: Response) -> Value {
+        let (_, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .expect("read response body");
+        serde_json::from_slice(&bytes).expect("response body is JSON")
+    }
+
+    #[tokio::test]
+    async fn default_profile_delegates_to_map_error() {
+        let response = map_error_with(
+            ResponseProfile::default(),
+            PhoenixError::Invalid("version_conflict: x".into()),
+        );
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(response).await,
+            json!({"error": "version_conflict: x"})
+        );
+    }
+
+    #[tokio::test]
+    async fn detail_profile_changes_key_and_conflict_status() {
+        let profile = ResponseProfile {
+            error_field: ErrorField::Detail,
+            extra_fields: false,
+            version_conflict_status: StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        let response = map_error_with(
+            profile,
+            PhoenixError::Invalid("version_conflict: x".into()),
+        );
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body_json(response).await,
+            json!({"detail": "version_conflict: x"})
+        );
+
+        let response = map_error_with(
+            profile,
+            PhoenixError::NotFound {
+                entity: "task",
+                id: "t_1".into(),
+            },
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(response).await,
+            json!({"detail": "task `t_1` not found"})
+        );
+    }
+
+    #[tokio::test]
+    async fn extra_fields_profile_adds_surreal_markers() {
+        let profile = ResponseProfile {
+            error_field: ErrorField::Error,
+            extra_fields: true,
+            version_conflict_status: StatusCode::CONFLICT,
+        };
+        let response = map_error_with(profile, PhoenixError::Invalid("bad".into()));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(response).await,
+            json!({"error": "bad", "backend": "surrealdb", "durable": false})
+        );
+    }
+}
