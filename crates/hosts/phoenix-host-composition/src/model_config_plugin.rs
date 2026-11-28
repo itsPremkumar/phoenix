@@ -552,9 +552,3 @@ mod tests {
         assert_eq!(reload.status(), StatusCode::OK);
     }
 }
-de::OK);
-    }
-}
-de::OK);
-    }
-}
