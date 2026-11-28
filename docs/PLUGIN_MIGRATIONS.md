@@ -55,8 +55,9 @@ config is modified and no plugin surface is deleted.
 ## Mirror retirement notes (W3 / M1-M5)
 
 A mirror under `tests/cfg` is retired only through the M1-M5 triage emitted by
-`scripts/qa-mirror-manifest.ps1` into `config/qa/mirror-triage.json`. That file
-carries a `staged_plan` with `status: PLAN_ONLY` and `deletions_executed: 0`.
+`scripts/qa-mirror-manifest.ps1` into `config/qa/mirror-manifest.json` (field
+`decisions`; the former byte-identical `mirror-triage.json` was removed). That
+file carries a `staged_plan` with `status: PLAN_ONLY` and `deletions_executed: 0`.
 Mirror rows are additive documentation: they do not change the plugin-surface
 ledger gate, whose `Kind` values stay `plugin_id`, `route`, `tool`, `service` or
 `health_endpoint`.
@@ -65,11 +66,11 @@ ledger gate, whose `Kind` values stay `plugin_id`, `route`, `tool`, `service` or
 
 | Column | Required | Meaning |
 |---|---|---|
-| Mirror | yes | Exact `tests/cfg/...` path from `mirror-triage.json` |
+| Mirror | yes | Exact `tests/cfg/...` path from `mirror-manifest.json` |
 | Triage class | yes | `M1` duplicate, `M2` unique/source-exists, `M3` unique/stale-source, `M4` zero tests, `M5` drift-allowlisted fixture |
 | Replacement / coverage pointer | yes | Wired `[[test]]` target, source-inline test or canonical test that now covers the case |
 | Stage | yes | Triage class plus master-plan stage, for example `M3/S3` |
-| Evidence | yes | `mirror-triage.json` decision; for M4 the symbol-usage command output; for all classes a CI run of the wired target |
+| Evidence | yes | `mirror-manifest.json` `decisions` entry; for M4 the symbol-usage command output; for all classes a CI run of the wired target |
 | Allowlist update | yes for M5 | Exact `scripts/check-endpoint-drift.ps1` allowlist entry kept/removed in the same PR; `n/a` for M1-M4 |
 
 Rules for retirement rows:

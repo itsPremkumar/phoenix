@@ -21,10 +21,7 @@ coverage/
 rustup-init.exe
 
 # Local runtime state, SurrealDB stores, and secrets — never commit
-phoenix.toml
-!phoenix.toml.example
-llm.yaml
-!llm.example.yaml
+
 keys.toml
 !keys.toml.example
 .phoenix/
@@ -46,16 +43,6 @@ backups/
 *.crt
 *.secrets.*
 
-# Downloaded upstream/reference repositories and archives (local analysis only)
-/agensh-reference/
-/graphrag-reference/
-/goose-reference/
-/harness2-reference/
-/jcode-reference/
-/jcode-upstream/
-/letta-reference/
-/jcode-master.tar.gz
-/jcode-repo.json
 
 # Local assistant/workspace memory; never publish personal task context
 /.workbuddy-ai/
