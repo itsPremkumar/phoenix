@@ -36,7 +36,7 @@ This report was produced by a **read-only** comparison of live operator config a
 -max_output_tokens = 128
 +model = "nemotron-3.5-lightning-free"
 +max_output_tokens = 262144
- 
+
 ```
 
 > config/models.toml is the authority for identity and limits. The live block may only POINT at an id and cap ≤ the authority limit.
@@ -53,7 +53,7 @@ This report was produced by a **read-only** comparison of live operator config a
 @@ -1,4 +1,4 @@
 -default_model = "default-chat"
 +default_model = "chat"
- 
+
  [server]
  # Leave these unset to inherit config/endpoints.json (or PHOENIX_HOST /
 @@ -1031,7 +1031,7 @@
@@ -64,7 +64,7 @@ This report was produced by a **read-only** comparison of live operator config a
 +eval_model = "chat"
  optimizer_model = ""
  judge_model = ""
- 
+
 ```
 
 > Apply by the config owner (tracked file). The evolution "invalid sentinel" treatment of default-chat is replaced by canonical-id resolution.
@@ -84,7 +84,7 @@ This report was produced by a **read-only** comparison of live operator config a
  # are intentionally unchanged.
 -default_model = "default-chat"
 +default_model = "chat"
- 
+
  [server]
  bind = "127.0.0.1"
 ```
@@ -103,7 +103,7 @@ This report was produced by a **read-only** comparison of live operator config a
 @@ -19,14 +19,6 @@
  [security]
  workspace_roots = []
- 
+
 -[[providers]]
 -id = "openrouter"
 -enabled = true

@@ -459,7 +459,10 @@ function main() {
   out.push('4. After application, run `phoenix config models doctor` and regenerate `docs/STATUS.md` with `node scripts/production-inventory.mjs --no-cargo`.');
   out.push('');
 
-  fs.writeFileSync(OUT, out.join('\n'), 'utf8');
+  // Unified-diff context lines start with a single space; strip trailing
+  // whitespace so `git diff --check` stays clean on the generated report.
+  const report = out.join('\n').split(/\r?\n/).map((l) => l.replace(/[ \t]+$/, '')).join('\n');
+  fs.writeFileSync(OUT, report, 'utf8');
   console.log(`Wrote ${path.relative(ROOT, OUT)} with ${conflicts.length} proposed patch(es); live config untouched.`);
   for (const c of conflicts) console.log(`  - ${c.title}`);
 }
