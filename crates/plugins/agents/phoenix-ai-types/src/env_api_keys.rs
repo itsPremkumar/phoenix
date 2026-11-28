@@ -9,17 +9,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// This standalone crate intentionally has no `tracing` dependency. The local
-/// shim keeps the `tracing::warn!` call shape used by the rest of the workspace
-/// without adding one, so legacy-alias diagnostics stay visible on stderr.
-mod tracing {
-    macro_rules! warn {
-        ($($arg:tt)*) => {
-            eprintln!("WARN {}", format_args!($($arg)*))
-        };
-    }
-    pub(crate) use warn;
-}
+// This standalone crate intentionally has no `tracing` dependency, so the
+// legacy-alias diagnostic is emitted directly to stderr instead.
 
 #[must_use]
 pub fn get_api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
@@ -65,8 +56,8 @@ fn warn_legacy_once(provider: &str, name: &str, canonical: &[&'static str]) {
             .copied()
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::warn!(
-            "provider `{provider}` uses legacy env name `{name}`; canonical `{names}` from config/providers.toml takes precedence"
+        eprintln!(
+            "WARN: provider `{provider}` uses legacy env name `{name}`; canonical `{names}` from config/providers.toml takes precedence"
         );
     }
 }
