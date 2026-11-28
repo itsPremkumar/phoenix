@@ -7481,6 +7481,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "phoenix-agent-types",
+ "phoenix-provider-contracts",
  "phoenix-provider-types",
  "serde",
  "serde_json",
@@ -8243,6 +8244,7 @@ dependencies = [
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-messages",
+ "phoenix-model-config",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
@@ -8424,6 +8426,7 @@ name = "phoenix-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "phoenix-provider-contracts",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -10784,6 +10787,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
