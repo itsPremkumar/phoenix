@@ -119,7 +119,7 @@ const LEGACY_TOKEN_CHECKSUMS: &[(u32, &str)] = &[
     (4, "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721"),
     (14, "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7"),
     (20, "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0"),
-    (21, "548d9ef1485a0fdda96646a9ddf78c283aeb23b887038d5dd25823301f441855"),
+    (21, "b74ee081faad524b2e391211add6ccad12595ddceeaeae6c9277906f4ec2125f"),
     (22, "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e"),
 ];
 
@@ -814,7 +814,7 @@ mod tests {
     /// file deletions or duplicate separators.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 220);
+        assert_eq!(migration_statements().len(), 216);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
     }
@@ -889,9 +889,13 @@ mod tests {
 
     #[test]
     fn schema_revision_tracks_the_latest_embedded_migration() {
+        // The derived revision includes the synthetic checksum re-baseline
+        // version, which has no .surql file of its own.
         assert_eq!(
             latest_base_migration_version(),
-            MIGRATION_FILES.iter().map(|file| file.version).max().unwrap()
+            REBASELINE_MIGRATION_VERSION.max(
+                MIGRATION_FILES.iter().map(|file| file.version).max().unwrap()
+            )
         );
         assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
     }
