@@ -72,12 +72,15 @@ test("the gate accepts the tracked authorities and generated artifacts", (t) => 
   assert.equal(result.passed, 10);
 });
 
-test("the gate enforces the exact 8,874/205 migration counts", (t) => {
+test("the gate enforces the exact authority counts from the spec", (t) => {
   const root = fixture(t);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, PATHS.manifest), "utf8"));
-  assert.equal(manifest.outputs[PATHS.catalog].model_count, 8874);
-  assert.equal(manifest.outputs[PATHS.catalog].provider_count, 205);
-  assert.equal(manifest.outputs[PATHS.pricing].model_count, 8874);
+  // Derive from the single spec instead of duplicating the count here: the
+  // provider authority grew from 205 to 232 when the canonical-prefix gap
+  // was closed, and a hardcoded literal silently broke CI.
+  assert.equal(manifest.outputs[PATHS.catalog].model_count, SPEC.counts.models);
+  assert.equal(manifest.outputs[PATHS.catalog].provider_count, SPEC.counts.providers);
+  assert.equal(manifest.outputs[PATHS.pricing].model_count, SPEC.counts.models);
 
   const shortModels = fixture(t);
   removeFirstBlock(shortModels, PATHS.models, "[[models]]");
