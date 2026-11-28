@@ -1,3 +1,5 @@
+> **CURRENT AUTHORITY (2026-11-28):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); `llm.yaml` is import-only. See `docs/STATUS.md` for current status.
+
 # Phoenix — Duplication Consolidation Master Plan
 
 > Status: **PLAN OF RECORD — W0–W3 FIXED, W4 PARTIAL** (final update 2026-11-28).

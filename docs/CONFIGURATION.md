@@ -1,3 +1,5 @@
+> **CURRENT AUTHORITY (2026-11-28):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); `llm.yaml` is import-only. See `docs/STATUS.md` for current status.
+
 # Configuration guide — where to change things
 
 > This document describes the **current** configuration layout. The historical

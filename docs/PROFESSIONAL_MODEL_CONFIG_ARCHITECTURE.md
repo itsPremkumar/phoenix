@@ -1,3 +1,5 @@
+> **CURRENT AUTHORITY (2026-11-28):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); `llm.yaml` is import-only. See `docs/STATUS.md` for current status.
+
 # Professional Model-Configuration Architecture — Phoenix
 
 **Date:** 2026-11-28 · **Status:** PLAN OF RECORD (design only; live config is read-only per operator decision)

@@ -112,6 +112,11 @@ try {
     Set-Content -LiteralPath (Join-Path $tmp 'Cargo.toml') -Value "[package]`nname = `"qa-demo`"`n`n[[test]]`nname = `"removed_tests`"`npath = `"tests/cfg/qa-demo/src/removed_tests.rs`""
     & (Join-Path $repo 'scripts/qa-mirror-manifest.ps1') -Root $tmp -Out $mirrorReport -Strict | Out-Null
     Assert-Exit 'mirror manifest accepts a wired owned mirror' 0 $LASTEXITCODE 'a wired mirror test was rejected'
+    # The consolidation must keep triage inside the one manifest: no second file.
+    $mirrorDoc = Get-Content -LiteralPath $mirrorReport -Raw | ConvertFrom-Json
+    if (-not $mirrorDoc.PSObject.Properties['decisions'] -or -not $mirrorDoc.PSObject.Properties['staged_plan']) {
+        $script:failures += 'single mirror report must embed triage decisions and staged plan'
+    }
 
     # --- doc consistency: a hand-edited status doc must fail the governance gate
     $statusDoc = Join-Path $tmp 'docs/STATUS.md'

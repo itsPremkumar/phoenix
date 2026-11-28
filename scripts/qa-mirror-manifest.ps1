@@ -6,8 +6,8 @@
 #[cfg(test)] module. A mirror that holds test attributes with no wired owner is
 # a non-loss risk: deleting it would lose the only copy of those tests.
 #
-# On top of the manifest this script emits a STRICT classification for every
-# mirror (config/qa/mirror-triage.json):
+# The SAME report carries a STRICT classification for every mirror in its
+# `decisions` array (config/qa/mirror-manifest.json):
 #   M1 duplicate                 all its test function names exist in a wired target -> delete
 #   M2 unique / source exists    port into a wired [[test]] target (exact path emitted)
 #   M3 unique / stale source     port or retire with a coverage pointer
@@ -23,7 +23,6 @@
 param(
     [string]$Root,
     [string]$Out,
-    [string]$TriageOut,
     [switch]$Strict
 )
 
@@ -33,8 +32,9 @@ if (-not $Root) {
     $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
+# One output file only: manifest, triage decisions and staged_plan are all
+# sections of the same report. There is no separate triage file.
 if (-not $Out) { $Out = Join-Path $Root 'config/qa/mirror-manifest.json' }
-if (-not $TriageOut) { $TriageOut = Join-Path $Root 'config/qa/mirror-triage.json' }
 
 function Get-RelativePath([string]$full) {
     if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -422,15 +422,13 @@ $report = [pscustomobject][ordered]@{
 
 $outDir = Split-Path -Parent $Out
 if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+# `mirrors`, `decisions`, `at_risk` and `staged_plan` are all written here; do
+# not reintroduce a byte-identical second triage report.
 $report | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $Out -Encoding utf8
-
-$triageDir = Split-Path -Parent $TriageOut
-if (-not (Test-Path -LiteralPath $triageDir)) { New-Item -ItemType Directory -Path $triageDir -Force | Out-Null }
-$report | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $TriageOut -Encoding utf8
 
 Write-Host "Mirror manifest: $($mirrors.Count) file(s), $($report.summary.test_attributes) test attribute(s), $($atRisk.Count) at risk"
 Write-Host "Triage: M1=$($counts['M1']) M2=$($counts['M2']) M3=$($counts['M3']) M4=$($counts['M4']) M5=$($counts['M5']) (plan only, 0 deletions)"
 foreach ($entry in ($atRisk | Select-Object -First 20)) { Write-Host "  AT-RISK  $($entry.mirror) ($($entry.test_attributes) test(s))" }
-Write-Host "  Reports: $(Get-RelativePath $Out), $(Get-RelativePath $TriageOut)"
+Write-Host "  Report: $(Get-RelativePath $Out) (manifest + triage decisions + staged plan)"
 if ($Strict -and ($atRisk.Count -gt 0 -or @($decisions | Where-Object { -not $_.classification }).Count -gt 0)) { exit 1 }
 exit 0

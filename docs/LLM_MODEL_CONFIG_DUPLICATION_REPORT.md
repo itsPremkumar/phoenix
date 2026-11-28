@@ -1,3 +1,5 @@
+> **CURRENT AUTHORITY (2026-11-28):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); `llm.yaml` is import-only. See `docs/STATUS.md` for current status.
+
 # LLM / Model Configuration Duplication Report
 
 **Date:** 2026-11-28 · **Method:** 4 parallel read-only agents (root/YAML, JSON catalogs, Rust config, repo-wide consistency). All findings verified against live file contents; no files were edited by the analysis.

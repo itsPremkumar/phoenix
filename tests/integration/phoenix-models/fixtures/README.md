@@ -1,0 +1,27 @@
+# Why `catalog.v1.json` is still here (KEEP — blocked deletion)
+
+This file is **not** a model-configuration authority. It is an offline snapshot of the
+legacy third-party PrimeIntellect `catalog.v1.json` payload, kept solely so
+`tests/integration/phoenix-models/parity.rs` can exercise
+`parse_model_catalog` / `parse_provider_model_catalog` against a real
+`schemaVersion: 1` payload (1,197 entries, 31 providers).
+
+Current authorities are `config/models.toml` and `config/providers.toml`, with the
+generated cache `config/generated/model-catalog.json` (8,874 canonical entries).
+
+Deletion is blocked because the two formats are **not interchangeable**:
+
+- `config/generated/model-catalog.json` uses `schema_version`, `canonical_id`,
+  `capabilities`, `cost_per_million`, `upstream_name` (see
+  `crates/plugins/models/phoenix-models/src/model_catalog/transports.rs:82-106`);
+  `parse_model_catalog` requires `schemaVersion: 1` plus `id`, `name`, `api`,
+  `provider`, `baseUrl`, `reasoning`, `input`, `cost`, `contextWindow`,
+  `maxTokens` (`.../model_catalog/schema.rs:24-46,62-75`).
+- `parity.rs:6` consumes the fixture with `include_str!`, while
+  `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md:70` explicitly requires the
+  generated cache be loaded from disk, never `include_str!`.
+- No cargo run is permitted in this cleanup, so a rewrite of the Rust assertions
+  (1,197/31 counts and the `headers.is_none()` check) cannot be verified.
+
+When the parser tests are migrated to the canonical adapter, delete this file and
+this note together.

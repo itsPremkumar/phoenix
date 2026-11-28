@@ -6,6 +6,11 @@
  * generic interpreter of its small rule vocabulary, so adding or changing a
  * config file never requires editing CI again.
  *
+ * Scope: this gate interprets the ENTIRE generated rule vocabulary for
+ * checked-in endpoint/owner/protocol/security/default config files. It is not a
+ * model-configuration gate: the I1-I10 model authority invariants are owned by
+ * scripts/check-model-config.mjs. Neither gate is a subset of the other.
+ *
  * Usage: node scripts/config-schema-check.mjs [repository-root]
  */
 import fs from "node:fs";

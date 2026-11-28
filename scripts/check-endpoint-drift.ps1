@@ -64,6 +64,7 @@ $patterns = @(
   [pscustomobject]@{ Name = 'lm-studio-port'; Regex = '(?:\b127\.0\.0\.1:1234\b|\blocalhost:1234\b)'; Message = 'hardcoded LM Studio port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
     '^llm(\.example)?\.yaml$',
+    '^config/providers\.toml$', '^config/generated/model-catalog\.json$', # provider authority/cache use endpoints.json pins
     '^tests/cfg/crates/phoenix-api/src/routes/parity/surfaces_tests\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
@@ -72,6 +73,7 @@ $patterns = @(
     # literals are pinned so a new bind address in one of them still fails.
     @{ File = '^setup\.ps1$'; Literal = @('0\.0\.0\.0') },
     @{ File = '^crates/hosts/phoenix-api/src/routes/integrations/voice_session\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:9009') },
+    @{ File = '^crates/hosts/phoenix-cli/src/commands/config/models\.rs$'; Literal = @('0\.0\.0\.0') }, # normalizes wildcard to loopback
     @{ File = '^crates/hosts/phoenix-web/src/web_extract\.rs$'; Literal = @('0\.0\.0\.0') },
     @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/openai\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:3000') },
     @{ File = '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_discovery\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:0') },
@@ -81,6 +83,7 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'model-id'; Regex = '\b(?:gemini-2\.5-pro|claude-3-5-sonnet|nemotron)\b|\bgpt-4o(?![-\w])'; Message = 'hardcoded model id; use the catalog or config resolver'; Allow = @(
     '^llm(\.example)?\.yaml$', '^\.phoenix-agent-run\.toml$', # generated per-run config
+    '^config/models\.toml$', '^config/generated/model-catalog\.json$', '^config/generated/model-pricing\.json$', # model authority + generated caches (replaced deleted config/catalogs)
     '^crates/plugins/agents/phoenix-ai-types/src/models_generated\.rs$', # generated catalog mirror
     @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/google\.rs$'; Literal = @('gemini-2\.5-pro') }, # upstream default
     @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/snowflake\.rs$'; Literal = @('claude-3-5-sonnet') }, # upstream default
