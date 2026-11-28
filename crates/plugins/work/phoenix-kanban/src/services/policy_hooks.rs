@@ -169,6 +169,16 @@ pub fn wip_allows(count: usize, limit: usize, done_exempt: bool, moving_is_self:
     counted < limit
 }
 
+/// Whether a dependency is satisfied by the canonical dependency gate.
+///
+/// `Some(true)` means the dependency card is `Done`; `Some(false)` means it is
+/// still open. `None` means the dependency card could not be read, which the
+/// canonical `KanbanService::move_card` deliberately treats as satisfied rather
+/// than blocking the move on a dangling id.
+pub fn dependency_satisfied(is_done: Option<bool>) -> bool {
+    is_done.unwrap_or(true)
+}
+
 /// Whether a move into `status` must consult unfinished dependencies.
 ///
 /// Statuses are the snake_case strings from `CardStatus::as_str()`. Unknown
@@ -308,5 +318,90 @@ mod tests {
             event_kind("card.created", EventKindAdapter::Verbatim),
             "card.created"
         );
+    }
+
+    /// `wip_create_and_move_parity` (§3.2): the canonical profile never checks
+    /// WIP; the workspace profile checks both paths but exempts Done and gives
+    /// the moving card's own slot back.
+    #[test]
+    fn wip_create_and_move_parity_profiles() {
+        let canonical = StorePolicyHooks::default();
+        let workspace = StorePolicyHooks::workspace_compatible();
+        assert!(!canonical.check_wip_create);
+        assert!(!canonical.check_wip_move);
+        assert!(workspace.check_wip_create);
+        assert!(workspace.check_wip_move);
+
+        // A column at its limit refuses a new card but still admits a move of
+        // a card that is already counted in that column.
+        assert!(!wip_allows(
+            2,
+            2,
+            workspace.wip_done_exempt,
+            false
+        ));
+        assert!(wip_allows(
+            2,
+            2,
+            workspace.wip_done_exempt,
+            workspace.wip_exclude_self
+        ));
+        // Done is exempt for both create and move under the workspace profile.
+        assert!(wip_allows(9, 1, workspace.wip_done_exempt, false));
+        assert!(wip_allows(9, 1, workspace.wip_done_exempt, true));
+    }
+
+    #[test]
+    fn dependency_satisfied_counts_a_missing_dependency_as_done() {
+        assert!(dependency_satisfied(None), "dangling ids never block a move");
+        assert!(dependency_satisfied(Some(true)));
+        assert!(!dependency_satisfied(Some(false)));
+    }
+
+    #[test]
+    fn dependency_gate_parity_only_differs_outside_the_four_statuses() {
+        for status in ["review", "testing", "approval", "done"] {
+            assert_eq!(
+                dependency_blocks(DependencyGateSets::ReviewTestingApprovalDone, status),
+                dependency_blocks(DependencyGateSets::AllStatuses, status),
+                "{status} is gated by both profiles"
+            );
+        }
+        for status in ["backlog", "todo", "ready", "in_progress", "blocked", "custom"] {
+            assert!(!dependency_blocks(
+                DependencyGateSets::ReviewTestingApprovalDone,
+                status
+            ));
+            assert!(dependency_blocks(DependencyGateSets::AllStatuses, status));
+        }
+    }
+
+    /// The kind adapter must not touch the audit payload: only `event_type`
+    /// is normalized before the board event is stored.
+    #[test]
+    fn event_kind_adapter_preserves_the_audit_payload() {
+        let mut event = crate::domain::BoardEvent::for_card(
+            "card.created",
+            "card-1",
+            "operator",
+            None,
+            Some("review".into()),
+            "Card created",
+        );
+        event.payload = serde_json::json!({"source": "workspace", "attempt": 2});
+        let payload = event.payload.clone();
+        let message = event.message.clone();
+        event.event_type = event_kind(&event.event_type, EventKindAdapter::DottedToSnake);
+        assert_eq!(event.event_type, "card_created");
+        assert_eq!(event.payload, payload, "the audit payload is untouched");
+        assert_eq!(event.message, message);
+        assert_eq!(event.actor, "operator");
+        assert_eq!(event.card_id.as_deref(), Some("card-1"));
+    }
+
+    #[test]
+    fn legacy_card_id_reads_are_a_workspace_only_profile_flag() {
+        assert!(!StorePolicyHooks::default().legacy_card_id_reads);
+        assert!(StorePolicyHooks::workspace_compatible().legacy_card_id_reads);
     }
 }

@@ -87,4 +87,22 @@ mod tests {
             "the provider requests only service registration"
         );
     }
+
+    #[test]
+    fn acceptance_plugin_id_and_service_are_unchanged() {
+        assert_eq!(AcceptanceVerifierPlugin::ID, "phoenix.verifier.acceptance");
+        assert_eq!(
+            AcceptanceVerifierPlugin::SERVICE,
+            "phoenix.verifier.acceptance.task_verifier"
+        );
+        let plugin = AcceptanceVerifierPlugin::new(std::env::temp_dir(), Vec::new())
+            .expect("the fail-closed verifier builds");
+        let manifest = plugin.manifest();
+        assert_eq!(manifest.id, "phoenix.verifier.acceptance");
+        assert_eq!(manifest.capabilities, vec!["verifier.acceptance".to_string()]);
+        assert!(manifest.requested_permissions.contains("services.register"));
+        // No HTTP route has ever been registered by this plugin; only the
+        // verifier seam and service are provided.
+        assert!(!manifest.requested_permissions.contains("routes.register"));
+    }
 }

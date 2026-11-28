@@ -4165,4 +4165,218 @@ mod tests {
             .expect("the card exists in the canonical store");
         assert_eq!(persisted.id, created.id);
     }
+
+    // ---- W2 equivalence tests for the characterized workspace store ------
+
+    async fn standalone_workspace() -> (CompanyWorkspace, String) {
+        let workspace = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
+        let company = workspace.provision(provision_request()).await.unwrap();
+        (workspace, company.company_id)
+    }
+
+    fn new_card(title: &str, status: &str) -> NewCard {
+        NewCard {
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            assignee: None,
+            status: status.to_string(),
+            priority: "medium".to_string(),
+        }
+    }
+
+    fn set_wip(workspace: &CompanyWorkspace, company_id: &str, limits: &[(&str, usize)]) {
+        let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+        let target = state.wip.entry(company_id.to_string()).or_default();
+        for (column, limit) in limits {
+            target.insert((*column).to_string(), *limit);
+        }
+    }
+
+    #[tokio::test]
+    async fn wip_create_parity_is_strict_and_done_exempt() {
+        let (workspace, company_id) = standalone_workspace().await;
+        {
+            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.boards.get_mut(&company_id).unwrap().cards.clear();
+        }
+        set_wip(&workspace, &company_id, &[("backlog", 1), ("done", 0)]);
+
+        assert!(workspace
+            .create_card(&company_id, new_card("first", "backlog"))
+            .await
+            .is_ok());
+        let rejected = workspace
+            .create_card(&company_id, new_card("second", "backlog"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(rejected, WorkspaceError::WipLimit { ref column, limit } if column.as_str() == "backlog" && limit == 1),
+            "a full column refuses the next create: {rejected}"
+        );
+        assert!(workspace
+            .create_card(&company_id, new_card("done", "done"))
+            .await
+            .is_ok(), "Done is exempt from the create WIP limit");
+
+        // The helper behind the future canonical store reproduces the same
+        // admission rule for the workspace-compatible profile.
+        let hooks = phoenix_kanban::StorePolicyHooks::workspace_compatible();
+        assert!(hooks.check_wip_create);
+        assert!(hooks.wip_done_exempt);
+        assert!(!phoenix_kanban::wip_allows(1, 1, false, false));
+        assert!(phoenix_kanban::wip_allows(1, 0, hooks.wip_done_exempt, false));
+    }
+
+    #[tokio::test]
+    async fn wip_move_parity_exempts_done_and_excludes_the_moving_card() {
+        let (workspace, company_id) = standalone_workspace().await;
+        {
+            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.boards.get_mut(&company_id).unwrap().cards.clear();
+        }
+        set_wip(
+            &workspace,
+            &company_id,
+            &[("backlog", 10), ("in_progress", 1), ("done", 0)],
+        );
+        let first = workspace
+            .create_card(&company_id, new_card("first", "backlog"))
+            .await
+            .unwrap();
+        let second = workspace
+            .create_card(&company_id, new_card("second", "backlog"))
+            .await
+            .unwrap();
+
+        assert!(workspace
+            .move_card(&company_id, &first.id, CardStatus::InProgress)
+            .await
+            .is_ok());
+        let rejected = workspace
+            .move_card(&company_id, &second.id, CardStatus::InProgress)
+            .await
+            .unwrap_err();
+        assert!(matches!(rejected, WorkspaceError::WipLimit { .. }));
+        assert!(workspace
+            .move_card(&company_id, &first.id, CardStatus::InProgress)
+            .await
+            .is_ok(), "a same-column move does not consume a second slot");
+        assert!(workspace
+            .move_card(&company_id, &second.id, CardStatus::Done)
+            .await
+            .is_ok(), "Done is exempt even with a zero limit");
+
+        let hooks = phoenix_kanban::StorePolicyHooks::workspace_compatible();
+        assert!(!phoenix_kanban::wip_allows(1, 1, false, false));
+        assert!(phoenix_kanban::wip_allows(1, 1, false, hooks.wip_exclude_self));
+        assert!(phoenix_kanban::wip_allows(9, 1, hooks.wip_done_exempt, false));
+    }
+
+    #[tokio::test]
+    async fn dependency_gate_parity_workspace_checks_every_status() {
+        let (workspace, company_id) = standalone_workspace().await;
+        let (blocker, target) = {
+            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let board = state.boards.get_mut(&company_id).unwrap();
+            let blocker = board.cards[0].id.clone();
+            let target = board.cards[1].id.clone();
+            board.cards[0].status = CardStatus::Todo;
+            board.cards[1].dependencies = vec![blocker.clone()];
+            (blocker, target)
+        };
+
+        assert!(!phoenix_kanban::dependency_blocks(
+            phoenix_kanban::DependencyGateSets::ReviewTestingApprovalDone,
+            "backlog"
+        ));
+        assert!(phoenix_kanban::dependency_blocks(
+            phoenix_kanban::DependencyGateSets::AllStatuses,
+            "backlog"
+        ));
+        let blocked = workspace
+            .move_card(&company_id, &target, CardStatus::Backlog)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(blocked, WorkspaceError::Blocked { ref card, .. } if card.as_str() == target),
+            "the workspace gate blocks even a move into backlog: {blocked}"
+        );
+
+        {
+            let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
+            let board = state.boards.get_mut(&company_id).unwrap();
+            board.cards[0].status = CardStatus::Done;
+        }
+        assert!(workspace
+            .move_card(&company_id, &target, CardStatus::Backlog)
+            .await
+            .is_ok(), "a Done dependency unblocks the move");
+    }
+
+    #[test]
+    fn event_kind_and_id_adapter_parity_keeps_payloads_intact() {
+        let mut event = phoenix_kanban::BoardEvent::new("card.created", "system", "created");
+        event.payload = json!({"source": "workspace", "attempt": 2});
+        let payload = event.payload.clone();
+        let actor = event.actor.clone();
+        event.event_type = phoenix_kanban::event_kind(
+            &event.event_type,
+            phoenix_kanban::EventKindAdapter::DottedToSnake,
+        );
+        assert_eq!(event.event_type, "card_created");
+        assert_eq!(event.payload, payload, "only the kind is adapted");
+        assert_eq!(event.actor, actor);
+
+        assert_eq!(
+            phoenix_kanban::StorePolicyHooks::default().event_kind_adapter,
+            phoenix_kanban::EventKindAdapter::Verbatim
+        );
+        assert_eq!(
+            phoenix_kanban::StorePolicyHooks::workspace_compatible().event_kind_adapter,
+            phoenix_kanban::EventKindAdapter::DottedToSnake
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_card_ids_are_the_workspace_sequence_ids() {
+        let (workspace, company_id) = standalone_workspace().await;
+        let created = workspace
+            .create_card(&company_id, new_card("legacy", "backlog"))
+            .await
+            .unwrap();
+        let sequence = created
+            .id
+            .strip_prefix("card-")
+            .and_then(|suffix| suffix.parse::<u64>().ok())
+            .expect("the standalone workspace generates card-{seq} ids");
+        assert!(sequence >= 1);
+        assert!(!phoenix_kanban::StorePolicyHooks::default().legacy_card_id_reads);
+        assert!(phoenix_kanban::StorePolicyHooks::workspace_compatible().legacy_card_id_reads);
+    }
+
+    #[test]
+    fn workspace_plugin_id_service_tool_and_route_are_unchanged() {
+        let plugin = WorkspacePlugin::new();
+        let manifest = plugin.manifest();
+        assert_eq!(manifest.id, "phoenix.company.workspace");
+        assert_eq!(WorkspacePlugin::ID, "phoenix.company.workspace");
+        assert_eq!(WORKSPACE_SERVICE, "company.workspace");
+        assert_eq!(WORKSPACE_TOOL, "workspace_ops");
+        assert!(manifest.requested_permissions.contains("services.register"));
+        assert!(manifest.requested_permissions.contains("tools.register"));
+        assert!(manifest.requested_permissions.contains("routes.register"));
+
+        let namespace = format!("/api/plugins/{}/v1", WorkspacePlugin::ID);
+        assert_eq!(namespace, "/api/plugins/phoenix.company.workspace/v1");
+        let contribution = phoenix_plugin_sdk::ApiRouteContribution::new_required(
+            WorkspacePlugin::ID,
+            namespace.clone(),
+            (),
+        )
+        .expect("the workspace surface stays a valid required route");
+        assert_eq!(contribution.plugin_id(), WorkspacePlugin::ID);
+        assert_eq!(contribution.namespace(), namespace);
+        assert!(contribution.required());
+    }
 }

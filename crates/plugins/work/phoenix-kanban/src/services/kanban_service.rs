@@ -9,6 +9,9 @@ use std::sync::Arc;
 use crate::domain::{
     BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
 };
+use crate::policy_hooks::{
+    dependency_blocks, dependency_satisfied, event_kind, wip_allows, StorePolicyHooks,
+};
 use crate::storage::KanbanRepository;
 
 /// Deserialize a three-state scope field from JSON.
@@ -71,6 +74,11 @@ pub struct KanbanService {
     broadcaster: Option<EventBroadcaster>,
     events_tx: tokio::sync::broadcast::Sender<BoardEvent>,
     project_company_resolver: Option<ProjectCompanyResolver>,
+    /// Additive policy holder. The default profile reproduces this service's
+    /// current behavior exactly; the workspace-compatible profile is opt-in
+    /// through [`KanbanService::with_policy_hooks`] and no current call site
+    /// installs it.
+    policy_hooks: StorePolicyHooks,
 }
 
 impl KanbanService {
@@ -83,7 +91,56 @@ impl KanbanService {
             broadcaster: None,
             events_tx,
             project_company_resolver: None,
+            policy_hooks: StorePolicyHooks::default(),
         }
+    }
+
+    /// Install a card-store policy profile. Existing call sites keep the
+    /// canonical default; a host may opt into the workspace profile when the
+    /// two stores are consolidated.
+    pub fn with_policy_hooks(mut self, hooks: StorePolicyHooks) -> Self {
+        self.policy_hooks = hooks;
+        self
+    }
+
+    pub fn policy_hooks(&self) -> &StorePolicyHooks {
+        &self.policy_hooks
+    }
+
+    /// WIP admission for the configured profile. The canonical profile has
+    /// both checks disabled, so this helper is never awaited on a current
+    /// create/move path and adds no repository traffic there.
+    async fn wip_allows_target(
+        &self,
+        board_id: &str,
+        status: &CardStatus,
+        moving_card_id: Option<&str>,
+    ) -> Result<bool> {
+        let limits = self.wip_limits(board_id).await?;
+        let Some(limit) = limits.get(status.as_str()).copied() else {
+            return Ok(true);
+        };
+        let board = self.repository.get_board(board_id).await?;
+        let count = board
+            .cards
+            .iter()
+            .filter(|card| card.status.as_str() == status.as_str())
+            .count();
+        let moving_is_self = match moving_card_id {
+            Some(id) => {
+                self.policy_hooks.wip_exclude_self
+                    && board.cards.iter().any(|card| {
+                        card.id == id && card.status.as_str() == status.as_str()
+                    })
+            }
+            None => false,
+        };
+        Ok(wip_allows(
+            count,
+            limit,
+            self.policy_hooks.wip_done_exempt && status == &CardStatus::Done,
+            moving_is_self,
+        ))
     }
 
     /// Inject the project -> company lookup used to keep card scope consistent.
@@ -236,10 +293,19 @@ impl KanbanService {
             .derived_company(card.project_id.as_deref(), company_id)
             .await;
 
+        if self.policy_hooks.check_wip_create
+            && !self.wip_allows_target(board_id, &st, None).await?
+        {
+            return Err(PhoenixError::Invalid(format!(
+                "column '{}' is at its WIP limit",
+                st.as_str()
+            )));
+        }
+
         self.repository.save_card(board_id, &card).await?;
 
         let event = BoardEvent::for_card(
-            "card_created",
+            event_kind("card_created", self.policy_hooks.event_kind_adapter),
             &card_id,
             actor,
             None,
@@ -273,18 +339,15 @@ impl KanbanService {
         actor: &str,
     ) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
-        if matches!(
-            new_status,
-            CardStatus::Review | CardStatus::Testing | CardStatus::Approval | CardStatus::Done
-        ) {
+        if dependency_blocks(self.policy_hooks.dependency_gate_sets, new_status.as_str()) {
             let mut dependency_done: std::collections::HashMap<String, bool> =
                 Default::default();
             for dep_id in &card.dependencies {
                 let is_done = match self.get_card(dep_id).await {
-                    Ok(dep) => dep.status == CardStatus::Done,
-                    Err(_) => true,
+                    Ok(dep) => Some(dep.status == CardStatus::Done),
+                    Err(_) => None,
                 };
-                dependency_done.insert(dep_id.clone(), is_done);
+                dependency_done.insert(dep_id.clone(), dependency_satisfied(is_done));
             }
             let open = card.blocked_by_open_dependencies(&|dep_id: &str| {
                 dependency_done.get(dep_id).copied().unwrap_or(true)
@@ -297,13 +360,23 @@ impl KanbanService {
                 )));
             }
         }
+        if self.policy_hooks.check_wip_move
+            && !self
+                .wip_allows_target(board_id, &new_status, Some(card_id))
+                .await?
+        {
+            return Err(PhoenixError::Invalid(format!(
+                "column '{}' is at its WIP limit",
+                new_status.as_str()
+            )));
+        }
         let old_status = card.status.as_str().to_string();
         card.move_to(new_status.clone(), note.clone());
 
         self.repository.save_card(board_id, &card).await?;
 
         let event = BoardEvent::for_card(
-            "card_moved",
+            event_kind("card_moved", self.policy_hooks.event_kind_adapter),
             card_id,
             actor,
             Some(old_status.clone()),
@@ -782,6 +855,7 @@ mod scope_tests {
     struct FakeRepo {
         cards: Mutex<HashMap<String, KanbanCard>>,
         events: Mutex<Vec<BoardEvent>>,
+        wip: Mutex<std::collections::BTreeMap<String, usize>>,
     }
 
     #[async_trait]
@@ -819,6 +893,20 @@ mod scope_tests {
         }
         async fn list_events(&self, _limit: usize) -> Result<Vec<BoardEvent>> {
             Ok(self.events.lock().unwrap().clone())
+        }
+        async fn wip_limits(
+            &self,
+            _board_id: &str,
+        ) -> Result<std::collections::BTreeMap<String, usize>> {
+            Ok(self.wip.lock().unwrap().clone())
+        }
+        async fn save_wip_limits(
+            &self,
+            _board_id: &str,
+            limits: &std::collections::BTreeMap<String, usize>,
+        ) -> Result<()> {
+            *self.wip.lock().unwrap() = limits.clone();
+            Ok(())
         }
     }
 
@@ -1057,6 +1145,114 @@ mod scope_tests {
             Some("c1"),
             "backfill must be persisted, not just returned"
         );
+    }
+
+    // ---- W2 equivalence tests: the default policy profile is a no-op -------
+
+    #[tokio::test]
+    async fn default_hooks_keep_canonical_create_without_wip_enforcement() {
+        let repo = Arc::new(FakeRepo::default());
+        repo.save_wip_limits(
+            "default",
+            &std::collections::BTreeMap::from([("backlog".to_string(), 0usize)]),
+        )
+        .await
+        .unwrap();
+        let service = KanbanService::new(repo.clone())
+            .with_policy_hooks(StorePolicyHooks::default());
+        assert_eq!(service.policy_hooks(), &StorePolicyHooks::default());
+
+        service
+            .create_card("default", "Task", None, None, None, None, "operator")
+            .await
+            .expect("the canonical profile never enforces WIP on create");
+        let events = repo.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "card_created");
+    }
+
+    #[tokio::test]
+    async fn default_hooks_keep_canonical_dependency_gate_and_missing_dep_satisfied() {
+        let repo = Arc::new(FakeRepo::default());
+        let mut card = KanbanCard::new("card-test", "Card", CardStatus::Backlog);
+        card.dependencies = vec!["card-missing".to_string()];
+        repo.cards
+            .lock()
+            .unwrap()
+            .insert(card.id.clone(), card.clone());
+        let service = KanbanService::new(repo.clone())
+            .with_policy_hooks(StorePolicyHooks::default());
+
+        let moved = service
+            .move_card("default", "card-test", CardStatus::Review, None, "operator")
+            .await
+            .expect("a missing dependency is satisfied canonically");
+        assert_eq!(moved.status, CardStatus::Review);
+        let events = repo.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "card_moved");
+    }
+
+    #[tokio::test]
+    async fn default_hooks_still_block_an_open_dependency_in_the_four_statuses() {
+        let repo = Arc::new(FakeRepo::default());
+        let mut blocker = KanbanCard::new("card-blocker", "Blocker", CardStatus::Todo);
+        let mut card = KanbanCard::new("card-test", "Card", CardStatus::Backlog);
+        card.dependencies = vec![blocker.id.clone()];
+        {
+            let mut cards = repo.cards.lock().unwrap();
+            cards.insert(blocker.id.clone(), blocker.clone());
+            cards.insert(card.id.clone(), card.clone());
+        }
+        let service = KanbanService::new(repo.clone())
+            .with_policy_hooks(StorePolicyHooks::default());
+
+        assert!(service
+            .move_card("default", "card-test", CardStatus::Todo, None, "operator")
+            .await
+            .is_ok(), "Todo is outside the canonical four-status gate");
+        blocker.status = CardStatus::InProgress;
+        repo.cards
+            .lock()
+            .unwrap()
+            .insert(blocker.id.clone(), blocker.clone());
+        assert!(service
+            .move_card("default", "card-test", CardStatus::Review, None, "operator")
+            .await
+            .is_err(), "an open dependency still blocks Review");
+    }
+
+    #[tokio::test]
+    async fn default_hooks_read_legacy_card_ids_verbatim() {
+        let repo = Arc::new(FakeRepo::default());
+        repo.cards.lock().unwrap().insert(
+            "card-7".to_string(),
+            KanbanCard::new("card-7", "Legacy", CardStatus::Backlog),
+        );
+        let service = KanbanService::new(repo).with_policy_hooks(StorePolicyHooks::default());
+        assert_eq!(service.get_card("card-7").await.unwrap().id, "card-7");
+    }
+
+    #[tokio::test]
+    async fn workspace_compatible_hooks_are_opt_in_only() {
+        let repo = Arc::new(FakeRepo::default());
+        repo.save_wip_limits(
+            "default",
+            &std::collections::BTreeMap::from([("backlog".to_string(), 1usize)]),
+        )
+        .await
+        .unwrap();
+        let canonical = KanbanService::new(repo.clone());
+        assert!(canonical
+            .create_card("default", "First", None, None, None, None, "operator")
+            .await
+            .is_ok());
+        let workspace = KanbanService::new(repo)
+            .with_policy_hooks(StorePolicyHooks::workspace_compatible());
+        assert!(workspace
+            .create_card("default", "Second", None, None, None, None, "operator")
+            .await
+            .is_err(), "the opt-in profile enforces the configured WIP limit");
     }
 }
 

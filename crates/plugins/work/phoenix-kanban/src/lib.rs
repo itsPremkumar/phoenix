@@ -16,8 +16,8 @@ pub use storage::*;
 #[path = "services/policy_hooks.rs"]
 pub mod policy_hooks;
 pub use policy_hooks::{
-    dependency_blocks, event_kind, wip_allows, DependencyGateSets, EventKindAdapter,
-    StorePolicyHooks,
+    dependency_blocks, dependency_satisfied, event_kind, wip_allows, DependencyGateSets,
+    EventKindAdapter, StorePolicyHooks,
 };
 
 use async_trait::async_trait;
@@ -480,5 +480,38 @@ pub(crate) fn humantime_word(seconds: u64) -> String {
         format!("{}m", seconds / 60)
     } else {
         format!("{seconds}s")
+    }
+}
+
+#[cfg(test)]
+mod plugin_format_tests {
+    use super::*;
+    use phoenix_plugin_sdk::ApiRouteContribution;
+
+    #[test]
+    fn kanban_plugin_id_service_and_required_route_are_unchanged() {
+        let plugin = KanbanPlugin::new();
+        let manifest = plugin.manifest();
+        assert_eq!(manifest.id, "phoenix.kanban.core");
+        assert_eq!(KanbanPlugin::ID, "phoenix.kanban.core");
+        assert_eq!(KanbanPlugin::SERVICE, "phoenix.kanban.service");
+
+        let namespace = format!("/api/plugins/{}/v1", KanbanPlugin::ID);
+        assert_eq!(namespace, "/api/plugins/phoenix.kanban.core/v1");
+        // The activation path registers exactly this required contribution.
+        let contribution = ApiRouteContribution::new_required(
+            KanbanPlugin::ID,
+            namespace.clone(),
+            (),
+        )
+        .expect("the Kanban surface stays a valid required route");
+        assert_eq!(contribution.plugin_id(), KanbanPlugin::ID);
+        assert_eq!(contribution.namespace(), namespace);
+        assert!(contribution.required());
+        assert!(manifest.requested_permissions.contains("services.register"));
+        assert!(manifest.requested_permissions.contains("tools.register"));
+        assert!(manifest.requested_permissions.contains("routes.register"));
+        assert!(manifest.capabilities.iter().any(|capability| capability == "kanban.card.create"));
+        assert!(manifest.capabilities.iter().any(|capability| capability == "kanban.card.move"));
     }
 }

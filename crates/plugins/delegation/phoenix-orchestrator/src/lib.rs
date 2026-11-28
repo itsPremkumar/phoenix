@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 pub mod acceptance;
 pub mod apex;
 pub mod arena;
+pub mod claim_service;
 pub mod collaboration;
 pub mod consensus;
 pub mod contrast;
@@ -40,6 +41,7 @@ pub mod swarm_benefit;
 pub mod topology;
 pub mod transfer;
 
+pub use claim_service::{ClaimLease, ClaimRequest, ClaimResolution, ClaimService};
 pub use collaboration::{CollaborationError, CollaborationMode};
 pub use control_plane::{ControlPlane, ReconciliationSummary};
 pub use execution_hooks::{
@@ -753,6 +755,10 @@ pub struct TaskScheduler {
     guardian: Option<std::sync::Arc<dyn GuardianReviewer>>,
     collaboration: CollaborationMode,
     auto_review: AutoReviewConfig,
+    /// Read-only policy holder for the two execution cores. W2 installs the
+    /// canonical default here; no control flow in this crate consults it yet,
+    /// so every existing worker loop keeps its exact behavior.
+    execution_hooks: ExecutionHooks,
     /// Test-only injection point for a transient `claim_next_task` failure.
     #[cfg(test)]
     pub(crate) claim_failures: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -776,6 +782,7 @@ impl TaskScheduler {
             guardian: None,
             collaboration: CollaborationMode::default(),
             auto_review: AutoReviewConfig::default(),
+            execution_hooks: ExecutionHooks::default(),
             #[cfg(test)]
             claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
@@ -802,6 +809,7 @@ impl TaskScheduler {
             guardian: None,
             collaboration: CollaborationMode::default(),
             auto_review: AutoReviewConfig::default(),
+            execution_hooks: ExecutionHooks::default(),
             #[cfg(test)]
             claim_failures: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
@@ -835,6 +843,18 @@ impl TaskScheduler {
 
     pub fn has_guardian(&self) -> bool {
         self.guardian.is_some()
+    }
+
+    /// Install an execution-core policy profile. This is additive: the
+    /// canonical default is what every current worker uses, and the legacy
+    /// profile is only a characterization until a future common core reads it.
+    pub fn with_execution_hooks(mut self, hooks: ExecutionHooks) -> Self {
+        self.execution_hooks = hooks;
+        self
+    }
+
+    pub fn execution_hooks(&self) -> &ExecutionHooks {
+        &self.execution_hooks
     }
 
     pub async fn claim(&self, worker_id: &str) -> Result<Option<TaskClaim>> {
@@ -1290,6 +1310,11 @@ impl TaskScheduler {
                 "task claim is not owned by this worker".into(),
             ));
         }
+
+        // W2 installs the canonical profile as a read-only configuration
+        // holder. The loop below deliberately keeps its current literal
+        // policies; no field is consulted yet, so behavior is unchanged.
+        let _configured_hooks = self.execution_hooks();
 
         let cancellation = shutdown.child_token();
         let work = async {
@@ -1772,6 +1797,19 @@ mod tests {
         let store = Store::new(std::path::Path::new(":memory:")).unwrap();
         assert!(TaskScheduler::new(store.clone(), 0, Duration::from_secs(60)).is_err());
         assert!(TaskScheduler::new(store, 2, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn scheduler_holds_the_canonical_execution_hooks_as_a_read_only_profile() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let scheduler = TaskScheduler::new(store, 1, Duration::from_secs(6)).unwrap();
+        assert_eq!(scheduler.execution_hooks(), &ExecutionHooks::default());
+        // The opt-in legacy profile is only a holder until a future cutover.
+        let legacy = scheduler
+            .clone()
+            .with_execution_hooks(ExecutionHooks::legacy_direct());
+        assert_eq!(legacy.execution_hooks(), &ExecutionHooks::legacy_direct());
+        assert_eq!(scheduler.execution_hooks(), &ExecutionHooks::default());
     }
 
     #[tokio::test]

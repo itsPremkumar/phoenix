@@ -237,4 +237,81 @@ mod tests {
         assert_eq!(outcome_for_lease_loss("running", true), "PermissionDenied");
         assert_eq!(outcome_for_lease_loss("unknown", false), "PermissionDenied");
     }
+
+    /// `execute_claimed_task` awaits the executor without a deadline on lease
+    /// loss; `execute_verified_claim_inner` uses `tokio::time::timeout(5s, ..)`.
+    #[test]
+    fn cancel_wait_parity_unbounded_vs_five_seconds() {
+        let start = Instant::now();
+        let legacy = ExecutionHooks::legacy_direct();
+        let canonical = ExecutionHooks::default();
+        assert_eq!(legacy.cancel_wait, CancelWait::Unbounded);
+        assert_eq!(canonical.cancel_wait, CancelWait::Seconds(5));
+        assert_eq!(
+            cancel_wait_deadline(legacy.cancel_wait, start, start + Duration::from_secs(30)),
+            None,
+            "the legacy path never expires its executor wait"
+        );
+        assert_eq!(
+            cancel_wait_deadline(canonical.cancel_wait, start, start + Duration::from_secs(2)),
+            Some(Duration::from_secs(3))
+        );
+    }
+
+    /// Both loops compute `Duration::from_secs((lease_secs / 3).max(1))`.
+    #[test]
+    fn both_execution_profiles_share_the_heartbeat_divisor() {
+        let canonical = ExecutionHooks::default();
+        let legacy = ExecutionHooks::legacy_direct();
+        assert_eq!(canonical.heartbeat_divisor, 3);
+        assert_eq!(legacy.heartbeat_divisor, 3);
+        for hooks in [&canonical, &legacy] {
+            assert_eq!(
+                heartbeat_interval(90, hooks.heartbeat_divisor),
+                Duration::from_secs(30)
+            );
+            assert_eq!(
+                heartbeat_interval(2, hooks.heartbeat_divisor),
+                Duration::from_secs(1)
+            );
+        }
+    }
+
+    #[test]
+    fn lease_loss_outcome_profile_matches_the_state_recheck_flag() {
+        let canonical = ExecutionHooks::default();
+        let legacy = ExecutionHooks::legacy_direct();
+        assert!(canonical.lease_state_recheck);
+        assert!(!legacy.lease_state_recheck);
+        // Only the canonical profile consults the re-awaited task state after
+        // losing the lease; these are the strings it reports.
+        assert_eq!(outcome_for_lease_loss("completed", false), "Completed");
+        assert_eq!(
+            outcome_for_lease_loss("verifying", true),
+            "AwaitingVerification"
+        );
+        assert_eq!(
+            outcome_for_lease_loss("verifying", false),
+            "PermissionDenied"
+        );
+    }
+
+    #[test]
+    fn legacy_direct_semantics_match_execute_claimed_task_field_by_field() {
+        let legacy = ExecutionHooks::legacy_direct();
+        // execute_claimed_task calls `execute_claimed_task_cancellable`
+        // directly (no TaskExecutor verification stage).
+        assert_eq!(legacy.executor, ExecutorStrategy::AgentRunner);
+        assert!(!legacy.guardian_enabled);
+        assert!(!legacy.park_on_awaiting);
+        // It neither settles swarms nor runs the auto-review sweep.
+        assert!(!legacy.swarm_settle);
+        assert!(!legacy.auto_review_enabled);
+        // It has no shutdown select branch and reports a plain permission
+        // error after a lease loss (no task-state recheck).
+        assert!(!legacy.shutdown_branch);
+        assert!(!legacy.lease_state_recheck);
+        assert_eq!(legacy.cancel_wait, CancelWait::Unbounded);
+        assert_eq!(legacy.heartbeat_divisor, 3);
+    }
 }
