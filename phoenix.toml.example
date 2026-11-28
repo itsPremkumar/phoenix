@@ -19,6 +19,12 @@ file = "llm.yaml"
 # profile = "default"
 # Refuse inline secrets; providers must use `api_key_env` and the value comes from `.env`.
 require_env_keys = true
+# Wave 1 TOML authority pointers (commented until the loader ships). Model identity,
+# limits, price and aliases come from `model_file`; provider id, one base_url and one
+# api_key_env come from `provider_file`; profile selections come from `operator_file`.
+# model_file = "config/models.toml"
+# provider_file = "config/providers.toml"
+# operator_file = "<phoenix-home>/operator.toml"
 
 # Optional API auth. Set to "env:PHOENIX_API_TOKEN" for non-browser clients.
 # api_token = "env:PHOENIX_API_TOKEN"
@@ -466,6 +472,15 @@ max_spawn_depth = 1
 # Children one delegate_task call may start; 0 is unlimited.
 oneshot_max_children = 2
 
+# ---------------------------------------------------------------------------
+# DEPRECATED (Wave 1): this inline `[[providers]]` table is the legacy surface.
+# The editable authority is now `config/providers.toml` (provider id, exactly one
+# base_url, one api_key_env NAME, wire protocol) together with `config/models.toml`
+# (model identity, limits, price, capabilities, aliases). Profile selections live
+# in `<phoenix-home>/operator.toml` (template: config/operator/models.example.toml).
+# Keep this block only for backward compatibility; do not add new provider facts
+# here. It is removed after the S4/S5 cutover.
+# ---------------------------------------------------------------------------
 [[providers]]
 id = "openai-compatible"
 enabled = true
@@ -899,6 +914,14 @@ order = 0
 grants = ["tools.register"]
 accessible_services = []
 
+# ---------------------------------------------------------------------------
+# DEPRECATED (Wave 1): this inline `[[models]]` table is the legacy surface.
+# The editable authority for model identity, context/output limits, pricing,
+# capabilities and canonical aliases is `config/models.toml`; provider wiring
+# lives in `config/providers.toml`. This block is kept only for backward
+# compatibility and is removed after the S4/S5 cutover; do not add new model
+# facts here.
+# ---------------------------------------------------------------------------
 [[models]]
 id = "default-chat"
 provider = "openai-compatible"
@@ -1005,7 +1028,10 @@ population_size = 5
 
 # The models the run uses. Leave the optimizer and judge empty to reuse the evaluation
 # model. Both must be ids in the `models` list above.
-eval_model = "nemotron"
+# NOTE: the old example value was "nemotron", which is not an id in this file's
+# `[[models]]` table (it is an alias that resolves in config/models.toml). The only
+# valid id here is "default-chat", so use that until the TOML authority is enabled.
+eval_model = "default-chat"
 optimizer_model = ""
 judge_model = ""
 

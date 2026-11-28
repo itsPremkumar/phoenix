@@ -30,6 +30,28 @@ old-to-new rename; the gate matches the left-hand side against the ledger.
 
 _No migrations are registered yet. The table is intentionally empty._
 
+## Wave 1 additive surface — `phoenix.config.models` (no removals)
+
+The empty register above records removals only. Nothing was removed or renamed by
+this change; the rows below use the same schema to register the **new** canonical
+model-config plugin surface added in Wave 1. They are additive documentation and do
+not change the plugin-surface ledger gate.
+
+| Removed item | Kind | Replacement / alias | Stage | Evidence |
+|---|---|---|---|---|
+| `phoenix.config.models` | `plugin_id` | new canonical plugin (no removal) | S1 | `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md` §5.4; registered additively in `config/qa/plugin-format-ledger.json` |
+| `/api/config/models` | `route` | new GET route owned by `phoenix.config.models` | S1 | §5.4 route contract; no alias needed, old routes remain |
+| `/api/config/models/reload` | `route` | new POST route owned by `phoenix.config.models` (supports `dry_run`) | S1 | §5.4 route contract; no alias needed, old routes remain |
+| `phoenix.model-config` | `service` | new typed `ServiceKey<ModelConfigHandle>` | S1 | §5.2/§5.4; registered via `context.register_service_key`, gated by `services.read` |
+
+Operator.toml migration note: `default_model`, `eval_model`, `judge_model`, budgets,
+retries and per-profile caps are profile selections and move to
+`<phoenix-home>/operator.toml` (tracked template
+`config/operator/models.example.toml`). Model identity, limits, price and aliases stay
+in `config/models.toml`; provider id, single base URL, single `api_key_env` name and
+wire protocol stay in `config/providers.toml`. This note is additive: no live operator
+config is modified and no plugin surface is deleted.
+
 ## Mirror retirement notes (W3 / M1-M5)
 
 A mirror under `tests/cfg` is retired only through the M1-M5 triage emitted by

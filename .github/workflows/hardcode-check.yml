@@ -82,6 +82,16 @@ jobs:
         # logic is duplicated inside CI and no Rust build is needed here.
         run: node scripts/config-schema-check.mjs
 
+      - name: Model config TOML authority check (blocking)
+        # Single gate for the I1-I10 invariants in
+        # docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md §8: check-model-config.mjs
+        # validates the TOML authority, generate-model-config.mjs --check enforces
+        # that generated JSON is byte-reproducible. No -ReportOnly / no
+        # continue-on-error: either command failing fails this job.
+        run: |
+          node scripts/check-model-config.mjs
+          node scripts/generate-model-config.mjs --check
+
       - uses: pnpm/action-setup@v4
         with:
           # Pinned from config/versions.json; the assertion above proves

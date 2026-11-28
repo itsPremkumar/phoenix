@@ -7,6 +7,12 @@
 # Precedence (last wins):
 #   defaults  ->  profiles.<selected>  ->  [profiles.<name>] in phoenix.toml  ->  -c overrides
 # Selected profile: PHOENIX_LLM_PROFILE > [llm].profile > `profile:` below > "default".
+#
+# DEPRECATED as the editable authority: model identity, limits, pricing and aliases now
+# live in config/models.toml (and provider id / base_url / api_key_env in
+# config/providers.toml). This YAML remains an import-only compatibility surface;
+# keep the content below for backward compatibility, do not add new model facts here.
+# operator config: config/operator/models.example.toml
 
 version: 1
 profile: default

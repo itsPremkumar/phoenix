@@ -39,6 +39,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.versions.outputs.node }}
+      - name: Model config generated artifact check (blocking)
+        # I6 hash gate: regenerating from config/models.toml and
+        # config/providers.toml must reproduce the checked-in JSON byte-for-byte.
+        # Single blocking invocation; no -ReportOnly and no continue-on-error.
+        run: node scripts/generate-model-config.mjs --check
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ steps.versions.outputs.pnpm }}

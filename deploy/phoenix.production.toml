@@ -1,6 +1,14 @@
 # Reference profile for a single-owner, loopback-only installation.
 # Copy to phoenix.toml outside source control. Review provider/model capabilities
 # before use; this example is not live-provider acceptance evidence.
+#
+# DEPRECATED: the editable TOML authority is now config/models.toml (model identity,
+# limits, price, capabilities, aliases) and config/providers.toml (provider id, one
+# base_url, one api_key_env NAME, wire protocol). Operator selections belong in
+# <phoenix-home>/operator.toml (template: config/operator/models.example.toml).
+# The inline [[providers]] / [[models]] tables below are legacy and kept only for
+# backward compatibility; do not add new provider or model facts here. Values below
+# are intentionally unchanged.
 default_model = "default-chat"
 
 [server]
