@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::model_catalog::pinning::{pin_catalog_models, PinnedTemplates};
-use crate::model_catalog::phoenix_inference::is_private_phoenix_inference_model_id;
+use crate::model_catalog::phoenix_inference::{
+    is_joinable_bundled_phoenix_inference_model, is_private_phoenix_inference_model_id,
+    PHOENIX_INFERENCE_BASE_URL_SENTINEL,
+};
 use crate::model_catalog::schema::{parse_model_catalog, InvalidEntries};
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -71,8 +74,11 @@ pub fn load_bundled_models(asset: &str, templates: &PinnedTemplates) -> Option<V
     )
 }
 
-/// Loads pinned bundled models, joining only the public Phoenix-inference
-/// entries whose `baseUrl` matches the caller-supplied resolver result.
+/// Legacy bundled loader: joins only entries whose `baseUrl` is the resolved
+/// endpoint. Deprecated as an authority when V2 is on — the generated catalog
+/// will emit `""` sentinels (plan §2.4 Patch C), which this filter would drop.
+/// Kept unchanged as the fallback for `PHOENIX_MODEL_CONFIG_V2 != on`; the
+/// V2-aware path is [`load_bundled_models_with_runtime_source`].
 #[must_use]
 pub fn load_bundled_models_with_base_url(
     asset: &str,
@@ -102,6 +108,68 @@ pub fn load_bundled_models_with_base_url(
         }
     }
     Some(models)
+}
+
+/// V2 (runtime-editable) bundled loader.
+///
+/// When `runtime_source` is false this delegates to the unchanged legacy
+/// loader. When true, Phoenix-inference entries are joined if their `baseUrl`
+/// is either the unresolved sentinel `""` or the exact endpoint resolved once
+/// by `ModelCatalog::with_urls` (plan §2.4 Patch E); sentinel URLs are rewritten
+/// to that endpoint before the models are returned. Private ids and other
+/// endpoints are still rejected, and the compiled offline entries are still
+/// appended as the last-resort fallback.
+#[must_use]
+pub fn load_bundled_models_with_runtime_source(
+    asset: &str,
+    templates: &PinnedTemplates,
+    phoenix_base_url: &str,
+    runtime_source: bool,
+) -> Option<Vec<Model>> {
+    if !runtime_source {
+        return load_bundled_models_with_base_url(asset, templates, phoenix_base_url);
+    }
+    let payload: serde_json::Value = serde_json::from_str(asset).ok()?;
+    let catalog = parse_model_catalog(&payload, InvalidEntries::Reject).ok()?;
+    let mut models = pin_catalog_models(catalog.models.clone(), templates).ok()?;
+    for mut model in catalog.models {
+        if !is_joinable_bundled_phoenix_inference_model(&model, phoenix_base_url) {
+            continue;
+        }
+        if model.base_url == PHOENIX_INFERENCE_BASE_URL_SENTINEL {
+            model.base_url = phoenix_base_url.to_string();
+        }
+        if !models
+            .iter()
+            .any(|existing| existing.id == model.id && existing.provider == model.provider)
+        {
+            models.push(model);
+        }
+    }
+    for model in transports::phoenix_inference_offline_entries() {
+        if !models
+            .iter()
+            .any(|existing| existing.id == model.id && existing.provider == model.provider)
+        {
+            models.push(model);
+        }
+    }
+    Some(models)
+}
+
+/// Convenience wrapper that reads the V2 flag from the environment.
+#[must_use]
+pub fn load_bundled_models_runtime(
+    asset: &str,
+    templates: &PinnedTemplates,
+    phoenix_base_url: &str,
+) -> Option<Vec<Model>> {
+    load_bundled_models_with_runtime_source(
+        asset,
+        templates,
+        phoenix_base_url,
+        transports::v2_enabled(),
+    )
 }
 
 fn exe_dir_of(exe: &Path) -> Option<PathBuf> {
@@ -219,6 +287,41 @@ mod tests {
         assert!(
             !models.iter().any(|model| model.id == "pi-fallback"),
             "the other endpoint must not be joined"
+        );
+    }
+
+    #[test]
+    fn runtime_loader_joins_empty_sentinel_but_keeps_the_legacy_filter_as_fallback() {
+        const RESOLVED: &str = "http://catalog.test/api/v1";
+        let asset = asset(vec![
+            entry("bundled-anchor", "anthropic"),
+            phoenix_entry("pi-sentinel", PHOENIX_INFERENCE_BASE_URL_SENTINEL),
+            phoenix_entry(
+                "pi-fallback",
+                crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL_FALLBACK,
+            ),
+            phoenix_entry("pi-resolved", RESOLVED),
+        ]);
+        let templates = PinnedTemplates::from_compiled();
+
+        let legacy = load_bundled_models_with_base_url(&asset, &templates, RESOLVED).unwrap();
+        assert!(!legacy.iter().any(|model| model.id == "pi-sentinel"));
+
+        let off = load_bundled_models_with_runtime_source(&asset, &templates, RESOLVED, false)
+            .unwrap();
+        assert_eq!(off.len(), legacy.len(), "V2 off preserves legacy behavior");
+
+        let runtime =
+            load_bundled_models_with_runtime_source(&asset, &templates, RESOLVED, true).unwrap();
+        let sentinel = runtime
+            .iter()
+            .find(|model| model.id == "pi-sentinel")
+            .expect("sentinel joined");
+        assert_eq!(sentinel.base_url, RESOLVED);
+        assert!(runtime.iter().any(|model| model.id == "pi-resolved"));
+        assert!(
+            !runtime.iter().any(|model| model.id == "pi-fallback"),
+            "a different endpoint is never joined"
         );
     }
 

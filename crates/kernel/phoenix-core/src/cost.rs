@@ -23,6 +23,13 @@ fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
     serde_json::from_str(raw).map_err(|error| format!("invalid model pricing catalog: {error}"))
 }
 
+/// Legacy compile-time pricing catalog (`include_str!` of
+/// `config/catalogs/model_pricing.json`).
+///
+/// Deprecated as an authority by the runtime-editable architecture (plan §7
+/// S3). New callers should use [`price_usage_runtime`] with the planned
+/// `ModelConfigHandle` service; this function and the substring family matcher
+/// in [`model_cost`] stay as the default-off fallback.
 fn catalog() -> &'static PricingCatalog {
     static CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -105,6 +112,165 @@ pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
         + (cached / 1_000_000.0) * cost.cache_read_per_million
         + (usage.output_tokens as f64 / 1_000_000.0) * cost.output_per_million;
     (computed.is_finite() && computed >= 0.0).then_some(computed)
+}
+
+/// Value of the `PHOENIX_MODEL_CONFIG_V2` flag that enables the runtime-editable
+/// model-config paths (architecture plan §7: `off | shadow | on`). Anything
+/// else — an unset variable, `off`, or `shadow` — keeps the legacy,
+/// compile-time-catalog behavior. Deliberately additive: the default is `off`.
+pub(crate) fn model_config_v2_enabled() -> bool {
+    std::env::var("PHOENIX_MODEL_CONFIG_V2")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("on"))
+}
+
+/// Minimal seam a runtime model-config handle must expose for **exact-id**
+/// pricing. The planned `ModelConfigHandle` (phoenix-config
+/// `model_config::service`, §5.2/§5.4 of the architecture plan) should implement
+/// this by reading its `snapshot().catalog` (`ResolvedCatalog`) entry for the
+/// canonical id. No duplicate price type is introduced here: the handle
+/// converts the planned rate type into the existing [`ModelCost`].
+///
+/// Never implement this with a `contains`/family rule — that is precisely the
+/// legacy bug (`gpt-4o-mini` was billed at the `gpt-4o` rate).
+pub trait RuntimePricingHandle {
+    /// Returns the price for an *exact* canonical id, or `None` when absent.
+    fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost>;
+}
+
+impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for &T {
+    fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost> {
+        (**self).exact_cost(canonical_id)
+    }
+}
+
+impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for std::sync::Arc<T> {
+    fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost> {
+        (**self).exact_cost(canonical_id)
+    }
+}
+
+/// Prices a usage record using the runtime-editable catalog through `handle`.
+///
+/// The lookup is **exact canonical id only**. When the V2 flag is off, or the
+/// handle has no entry for the id, the legacy [`model_cost`] (substring family
+/// matcher) stays in force as an additive fallback. The math is unchanged:
+/// [`price_usage`] remains the single price calculator.
+pub fn price_usage_runtime<H: RuntimePricingHandle>(
+    usage: &Usage,
+    model_id: &str,
+    handle: &H,
+) -> Option<f64> {
+    price_usage_runtime_with_flag(usage, model_id, handle, model_config_v2_enabled())
+}
+
+/// Explicit-flag variant of [`price_usage_runtime`], useful for composition
+/// roots that already parsed `PHOENIX_MODEL_CONFIG_V2` and for deterministic
+/// tests that must not touch process-global environment.
+pub fn price_usage_runtime_with_flag<H: RuntimePricingHandle>(
+    usage: &Usage,
+    model_id: &str,
+    handle: &H,
+    v2_enabled: bool,
+) -> Option<f64> {
+    if v2_enabled {
+        if let Some(cost) = handle.exact_cost(model_id) {
+            return price_usage(usage, &cost);
+        }
+    }
+    price_usage(usage, &model_cost(model_id))
+}
+
+/// Generated exact-id price cache (`config/generated/model-pricing.json`,
+/// plan §3) as a concrete [`RuntimePricingHandle`].
+///
+/// This is an adapter over an existing file artifact, not a new price authority
+/// and not a duplicate type: the authority is `config/models.toml`, and the
+/// planned `ModelConfigHandle` service can implement the same trait directly
+/// from its `ResolvedCatalog` snapshot. `cache_read = 0` follows the documented
+/// policy (§4.1) of using the input rate.
+#[derive(Debug, Clone, Default)]
+pub struct GeneratedPricingHandle {
+    prices: std::collections::HashMap<String, ModelCost>,
+}
+
+/// Default location of the generated exact-id price map.
+pub const GENERATED_PRICING_FILE: &str = "config/generated/model-pricing.json";
+
+/// Authoritative path override for the generated price map.
+pub const GENERATED_PRICING_FILE_ENV: &str = "PHOENIX_MODEL_PRICING_FILE";
+
+impl GeneratedPricingHandle {
+    /// Parses the `{ "canonical/id": { input, output, cache_read, cache_write } }`
+    /// artifact. Keys are used verbatim — no aliases, no substring matching.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let raw: serde_json::Value =
+            serde_json::from_str(json).map_err(|error| format!("invalid generated pricing: {error}"))?;
+        let object = raw
+            .as_object()
+            .ok_or("generated pricing must be a JSON object")?;
+        let mut prices = std::collections::HashMap::with_capacity(object.len());
+        for (id, rate) in object {
+            let number = |key: &str| {
+                rate.get(key)
+                    .and_then(serde_json::Value::as_f64)
+                    .ok_or_else(|| format!("missing {key} rate for {id}"))
+            };
+            let input_per_million = number("input")?;
+            let output_per_million = number("output")?;
+            let cache_read = number("cache_read")?;
+            if [input_per_million, output_per_million, cache_read]
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+            {
+                return Err(format!("invalid rate for {id}"));
+            }
+            prices.insert(
+                id.clone(),
+                ModelCost {
+                    input_per_million,
+                    output_per_million,
+                    cache_read_per_million: if cache_read == 0.0 {
+                        input_per_million
+                    } else {
+                        cache_read
+                    },
+                },
+            );
+        }
+        Ok(Self { prices })
+    }
+
+    /// Reads the generated map from an explicit path.
+    #[must_use]
+    pub fn from_file(path: &std::path::Path) -> Option<Self> {
+        let json = std::fs::read_to_string(path).ok()?;
+        Self::from_json(&json).ok()
+    }
+
+    /// Reads the generated map using the env override, then the repo-relative
+    /// default. Returns `None` when absent/invalid so callers keep the fallback.
+    #[must_use]
+    pub fn from_runtime_disk() -> Option<Self> {
+        let path = std::env::var_os(GENERATED_PRICING_FILE_ENV)
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(GENERATED_PRICING_FILE));
+        Self::from_file(&path)
+    }
+
+    pub fn len(&self) -> usize {
+        self.prices.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.prices.is_empty()
+    }
+}
+
+impl RuntimePricingHandle for GeneratedPricingHandle {
+    fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost> {
+        self.prices.get(canonical_id).copied()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -321,5 +487,113 @@ mod tests {
             assert_eq!(price_usage(&usage, &cost), None, "{invalid}");
             assert_eq!(RunCost::from_usage(&usage, &cost), None, "{invalid}");
         }
+    }
+
+    struct ExactHandle {
+        prices: std::collections::HashMap<&'static str, ModelCost>,
+    }
+
+    impl RuntimePricingHandle for ExactHandle {
+        fn exact_cost(&self, canonical_id: &str) -> Option<ModelCost> {
+            self.prices.get(canonical_id).copied()
+        }
+    }
+
+    fn exact_handle() -> ExactHandle {
+        ExactHandle {
+            prices: std::collections::HashMap::from([
+                (
+                    "openai/gpt-4o-mini",
+                    ModelCost {
+                        input_per_million: 0.15,
+                        output_per_million: 0.60,
+                        cache_read_per_million: 0.075,
+                    },
+                ),
+                (
+                    "openai/gpt-4o",
+                    ModelCost {
+                        input_per_million: 2.5,
+                        output_per_million: 10.0,
+                        cache_read_per_million: 1.25,
+                    },
+                ),
+            ]),
+        }
+    }
+
+    #[test]
+    fn legacy_substring_matcher_overcharges_gpt_4o_mini() {
+        // Documents the bug the V2 path fixes: "gpt-4o-mini" contains
+        // "gpt-4o", so the legacy family rule bills 2.5/10 instead of 0.15/0.60.
+        let legacy = model_cost("gpt-4o-mini");
+        assert_eq!(legacy.input_per_million, 2.5);
+        assert_eq!(legacy.output_per_million, 10.0);
+    }
+
+    #[test]
+    fn runtime_pricing_uses_the_exact_canonical_id() {
+        let handle = exact_handle();
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        let priced =
+            price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, true)
+                .expect("exact price");
+        assert!(
+            (priced - 0.75).abs() < 1e-9,
+            "0.15 input + 0.60 output, never the 2.5/10 gpt-4o family rate: {priced}"
+        );
+    }
+
+    #[test]
+    fn generated_pricing_handle_is_exact_id_only() {
+        let json = r#"{
+            "openai/gpt-4o-mini": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0},
+            "openai/gpt-4o": {"input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 0}
+        }"#;
+        let handle = GeneratedPricingHandle::from_json(json).expect("valid generated pricing");
+        assert_eq!(handle.len(), 2);
+        assert_eq!(
+            handle.exact_cost("openai/gpt-4o-mini").expect("exact").input_per_million,
+            0.15
+        );
+        assert!(
+            handle.exact_cost("gpt-4o-mini").is_none(),
+            "a bare/wire name is not a canonical id"
+        );
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        let priced = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, true)
+            .expect("exact price");
+        assert!((priced - 0.75).abs() < 1e-9);
+        assert!(GeneratedPricingHandle::from_json("{broken").is_err());
+    }
+
+    #[test]
+    fn runtime_pricing_falls_back_to_legacy_when_off_or_id_absent() {
+        let handle = exact_handle();
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        let off = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, false)
+            .expect("legacy fallback");
+        assert!(
+            (off - 12.5).abs() < 1e-9,
+            "V2 off preserves the legacy 2.5 + 10 rate: {off}"
+        );
+        let absent = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-nano", &handle, true)
+            .expect("legacy fallback for unknown id");
+        assert!(
+            (absent - 12.5).abs() < 1e-9,
+            "an unlisted canonical id keeps the legacy rate: {absent}"
+        );
     }
 }

@@ -48,6 +48,47 @@ fn base_url_from(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) ->
         .unwrap_or_else(|| PHOENIX_INFERENCE_BASE_URL_FALLBACK.to_string())
 }
 
+/// Empty `baseUrl` emitted by the generated catalog for `phoenix-inference`
+/// models (plan §2.4 Patch C/F). The real endpoint is resolved once at the
+/// catalog boundary by [`phoenix_inference_base_url`].
+pub const PHOENIX_INFERENCE_BASE_URL_SENTINEL: &str = "";
+
+/// True when a bundled/catalog entry belongs to the resolved Phoenix Inference
+/// endpoint: either it carries the unresolved sentinel or the exact resolved
+/// URL produced by [`phoenix_inference_base_url`].
+#[must_use]
+pub fn is_phoenix_inference_sentinel(model: &Model, resolved_base_url: &str) -> bool {
+    model.provider == "phoenix-inference"
+        && (model.base_url == PHOENIX_INFERENCE_BASE_URL_SENTINEL
+            || model.base_url == resolved_base_url)
+}
+
+/// Bundled Phoenix Inference joins also require the OpenAI-compatible wire
+/// protocol and a public (non-private) model id (plan §2.4 Patch E).
+#[must_use]
+pub fn is_joinable_bundled_phoenix_inference_model(
+    model: &Model,
+    resolved_base_url: &str,
+) -> bool {
+    model.provider == "phoenix-inference"
+        && model.api == "openai-completions"
+        && !is_private_phoenix_inference_model_id(&model.id)
+        && is_phoenix_inference_sentinel(model, resolved_base_url)
+}
+
+/// Rewrites unresolved sentinels to the endpoint resolved at construction time.
+/// Non-inference models and already-resolved URLs are left untouched, so this
+/// is safe to apply to runtime catalogs, bundled assets and compiled clones.
+pub fn resolve_phoenix_inference_sentinels(models: &mut [Model], resolved_base_url: &str) {
+    for model in models {
+        if model.provider == "phoenix-inference"
+            && model.base_url == PHOENIX_INFERENCE_BASE_URL_SENTINEL
+        {
+            model.base_url = resolved_base_url.to_string();
+        }
+    }
+}
+
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 const MIN_CATALOG_COVERAGE: f64 = 0.5;
@@ -1124,5 +1165,32 @@ mod tests {
             .map(|model| compat_bool(model, "supportsReasoningEffort"))
             .collect();
         assert_eq!(declared, vec![Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn sentinel_entries_join_only_the_resolved_endpoint() {
+        const RESOLVED: &str = "https://gateway.example/api/v1";
+        let mut sentinel = template_model("vendor/sentinel");
+        sentinel.base_url = PHOENIX_INFERENCE_BASE_URL_SENTINEL.into();
+        let mut resolved = template_model("vendor/resolved");
+        resolved.base_url = RESOLVED.into();
+        let mut foreign = template_model("vendor/foreign");
+        foreign.base_url = "https://other.example/api/v1".into();
+        let mut private = template_model("internal/secret");
+        private.base_url = PHOENIX_INFERENCE_BASE_URL_SENTINEL.into();
+
+        assert!(is_joinable_bundled_phoenix_inference_model(&sentinel, RESOLVED));
+        assert!(is_joinable_bundled_phoenix_inference_model(&resolved, RESOLVED));
+        assert!(!is_joinable_bundled_phoenix_inference_model(&foreign, RESOLVED));
+        assert!(
+            !is_joinable_bundled_phoenix_inference_model(&private, RESOLVED),
+            "private ids are never joined from a bundled asset"
+        );
+
+        let mut models = vec![sentinel, resolved, foreign];
+        resolve_phoenix_inference_sentinels(&mut models, RESOLVED);
+        assert_eq!(models[0].base_url, RESOLVED);
+        assert_eq!(models[1].base_url, RESOLVED);
+        assert_eq!(models[2].base_url, "https://other.example/api/v1");
     }
 }

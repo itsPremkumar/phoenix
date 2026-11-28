@@ -13,6 +13,12 @@ const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 const CATALOG_FILENAME: &str = "models_dev_api.json";
 const ETAG_FILENAME: &str = "models_dev_api.etag";
 
+/// Legacy, build-time-installed registry.
+///
+/// Deprecated by the runtime-editable architecture (plan §7 S3): the
+/// `include_bytes!` of the `build.rs` artifact is kept as the default/fallback
+/// until the service-backed registry is authoritative. Runtime callers should
+/// use [`activate_from_runtime`] with a `ResolvedCatalog` JSON snapshot instead.
 static ACTIVE_REGISTRY: Lazy<RwLock<Result<CanonicalModelRegistry>>> = Lazy::new(|| {
     let bundled = zstd::decode_all(
         include_bytes!(concat!(env!("OUT_DIR"), "/canonical_models.json.zst")).as_slice(),
@@ -130,6 +136,91 @@ fn activate(registry: CanonicalModelRegistry) -> Result<()> {
     Ok(())
 }
 
+/// Installs a registry derived from a **runtime** catalog snapshot into the
+/// existing [`ACTIVE_REGISTRY`] using the same single-write-lock `activate()`
+/// path as cached/remote installs. No reader ever observes a half-built
+/// registry, and a parse failure leaves the previous registry untouched.
+///
+/// `catalog_json` is the JSON form of the planned `ResolvedCatalog`
+/// (`phoenix-model-config`, architecture plan §5.2). To avoid coupling this
+/// contract crate to a type that has not landed yet, the adapter accepts both
+/// shapes without defining a competing model type:
+///
+/// * a bare array of canonical models (`[{"id": "openai/gpt-4o-mini", ...}]`);
+/// * an envelope object (`{"models": [...]}`), which is what a serialized
+///   `ResolvedCatalog` is expected to emit.
+///
+/// COMPATIBILITY RISK: if the Wave 1 `ResolvedCatalog` serializer uses a
+/// different envelope key or a renamed price field, adjust `parse` below —
+/// do not add a second `CanonicalModel` definition here. The V2 flag
+/// (`PHOENIX_MODEL_CONFIG_V2`) is owned by the caller/service; this primitive
+/// is intentionally unconditional so composition can choose when to install.
+pub fn activate_from_runtime(catalog_json: &str) -> Result<()> {
+    let registry = runtime_registry_from_json(catalog_json)?;
+    activate(registry)
+}
+
+fn runtime_registry_from_json(catalog_json: &str) -> Result<CanonicalModelRegistry> {
+    let value: serde_json::Value =
+        serde_json::from_str(catalog_json).context("Failed to parse runtime model catalog JSON")?;
+    let mut models = match &value {
+        serde_json::Value::Array(_) => value.clone(),
+        serde_json::Value::Object(_) => value
+            .get("models")
+            .context("Runtime model catalog JSON has no `models` array")?
+            .clone(),
+        _ => bail!("Runtime model catalog JSON must be an array or an object"),
+    };
+    if !models.is_array() {
+        bail!("Runtime model catalog `models` field must be an array");
+    }
+    normalize_runtime_models(&mut models);
+    CanonicalModelRegistry::from_json(&models.to_string())
+}
+
+/// Maps the generated `models.toml`-derived entry shape (`canonical_id`,
+/// `display_name`, `cost_per_million`, `context_window`) onto the canonical
+/// registry fields. Entries that already use canonical field names pass
+/// through untouched. This stays inside the adapter: no second model type.
+fn normalize_runtime_models(models: &mut serde_json::Value) {
+    let Some(entries) = models.as_array_mut() else {
+        return;
+    };
+    for entry in entries {
+        let Some(object) = entry.as_object_mut() else {
+            continue;
+        };
+        if !object.contains_key("id") {
+            if let Some(id) = object.get("canonical_id").cloned() {
+                object.insert("id".to_string(), id);
+            }
+        }
+        if !object.contains_key("name") {
+            if let Some(name) = object.get("display_name").cloned() {
+                object.insert("name".to_string(), name);
+            }
+        }
+        if !object.contains_key("tool_call") {
+            object.insert("tool_call".to_string(), serde_json::json!(true));
+        }
+        if !object.contains_key("cost") {
+            if let Some(cost) = object.get("cost_per_million").cloned() {
+                object.insert("cost".to_string(), cost);
+            }
+        }
+        if !object.contains_key("limit") {
+            let mut limit = serde_json::Map::new();
+            if let Some(context) = object.get("context_window").cloned() {
+                limit.insert("context".to_string(), context);
+            }
+            if let Some(output) = object.get("max_output_tokens").cloned() {
+                limit.insert("output".to_string(), output);
+            }
+            object.insert("limit".to_string(), serde_json::Value::Object(limit));
+        }
+    }
+}
+
 pub fn load_cached_catalog(cache_dir: &Path) -> Result<bool> {
     let path = cache_dir.join(CATALOG_FILENAME);
     if !path.exists() {
@@ -221,5 +312,74 @@ mod tests {
             r#"[{"id":"invalid","name":"Test","tool_call":true}]"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn runtime_registry_accepts_the_generated_catalog_shape() {
+        let payload = serde_json::json!({
+            "models": [{
+                "canonical_id": "zzz-gen/probe",
+                "display_name": "Generated probe",
+                "provider": "openrouter",
+                "upstream_name": "zzz-gen/probe",
+                "context_window": 100_000,
+                "max_output_tokens": 4_096,
+                "cost_per_million": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0},
+                "tags": ["chat"],
+                "enabled": true,
+            }],
+        })
+        .to_string();
+        let registry = runtime_registry_from_json(&payload).expect("generated shape");
+        let model = registry.get("zzz-gen", "probe").expect("normalized id");
+        assert_eq!(model.name, "Generated probe");
+        assert_eq!(model.cost.input, Some(0.15));
+        assert_eq!(model.limit.context, 100_000);
+    }
+
+    #[test]
+    fn runtime_install_is_atomic_and_reversible() {
+        // Snapshot the bundled registry first, and drop the read guard before
+        // taking the write lock (otherwise this test would deadlock).
+        let original = {
+            let guard = CanonicalModelRegistry::bundled().expect("bundled registry");
+            (*guard).clone()
+        };
+        let baseline = original.count();
+
+        let mut models: Vec<serde_json::Value> = original
+            .all_models()
+            .into_iter()
+            .map(|model| serde_json::to_value(model).expect("serializable canonical model"))
+            .collect();
+        models.push(serde_json::json!({
+            "id": "zzz-v2/probe-model",
+            "name": "Runtime probe",
+            "tool_call": false,
+        }));
+        let payload = serde_json::json!({ "models": models }).to_string();
+
+        // A rejected candidate changes nothing: all-or-nothing install.
+        assert!(activate_from_runtime("{not json").is_err());
+        assert!(activate_from_runtime(r#"{"wrong_key":[]}"#).is_err());
+        assert_eq!(
+            CanonicalModelRegistry::bundled().expect("registry intact").count(),
+            baseline
+        );
+
+        // A valid install is visible through the very same guard readers use.
+        activate_from_runtime(&payload).expect("runtime install");
+        {
+            let guard = CanonicalModelRegistry::bundled().expect("runtime registry");
+            assert_eq!(guard.count(), baseline + 1);
+            assert!(guard.get("zzz-v2", "probe-model").is_some());
+        }
+
+        // Rollback restores the previous registry, so the flag can be turned
+        // off without a restart or a stale catalog leaking into other tests.
+        activate(original).expect("restore bundled registry");
+        let restored = CanonicalModelRegistry::bundled().expect("restored registry");
+        assert_eq!(restored.count(), baseline);
+        assert!(restored.get("zzz-v2", "probe-model").is_none());
     }
 }

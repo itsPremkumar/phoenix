@@ -74,26 +74,241 @@ use crate::providers::{
     ollama, openai,
 };
 
+/// V2 flag (`PHOENIX_MODEL_CONFIG_V2 = off | shadow | on`, plan §7). Only an
+/// explicit `on` enables the runtime overlay; the default is the legacy path.
+const MODEL_CONFIG_V2_ENV: &str = "PHOENIX_MODEL_CONFIG_V2";
+
+fn v2_enabled() -> bool {
+    v2_enabled_from(std::env::var(MODEL_CONFIG_V2_ENV).ok().as_deref())
+}
+
+fn v2_enabled_from(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
+}
+
+/// Seam for the planned `ModelConfigHandle` service (architecture plan §5.2/§5.4:
+/// `phoenix.model-config`, registered via `ServiceKey` and gated by
+/// `services.read`). The service owner implements this by handing the JSON form
+/// of the `providers.toml` half of its `snapshot()` to callers that need a
+/// provider overlay.
+///
+/// INTEGRATION RISK: until `ModelConfigHandle` lands, no service adapter is
+/// registered here; `fixed_provider_configs()` therefore keeps using the
+/// legacy on-disk/embedded catalog. This trait deliberately avoids importing a
+/// type that does not exist yet, so there is no competing provider registry.
+pub trait ProviderOverlaySource {
+    /// JSON serialization of the service's `providers.toml` data, or `None`
+    /// when no runtime config is available (which selects the legacy fallback).
+    fn providers_overlay_json(&self) -> Option<String>;
+}
+
+impl<T: ProviderOverlaySource + ?Sized> ProviderOverlaySource for &T {
+    fn providers_overlay_json(&self) -> Option<String> {
+        (**self).providers_overlay_json()
+    }
+}
+
+impl<T: ProviderOverlaySource + ?Sized> ProviderOverlaySource for std::sync::Arc<T> {
+    fn providers_overlay_json(&self) -> Option<String> {
+        (**self).providers_overlay_json()
+    }
+}
+
+/// Concrete service adapter: serializes the `providers.toml` half of the
+/// `phoenix.model-config` snapshot (plan §5.2) into the overlay JSON format.
+/// Reading `snapshot()` clones only `Arc`s under a short lock; no half-built
+/// config can be observed. Composition must register the handle under
+/// `MODEL_CONFIG_SERVICE` for this to yield data; when it is not registered,
+/// callers simply have no source and keep the embedded fallback.
+impl ProviderOverlaySource for phoenix_config::model_config::service::ModelConfigHandle {
+    fn providers_overlay_json(&self) -> Option<String> {
+        let snapshot = self.snapshot();
+        let providers: Vec<_> = snapshot.catalog.providers().values().collect();
+        serde_json::to_string(&providers).ok()
+    }
+}
+
 /// Returns the provider definitions used by production call sites.
 ///
-/// The on-disk catalog is preferred: when it yields at least one definition it
-/// is returned verbatim. Otherwise the embedded `FIXED_PROVIDERS` definitions
-/// are used, unchanged, as the safety net. Ordering is preserved in both cases.
+/// Legacy path, kept as the default and as the V2 fallback: the on-disk catalog
+/// is preferred; when it yields at least one definition it is returned
+/// verbatim. Otherwise the embedded `FIXED_PROVIDERS` (`include_dir!`)
+/// definitions are used, unchanged, as the safety net. Ordering is preserved.
+///
+/// Deprecated as an authority: with `PHOENIX_MODEL_CONFIG_V2=on`, composition
+/// should call [`fixed_provider_configs_from_service`] so the editable
+/// `config/providers.toml` data wins. The embed is never deleted in this wave.
 pub fn fixed_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
     crate::declarative_loader::provider_configs_preferring_catalog()
 }
 
-/// Embedded provider definitions only.
+/// Embedded provider definitions only (`include_dir!`).
 ///
-/// This is the fallback used when the on-disk catalog is absent, unreadable or
-/// empty. It deliberately does not consult the config catalog so the loader can
-/// fall back without recursing into [`fixed_provider_configs`].
+/// Deprecated as an authority: with `PHOENIX_MODEL_CONFIG_V2=on`, the
+/// `providers.toml` data exposed by the `phoenix.model-config` service via
+/// [`ProviderOverlaySource`] wins. This remains the fallback when the service
+/// is absent or the on-disk catalog is empty. It deliberately does not consult
+/// the config catalog so the loader can fall back without recursing into
+/// [`fixed_provider_configs`].
 pub(crate) fn embedded_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
     declarative_providers::fixed_provider_configs()
 }
 
 pub fn fixed_provider_config_entries() -> Vec<(&'static str, &'static str)> {
     declarative_providers::fixed_provider_config_entries()
+}
+
+/// Converts service-supplied `providers.toml` data into the existing
+/// [`DeclarativeProviderConfig`] type. Two shapes are accepted to keep the
+/// adapter resilient while the Wave 1 service is landing:
+///
+/// 1. full `DeclarativeProviderConfig` records (current bundled JSON shape);
+/// 2. planned TOML records: `id`, `base_url`, `api_key_env`, `wire_protocol`,
+///    `display_name`, `timeout_ms`, optional `models`, etc. (plan §4.2).
+///
+/// An envelope object `{"providers": [...]}` and a bare array are both valid.
+/// COMPATIBILITY RISK: the service's exact serialization is not defined yet;
+/// if it differs, update this one adapter rather than adding a second provider
+/// type. No secret values are read here — only the env-var *name*.
+pub fn parse_provider_overlay(catalog_json: &str) -> Result<Vec<DeclarativeProviderConfig>> {
+    let value: serde_json::Value = serde_json::from_str(catalog_json)
+        .map_err(|error| anyhow::anyhow!("invalid runtime provider overlay: {error}"))?;
+    let providers = match &value {
+        serde_json::Value::Array(_) => value,
+        serde_json::Value::Object(_) => value
+            .get("providers")
+            .ok_or_else(|| anyhow::anyhow!("runtime provider overlay has no `providers` array"))?,
+        _ => anyhow::bail!("runtime provider overlay must be an array or an object"),
+    };
+    let Some(entries) = providers.as_array() else {
+        anyhow::bail!("runtime provider overlay `providers` field must be an array");
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            match serde_json::from_value::<DeclarativeProviderConfig>(entry.clone()) {
+                Ok(config) => Ok(config),
+                Err(_) => provider_from_toml_record(entry),
+            }
+        })
+        .collect()
+}
+
+fn provider_from_toml_record(entry: &serde_json::Value) -> Result<DeclarativeProviderConfig> {
+    let text = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
+    let id = text("id")
+        .or_else(|| text("name"))
+        .ok_or_else(|| anyhow::anyhow!("runtime provider record has no `id`"))?;
+    let base_url = text("base_url")
+        .ok_or_else(|| anyhow::anyhow!("runtime provider `{id}` has no `base_url`"))?;
+    let wire = text("wire_protocol")
+        .or_else(|| text("api"))
+        .unwrap_or("openai_compatible")
+        .to_ascii_lowercase();
+    // Unknown wire labels (e.g. `gemini`) fall back to the OpenAI-compatible
+    // engine rather than rejecting the entire overlay: the typed protocol
+    // authority is `providers.toml`, and this is only a provider-construction
+    // adapter. One unfamiliar label must not disable the whole runtime config.
+    let engine = ProviderEngine::from_str(&wire).unwrap_or(ProviderEngine::OpenAI);
+    let api_key_env = text("api_key_env").unwrap_or_default().to_string();
+    let models: Vec<ModelInfo> = entry
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect();
+    let headers: Option<HashMap<String, String>> = entry
+        .get("headers")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok());
+    let mut config = DeclarativeProviderConfig {
+        name: id.to_string(),
+        engine,
+        display_name: text("display_name").unwrap_or(id).to_string(),
+        description: text("description").map(str::to_string),
+        api_key_env,
+        base_url: base_url.to_string(),
+        models,
+        headers,
+        session_id_header_override: None,
+        timeout_seconds: entry
+            .get("timeout_ms")
+            .and_then(serde_json::Value::as_u64)
+            .map(|millis| millis / 1_000),
+        supports_streaming: None,
+        requires_auth: entry
+            .get("auth_type")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|auth| auth != "none"),
+        catalog_provider_id: None,
+        base_path: None,
+        env_vars: None,
+        auth: None,
+        dynamic_models: None,
+        skip_canonical_filtering: false,
+        model_doc_link: None,
+        setup_steps: Vec::new(),
+        toolshim: false,
+        preserves_thinking: should_preserve_thinking_by_default(&engine),
+        emit_clear_thinking: false,
+        setup: None,
+    };
+    resolve_config(&mut config)?;
+    Ok(config)
+}
+
+/// Overlay semantics: a runtime entry with an existing id replaces that entry
+/// in place; new ids are appended. The embedded/catalog order of untouched
+/// providers is preserved so this remains an additive change.
+pub fn merge_provider_overlays(
+    base: Vec<DeclarativeProviderConfig>,
+    overlay: Vec<DeclarativeProviderConfig>,
+) -> Vec<DeclarativeProviderConfig> {
+    let mut merged = base;
+    for mut entry in overlay {
+        if let Some(existing) = merged.iter_mut().find(|config| config.id() == entry.id()) {
+            std::mem::swap(existing, &mut entry);
+        } else {
+            merged.push(entry);
+        }
+    }
+    merged
+}
+
+/// Runtime overlay loader. With `runtime_source == false` (the default) this
+/// is exactly [`fixed_provider_configs`]. With it true, the service's
+/// `providers.toml` overlay replaces matching embedded providers by id and
+/// adds new ones; a missing/empty/invalid overlay keeps the legacy path.
+pub fn fixed_provider_configs_with_overlay<S: ProviderOverlaySource + ?Sized>(
+    source: &S,
+    runtime_source: bool,
+) -> Result<Vec<DeclarativeProviderConfig>> {
+    if !runtime_source {
+        return fixed_provider_configs();
+    }
+    let Some(json) = source.providers_overlay_json() else {
+        return fixed_provider_configs();
+    };
+    match parse_provider_overlay(&json) {
+        Ok(overlay) if !overlay.is_empty() => Ok(merge_provider_overlays(
+            fixed_provider_configs()?,
+            overlay,
+        )),
+        Ok(_) => fixed_provider_configs(),
+        Err(error) => {
+            tracing::warn!(%error, "runtime provider overlay rejected; using legacy providers");
+            fixed_provider_configs()
+        }
+    }
+}
+
+/// Composition entry point that reads `PHOENIX_MODEL_CONFIG_V2` itself.
+pub fn fixed_provider_configs_from_service<S: ProviderOverlaySource + ?Sized>(
+    source: &S,
+) -> Result<Vec<DeclarativeProviderConfig>> {
+    fixed_provider_configs_with_overlay(source, v2_enabled())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -667,5 +882,79 @@ mod tests {
         assert!(err
             .to_string()
             .contains("Required environment variable TEST_PROVIDER_REQUIRED_HOST is not set"));
+    }
+
+    #[test]
+    fn only_explicit_on_enables_the_provider_overlay() {
+        assert!(v2_enabled_from(Some("on")));
+        assert!(v2_enabled_from(Some(" ON ")));
+        assert!(!v2_enabled_from(Some("shadow")));
+        assert!(!v2_enabled_from(Some("off")));
+        assert!(!v2_enabled_from(None));
+    }
+
+    fn overlay_json(id: &str, base_url: &str) -> String {
+        json!({
+            "providers": [{
+                "id": id,
+                "display_name": "Runtime Overlay",
+                "wire_protocol": "openai_compatible",
+                "api_key_env": "RUNTIME_API_KEY",
+                "base_url": base_url,
+                "timeout_ms": 120_000,
+            }],
+        })
+        .to_string()
+    }
+
+    struct TestSource(Option<String>);
+
+    impl ProviderOverlaySource for TestSource {
+        fn providers_overlay_json(&self) -> Option<String> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn service_overlay_replaces_a_provider_by_id_and_adds_new_ones() {
+        let overlay = parse_provider_overlay(&overlay_json("groq", "https://overlay.example/v1"))
+            .expect("planned providers.toml shape");
+        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay[0].id(), "groq");
+        assert_eq!(overlay[0].engine, ProviderEngine::OpenAI);
+        assert_eq!(overlay[0].api_key_env, "RUNTIME_API_KEY");
+        assert_eq!(overlay[0].timeout_seconds, Some(120));
+
+        let base = embedded_provider_configs().expect("embedded providers");
+        let merged = merge_provider_overlays(base.clone(), overlay);
+        assert_eq!(merged.len(), base.len());
+        let replaced = merged.iter().find(|config| config.id() == "groq").unwrap();
+        assert_eq!(replaced.base_url, "https://overlay.example/v1");
+        assert_eq!(replaced.display_name, "Runtime Overlay");
+
+        let extra = parse_provider_overlay(&overlay_json("new_runtime_provider", "https://new.example"))
+            .expect("new provider");
+        let extended = merge_provider_overlays(base.clone(), extra);
+        assert_eq!(extended.len(), base.len() + 1);
+    }
+
+    #[test]
+    fn runtime_loader_keeps_the_legacy_path_when_v2_is_off_or_source_is_empty() {
+        let source = TestSource(Some(overlay_json(
+            "groq",
+            "https://overlay.example/v1",
+        )));
+        let legacy = fixed_provider_configs().expect("legacy providers");
+        let off = fixed_provider_configs_with_overlay(&source, false).expect("off path");
+        assert_eq!(off.len(), legacy.len());
+        assert!(!off.iter().any(|config| config.base_url.contains("overlay.example")));
+
+        let empty = fixed_provider_configs_with_overlay(&TestSource(None), true).expect("no source");
+        assert_eq!(empty.len(), legacy.len());
+
+        let on = fixed_provider_configs_with_overlay(&source, true).expect("on path");
+        assert!(on
+            .iter()
+            .any(|config| config.base_url == "https://overlay.example/v1"));
     }
 }

@@ -1,13 +1,15 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::model_catalog::bundled::{load_bundled_models_with_base_url, BundledAssets};
+use crate::model_catalog::bundled::{
+    load_bundled_models_with_base_url, load_bundled_models_with_runtime_source, BundledAssets,
+};
 use crate::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use crate::model_catalog::fetch::{CatalogFetcher, MODEL_CATALOG_URL};
 use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
 use crate::model_catalog::phoenix_inference::{
-    merge_phoenix_inference_models, phoenix_inference_base_url, PhoenixInferenceCatalog,
-    PhoenixInferenceCredentials,
+    merge_phoenix_inference_models, phoenix_inference_base_url,
+    resolve_phoenix_inference_sentinels, PhoenixInferenceCatalog, PhoenixInferenceCredentials,
 };
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
@@ -51,6 +53,9 @@ pub struct ModelCatalog {
     templates: PinnedTemplates,
     compiled: Arc<Vec<Model>>,
     phoenix_base_url: Arc<str>,
+    /// Runtime `config/generated/model-catalog.json`, read on every resolve()
+    /// when `PHOENIX_MODEL_CONFIG_V2=on`. `None` keeps all legacy behavior.
+    runtime_catalog_path: Option<PathBuf>,
     hourly_loop: OnceLock<()>,
     #[allow(clippy::option_option)]
     phoenix_scope_seen: Mutex<Option<Option<String>>>,
@@ -84,7 +89,19 @@ impl ModelCatalog {
         phoenix_base_url: &str,
     ) -> Self {
         let templates = PinnedTemplates::from_compiled();
-        let compiled = Arc::new(transports::compiled_models().to_vec());
+        let mut compiled = transports::compiled_models().to_vec();
+        // Plan §2.4 Patch D, gated so the default path is byte-for-byte the
+        // legacy behavior. Once the generator emits `""` sentinels, the V2
+        // path resolves them against the endpoint fixed at construction time.
+        if transports::v2_enabled() {
+            resolve_phoenix_inference_sentinels(&mut compiled, phoenix_base_url);
+        }
+        let compiled = Arc::new(compiled);
+        let runtime_catalog_path = if transports::v2_enabled() {
+            transports::runtime_catalog_path()
+        } else {
+            None
+        };
         let pin_templates = templates.clone();
         let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> =
             Arc::new(move |payload, _scope| parse_provider_model_catalog(payload, &pin_templates));
@@ -104,9 +121,34 @@ impl ModelCatalog {
             templates,
             compiled,
             phoenix_base_url: Arc::from(phoenix_base_url),
+            runtime_catalog_path,
             hourly_loop: OnceLock::new(),
             phoenix_scope_seen: Mutex::new(None),
         }
+    }
+
+    /// Overrides the generated-catalog path explicitly (composition roots and
+    /// tests can inject a path without touching process-global environment).
+    #[must_use]
+    pub fn with_runtime_catalog_path(mut self, path: Option<PathBuf>) -> Self {
+        self.runtime_catalog_path = path;
+        self
+    }
+
+    /// The runtime catalog path currently in use, if V2 discovered one.
+    #[must_use]
+    pub fn runtime_catalog_path(&self) -> Option<&Path> {
+        self.runtime_catalog_path.as_deref()
+    }
+
+    /// Reads the generated catalog from disk on every call, so edits apply
+    /// without a restart. Sentinel base URLs are resolved against the endpoint
+    /// fixed at construction time; a missing/damaged file returns `None` and
+    /// lets the legacy cache/bundled/compiled chain take over.
+    fn runtime_catalog_models(&self) -> Option<Vec<Model>> {
+        let mut models = transports::load_runtime_models_from_path(self.runtime_catalog_path()?)?;
+        resolve_phoenix_inference_sentinels(&mut models, &self.phoenix_base_url);
+        Some(append_offline_phoenix_models(models, &self.phoenix_base_url))
     }
 
     pub fn phoenix_inference_base_url(&self) -> &str {
@@ -125,26 +167,37 @@ impl ModelCatalog {
     }
 
     pub fn resolve(&self, credentials: Option<&PhoenixCredentials>) -> Vec<Model> {
-        let base = match self.provider_cache.get(PUBLIC_SCOPE) {
-            Some(remote) => {
-                let mut models = remote;
-                for model in transports::phoenix_inference_offline_entries() {
-                    models.push(model);
+        // V2: the generated JSON cache on disk is the source of truth. It is
+        // re-read on every resolve() so config edits need no recompile/restart.
+        // With the flag off this is always None and the old chain is untouched.
+        let base = match self.runtime_catalog_models() {
+            Some(runtime) => runtime,
+            None => match self.provider_cache.get(PUBLIC_SCOPE) {
+                Some(remote) => {
+                    if transports::v2_enabled() {
+                        append_offline_phoenix_models(remote, &self.phoenix_base_url)
+                    } else {
+                        let mut models = remote;
+                        for model in transports::phoenix_inference_offline_entries() {
+                            models.push(model);
+                        }
+                        models
+                    }
                 }
-                models
-            }
-            // Use the endpoint resolved once at construction time so a later
-            // env change cannot make the bundled loader disagree with the
-            // catalog's own Phoenix-inference client.
-            None => match self.bundled.read_models().and_then(|asset| {
-                load_bundled_models_with_base_url(
-                    &asset,
-                    &self.templates,
-                    self.phoenix_base_url.as_ref(),
-                )
-            }) {
-                Some(bundled) => bundled,
-                None => self.compiled.as_ref().clone(),
+                // Use the endpoint resolved once at construction time so a later
+                // env change cannot make the bundled loader disagree with the
+                // catalog's own Phoenix-inference client.
+                None => match self.bundled.read_models().and_then(|asset| {
+                    load_bundled_models_with_runtime_source(
+                        &asset,
+                        &self.templates,
+                        self.phoenix_base_url.as_ref(),
+                        transports::v2_enabled(),
+                    )
+                }) {
+                    Some(bundled) => bundled,
+                    None => self.compiled.as_ref().clone(),
+                },
             },
         };
         let live = credentials
@@ -243,6 +296,23 @@ impl ModelCatalog {
             self.phoenix_inference.refresh(&inference, force).await;
         }
     }
+}
+
+/// Joins the compiled offline Phoenix-inference entries, resolving any base-URL
+/// sentinel against the catalog's own endpoint (plan §2.4 Patch D/F). Used only
+/// by the V2 source so the legacy chain keeps its original append semantics.
+fn append_offline_phoenix_models(mut models: Vec<Model>, phoenix_base_url: &str) -> Vec<Model> {
+    let mut offline = transports::phoenix_inference_offline_entries();
+    resolve_phoenix_inference_sentinels(&mut offline, phoenix_base_url);
+    for model in offline {
+        if !models
+            .iter()
+            .any(|existing| existing.id == model.id && existing.provider == model.provider)
+        {
+            models.push(model);
+        }
+    }
+    models
 }
 
 #[cfg(test)]
@@ -525,6 +595,64 @@ mod tests {
         let account_a = account("sk-a", "team-a");
         assert!(catalog.credentials_changed(Some(&account_a)));
         assert!(!catalog.credentials_changed(Some(&account_a)));
+    }
+
+    #[test]
+    fn runtime_generated_catalog_wins_then_falls_back_when_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model-catalog.json");
+        std::fs::write(&path, models_json(&["runtime-anchor"])).unwrap();
+        let catalog =
+            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+                .with_runtime_catalog_path(Some(path.clone()));
+        assert_eq!(catalog.runtime_catalog_path(), Some(path.as_path()));
+        assert!(
+            catalog.resolve(None).iter().any(|m| m.id == "runtime-anchor"),
+            "the on-disk generated catalog is the V2 source of truth"
+        );
+
+        std::fs::write(&path, "{broken").unwrap();
+        let fallback = catalog.resolve(None);
+        assert!(!fallback.iter().any(|m| m.id == "runtime-anchor"));
+        assert_eq!(
+            fallback.len(),
+            transports::compiled_models().len(),
+            "a damaged runtime file keeps the legacy compiled fallback"
+        );
+    }
+
+    #[test]
+    fn runtime_catalog_resolves_phoenix_inference_sentinels_at_the_boundary() {
+        const RESOLVED: &str = "http://catalog.test/api/v1";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model-catalog.json");
+        let value: serde_json::Value =
+            serde_json::from_str(&models_json(&["vendor/runtime-pi"])).unwrap();
+        let mut model = value["models"][0].clone();
+        model["provider"] = json!("phoenix-inference");
+        model["api"] = json!("openai-completions");
+        model["baseUrl"] = json!("");
+        std::fs::write(
+            &path,
+            json!({"schemaVersion": 1, "models": [model]}).to_string(),
+        )
+        .unwrap();
+        let catalog = ModelCatalog::with_urls(
+            Some(dir.path().into()),
+            Some(dir.path().into()),
+            MODEL_CATALOG_URL,
+            RESOLVED,
+        )
+        .with_runtime_catalog_path(Some(path));
+        let resolved = catalog.resolve(None);
+        let runtime = resolved
+            .iter()
+            .find(|model| model.id == "vendor/runtime-pi")
+            .expect("runtime entry");
+        assert_eq!(
+            runtime.base_url, RESOLVED,
+            "the unresolved sentinel is bound to the catalog's endpoint"
+        );
     }
 
     #[test]
