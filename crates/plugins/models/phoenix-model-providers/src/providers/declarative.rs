@@ -261,7 +261,7 @@ fn provider_from_toml_record(entry: &serde_json::Value) -> Result<DeclarativePro
         .and_then(|value| serde_json::from_value(value).ok());
     let mut config = DeclarativeProviderConfig {
         name: id.to_string(),
-        preserves_thinking: should_preserve_thinking_by_default(engine),
+        preserves_thinking: should_preserve_thinking_by_default(&engine),
         engine,
         display_name: text("display_name").unwrap_or(id).to_string(),
         description: text("description").map(str::to_string),
