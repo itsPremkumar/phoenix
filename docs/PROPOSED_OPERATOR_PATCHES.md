@@ -9,7 +9,7 @@ This report was produced by a **read-only** comparison of live operator config a
 ## Authority inputs
 
 - `config/models.toml`: SHA-256 `A6C9819899BCC055BFB36C9E4C9D31E115A5ECFD189BCB56893EB6FDC51DA15D`.
-- `config/providers.toml`: SHA-256 `C803D5C5ADEFEFAEF6D381931D7030DDC0A994CD33733B1BFFC26EEEA1F8CD0C`.
+- `config/providers.toml`: SHA-256 `78DAFF0015F374B5340D4E9F9CAA8D831F241D39CA8B078FB00416A40849630C`.
 - `config/endpoints.json`: SHA-256 `95DF5C3352498A6999A1097073E1B660D632A08841CE7B06CA4B9CF2C805DE35`.
 
 ## Live files inspected (read-only proof)
@@ -118,31 +118,6 @@ This report was produced by a **read-only** comparison of live operator config a
 ```
 
 > Delete the inline live block (provider facts belong to config/providers.toml, not operator files). If openrouter must remain available, the config owner must add exactly one authoritative [[providers]] block; proposed below.
-
-### P5. Add the missing openrouter provider to the authority (proposal for config owner)
-
-- **Severity:** MEDIUM
-- **Target:** `config/providers.toml` (patch applies to this file; **not applied by the generator**)
-- **Evidence (names only):** config/endpoints.json host/port are unrelated; the missing provider id "openrouter" is referenced by the operator template (default_provider) and by canonical model ids in config/models.toml.
-
-```diff
---- a/config/providers.toml
-+++ b/config/providers.toml
-@@ -2294,0 +2294,11 @@
-+
-+[[providers]]
-+id = "openrouter"
-+display_name = "OpenRouter"
-+api = "openai-compatible"
-+wire_protocol = "openai_compatible"
-+base_url = "https://openrouter.ai/api/v1"
-+api_key_env = "OPENROUTER_API_KEY"
-+auth_type = "api_key"
-+aliases = []
-+enabled = true
-```
-
-> Name-only credential field. Apply only by the config owner after I2/I3 checks; no secret value is included.
 
 ## Notes
 
