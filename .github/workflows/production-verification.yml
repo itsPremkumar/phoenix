@@ -76,6 +76,14 @@ jobs:
         shell: pwsh
         run: ./scripts/check-parity-drift.ps1
 
+      - name: DELETE GATE check - no deletion without a signed packet (blocking)
+        # W0 governance: a registered deletion candidate with an UNCOVERED
+        # capability row, red equivalence test, live call site/registration,
+        # failed smoke or un-migrated format/route delta fails this job.
+        # No -ReportOnly and no continue-on-error.
+        shell: pwsh
+        run: ./scripts/qa-delete-gate.ps1 --check-all
+
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
       - name: Complete declared workspace check

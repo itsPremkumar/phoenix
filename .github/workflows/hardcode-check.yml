@@ -62,6 +62,14 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1
 
+      - name: Plugin format and status doc consistency (blocking)
+        # W0 governance: a plugin ID, route, tool, service key or health endpoint
+        # removed from source must have a docs/PLUGIN_MIGRATIONS.md entry.
+        # docs/STATUS.md must be the generated document. No -ReportOnly and no
+        # continue-on-error.
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/qa-plugin-format.ps1
+
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.versions.outputs.node }}
