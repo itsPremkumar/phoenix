@@ -1,0 +1,285 @@
+//! Bounded read → hash → parse → validate → resolve pipeline for the editable
+//! model configuration. Additive: not wired into `Config::load`.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use phoenix_model_config::resolve::ResolvedCatalog;
+use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, ProvidersConfig};
+use phoenix_model_config::validate::validate_all;
+use thiserror::Error;
+
+use super::locator::{unix_millis, LocatorError, SourceSet, SourceStamp};
+
+/// Hard cap on each individual config file.
+pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum LoadError {
+    #[error("model config discovery failed: {0}")]
+    Locator(#[from] LocatorError),
+    #[error("cannot read {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path} is not valid UTF-8: {source}")]
+    Utf8 {
+        path: PathBuf,
+        #[source]
+        source: std::str::Utf8Error,
+    },
+    #[error("{path} exceeds the 1 MiB config size cap")]
+    TooLarge { path: PathBuf },
+    #[error("cannot parse {path} as TOML: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("model config validation failed: {0:?}")]
+    Validation(Vec<String>),
+    #[error("resolved catalog build failed: {0}")]
+    Resolve(String),
+}
+
+/// Lower-case hex SHA-256 of `bytes`, for provenance and the watcher's hash
+/// gate.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest.iter() {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+struct LoadedFile {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    stamp: SourceStamp,
+}
+
+fn read_source(path: &Path) -> Result<LoadedFile, LoadError> {
+    let metadata = fs_metadata(path)?;
+    let len = metadata.len();
+    if len > MAX_CONFIG_BYTES {
+        return Err(LoadError::TooLarge {
+            path: path.to_path_buf(),
+        });
+    }
+    let mut file = File::open(path).map_err(|source| LoadError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| LoadError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(LoadError::TooLarge {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(LoadedFile {
+        path: path.to_path_buf(),
+        bytes,
+        stamp: SourceStamp {
+            len: bytes.len() as u64,
+            mtime_ms: unix_millis(
+                metadata
+                    .modified()
+                    .unwrap_or(SystemTime::UNIX_EPOCH),
+            ),
+            sha256: sha256_hex(&bytes),
+        },
+    })
+}
+
+// Alias keeps the `LoadedFile` literal readable and the metadata call isolated.
+fn fs_metadata(path: &Path) -> Result<std::fs::Metadata, LoadError> {
+    std::fs::metadata(path).map_err(|source| LoadError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// Immutable runtime snapshot. `Arc`s are cloned cheaply by `snapshot()`.
+#[derive(Debug, Clone)]
+pub struct ModelConfig {
+    pub version: u32,
+    pub catalog: Arc<ResolvedCatalog>,
+    pub operator: Arc<OperatorConfig>,
+    pub provenance: SourceSet,
+    pub generation: u64,
+}
+
+/// Outcome of a load or reload attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadStatus {
+    Applied { generation: u64 },
+    Rejected {
+        issues: Vec<String>,
+        kept_generation: u64,
+    },
+    NoConfig { reason: String },
+}
+
+impl LoadStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Applied { .. } => "applied",
+            Self::Rejected { .. } => "rejected",
+            Self::NoConfig { .. } => "no_config",
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        match self {
+            Self::Applied { generation } | Self::Rejected { kept_generation: generation, .. } => {
+                *generation
+            }
+            Self::NoConfig { .. } => 0,
+        }
+    }
+
+    pub fn is_applied(&self) -> bool {
+        matches!(self, Self::Applied { .. })
+    }
+}
+
+/// What a reload attempt did, when it started and how long it took.
+#[derive(Debug, Clone)]
+pub struct ReloadReport {
+    pub status: LoadStatus,
+    pub generation: u64,
+    pub changed_paths: Vec<PathBuf>,
+    pub started_at: SystemTime,
+    pub elapsed: Duration,
+}
+
+impl ReloadReport {
+    pub fn new(
+        status: LoadStatus,
+        changed_paths: Vec<PathBuf>,
+        started_at: SystemTime,
+    ) -> Self {
+        let generation = status.generation();
+        Self {
+            status,
+            generation,
+            changed_paths,
+            started_at,
+            elapsed: started_at.elapsed().unwrap_or_default(),
+        }
+    }
+}
+
+/// Discover sources and build a fresh snapshot (generation 1).
+pub fn load() -> Result<ModelConfig, LoadError> {
+    let sources = super::locator::discover()?;
+    load_from(&sources, 1)
+}
+
+/// Build a snapshot from an already-discovered source set. Parsing happens
+/// entirely off any service lock; the caller performs the final atomic swap.
+pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, LoadError> {
+    let models_file = read_source(&sources.models)?;
+    let providers_file = read_source(&sources.providers)?;
+    let operator_file = read_source(&sources.operator)?;
+
+    let models_text = std::str::from_utf8(&models_file.bytes).map_err(|source| LoadError::Utf8 {
+        path: models_file.path.clone(),
+        source,
+    })?;
+    let providers_text =
+        std::str::from_utf8(&providers_file.bytes).map_err(|source| LoadError::Utf8 {
+            path: providers_file.path.clone(),
+            source,
+        })?;
+    let operator_text =
+        std::str::from_utf8(&operator_file.bytes).map_err(|source| LoadError::Utf8 {
+            path: operator_file.path.clone(),
+            source,
+        })?;
+
+    let models: ModelsConfig = toml::from_str(models_text).map_err(|source| LoadError::Parse {
+        path: models_file.path.clone(),
+        source,
+    })?;
+    let providers: ProvidersConfig =
+        toml::from_str(providers_text).map_err(|source| LoadError::Parse {
+            path: providers_file.path.clone(),
+            source,
+        })?;
+    let operator: OperatorConfig =
+        toml::from_str(operator_text).map_err(|source| LoadError::Parse {
+            path: operator_file.path.clone(),
+            source,
+        })?;
+
+    let issues = validate_all(&models, &providers, &operator);
+    if !issues.is_empty() {
+        return Err(LoadError::Validation(
+            issues.into_iter().map(|issue| issue.to_string()).collect(),
+        ));
+    }
+
+    let catalog = ResolvedCatalog::try_from((&models, &providers, &operator))
+        .map_err(|error| LoadError::Resolve(error.to_string()))?;
+
+    let mut provenance = sources.clone();
+    provenance
+        .provenance
+        .insert(models_file.path, models_file.stamp);
+    provenance
+        .provenance
+        .insert(providers_file.path, providers_file.stamp);
+    provenance
+        .provenance
+        .insert(operator_file.path, operator_file.stamp);
+
+    Ok(ModelConfig {
+        version: models.schema_version as u32,
+        catalog: Arc::new(catalog),
+        operator: Arc::new(operator),
+        provenance,
+        generation,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_is_stable_and_hex_encoded() {
+        let first = sha256_hex(b"schema_version = 1\n");
+        let second = sha256_hex(b"schema_version = 1\n");
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(first, sha256_hex(b"schema_version = 2\n"));
+    }
+
+    #[test]
+    fn over_cap_read_is_rejected_without_loading_the_file() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let path = temp.path().join("huge.toml");
+        let file = File::create(&path).expect("create file");
+        file.set_len(MAX_CONFIG_BYTES + 1).expect("extend file");
+        assert!(matches!(
+            read_source(&path),
+            Err(LoadError::TooLarge { .. })
+        ));
+    }
+}

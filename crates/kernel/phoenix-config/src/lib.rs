@@ -14,6 +14,7 @@ pub mod catalog_loader;
 pub mod config_schema;
 pub mod defaults;
 pub mod discovery;
+pub mod model_config;
 pub mod owner;
 pub mod ports;
 pub mod profile;

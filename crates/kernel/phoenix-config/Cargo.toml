@@ -15,11 +15,14 @@ phoenix-environments.workspace = true
 phoenix-sandbox.workspace = true
 phoenix-mcp.workspace = true
 phoenix-hooks.workspace = true
+phoenix-model-config.workspace = true
 
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
+sha2.workspace = true
 thiserror.workspace = true
+tokio-util.workspace = true
 toml.workspace = true
 tracing.workspace = true
 url.workspace = true
