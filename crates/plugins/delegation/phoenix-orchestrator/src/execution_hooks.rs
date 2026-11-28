@@ -34,14 +34,21 @@ pub enum ExecutorStrategy {
 }
 
 /// How long to wait for an in-flight execution to stop after cancellation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelWait {
     /// Await the executor without a deadline (the legacy lease-loss path uses
     /// a bare `execution.await`).
     Unbounded,
     /// Bound the wait with `tokio::time::timeout(Duration::from_secs(n), …)`.
-    #[default]
     Seconds(u64),
+}
+
+impl Default for CancelWait {
+    fn default() -> Self {
+        // `#[default]` is only valid on unit variants; the canonical
+        // verified-claim core uses a five-second bounded wait.
+        Self::Seconds(5)
+    }
 }
 
 /// Policy options that distinguish the two execution cores.
