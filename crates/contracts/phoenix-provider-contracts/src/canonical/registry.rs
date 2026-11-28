@@ -13,12 +13,43 @@ const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 const CATALOG_FILENAME: &str = "models_dev_api.json";
 const ETAG_FILENAME: &str = "models_dev_api.etag";
 
+/// Generated, hash-verified catalog cache (runtime authority).
+pub const GENERATED_CATALOG_FILE: &str = "config/generated/model-catalog.json";
+
+/// Authoritative path override shared with the model-catalog reader.
+pub const GENERATED_CATALOG_FILE_ENV: &str = "PHOENIX_MODEL_CATALOG_FILE";
+
+/// Locates the generated catalog: env override first, then the repo-relative
+/// path under the current directory / executable ancestors.
+#[must_use]
+pub fn runtime_catalog_path() -> Option<PathBuf> {
+    if let Some(override_path) = std::env::var_os(GENERATED_CATALOG_FILE_ENV)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(PathBuf::from(override_path));
+    }
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.extend(parent.ancestors().map(Path::to_path_buf));
+        }
+    }
+    roots
+        .into_iter()
+        .map(|root| root.join(GENERATED_CATALOG_FILE))
+        .find(|candidate| candidate.is_file())
+}
+
 /// Legacy, build-time-installed registry.
 ///
 /// Deprecated by the runtime-editable architecture (plan §7 S3): the
-/// `include_bytes!` of the `build.rs` artifact is kept as the default/fallback
-/// until the service-backed registry is authoritative. Runtime callers should
-/// use [`activate_from_runtime`] with a `ResolvedCatalog` JSON snapshot instead.
+/// `include_bytes!` of the `build.rs` artifact is kept as the fallback for
+/// when the generated catalog is absent or invalid. The default activation
+/// path is [`activate_default`] / [`activate_from_generated_file`], both of
+/// which install through [`activate_from_runtime`].
 static ACTIVE_REGISTRY: Lazy<RwLock<Result<CanonicalModelRegistry>>> = Lazy::new(|| {
     let bundled = zstd::decode_all(
         include_bytes!(concat!(env!("OUT_DIR"), "/canonical_models.json.zst")).as_slice(),
@@ -158,6 +189,42 @@ fn activate(registry: CanonicalModelRegistry) -> Result<()> {
 pub fn activate_from_runtime(catalog_json: &str) -> Result<()> {
     let registry = runtime_registry_from_json(catalog_json)?;
     activate(registry)
+}
+
+/// Installs the registry from an explicit generated catalog file.
+///
+/// Returns `Ok(true)` when the runtime JSON was installed, `Ok(false)` when the
+/// file is absent (build.rs catalog stays active), and `Err` only when a file
+/// exists but cannot be parsed — in which case the previously active
+/// (last-good) registry is left untouched by [`activate_from_runtime`]'s
+/// all-or-nothing install.
+pub fn activate_from_generated_file(path: impl AsRef<Path>) -> Result<bool> {
+    let path = path.as_ref();
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let content = std::fs::read_to_string(path).context("Failed to read generated model catalog")?;
+    activate_from_runtime(&content)?;
+    Ok(true)
+}
+
+/// Default startup path: the generated `model-catalog.json` wins when it is
+/// present; the build.rs catalog remains authoritative when it is absent or
+/// invalid. Invalid input is logged and treated as last-good — never fatal.
+pub fn activate_default() -> bool {
+    let Some(path) = runtime_catalog_path() else {
+        return false;
+    };
+    match activate_from_generated_file(path) {
+        Ok(installed) => installed,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "generated model catalog rejected; keeping last-good registry"
+            );
+            false
+        }
+    }
 }
 
 fn runtime_registry_from_json(catalog_json: &str) -> Result<CanonicalModelRegistry> {
@@ -303,6 +370,15 @@ fn atomic_write(destination: PathBuf, content: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    // Both install tests swap the process-wide ACTIVE_REGISTRY; serialize them.
+    static REGISTRY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn registry_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
     #[test]
     fn rejects_empty_duplicate_and_malformed_catalogs() {
         assert!(CanonicalModelRegistry::from_json("[]").is_err());
@@ -339,6 +415,7 @@ mod tests {
 
     #[test]
     fn runtime_install_is_atomic_and_reversible() {
+        let _guard = registry_test_guard();
         // Snapshot the bundled registry first, and drop the read guard before
         // taking the write lock (otherwise this test would deadlock).
         let original = {
@@ -381,5 +458,61 @@ mod tests {
         let restored = CanonicalModelRegistry::bundled().expect("restored registry");
         assert_eq!(restored.count(), baseline);
         assert!(restored.get("zzz-v2", "probe-model").is_none());
+    }
+
+    #[test]
+    fn generated_file_activation_prefers_runtime_json_and_keeps_last_good_on_failure() {
+        let _guard = registry_test_guard();
+        let original = {
+            let guard = CanonicalModelRegistry::bundled().expect("bundled registry");
+            (*guard).clone()
+        };
+        let baseline = original.count();
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("model-catalog.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "models": [{
+                    "canonical_id": "zzz-default/probe",
+                    "display_name": "Default probe",
+                    "provider": "openrouter",
+                    "upstream_name": "zzz-default/probe",
+                    "context_window": 100_000,
+                    "max_output_tokens": 4_096,
+                    "cost_per_million": {
+                        "input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0,
+                    },
+                    "tags": ["chat"],
+                    "enabled": true,
+                }],
+            })
+            .to_string(),
+        )
+        .expect("write generated catalog");
+
+        assert!(
+            activate_from_generated_file(&path).expect("install generated catalog"),
+            "an existing generated file is the default activation path"
+        );
+        {
+            let guard = CanonicalModelRegistry::bundled().expect("runtime registry");
+            assert_eq!(guard.count(), 1);
+            assert!(guard.get("zzz-default", "probe").is_some());
+        }
+
+        activate(original.clone()).expect("restore last-good registry");
+        assert_eq!(CanonicalModelRegistry::bundled().unwrap().count(), baseline);
+
+        // Absent file: nothing installed, no crash.
+        let absent = dir.path().join("absent.json");
+        assert!(!activate_from_generated_file(&absent).expect("absent file"));
+        assert_eq!(CanonicalModelRegistry::bundled().unwrap().count(), baseline);
+
+        // Damaged file: surfaced as an error, last-good registry untouched.
+        std::fs::write(&path, "{broken").expect("damage generated catalog");
+        assert!(activate_from_generated_file(&path).is_err());
+        assert_eq!(CanonicalModelRegistry::bundled().unwrap().count(), baseline);
     }
 }

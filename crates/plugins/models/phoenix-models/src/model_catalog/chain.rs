@@ -54,7 +54,8 @@ pub struct ModelCatalog {
     compiled: Arc<Vec<Model>>,
     phoenix_base_url: Arc<str>,
     /// Runtime `config/generated/model-catalog.json`, read on every resolve()
-    /// when `PHOENIX_MODEL_CONFIG_V2=on`. `None` keeps all legacy behavior.
+    /// by default. `None` (explicit `PHOENIX_MODEL_CONFIG_V2=off`, no file, or
+    /// a test seam) keeps the legacy cache/bundled/compiled chain.
     runtime_catalog_path: Option<PathBuf>,
     hourly_loop: OnceLock<()>,
     #[allow(clippy::option_option)]
@@ -90,9 +91,9 @@ impl ModelCatalog {
     ) -> Self {
         let templates = PinnedTemplates::from_compiled();
         let mut compiled = transports::compiled_models().to_vec();
-        // Plan §2.4 Patch D, gated so the default path is byte-for-byte the
-        // legacy behavior. Once the generator emits `""` sentinels, the V2
-        // path resolves them against the endpoint fixed at construction time.
+        // Plan §2.4 Patch D. The default path now resolves `""` sentinels
+        // against the endpoint fixed at construction time; only an explicit
+        // `PHOENIX_MODEL_CONFIG_V2=off` keeps the byte-for-byte legacy clones.
         if transports::v2_enabled() {
             resolve_phoenix_inference_sentinels(&mut compiled, phoenix_base_url);
         }
@@ -167,9 +168,10 @@ impl ModelCatalog {
     }
 
     pub fn resolve(&self, credentials: Option<&PhoenixCredentials>) -> Vec<Model> {
-        // V2: the generated JSON cache on disk is the source of truth. It is
-        // re-read on every resolve() so config edits need no recompile/restart.
-        // With the flag off this is always None and the old chain is untouched.
+        // Runtime by default: the generated JSON cache on disk is the source
+        // of truth and is re-read on every resolve() so config edits need no
+        // recompile/restart. An explicit `off`, a missing/damaged file, or the
+        // test seam makes this None and the old chain is untouched.
         let base = match self.runtime_catalog_models() {
             Some(runtime) => runtime,
             None => match self.provider_cache.get(PUBLIC_SCOPE) {
@@ -349,8 +351,10 @@ mod tests {
     #[test]
     fn compiled_fallback_when_no_cache_and_no_bundled_asset() {
         let dir = tempfile::tempdir().unwrap();
-        let catalog =
-            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()));
+        // Force the legacy chain: with V2 on by default the repo's generated
+        // catalog would otherwise be discovered from an ancestor directory.
+        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert_eq!(
             models.len(),
@@ -367,7 +371,8 @@ mod tests {
             models_json(&["bundled-a"]),
         )
         .unwrap();
-        let catalog = ModelCatalog::with_bundled_dir(None, Some(dir.path().into()));
+        let catalog = ModelCatalog::with_bundled_dir(None, Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert_eq!(
             models.len(),
@@ -417,7 +422,8 @@ mod tests {
             Some(dir.path().into()),
             MODEL_CATALOG_URL,
             RESOLVED,
-        );
+        )
+        .with_runtime_catalog_path(None);
         assert_eq!(catalog.phoenix_inference_base_url(), RESOLVED);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|model| model.id == "pi-resolved"));
@@ -446,8 +452,8 @@ mod tests {
             serde_json::to_string(&snapshot).unwrap(),
         )
         .unwrap();
-        let catalog =
-            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()));
+        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|m| m.id == "cached-a"));
         assert!(!models.iter().any(|m| m.id == "bundled-a"), "cache wins");
@@ -462,8 +468,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.path().join(PROVIDER_CATALOG_CACHE_FILE), "{broken").unwrap();
-        let catalog =
-            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()));
+        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         let models = catalog.resolve(None);
         assert!(models.iter().any(|m| m.id == "bundled-a"));
     }
@@ -476,8 +482,8 @@ mod tests {
             models_json(&["bundled-a"]),
         )
         .unwrap();
-        let catalog =
-            ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()));
+        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         let before = catalog.resolve(None);
         let active = before
             .iter()
@@ -622,6 +628,21 @@ mod tests {
     }
 
     #[test]
+    fn absent_runtime_catalog_keeps_the_legacy_chain_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-model-catalog.json");
+        let catalog = ModelCatalog::with_bundled_dir(Some(dir.path().into()), Some(dir.path().into()))
+            .with_runtime_catalog_path(Some(missing.clone()));
+        assert_eq!(catalog.runtime_catalog_path(), Some(missing.as_path()));
+        let resolved = catalog.resolve(None);
+        assert_eq!(
+            resolved.len(),
+            transports::compiled_models().len(),
+            "an absent generated file is a last-good signal, not a crash"
+        );
+    }
+
+    #[test]
     fn runtime_catalog_resolves_phoenix_inference_sentinels_at_the_boundary() {
         const RESOLVED: &str = "http://catalog.test/api/v1";
         let dir = tempfile::tempdir().unwrap();
@@ -692,7 +713,8 @@ mod tests {
         )
         .unwrap();
 
-        let catalog = ModelCatalog::with_bundled_dir(None, Some(dir.path().into()));
+        let catalog = ModelCatalog::with_bundled_dir(None, Some(dir.path().into()))
+            .with_runtime_catalog_path(None);
         assert_eq!(catalog.phoenix_inference_base_url(), configured);
         let resolved = catalog.resolve(None);
         assert!(

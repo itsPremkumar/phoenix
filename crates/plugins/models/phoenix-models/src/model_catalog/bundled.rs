@@ -60,25 +60,40 @@ impl BundledAssets {
     }
 }
 
-/// Deprecated compatibility entry point: resolves the endpoint from the
-/// environment on every call. Prefer
+/// Default compatibility entry point: resolves the endpoint from the
+/// environment on every call and, now that V2 is on by default, resolves
+/// Phoenix-inference sentinels. Prefer
 /// [`load_bundled_models_with_base_url`] with the single endpoint resolved once
 /// by `ModelCatalog::with_urls` (canonical resolver:
-/// `phoenix_inference::phoenix_inference_base_url`).
+/// `phoenix_inference::phoenix_inference_base_url`) when the legacy filter is
+/// explicitly wanted.
 #[must_use]
 pub fn load_bundled_models(asset: &str, templates: &PinnedTemplates) -> Option<Vec<Model>> {
-    load_bundled_models_with_base_url(
+    load_bundled_models_with_flag(
         asset,
         templates,
         &crate::model_catalog::phoenix_inference::phoenix_inference_base_url(),
+        transports::v2_enabled(),
     )
 }
 
+/// Flag-explicit seam for [`load_bundled_models`]. `true` is the default path
+/// (sentinel-aware); `false` is the one-release legacy escape hatch.
+#[must_use]
+pub fn load_bundled_models_with_flag(
+    asset: &str,
+    templates: &PinnedTemplates,
+    phoenix_base_url: &str,
+    v2_enabled: bool,
+) -> Option<Vec<Model>> {
+    load_bundled_models_with_runtime_source(asset, templates, phoenix_base_url, v2_enabled)
+}
+
 /// Legacy bundled loader: joins only entries whose `baseUrl` is the resolved
-/// endpoint. Deprecated as an authority when V2 is on — the generated catalog
-/// will emit `""` sentinels (plan §2.4 Patch C), which this filter would drop.
-/// Kept unchanged as the fallback for `PHOENIX_MODEL_CONFIG_V2 != on`; the
-/// V2-aware path is [`load_bundled_models_with_runtime_source`].
+/// endpoint. Deprecated as an authority — the generated catalog emits `""`
+/// sentinels (plan §2.4 Patch C), which this filter would drop. Kept unchanged
+/// as the fallback for `PHOENIX_MODEL_CONFIG_V2=off`; the default V2-aware path
+/// is [`load_bundled_models_with_runtime_source`].
 #[must_use]
 pub fn load_bundled_models_with_base_url(
     asset: &str,
@@ -157,19 +172,14 @@ pub fn load_bundled_models_with_runtime_source(
     Some(models)
 }
 
-/// Convenience wrapper that reads the V2 flag from the environment.
+/// Convenience wrapper that reads the (now default-on) V2 flag.
 #[must_use]
 pub fn load_bundled_models_runtime(
     asset: &str,
     templates: &PinnedTemplates,
     phoenix_base_url: &str,
 ) -> Option<Vec<Model>> {
-    load_bundled_models_with_runtime_source(
-        asset,
-        templates,
-        phoenix_base_url,
-        transports::v2_enabled(),
-    )
+    load_bundled_models_with_flag(asset, templates, phoenix_base_url, transports::v2_enabled())
 }
 
 fn exe_dir_of(exe: &Path) -> Option<PathBuf> {
@@ -323,6 +333,26 @@ mod tests {
             !runtime.iter().any(|model| model.id == "pi-fallback"),
             "a different endpoint is never joined"
         );
+    }
+
+    #[test]
+    fn default_flag_entry_point_resolves_sentinels_while_off_keeps_the_legacy_filter() {
+        const RESOLVED: &str = "http://catalog.test/api/v1";
+        let asset = asset(vec![
+            entry("bundled-anchor", "anthropic"),
+            phoenix_entry("pi-sentinel", PHOENIX_INFERENCE_BASE_URL_SENTINEL),
+        ]);
+        let templates = PinnedTemplates::from_compiled();
+
+        let off = load_bundled_models_with_flag(&asset, &templates, RESOLVED, false).unwrap();
+        assert!(!off.iter().any(|model| model.id == "pi-sentinel"));
+
+        let default = load_bundled_models_with_flag(&asset, &templates, RESOLVED, true).unwrap();
+        let sentinel = default
+            .iter()
+            .find(|model| model.id == "pi-sentinel")
+            .expect("default path joins the sentinel");
+        assert_eq!(sentinel.base_url, RESOLVED);
     }
 
     #[test]

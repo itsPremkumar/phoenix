@@ -27,9 +27,10 @@ fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
 /// `config/catalogs/model_pricing.json`).
 ///
 /// Deprecated as an authority by the runtime-editable architecture (plan §7
-/// S3). New callers should use [`price_usage_runtime`] with the planned
-/// `ModelConfigHandle` service; this function and the substring family matcher
-/// in [`model_cost`] stay as the default-off fallback.
+/// S3). New callers should use [`price_usage_default`] / [`price_usage_runtime`]
+/// with the runtime exact-id pricing; this function and the substring family
+/// matcher in [`model_cost`] stay as the fallback for an explicit `off` or an
+/// unknown id.
 fn catalog() -> &'static PricingCatalog {
     static CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -114,13 +115,18 @@ pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
     (computed.is_finite() && computed >= 0.0).then_some(computed)
 }
 
-/// Value of the `PHOENIX_MODEL_CONFIG_V2` flag that enables the runtime-editable
-/// model-config paths (architecture plan §7: `off | shadow | on`). Anything
-/// else — an unset variable, `off`, or `shadow` — keeps the legacy,
-/// compile-time-catalog behavior. Deliberately additive: the default is `off`.
-pub(crate) fn model_config_v2_enabled() -> bool {
-    std::env::var("PHOENIX_MODEL_CONFIG_V2")
-        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("on"))
+/// Value of the `PHOENIX_MODEL_CONFIG_V2` flag (architecture plan §7:
+/// `off | shadow | on`). Since Wave 2 the runtime-editable paths are **on by
+/// default**; only an explicit `off` restores the compile-time-catalog
+/// behavior for one release. `shadow` is an alias of `on`.
+pub fn model_config_v2_enabled() -> bool {
+    model_config_v2_enabled_from(std::env::var("PHOENIX_MODEL_CONFIG_V2").ok().as_deref())
+}
+
+/// Pure seam for [`model_config_v2_enabled`] so tests can prove both paths
+/// without touching process-global environment.
+pub fn model_config_v2_enabled_from(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| value.trim().eq_ignore_ascii_case("off"))
 }
 
 /// Minimal seam a runtime model-config handle must expose for **exact-id**
@@ -174,6 +180,54 @@ pub fn price_usage_runtime_with_flag<H: RuntimePricingHandle>(
 ) -> Option<f64> {
     if v2_enabled {
         if let Some(cost) = handle.exact_cost(model_id) {
+            return price_usage(usage, &cost);
+        }
+    }
+    price_usage(usage, &model_cost(model_id))
+}
+
+/// Default production price path: prefers the generated exact-id runtime price
+/// file and falls back to the legacy substring [`model_cost`] **only** when the
+/// runtime file is absent/invalid, the id is unknown to it, or V2 is explicitly
+/// off. [`price_usage`] stays the single arithmetic calculator.
+#[must_use]
+pub fn price_usage_default(usage: &Usage, model_id: &str) -> Option<f64> {
+    price_usage_default_with_flag(usage, model_id, model_config_v2_enabled())
+}
+
+/// Alias for [`price_usage_default`] that names the runtime preference at the
+/// call site.
+#[must_use]
+pub fn price_usage_with_runtime(usage: &Usage, model_id: &str) -> Option<f64> {
+    price_usage_default(usage, model_id)
+}
+
+/// Flag-explicit variant of [`price_usage_default`].
+#[must_use]
+pub fn price_usage_default_with_flag(
+    usage: &Usage,
+    model_id: &str,
+    v2_enabled: bool,
+) -> Option<f64> {
+    price_usage_default_from_path_with_flag(usage, model_id, None, v2_enabled)
+}
+
+/// Path-injectable seam for [`price_usage_default`]. `Some(path)` lets tests
+/// prove runtime-vs-fallback behavior without touching process-global env;
+/// `None` uses the env override / repo-relative generated file.
+#[must_use]
+pub fn price_usage_default_from_path_with_flag(
+    usage: &Usage,
+    model_id: &str,
+    path: Option<&std::path::Path>,
+    v2_enabled: bool,
+) -> Option<f64> {
+    if v2_enabled {
+        let handle = match path {
+            Some(path) => GeneratedPricingHandle::from_file(path),
+            None => GeneratedPricingHandle::from_runtime_disk(),
+        };
+        if let Some(cost) = handle.and_then(|handle| handle.exact_cost(model_id)) {
             return price_usage(usage, &cost);
         }
     }
@@ -595,5 +649,91 @@ mod tests {
             (absent - 12.5).abs() < 1e-9,
             "an unlisted canonical id keeps the legacy rate: {absent}"
         );
+    }
+
+    #[test]
+    fn runtime_flag_is_on_by_default_and_off_only_when_explicit() {
+        assert!(model_config_v2_enabled_from(None));
+        assert!(model_config_v2_enabled_from(Some("")));
+        assert!(model_config_v2_enabled_from(Some("on")));
+        assert!(model_config_v2_enabled_from(Some("shadow")));
+        assert!(!model_config_v2_enabled_from(Some("off")));
+        assert!(!model_config_v2_enabled_from(Some(" OFF ")));
+    }
+
+    #[test]
+    fn default_price_path_prefers_runtime_file_and_falls_back_when_absent_or_unknown() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "phoenix-pricing-{}-{nonce}.json",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            r#"{
+                "openai/gpt-4o-mini": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0}
+            }"#,
+        )
+        .expect("write generated pricing");
+
+        // Default-on path prefers the exact runtime price.
+        let runtime = price_usage_default_from_path_with_flag(
+            &usage,
+            "openai/gpt-4o-mini",
+            Some(&path),
+            true,
+        )
+        .expect("runtime price");
+        assert!((runtime - 0.75).abs() < 1e-9, "exact price: {runtime}");
+
+        // Unknown id, explicit off, absent file and damaged file all keep the
+        // legacy fallback without panicking.
+        let unknown = price_usage_default_from_path_with_flag(
+            &usage,
+            "openai/gpt-4o-nano",
+            Some(&path),
+            true,
+        )
+        .expect("legacy fallback for unknown id");
+        assert!((unknown - 12.5).abs() < 1e-9);
+
+        let off = price_usage_default_from_path_with_flag(
+            &usage,
+            "openai/gpt-4o-mini",
+            Some(&path),
+            false,
+        )
+        .expect("legacy fallback when disabled");
+        assert!((off - 12.5).abs() < 1e-9);
+
+        let absent_path = path.with_extension("absent.json");
+        let absent = price_usage_default_from_path_with_flag(
+            &usage,
+            "openai/gpt-4o-mini",
+            Some(&absent_path),
+            true,
+        )
+        .expect("legacy fallback when file is absent");
+        assert!((absent - 12.5).abs() < 1e-9);
+
+        std::fs::write(&path, "{broken").expect("damage generated pricing");
+        let damaged = price_usage_default_from_path_with_flag(
+            &usage,
+            "openai/gpt-4o-mini",
+            Some(&path),
+            true,
+        )
+        .expect("legacy fallback when file is invalid");
+        assert!((damaged - 12.5).abs() < 1e-9);
+
+        let _ = std::fs::remove_file(&path);
     }
 }

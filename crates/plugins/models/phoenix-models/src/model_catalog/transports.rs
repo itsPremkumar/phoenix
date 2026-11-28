@@ -9,8 +9,11 @@ use crate::model_catalog::schema::InvalidEntries;
 use crate::model_catalog::Model;
 
 /// `PHOENIX_MODEL_CONFIG_V2 = off | shadow | on` (architecture plan §7).
-/// Only an explicit `on` enables runtime-editable config; the default is off so
-/// existing deployments keep the compiled/bundled catalog behavior.
+///
+/// Wave 2 cutover: the runtime-editable catalog is **on by default**. An
+/// explicit `off` keeps restoring the legacy compiled/bundled path for one
+/// release; `shadow` is an alias of `on` (it only adds a debug log so diff
+/// reporting can be attached without a second code path).
 pub(crate) const MODEL_CONFIG_V2_ENV: &str = "PHOENIX_MODEL_CONFIG_V2";
 
 /// Generated, hash-verified JSON cache of `config/models.toml` (plan §3/§5.3).
@@ -24,17 +27,29 @@ const MAX_RUNTIME_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 
 #[must_use]
 pub(crate) fn v2_enabled() -> bool {
-    v2_enabled_from(std::env::var(MODEL_CONFIG_V2_ENV).ok().as_deref())
+    let raw = std::env::var(MODEL_CONFIG_V2_ENV).ok();
+    let value = raw.as_deref();
+    let enabled = v2_enabled_from(value);
+    if value.is_some_and(|value| value.trim().eq_ignore_ascii_case("shadow")) {
+        // `shadow` used to be a third, report-only mode. It now means `on`;
+        // the log is the seam where catalog diff reporting is emitted.
+        tracing::debug!(
+            "PHOENIX_MODEL_CONFIG_V2=shadow is treated as on (runtime catalog authoritative)"
+        );
+    }
+    enabled
 }
 
 fn v2_enabled_from(value: Option<&str>) -> bool {
-    value.is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
+    // Default on. Only an explicit `off` restores the legacy path for one
+    // release; `on`, `shadow` and an unset variable all use the runtime catalog.
+    !value.is_some_and(|value| value.trim().eq_ignore_ascii_case("off"))
 }
 
 /// Locates the generated catalog: the env override first, then the path under
 /// the current directory / executable ancestors. Missing candidates are
-/// ignored so the legacy sources stay authoritative when V2 is off or the
-/// generated file has not been produced yet.
+/// ignored so the legacy sources stay authoritative when V2 is explicitly
+/// disabled or the generated file has not been produced yet.
 #[must_use]
 pub fn runtime_catalog_path() -> Option<PathBuf> {
     if let Some(override_path) = std::env::var_os(RUNTIME_MODEL_CATALOG_FILE_ENV)
@@ -191,13 +206,22 @@ pub fn models_from_generated_json(raw: &serde_json::Value) -> Option<Vec<Model>>
     (!models.is_empty()).then_some(models)
 }
 
-/// Runtime-editable catalog snapshot, enabled only by `PHOENIX_MODEL_CONFIG_V2=on`.
+/// Runtime-editable catalog snapshot. Enabled by default; only an explicit
+/// `PHOENIX_MODEL_CONFIG_V2=off` keeps the legacy path. A missing or damaged
+/// file returns `None`, which is the last-good/legacy fallback signal.
 #[must_use]
 pub fn runtime_models() -> Option<Vec<Model>> {
-    if !v2_enabled() {
+    runtime_models_from_path(&runtime_catalog_path()?, v2_enabled())
+}
+
+/// Flag-explicit seam for [`runtime_models`] so tests and composition roots can
+/// prove both the runtime and legacy paths without touching process-global env.
+#[must_use]
+pub fn runtime_models_from_path(path: &Path, v2_enabled: bool) -> Option<Vec<Model>> {
+    if !v2_enabled {
         return None;
     }
-    load_runtime_models_from_path(&runtime_catalog_path()?)
+    load_runtime_models_from_path(path)
 }
 
 /// Legacy compiled catalog.
@@ -269,12 +293,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_explicit_on_enables_the_runtime_paths() {
+    fn runtime_paths_are_enabled_by_default_and_only_explicit_off_disables_them() {
+        assert!(v2_enabled_from(None));
+        assert!(v2_enabled_from(Some("")));
         assert!(v2_enabled_from(Some("on")));
         assert!(v2_enabled_from(Some(" ON ")));
-        assert!(!v2_enabled_from(Some("shadow")));
+        // `shadow` is an alias of `on`, not a third mode.
+        assert!(v2_enabled_from(Some("shadow")));
+        assert!(v2_enabled_from(Some(" SHADOW ")));
         assert!(!v2_enabled_from(Some("off")));
-        assert!(!v2_enabled_from(None));
+        assert!(!v2_enabled_from(Some(" OFF ")));
     }
 
     fn catalog_json(id: &str) -> String {
@@ -347,5 +375,24 @@ mod tests {
         std::fs::write(&path, "{broken").expect("write catalog");
         assert!(load_runtime_models_from_path(&path).is_none());
         assert!(load_runtime_models_from_path(&dir.path().join("missing.json")).is_none());
+    }
+
+    #[test]
+    fn runtime_models_are_on_by_default_and_off_only_when_explicitly_disabled() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("model-catalog.json");
+        std::fs::write(&path, catalog_json("default-runtime-model")).expect("write catalog");
+
+        // Default enabled path: the generated JSON wins.
+        let models = runtime_models_from_path(&path, true).expect("runtime models by default");
+        assert_eq!(models[0].id, "default-runtime-model");
+
+        // Explicit off keeps the documented legacy escape hatch for one release.
+        assert!(runtime_models_from_path(&path, false).is_none());
+
+        // Damaged and absent runtime files are last-good signals, never a crash.
+        std::fs::write(&path, "{broken").expect("damage catalog");
+        assert!(runtime_models_from_path(&path, true).is_none());
+        assert!(runtime_models_from_path(&dir.path().join("absent.json"), true).is_none());
     }
 }

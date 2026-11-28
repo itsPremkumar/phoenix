@@ -10,8 +10,9 @@ pub use name_builder::{
     strip_version_suffix,
 };
 pub use registry::{
-    activate_from_runtime, fetch_remote_catalog, load_cached_catalog, CanonicalModelRegistry,
-    RemoteCatalog,
+    activate_default, activate_from_generated_file, activate_from_runtime, fetch_remote_catalog,
+    load_cached_catalog, runtime_catalog_path, CanonicalModelRegistry, RemoteCatalog,
+    GENERATED_CATALOG_FILE, GENERATED_CATALOG_FILE_ENV,
 };
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
