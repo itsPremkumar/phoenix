@@ -19,6 +19,7 @@ pub mod contrast;
 pub mod control_plane;
 pub mod decisions;
 pub mod enterprise;
+pub mod execution_hooks;
 pub mod flow;
 pub use phoenix_goal_engine::goal_engine;
 pub mod graph;
@@ -41,6 +42,10 @@ pub mod transfer;
 
 pub use collaboration::{CollaborationError, CollaborationMode};
 pub use control_plane::{ControlPlane, ReconciliationSummary};
+pub use execution_hooks::{
+    cancel_wait_deadline, heartbeat_interval, outcome_for_lease_loss, CancelWait,
+    ExecutionHooks, ExecutorStrategy,
+};
 pub use guardian::{GuardianDecision, GuardianReviewer};
 pub use phoenix_core::SpecialistRole;
 

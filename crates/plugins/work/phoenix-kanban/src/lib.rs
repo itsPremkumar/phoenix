@@ -10,6 +10,16 @@ pub use kanban::*;
 pub use services::*;
 pub use storage::*;
 
+// Additive characterization of the two card stores' policy differences.
+// The file lives under `services/`; the path attribute keeps this declaration
+// in the crate root without touching `services/mod.rs`.
+#[path = "services/policy_hooks.rs"]
+pub mod policy_hooks;
+pub use policy_hooks::{
+    dependency_blocks, event_kind, wip_allows, DependencyGateSets, EventKindAdapter,
+    StorePolicyHooks,
+};
+
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::{
