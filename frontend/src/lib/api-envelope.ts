@@ -91,15 +91,40 @@ export function count(body: unknown, keys: readonly string[] = ["count", "total"
  *
  * Feature clients historically declared their own `optStr`/`optNum`/etc.
  * with slightly different null handling. These are the reusable canonical
- * versions; existing local copies remain untouched as compatibility shims,
- * and new code should import from here.
+ * versions — the strict default is unchanged, and the two historical
+ * divergences opt into `coerce` explicitly:
+ *
+ *   - `integration.ts` painted `""` for every non-string (use `fallback: ""`);
+ *   - `systemMonitor.ts` read numeric strings via `Number(v)` (use `coerce`).
+ *
+ * A coercion never invents a value for `null`/`undefined`: those still resolve
+ * to the caller's fallback (`null` by default), so "not reported" stays
+ * distinguishable from a real zero or empty string.
  */
-export function optStr(value: unknown): string | null {
-  return typeof value === "string" ? value : null
+export interface OptScalarOptions<TFallback = null> {
+  /** Convert a non-matching, non-null primitive instead of returning null. */
+  coerce?: boolean
+  /** Value used when the field is absent or unreadable. Defaults to `null`. */
+  fallback?: TFallback
 }
 
-export function optNum(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null
+export function optStr(value: unknown): string | null
+export function optStr(value: unknown, options: OptScalarOptions<""> & { fallback: "" }): string
+export function optStr(value: unknown, options?: OptScalarOptions<string | null>): string | null {
+  if (typeof value === "string") return value
+  if (value !== null && value !== undefined && options?.coerce) return String(value)
+  return options?.fallback ?? null
+}
+
+export function optNum(value: unknown): number | null
+export function optNum(value: unknown, options: OptScalarOptions): number | null
+export function optNum(value: unknown, options?: OptScalarOptions): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (value !== null && value !== undefined && options?.coerce) {
+    const n = Number(value)
+    return Number.isFinite(n) ? n : null
+  }
+  return options?.fallback ?? null
 }
 
 export function optBool(value: unknown): boolean | null {

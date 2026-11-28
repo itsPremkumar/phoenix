@@ -1,4 +1,5 @@
 import { errMsg, get, send } from "./http";
+import { optStr, optNum, optBool } from "./api-envelope";
 
 /**
  * The effect journal client — `GET|POST /side-effects/*`.
@@ -150,18 +151,6 @@ type Rec = Record<string, unknown>;
 
 function rec(v: unknown): Rec {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
-
-function optNum(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function optStr(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
-}
-
-function optBool(v: unknown): boolean | null {
-  return typeof v === "boolean" ? v : null;
 }
 
 /**

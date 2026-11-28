@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { subscribeSseChannel, type SseContract } from "./sse-channel";
 
 /**
  * The memory client for the Phoenix runtime.
@@ -1000,36 +1001,35 @@ export function streamBlackboardSection(
     return () => {};
   }
   const url = `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream`;
-  const es = new EventSource(url);
+  // NativeAuto: EventSource reopens this headerless stream on its own. The
+  // previous loop left it open on error too, so no manual backoff or refetch
+  // hook is introduced here. The three frame names are unchanged.
+  const contract: SseContract = {
+    name: "substrate-blackboard",
+    url,
+    policy: "NativeAuto",
+    events: ["blackboard_snapshot", "blackboard_update", "message"],
+    description: "Headerless live blackboard snapshots and updates.",
+  };
 
-  const handleMessage = (event: MessageEvent) => {
-    try {
-      const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
-      if (Array.isArray(data?.entries)) {
-        for (const entry of data.entries) {
-          onEntry(entry);
-        }
-      } else {
-        onEntry(data);
+  const handleMessage = (data: unknown) => {
+    if (Array.isArray((data as { entries?: unknown } | null)?.entries)) {
+      for (const entry of (data as { entries: unknown[] }).entries) {
+        onEntry(entry);
       }
-    } catch {
-      onEntry(event.data);
+    } else {
+      onEntry(data);
     }
   };
 
-  es.addEventListener("blackboard_snapshot", handleMessage as EventListener);
-  es.addEventListener("blackboard_update", handleMessage as EventListener);
-  es.onmessage = handleMessage;
-
-  if (onError) {
-    es.onerror = (err) => {
-      onError(err);
-    };
-  }
-
-  return () => {
-    es.close();
-  };
+  return subscribeSseChannel({
+    url: contract.url,
+    events: contract.events,
+    policy: contract.policy,
+    contract,
+    onEvent: (_type, data) => handleMessage(data),
+    onConnectionError: onError,
+  });
 }
 
 export interface LifecycleRunResponse {

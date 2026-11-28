@@ -3,7 +3,7 @@ import { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, Aut
 /** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
 
-import { apiFetch, ApiClientError } from "./api-client";
+import { apiFetch, ApiClientError, configuredFetchWithTimeout } from "./api-client";
 import { honestToolStatus } from "./sse-reducer";
 import { FALLBACK_LADDER } from "./reasoning-effort";
 import type { ToolCallStatus } from "@/types/chat";
@@ -31,22 +31,46 @@ class ApiRequestTimeoutError extends Error {
   }
 }
 
+/**
+ * The 30s primary + 2s retry policy now lives in the configured transport.
+ * `createApiClient` still resolves `globalThis.__phoenixFetch__` per request,
+ * so a test/QA hook installed after this module loads keeps working.
+ */
+const pageFetch = configuredFetchWithTimeout({
+  timeoutMs: PAGE_REQUEST_TIMEOUT_MS,
+  retryTimeoutMs: THREAD_LIST_TIMEOUT_RETRY_MS,
+});
+
+/** Explicit overrides get one attempt — no hidden second timeout window. */
+const singleAttemptFetches = new Map<number, ReturnType<typeof configuredFetchWithTimeout>>();
+
+function singleAttemptFetch(timeoutMs: number): ReturnType<typeof configuredFetchWithTimeout> {
+  let fetcher = singleAttemptFetches.get(timeoutMs);
+  if (!fetcher) {
+    fetcher = configuredFetchWithTimeout({ timeoutMs, retryTimeoutMs: 0 });
+    singleAttemptFetches.set(timeoutMs, fetcher);
+  }
+  return fetcher;
+}
+
+const RETRY_SENTENCE = `Request timed out after ${(PAGE_REQUEST_TIMEOUT_MS + THREAD_LIST_TIMEOUT_RETRY_MS) / 1000} seconds.`;
+
 async function fetchWithTimeout(
   path: string,
   init: RequestInit = {},
   timeoutMs = PAGE_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await apiFetch(path, { ...init, signal: controller.signal });
+    return await (timeoutMs === PAGE_REQUEST_TIMEOUT_MS ? pageFetch : singleAttemptFetch(timeoutMs))(path, init);
   } catch (error) {
-    if (controller.signal.aborted) {
-      throw new ApiRequestTimeoutError(timeoutMs);
+    if (error instanceof ApiClientError && error.kind === "timeout") {
+      // The configured retry reports the combined ceiling verbatim; keep the
+      // public ApiRequestTimeoutError sentence exactly as it was before.
+      throw new ApiRequestTimeoutError(error.message === RETRY_SENTENCE
+        ? PAGE_REQUEST_TIMEOUT_MS + THREAD_LIST_TIMEOUT_RETRY_MS
+        : timeoutMs);
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -56,17 +80,22 @@ async function fetchThreadPage(path: string, init: RequestInit): Promise<Respons
     return await fetchWithTimeout(path, init);
   } catch (error) {
     if (error instanceof ApiRequestTimeoutError) {
+      // The configured transport already spent both timeout windows (30s+2s).
+      // A second call here would double the ceiling, so the final verdict is
+      // propagated verbatim.
+      throw error;
+    }
+    if (error instanceof ApiClientError && error.kind === "network") {
+      // A transport failure gets one clean retry; a timeout on that retry is
+      // reported for the single attempt, not re-labelled as the 32s ceiling.
       try {
-        return await fetchWithTimeout(path, init, THREAD_LIST_TIMEOUT_RETRY_MS);
+        return await singleAttemptFetch(PAGE_REQUEST_TIMEOUT_MS)(path, init);
       } catch (retryError) {
-        if (retryError instanceof ApiRequestTimeoutError) {
-          throw new ApiRequestTimeoutError(PAGE_REQUEST_TIMEOUT_MS + THREAD_LIST_TIMEOUT_RETRY_MS);
+        if (retryError instanceof ApiClientError && retryError.kind === "timeout") {
+          throw new ApiRequestTimeoutError(PAGE_REQUEST_TIMEOUT_MS);
         }
         throw retryError;
       }
-    }
-    if (error instanceof ApiClientError && error.kind === "network") {
-      return fetchWithTimeout(path, init);
     }
     throw error;
   }

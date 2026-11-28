@@ -1,4 +1,5 @@
 import { errMsg, get, send } from "./http";
+import { optStr, optNum, optBool } from "./api-envelope";
 
 /**
  * The recursive-harness-improvement client — `/api/harness/*`.
@@ -549,18 +550,6 @@ function rec(v: unknown): Rec {
 
 function optRec(v: unknown): Rec | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null;
-}
-
-function optNum(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function optStr(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
-}
-
-function optBool(v: unknown): boolean | null {
-  return typeof v === "boolean" ? v : null;
 }
 
 /**

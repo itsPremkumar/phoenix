@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { optNum as envelopeOptNum } from "./api-envelope";
 
 /** RAM snapshot — the primary metric of the system monitor. */
 export interface SystemRam {
@@ -159,11 +160,11 @@ function num(v: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function optNum(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
+/**
+ * The system-monitor wire format sends some numbers as strings. Opt into the
+ * envelope's coercion explicitly; `null`/`undefined` still stay unmeasured.
+ */
+const optNum = (v: unknown): number | null => envelopeOptNum(v, { coerce: true });
 
 function toNetworkInterface(x: unknown): SystemNetworkInterface {
   const r = rec(x);

@@ -14,7 +14,11 @@
  *    needs — a change notification — with no vocabulary coupling.
  * 2. `EventSource` cannot send the Gateway's session/CSRF headers, while
  *    `apiFetch` can, so the subscription travels the same auth path as every
- *    other read.
+ *    other read. This is the documented Header-bearing exception to the
+ *    `SseContract` policies in `lib/sse-channel.ts`: `FetchNoReconnect` (no
+ *    automatic reopen; the caller decides when to resubscribe). It stays on
+ *    the fetch transport deliberately — adopting `subscribeSseChannel` here
+ *    would drop the session/CSRF headers.
  *
  * The stream is a notification, never a second source of truth: `onEvent`
  * means "something changed — re-read the detail you trust". `onEnd` is the

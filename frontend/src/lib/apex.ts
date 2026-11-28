@@ -1,4 +1,5 @@
 import { get, send } from "./http";
+import { optStr, optNum } from "./api-envelope";
 
 /**
  * APEX — the executive control plane, as the UI sees it.
@@ -26,17 +27,6 @@ function rec(v: unknown): Rec {
 
 function str(v: unknown): string {
   return typeof v === "string" ? v : "";
-}
-
-/** Optional string: `null` when absent, so "unmeasured" survives the mapping. */
-function optStr(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
-}
-
-/** Optional number. `null` for absent/NaN — never 0. */
-function optNum(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  return null;
 }
 
 /** Render a measured count without turning a missing server field into zero. */

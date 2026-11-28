@@ -50,6 +50,9 @@ function fromEpochNumber(value: number): number | null {
 export function parseTime(value: TimeInput): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number") return fromEpochNumber(value);
+  // `stampOr` accepts `unknown`: a malformed wire value must read as
+  // unreadable, not throw before the caller's fallback can be applied.
+  if (typeof value !== "string") return null;
   const raw = value.trim();
   if (!raw) return null;
   if (/^-?\d+(\.\d+)?$/.test(raw)) return fromEpochNumber(Number(raw));

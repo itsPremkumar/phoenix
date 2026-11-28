@@ -1,4 +1,4 @@
-import { apiFetch, ApiClientError } from "./api-client";
+import { ApiClientError, createApiClient } from "./api-client";
 
 export { GATEWAY_BASE } from "./api-client";
 
@@ -37,27 +37,48 @@ async function parseBody(res: Response): Promise<unknown> {
 /** Default ceiling for API calls so a hung backend cannot freeze the UI forever. */
 export const DEFAULT_TIMEOUT_MS = 60000;
 
+function timeoutSentence(timeoutMs: number): string {
+  return `Request timed out after ${Math.round(timeoutMs / 1000)}s — the server may be busy.`;
+}
+
+/**
+ * The one transport policy behind `req`/`get`/`send`. Configured instances are
+ * cached per timeout so the per-request `__phoenixFetch__` hook is still read
+ * at call time by `createApiClient` (never captured at module load), while a
+ * repeated default request does not rebuild the client.
+ */
+const clients = new Map<number, ReturnType<typeof createApiClient>>();
+
+function clientFor(timeoutMs: number): ReturnType<typeof createApiClient> {
+  let client = clients.get(timeoutMs);
+  if (!client) {
+    client = createApiClient({
+      timeoutMs,
+      errorText: {
+        // Sentence, casing and the em dash are a published contract: the UI
+        // tells the user the backend may be busy, not that the browser gave up.
+        timeout: timeoutSentence(timeoutMs),
+        network: "Network error",
+      },
+      onSessionExpired: () => notifySessionExpired("The backend rejected this browser session."),
+    });
+    clients.set(timeoutMs, client);
+  }
+  return client;
+}
+
 /** Low-level request. Throws ApiError with the server's detail message on failure. */
 export async function req<T = unknown>(path: string, init?: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  // Honor a caller-provided signal too: aborting either side aborts the request.
-  const onCallerAbort = () => ctrl.abort();
-  init?.signal?.addEventListener("abort", onCallerAbort);
-  if (init?.signal?.aborted) ctrl.abort();
   let res: Response;
   try {
-    res = await apiFetch(path, { ...init, signal: ctrl.signal });
+    res = await clientFor(timeoutMs)(path, init ?? {});
   } catch (err) {
-    if (ctrl.signal.aborted && !init?.signal?.aborted) {
-      throw new ApiError(0, `Request timed out after ${Math.round(timeoutMs / 1000)}s — the server may be busy.`);
+    if (err instanceof ApiClientError) {
+      // Status 0 carries the transport's own sentence (timeout / network /
+      // local stop); an HTTP status carries the Gateway's verbatim detail.
+      throw new ApiError(err.kind === "timeout" ? 0 : err.status, err.message);
     }
-    const status = err instanceof ApiClientError ? err.status : 0;
-    if (status === 401) notifySessionExpired("The backend rejected this browser session.");
-    throw new ApiError(status, err instanceof ApiClientError ? err.message : "Network error");
-  } finally {
-    clearTimeout(timer);
-    init?.signal?.removeEventListener("abort", onCallerAbort);
+    throw err;
   }
   const body = await parseBody(res);
   return body as T;

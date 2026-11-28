@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { optStr as envelopeOptStr, optNum, optBool } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -121,18 +122,12 @@ export interface PluginInventory {
   health_reported: boolean;
 }
 
-/** A finite number, or `null` when the server sent something that is not one. */
-function optNum(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function optBool(v: unknown): boolean | null {
-  return typeof v === "boolean" ? v : null;
-}
-
-function optStr(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
+/**
+ * This mapper's string cells are non-nullable: every non-string paints `""`.
+ * That is the one historical divergence from the canonical nullable reader,
+ * expressed with the envelope's explicit `fallback` instead of a local copy.
+ */
+const optStr = (v: unknown): string => envelopeOptStr(v, { fallback: "" });
 
 /**
  * Parse `autonomy` into per-loop rows.

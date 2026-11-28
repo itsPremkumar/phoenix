@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { optStr, optNum, optBool } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -166,18 +167,6 @@ export interface ControlPlane {
 
 function rec(v: unknown): Rec {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
-}
-
-function optNum(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function optStr(v: unknown): string | null {
-  return typeof v === "string" ? v : null;
-}
-
-function optBool(v: unknown): boolean | null {
-  return typeof v === "boolean" ? v : null;
 }
 
 function optStrList(v: unknown): string[] | null {
