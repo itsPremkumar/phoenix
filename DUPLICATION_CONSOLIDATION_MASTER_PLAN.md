@@ -1,6 +1,7 @@
 # Phoenix — Duplication Consolidation Master Plan
 
-> Status: **LIVE PLAN** — implementation Wave 1 started 2026-11-28.
+> Status: **PLAN OF RECORD — W0–W3 FIXED, W4 PARTIAL** (final update 2026-11-28).
+> See `docs/STATUS.md` for the current machine-generated status.
 > Source evidence: 8 read-only analysis agents (~85 findings, ~250 verified file:line copy-pairs),
 > 6 design agents (capability matrices, cutover sequences, equivalence tests, deletion gates).
 > Complementary audit docs: `docs/DUPLICATION_REMAINING_REPORT.md`, `docs/DUPLICATION_MERGE_PLAN.md`,
@@ -267,14 +268,15 @@ applicable. Any red gate reverts that wave's commit.
 - [x] 8 duplication analysis agents — complete (~85 findings)
 - [x] 6 design agents — complete (scheduler, work, governance, config/API/frontend, providers, storage)
 - [x] Master plan written (this file)
-- [ ] W0 governance scripts + status layer
-- [ ] W1 additive shims + characterization tests
-- [ ] W2 low-risk cutovers
-- [ ] W3 scheduler + work execution
-- [ ] W4 storage migrations
-- [ ] W5 providers/ACP/cards
-- [ ] W6 staged deletions
-- [ ] Binary build/install/live smoke (parallel track; currently in progress)
+- [x] W0 governance scripts + status layer (`e8b0a5f`, `133dd5e`)
+- [x] W1 additive shims + characterization tests (`fe997ca`, `99f8a15`, `356855a`, `dc86780`, `fcd9cb0`)
+- [x] W2 low-risk cutovers (`8884078`, `b211075`, `079fec7`, `f09033f`, `f21139a`)
+- [x] W3 scheduler + work execution (`35d15f3`, `898fd29`, `83719f1`, `82ee8dd`, `051be30`)
+- [x] W4 storage/provider/audit/docs (`fa9b74d`, `94076b2`, `4464d57`, `3d6b357`)
+- [ ] W5 providers/ACP/cards — staged parity complete; full deletion after 2-release canary
+- [ ] W6 staged deletions — plan-only (`config/qa/mirror-triage.json`); DELETE GATE required per candidate
+- [ ] Binary rebuild/install/live smoke — pending final Rust check
+- [ ] 30–90 day unattended soak — not possible in this session
 
 ---
 

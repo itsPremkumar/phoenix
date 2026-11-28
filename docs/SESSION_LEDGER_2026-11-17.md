@@ -1,3 +1,4 @@
+<!-- HISTORICAL SNAPSHOT - NOT THE CURRENT STATUS SOURCE. Current status: docs/STATUS.md. -->
 # SESSION LEDGER — Optimization Mission, 2026-11-17 → 11-18
 **Branch:** `optimize/code-and-build` · **Worktree:** `<user-home>\Videos\phoenix-opt` · **Base:** `f5d67de` (main)
 **Result:** **55 commits · 132 files changed · +16,991 / −15,178 lines · 2 crates retired · zero functionality removed**
