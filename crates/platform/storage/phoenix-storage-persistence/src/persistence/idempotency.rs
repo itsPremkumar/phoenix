@@ -8,6 +8,8 @@ use tokio::sync::RwLock;
 use phoenix_surreal_engine::{value, SurrealEngine, LOCAL_OWNER_SCOPE};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::checkpoint::DurableProjection;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdempotencyRecord {
     pub idempotency_key: String,
@@ -29,12 +31,15 @@ struct IdempotencyRow {
     recorded_at: Datetime,
 }
 
+fn row_id(owner_id: &str, key: &str) -> String {
+    format!("{owner_id}::{key}")
+}
+
 /// The in-memory ledger is a projection of `persistence_idempotency`.
 /// No `Debug` derive: the optional `SurrealEngine` handle is not `Debug`.
 #[derive(Clone)]
 pub struct IdempotencyLedger {
-    engine: Option<SurrealEngine>,
-    owner_id: String,
+    durable: DurableProjection<IdempotencyRecord>,
     records: Arc<RwLock<HashMap<String, IdempotencyRecord>>>,
 }
 
@@ -55,21 +60,22 @@ impl IdempotencyLedger {
 
     fn with_owner(engine: Option<SurrealEngine>, owner_id: impl Into<String>) -> Self {
         Self {
-            engine,
-            owner_id: owner_id.into(),
+            durable: DurableProjection::new(
+                engine,
+                owner_id,
+                |owner_id: &str, record: &IdempotencyRecord| {
+                    row_id(owner_id, &record.idempotency_key)
+                },
+            ),
             records: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     fn row_id(&self, key: &str) -> String {
-        format!("{}::{}", self.owner_id, key)
+        row_id(self.durable.owner_id(), key)
     }
 
     async fn persist(&self, record: &IdempotencyRecord) -> std::result::Result<(), String> {
-        let Some(engine) = &self.engine else {
-            return Ok(());
-        };
-        let key = self.row_id(&record.idempotency_key);
         let payload = serde_json::to_string(&record)
             .map_err(|error| format!("cannot encode idempotency record: {error}"))?;
         let recorded_at: Datetime = record
@@ -78,31 +84,42 @@ impl IdempotencyLedger {
             .parse()
             .map_err(|error| format!("invalid idempotency timestamp: {error}"))?;
         let row = IdempotencyRow {
-            id: RecordId::new("persistence_idempotency", key.as_str()),
-            record_id: key,
-            owner_id: self.owner_id.clone(),
+            id: RecordId::new(
+                "persistence_idempotency",
+                self.row_id(&record.idempotency_key).as_str(),
+            ),
+            record_id: self.row_id(&record.idempotency_key),
+            owner_id: self.durable.owner_id().to_string(),
             idempotency_key: record.idempotency_key.clone(),
             payload,
             is_committed: record.is_committed,
             recorded_at,
         };
-        let _: Option<IdempotencyRow> = engine
-            .db()
-            .upsert(row.id.clone())
-            .content(row)
+        // `check_durable` and the caller's map lock never re-enter here.
+        self.durable
+            .persist_first(record, move |engine, key| async move {
+                let mut row = row;
+                row.id = RecordId::new("persistence_idempotency", key.as_str());
+                row.record_id = key;
+                let _: Option<IdempotencyRow> = engine
+                    .db()
+                    .upsert(row.id.clone())
+                    .content(row)
+                    .await
+                    .map_err(|error| format!("cannot persist idempotency record: {error}"))?;
+                Ok(())
+            })
             .await
-            .map_err(|error| format!("cannot persist idempotency record: {error}"))?;
-        Ok(())
     }
 
     pub async fn load(&self) -> std::result::Result<usize, String> {
-        let Some(engine) = &self.engine else {
+        let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
         let rows: Vec<IdempotencyRow> = engine
             .query_with(
                 "SELECT * FROM persistence_idempotency WHERE owner_id = $owner;",
-                vec![("owner", value(self.owner_id.clone()))],
+                vec![("owner", value(self.durable.owner_id()))],
             )
             .await
             .map_err(|error| format!("cannot load idempotency ledger: {error}"))?;
@@ -131,7 +148,7 @@ impl IdempotencyLedger {
     ) -> std::result::Result<Option<IdempotencyRecord>, String> {
         // The caller may already hold the projection's write lock; never
         // re-enter it here. Callers without an engine use `check` directly.
-        let Some(engine) = &self.engine else {
+        let Some(engine) = self.durable.engine() else {
             return Ok(None);
         };
         let mut rows: Vec<IdempotencyRow> = engine
@@ -145,7 +162,7 @@ impl IdempotencyLedger {
                             self.row_id(idempotency_key).as_str(),
                         )),
                     ),
-                    ("owner", value(self.owner_id.clone())),
+                    ("owner", value(self.durable.owner_id())),
                 ],
             )
             .await
@@ -171,7 +188,7 @@ impl IdempotencyLedger {
                 "Idempotency key {idempotency_key} already registered"
             ));
         }
-        if self.engine.is_some() {
+        if self.durable.engine().is_some() {
             if let Some(existing) = self.check_durable(idempotency_key).await? {
                 map.insert(existing.idempotency_key.clone(), existing);
                 return Err(format!(
@@ -236,5 +253,28 @@ mod tests {
         let record = read.check("key-1").await.expect("record reloaded");
         assert!(record.is_committed);
         assert_eq!(record.response_payload, Some(serde_json::json!({"ok": true})));
+    }
+
+    #[tokio::test]
+    async fn two_owners_derive_distinct_idempotency_keys() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let owner_a = IdempotencyLedger::with_engine(engine.clone(), "owner-a");
+        let owner_b = IdempotencyLedger::with_engine(engine.clone(), "owner-b");
+        owner_a
+            .record_start("shared-key", "email", "target-a")
+            .await
+            .expect("owner-a start");
+        owner_b
+            .record_start("shared-key", "email", "target-b")
+            .await
+            .expect("owner-b start is not an owner-a replay");
+        assert_eq!(owner_a.load().await.expect("owner-a load"), 1);
+        assert_eq!(owner_b.load().await.expect("owner-b load"), 1);
+        assert_eq!(owner_a.check("shared-key").await.unwrap().external_target_ref, "target-a");
+        assert_eq!(owner_b.check("shared-key").await.unwrap().external_target_ref, "target-b");
+        assert_eq!(owner_a.durable.derive_key(&owner_a.check("shared-key").await.unwrap()), "owner-a::shared-key");
+        let _ = engine;
     }
 }

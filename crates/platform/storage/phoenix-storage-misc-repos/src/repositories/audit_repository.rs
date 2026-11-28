@@ -95,11 +95,17 @@ impl SurrealAuditRepository {
     fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(error.to_string())
     }
-}
 
-#[async_trait]
-impl AuditReadRepository for SurrealAuditRepository {
-    async fn append(&self, owner_id: &str, event: &AuditEvent) -> Result<i64> {
+    /// Canonical append path. The legacy `append_audit` endpoint carried an
+    /// optional structured `detail`; this is where it is preserved instead of
+    /// being dropped. The caller's timestamp is taken from `event.at`, and the
+    /// owner-scoped replay key and global cursor are unchanged.
+    pub async fn append_with_detail(
+        &self,
+        owner_id: &str,
+        event: &AuditEvent,
+        detail: Option<Value>,
+    ) -> Result<i64> {
         let owner_id = owner_id.to_string();
         let event = event.clone();
         let core = self.core.clone();
@@ -204,7 +210,7 @@ impl AuditReadRepository for SurrealAuditRepository {
                         owner_id,
                         outcome: event.outcome.as_str().to_string(),
                         subject: event.action.clone(),
-                        detail: None,
+                        detail,
                         created_at,
                         seq,
                         kind: event.kind.as_str().to_string(),
@@ -233,6 +239,15 @@ impl AuditReadRepository for SurrealAuditRepository {
             })
             .await
             .map_err(Self::storage_error)
+    }
+}
+
+#[async_trait]
+impl AuditReadRepository for SurrealAuditRepository {
+    async fn append(&self, owner_id: &str, event: &AuditEvent) -> Result<i64> {
+        // `AuditEvent` has no structured detail field; callers that carry one
+        // use `append_with_detail`. The caller timestamp remains `event.at`.
+        self.append_with_detail(owner_id, event, None).await
     }
 
     async fn list_after(
@@ -408,5 +423,94 @@ mod tests {
         assert_eq!(rows[0].source_sequence, 1);
         let rows = repo.list_recent_for_owner("owner-b", 10).await.unwrap();
         assert_eq!(rows[0].source_sequence, 1);
+    }
+
+    #[tokio::test]
+    async fn two_owners_replay_the_same_source_key_without_sharing_sequences() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
+        let event_a = AuditEvent::new(
+            AuditKind::AgentRun,
+            AuditOutcome::Started,
+            "replay.event",
+            "shared-source",
+            7,
+        );
+        let mut event_b = event_a.clone();
+        event_b.id = format!("aud_{}", uuid::Uuid::new_v4().simple());
+        event_b.summary = "owner-b copy".into();
+
+        let seq_a = repo
+            .append("owner-a", &event_a)
+            .await
+            .expect("owner-a append");
+        let seq_b = repo
+            .append("owner-b", &event_b)
+            .await
+            .expect("owner-b append is not an owner-a replay");
+        assert_ne!(seq_a, seq_b, "the global cursor stays monotonic");
+        assert!(seq_b > seq_a);
+
+        let mut replay = event_a.clone();
+        replay.summary = "changed on replay".into();
+        let replayed = repo
+            .append("owner-a", &replay)
+            .await
+            .expect("owner-a replay is idempotent");
+        assert_eq!(replayed, seq_a, "a replay returns its original sequence");
+
+        let rows_a = repo.list_recent_for_owner("owner-a", 10).await.unwrap();
+        let rows_b = repo.list_recent_for_owner("owner-b", 10).await.unwrap();
+        assert_eq!(rows_a.len(), 1, "replay did not create a second row");
+        assert_eq!(rows_b.len(), 1);
+        assert_eq!(rows_a[0].source_sequence, 7);
+        assert_eq!(rows_b[0].source_sequence, 7);
+        assert_eq!(rows_b[0].summary, "owner-b copy");
+        assert_eq!(repo.latest_cursor().await.unwrap(), seq_b);
+        assert_eq!(repo.latest_cursor_for_owner("owner-a").await.unwrap(), seq_a);
+        assert_eq!(repo.latest_cursor_for_owner("owner-b").await.unwrap(), seq_b);
+    }
+
+    #[tokio::test]
+    async fn canonical_append_preserves_detail_and_the_caller_timestamp() {
+        #[derive(Debug, SurrealValue)]
+        struct StoredAuditRow {
+            detail: Option<Value>,
+            created_at: Datetime,
+        }
+
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
+        let mut event = AuditEvent::new(
+            AuditKind::ToolAction,
+            AuditOutcome::Succeeded,
+            "tool.called",
+            "detail-source",
+            1,
+        );
+        event.at = "2026-01-02T03:04:05Z".into();
+        let expected_at = event.at.parse::<Datetime>().expect("valid caller timestamp");
+        let detail = value(serde_json::json!({"tool": "search", "hits": 3}));
+        repo.append_with_detail("owner-a", &event, Some(detail.clone()))
+            .await
+            .expect("detail-bearing append succeeds");
+
+        let rows: Vec<StoredAuditRow> = engine
+            .query_with(
+                "SELECT detail, created_at FROM $id;",
+                vec![(
+                    "id",
+                    value(RecordId::new("audit_event", event.id.as_str())),
+                )],
+            )
+            .await
+            .expect("stored row is readable");
+        let stored = rows.first().expect("audit row exists");
+        assert_eq!(stored.detail, Some(detail));
+        assert_eq!(stored.created_at.to_string(), expected_at.to_string());
     }
 }

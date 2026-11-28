@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::storage_backend::memory_substrate::{
+    RecallHit as EngineRecallHit, RecallOrder as SubstrateRecallOrder,
     RecallQuery as SubstrateRecallQuery, RecallWeights as SubstrateRecallWeights,
 };
 use crate::storage_backend::{HybridRecallHit, HybridRecallQuery, MemoryRepository};
@@ -114,6 +115,155 @@ impl RecallQuery {
             valid_from: None,
             valid_until: None,
             order: RecallOrder::Relevance,
+        }
+    }
+}
+
+impl From<RecallOrder> for SubstrateRecallOrder {
+    fn from(order: RecallOrder) -> Self {
+        match order {
+            RecallOrder::Relevance => SubstrateRecallOrder::Relevance,
+            RecallOrder::Recency => SubstrateRecallOrder::Recency,
+            RecallOrder::Salience => SubstrateRecallOrder::Salience,
+            RecallOrder::SuccessRatio => SubstrateRecallOrder::SuccessRatio,
+            RecallOrder::Coverage => SubstrateRecallOrder::Coverage,
+        }
+    }
+}
+
+impl From<SubstrateRecallOrder> for RecallOrder {
+    fn from(order: SubstrateRecallOrder) -> Self {
+        match order {
+            SubstrateRecallOrder::Relevance => RecallOrder::Relevance,
+            SubstrateRecallOrder::Recency => RecallOrder::Recency,
+            SubstrateRecallOrder::Salience => RecallOrder::Salience,
+            SubstrateRecallOrder::SuccessRatio => RecallOrder::SuccessRatio,
+            SubstrateRecallOrder::Coverage => RecallOrder::Coverage,
+        }
+    }
+}
+
+/// Plugin -> canonical query. The plugin's own default (10) only applies at
+/// `RecallQuery::new`; an explicit limit is carried through unchanged.
+impl From<&RecallQuery> for SubstrateRecallQuery {
+    fn from(query: &RecallQuery) -> Self {
+        Self {
+            owner: query.owner.clone(),
+            workspace: query.workspace.clone(),
+            scope: (!query.workspace.trim().is_empty()).then(|| query.workspace.clone()),
+            project: query.project.clone(),
+            query_text: query.query_text.clone(),
+            query_vector: query.query_vector.clone(),
+            limit: query.limit,
+            weights: SubstrateRecallWeights {
+                vector: query.weights.vector,
+                text: query.weights.text,
+                graph: query.weights.graph,
+            },
+            graph_depth: query.graph_depth,
+            include_uncertain: query.include_uncertain,
+            category: query.category.clone(),
+            about: query.about.clone(),
+            valid_from: query.valid_from.clone(),
+            valid_until: query.valid_until.clone(),
+            order: SubstrateRecallOrder::from(query.order),
+        }
+    }
+}
+
+impl From<RecallQuery> for SubstrateRecallQuery {
+    fn from(query: RecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
+impl From<&SubstrateRecallQuery> for RecallQuery {
+    fn from(query: &SubstrateRecallQuery) -> Self {
+        Self {
+            owner: query.owner.clone(),
+            workspace: query.workspace.clone(),
+            project: query.project.clone(),
+            query_text: query.query_text.clone(),
+            query_vector: query.query_vector.clone(),
+            limit: query.limit,
+            weights: RecallWeights {
+                vector: query.weights.vector,
+                text: query.weights.text,
+                graph: query.weights.graph,
+            },
+            graph_depth: query.graph_depth,
+            include_uncertain: query.include_uncertain,
+            category: query.category.clone(),
+            about: query.about.clone(),
+            valid_from: query.valid_from.clone(),
+            valid_until: query.valid_until.clone(),
+            order: RecallOrder::from(query.order),
+        }
+    }
+}
+
+impl From<SubstrateRecallQuery> for RecallQuery {
+    fn from(query: SubstrateRecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
+/// Canonical `associations` maps to the plugin's `graph_context`; absent
+/// source/at strings become `None` in the plugin hit.
+impl From<&EngineRecallHit> for RecallHit {
+    fn from(hit: &EngineRecallHit) -> Self {
+        Self {
+            record_id: hit.record_id.clone(),
+            text: hit.text.clone(),
+            score: hit.score,
+            pillar: hit.pillar.clone(),
+            category: hit.category.clone(),
+            source: (!hit.source.is_empty()).then(|| hit.source.clone()),
+            at: (!hit.at.is_empty()).then(|| hit.at.clone()),
+            graph_context: hit.associations.clone(),
+        }
+    }
+}
+
+impl From<EngineRecallHit> for RecallHit {
+    fn from(hit: EngineRecallHit) -> Self {
+        Self::from(&hit)
+    }
+}
+
+impl From<&RecallHit> for EngineRecallHit {
+    fn from(hit: &RecallHit) -> Self {
+        Self {
+            record_id: hit.record_id.clone(),
+            text: hit.text.clone(),
+            score: hit.score,
+            pillar: hit.pillar.clone(),
+            category: hit.category.clone(),
+            source: hit.source.clone().unwrap_or_default(),
+            at: hit.at.clone().unwrap_or_default(),
+            associations: hit.graph_context.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<RecallHit> for EngineRecallHit {
+    fn from(hit: RecallHit) -> Self {
+        Self::from(&hit)
+    }
+}
+
+impl From<HybridRecallHit> for RecallHit {
+    fn from(hit: HybridRecallHit) -> Self {
+        Self {
+            record_id: hit.record_id,
+            text: hit.text,
+            score: hit.score,
+            pillar: String::new(),
+            category: String::new(),
+            source: (!hit.source.is_empty()).then_some(hit.source),
+            at: (!hit.at.is_empty()).then_some(hit.at),
+            graph_context: hit.graph_context,
         }
     }
 }
@@ -540,16 +690,10 @@ pub async fn record_strategy_feedback(
 }
 
 pub fn hit_from_substrate(hit: HybridRecallHit, pillar: &str, category: &str) -> RecallHit {
-    RecallHit {
-        record_id: hit.record_id,
-        text: hit.text,
-        score: hit.score,
-        pillar: pillar.to_string(),
-        category: category.to_string(),
-        source: (!hit.source.is_empty()).then_some(hit.source),
-        at: (!hit.at.is_empty()).then_some(hit.at),
-        graph_context: hit.graph_context,
-    }
+    let mut converted = RecallHit::from(hit);
+    converted.pillar = pillar.to_string();
+    converted.category = category.to_string();
+    converted
 }
 
 pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
@@ -568,26 +712,9 @@ pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
 }
 
 fn query_to_memory_substrate(query: &RecallQuery, embedding: Vec<f32>) -> SubstrateRecallQuery {
-    SubstrateRecallQuery {
-        owner: query.owner.clone(),
-        workspace: query.workspace.clone(),
-        scope: (!query.workspace.trim().is_empty()).then(|| query.workspace.clone()),
-        project: query.project.clone(),
-        query_text: query.query_text.clone(),
-        query_vector: embedding,
-        limit: query.limit,
-        weights: SubstrateRecallWeights {
-            vector: query.weights.vector,
-            text: query.weights.text,
-            graph: query.weights.graph,
-        },
-        graph_depth: query.graph_depth,
-        include_uncertain: query.include_uncertain,
-        category: query.category.clone(),
-        about: query.about.clone(),
-        valid_from: query.valid_from.clone(),
-        valid_until: query.valid_until.clone(),
-    }
+    let mut substrate = SubstrateRecallQuery::from(query);
+    substrate.query_vector = embedding;
+    substrate
 }
 
 #[async_trait::async_trait]
@@ -1058,5 +1185,76 @@ mod tests {
 
         order_hits(RecallOrder::Relevance, &mut items, |(_, key)| key.clone());
         assert_eq!(items[0].0, "a", "relevance keeps the best score first");
+    }
+
+    #[test]
+    fn canonical_query_adapter_preserves_order_scope_and_explicit_limit() {
+        let mut plugin = base();
+        plugin.order = RecallOrder::SuccessRatio;
+        let canonical = SubstrateRecallQuery::from(&plugin);
+        assert_eq!(canonical.limit, 7);
+        assert_eq!(canonical.scope.as_deref(), Some("ws"));
+        assert_eq!(canonical.order, SubstrateRecallOrder::SuccessRatio);
+
+        let round_trip = RecallQuery::from(&canonical);
+        assert_eq!(round_trip.order, RecallOrder::SuccessRatio);
+        assert_eq!(round_trip.limit, 7);
+        assert_eq!(round_trip.workspace, "ws");
+
+        assert_eq!(RecallQuery::new("owner", "text").limit, 10);
+        assert_eq!(
+            crate::storage_backend::memory_substrate::RecallQuery::default().limit,
+            20
+        );
+    }
+
+    #[test]
+    fn canonical_hit_adapter_maps_associations_to_graph_context() {
+        let canonical = EngineRecallHit {
+            record_id: "r1".into(),
+            text: "content".into(),
+            score: 0.7,
+            pillar: "authoritative".into(),
+            category: "knowledge".into(),
+            confidence: 0.8,
+            trust: 0.6,
+            source: "upload".into(),
+            at: "2026-01-01T00:00:00Z".into(),
+            associations: vec!["r2".into(), "r3".into()],
+            reinforcement: 0,
+            salience: 0.5,
+            success_count: 0,
+            failure_count: 0,
+            covers: None,
+            about: None,
+        };
+        let plugin = RecallHit::from(&canonical);
+        assert_eq!(plugin.graph_context, canonical.associations);
+        assert_eq!(plugin.source.as_deref(), Some("upload"));
+        let restored = EngineRecallHit::from(&plugin);
+        assert_eq!(restored.associations, canonical.associations);
+        assert_eq!(restored.record_id, "r1");
+    }
+
+    #[test]
+    fn canonical_and_plugin_compare_by_agree_on_the_golden_ordering() {
+        let newer = SortKey {
+            at: Some("2026-02-01T00:00:00Z".into()),
+            score: 0.5,
+            ..SortKey::default()
+        };
+        let older = SortKey {
+            at: Some("2026-01-01T00:00:00Z".into()),
+            score: 0.9,
+            ..SortKey::default()
+        };
+        let plugin = compare_by(RecallOrder::Recency, &older, &newer);
+        let canonical = crate::storage_backend::memory_substrate::compare_by(
+            SubstrateRecallOrder::from(RecallOrder::Recency),
+            &older,
+            &newer,
+        );
+        assert_eq!(plugin, canonical);
+        assert_eq!(plugin, std::cmp::Ordering::Greater);
     }
 }

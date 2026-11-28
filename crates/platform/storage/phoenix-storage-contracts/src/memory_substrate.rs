@@ -507,6 +507,79 @@ pub struct ParametricRegistryRow {
 
 pub use crate::repositories::common::RecallWeights;
 
+/// Canonical ordering signal for recall results. Ported from the plugin
+/// strategy so canonical and plugin ranking agree; the plugin keeps its own
+/// default limit (10) while this contract pins 20.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallOrder {
+    #[default]
+    Relevance,
+    Recency,
+    Salience,
+    SuccessRatio,
+    Coverage,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SortKey {
+    pub at: Option<String>,
+    pub salience: f32,
+    pub success_ratio: f32,
+    pub score: f32,
+    pub covers_to: Option<String>,
+}
+
+pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let primary = match order {
+        RecallOrder::Relevance => Ordering::Equal,
+        RecallOrder::Recency => b.at.cmp(&a.at),
+        RecallOrder::Salience => b
+            .salience
+            .partial_cmp(&a.salience)
+            .unwrap_or(Ordering::Equal),
+        RecallOrder::SuccessRatio => b
+            .success_ratio
+            .partial_cmp(&a.success_ratio)
+            .unwrap_or(Ordering::Equal),
+        RecallOrder::Coverage => b.covers_to.cmp(&a.covers_to),
+    };
+    primary.then_with(|| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal))
+}
+
+pub fn order_hits<T, F>(order: RecallOrder, items: &mut [(T, SortKey)], mut key: F)
+where
+    F: FnMut(&(T, SortKey)) -> SortKey,
+{
+    items.sort_by(|a, b| compare_by(order, &key(a), &key(b)));
+}
+
+pub fn within_window(
+    at: &Option<String>,
+    valid_from: &Option<String>,
+    valid_until: &Option<String>,
+) -> bool {
+    let Some(at) = at else {
+        return true;
+    };
+    let at = match chrono::DateTime::parse_from_rfc3339(at) {
+        Ok(at) => at,
+        Err(_) => return true,
+    };
+    let from_ok = valid_from
+        .as_deref()
+        .and_then(|from| chrono::DateTime::parse_from_rfc3339(from).ok())
+        .map(|from| at >= from)
+        .unwrap_or(true);
+    let until_ok = valid_until
+        .as_deref()
+        .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
+        .map(|until| at <= until)
+        .unwrap_or(true);
+    from_ok && until_ok
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallQuery {
     #[serde(default)]
@@ -537,6 +610,9 @@ pub struct RecallQuery {
     pub valid_from: Option<String>,
     #[serde(default)]
     pub valid_until: Option<String>,
+    /// Ranking signal carried across the canonical/plugin conversion.
+    #[serde(default)]
+    pub order: RecallOrder,
 }
 
 fn default_limit() -> usize {
@@ -564,6 +640,7 @@ impl Default for RecallQuery {
             about: None,
             valid_from: None,
             valid_until: None,
+            order: RecallOrder::Relevance,
         }
     }
 }
@@ -613,6 +690,29 @@ pub struct RecallHit {
     pub covers: Option<String>,
     #[serde(default)]
     pub about: Option<String>,
+}
+
+impl Default for RecallHit {
+    fn default() -> Self {
+        Self {
+            record_id: String::new(),
+            text: String::new(),
+            score: 0.0,
+            pillar: default_pillar(),
+            category: default_category(),
+            confidence: DEFAULT_CONFIDENCE,
+            trust: DEFAULT_TRUST,
+            source: String::new(),
+            at: String::new(),
+            associations: Vec::new(),
+            reinforcement: 0,
+            salience: DEFAULT_SALIENCE,
+            success_count: 0,
+            failure_count: 0,
+            covers: None,
+            about: None,
+        }
+    }
 }
 
 fn clean_record_key(raw: &str) -> String {

@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use phoenix_surreal_engine::{value, SurrealEngine, LOCAL_OWNER_SCOPE};
@@ -20,8 +22,118 @@ pub struct WorkflowCheckpoint {
     pub created_at: DateTime<Utc>,
 }
 
+/// Distinct family names for the two checkpoint concepts. Artifact (git)
+/// checkpoints own commits and refs; workflow checkpoints own step progress.
+/// Keeping the names distinct prevents a caller from projecting one into the
+/// other store.
+pub type WorkflowCheckpointStore = CheckpointStore;
+
+/// The git-artifact checkpoint family. Its concrete implementation is
+/// `phoenix_storage_artifacts::checkpoint::CheckpointStore`; this crate does
+/// not depend on that crate in this lane, so the alias names the family via a
+/// marker rather than aliasing the concrete store type. The DDL and runtime
+/// behaviour here are untouched.
+pub type GitCheckpointStore = GitCheckpointFamily;
+
+/// Marker for the git-artifact checkpoint family (see `GitCheckpointStore`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GitCheckpointFamily;
+
+/// Tag carried by the unified checkpoint row contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointKind {
+    Git,
+    Workflow,
+}
+
+/// Canonical, tagged checkpoint row DTO: `{key, owner_id, sequence, payload,
+/// at, kind}`. The SurrealDB storage row below keeps its historical field
+/// names (`record_id`, `run_id`, `payload`, `created_at`); this DTO is the
+/// stable conversion surface shared by the two checkpoint families and does
+/// not change any query or write performed by the stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointRow {
+    pub key: String,
+    pub owner_id: String,
+    pub sequence: u64,
+    pub payload: String,
+    pub at: String,
+    pub kind: CheckpointKind,
+}
+
+impl CheckpointRow {
+    /// Owner-scoped key derivation shared with `WorkflowCheckpointStore`.
+    pub fn workflow_key(owner_id: &str, run_id: &str) -> String {
+        format!("{owner_id}::{run_id}")
+    }
+}
+
+/// Build a workflow-family DTO from an owner and its checkpoint. The payload
+/// is the JSON of the checkpoint, so the conversion is lossless in both
+/// directions (see `TryFrom<&CheckpointRow>`).
+impl From<(&str, &WorkflowCheckpoint)> for CheckpointRow {
+    fn from((owner_id, checkpoint): (&str, &WorkflowCheckpoint)) -> Self {
+        let sequence = checkpoint
+            .checkpoint_id
+            .rsplit('-')
+            .next()
+            .and_then(|suffix| suffix.parse::<u64>().ok())
+            .unwrap_or(0);
+        Self {
+            key: Self::workflow_key(owner_id, &checkpoint.run_id),
+            owner_id: owner_id.to_string(),
+            sequence,
+            payload: serde_json::to_string(checkpoint).unwrap_or_default(),
+            at: checkpoint.created_at.to_rfc3339(),
+            kind: CheckpointKind::Workflow,
+        }
+    }
+}
+
+/// Build a git-family DTO from explicit row parts. Git checkpoints do not use
+/// the workflow sequence, so their sequence is zero unless supplied by the
+/// caller.
+impl From<(String, String, String, String)> for CheckpointRow {
+    fn from((owner_id, key, at, payload): (String, String, String, String)) -> Self {
+        Self {
+            key,
+            owner_id,
+            sequence: 0,
+            payload,
+            at,
+            kind: CheckpointKind::Git,
+        }
+    }
+}
+
+impl TryFrom<&CheckpointRow> for WorkflowCheckpoint {
+    type Error = String;
+
+    fn try_from(row: &CheckpointRow) -> Result<Self, Self::Error> {
+        if row.kind != CheckpointKind::Workflow {
+            return Err(format!(
+                "checkpoint row `{}` is a {} checkpoint, not a workflow checkpoint",
+                row.key,
+                row.kind.as_str()
+            ));
+        }
+        serde_json::from_str(&row.payload)
+            .map_err(|error| format!("cannot decode checkpoint {}: {error}", row.key))
+    }
+}
+
+impl CheckpointKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CheckpointKind::Git => "git",
+            CheckpointKind::Workflow => "workflow",
+        }
+    }
+}
+
 #[derive(Clone, SurrealValue)]
-struct CheckpointRow {
+struct WorkflowCheckpointRow {
     id: RecordId,
     record_id: String,
     owner_id: String,
@@ -30,13 +142,85 @@ struct CheckpointRow {
     created_at: Datetime,
 }
 
+/// The durability half of an in-memory projection. It owns the engine handle,
+/// the owner scope and the per-store key derivation, but never the projected
+/// state, so each store keeps its own lock and concurrency semantics.
+///
+/// `persist_first` / `persist_then` enforce the historical ordering: the
+/// durable row is written before the caller is allowed to touch its in-memory
+/// projection. With no engine the persist step is a no-op and only the
+/// projection runs, matching the old in-memory-only behaviour.
+#[derive(Clone)]
+pub(crate) struct DurableProjection<T> {
+    engine: Option<SurrealEngine>,
+    owner_id: String,
+    derive_key: Arc<dyn Fn(&str, &T) -> String + Send + Sync>,
+}
+
+impl<T> DurableProjection<T> {
+    pub(crate) fn new(
+        engine: Option<SurrealEngine>,
+        owner_id: impl Into<String>,
+        derive_key: impl Fn(&str, &T) -> String + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            engine,
+            owner_id: owner_id.into(),
+            derive_key: Arc::new(derive_key),
+        }
+    }
+
+    pub(crate) fn engine(&self) -> Option<&SurrealEngine> {
+        self.engine.as_ref()
+    }
+
+    pub(crate) fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    pub(crate) fn derive_key(&self, value: &T) -> String {
+        (self.derive_key)(&self.owner_id, value)
+    }
+
+    /// Persist first; the caller updates its projection only after this
+    /// returns `Ok`. A persistence error leaves the projection untouched.
+    pub(crate) async fn persist_first<F, Fut>(&self, value: &T, persist: F) -> Result<(), String>
+    where
+        F: FnOnce(SurrealEngine, String) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        if let Some(engine) = self.engine.clone() {
+            let key = self.derive_key(value);
+            persist(engine, key).await?;
+        }
+        Ok(())
+    }
+
+    /// Persist first, then run the caller's projection closure.
+    pub(crate) async fn persist_then<F, Fut, P, PFut>(
+        &self,
+        value: &T,
+        persist: F,
+        project: P,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(SurrealEngine, String) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+        P: FnOnce() -> PFut,
+        PFut: Future<Output = ()>,
+    {
+        self.persist_first(value, persist).await?;
+        project().await;
+        Ok(())
+    }
+}
+
 /// In-memory checkpoints are a projection of `persistence_checkpoint` in
 /// SurrealDB. When no engine is supplied the store stays in-memory (the
 /// historical behaviour); `load()` hydrates the projection at startup.
 #[derive(Clone)]
 pub struct CheckpointStore {
-    engine: Option<SurrealEngine>,
-    owner_id: String,
+    durable: DurableProjection<WorkflowCheckpoint>,
     checkpoints: Arc<RwLock<HashMap<String, WorkflowCheckpoint>>>,
 }
 
@@ -57,25 +241,30 @@ impl CheckpointStore {
 
     fn with_owner(engine: Option<SurrealEngine>, owner_id: impl Into<String>) -> Self {
         Self {
-            engine,
-            owner_id: owner_id.into(),
+            durable: DurableProjection::new(
+                engine,
+                owner_id,
+                |owner_id: &str, checkpoint: &WorkflowCheckpoint| {
+                    CheckpointRow::workflow_key(owner_id, &checkpoint.run_id)
+                },
+            ),
             checkpoints: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     fn row_id(&self, run_id: &str) -> String {
-        format!("{}::{}", self.owner_id, run_id)
+        CheckpointRow::workflow_key(self.durable.owner_id(), run_id)
     }
 
     /// Load every checkpoint owned by this store into the projection.
     pub async fn load(&self) -> std::result::Result<usize, String> {
-        let Some(engine) = &self.engine else {
+        let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
-        let rows: Vec<CheckpointRow> = engine
+        let rows: Vec<WorkflowCheckpointRow> = engine
             .query_with(
                 "SELECT * FROM persistence_checkpoint WHERE owner_id = $owner;",
-                vec![("owner", value(self.owner_id.clone()))],
+                vec![("owner", value(self.durable.owner_id()))],
             )
             .await
             .map_err(|error| format!("cannot load checkpoints: {error}"))?;
@@ -96,33 +285,53 @@ impl CheckpointStore {
         &self,
         checkpoint: WorkflowCheckpoint,
     ) -> std::result::Result<(), String> {
-        if let Some(engine) = &self.engine {
-            let key = self.row_id(&checkpoint.run_id);
-            let payload = serde_json::to_string(&checkpoint)
-                .map_err(|error| format!("cannot encode checkpoint: {error}"))?;
-            let created_at: Datetime = checkpoint
-                .created_at
-                .to_rfc3339()
-                .parse()
-                .map_err(|error| format!("invalid checkpoint timestamp: {error}"))?;
-            let row = CheckpointRow {
-                id: RecordId::new("persistence_checkpoint", key.as_str()),
-                record_id: key,
-                owner_id: self.owner_id.clone(),
-                run_id: checkpoint.run_id.clone(),
-                payload,
-                created_at,
-            };
-            let _: Option<CheckpointRow> = engine
-                .db()
-                .upsert(row.id.clone())
-                .content(row)
-                .await
-                .map_err(|error| format!("cannot persist checkpoint: {error}"))?;
-        }
-        let mut map = self.checkpoints.write().await;
-        map.insert(checkpoint.run_id.clone(), checkpoint);
-        Ok(())
+        let payload = serde_json::to_string(&checkpoint)
+            .map_err(|error| format!("cannot encode checkpoint: {error}"))?;
+        let created_at: Datetime = checkpoint
+            .created_at
+            .to_rfc3339()
+            .parse()
+            .map_err(|error| format!("invalid checkpoint timestamp: {error}"))?;
+        let owner_id = self.durable.owner_id().to_string();
+        let run_id = checkpoint.run_id.clone();
+        let row = WorkflowCheckpointRow {
+            id: RecordId::new("persistence_checkpoint", self.row_id(&checkpoint.run_id).as_str()),
+            record_id: self.row_id(&checkpoint.run_id),
+            owner_id,
+            run_id: checkpoint.run_id.clone(),
+            payload,
+            created_at,
+        };
+        let projected = checkpoint.clone();
+        let checkpoints = Arc::clone(&self.checkpoints);
+        self.durable
+            .persist_then(
+                &checkpoint,
+                move |engine, key| {
+                    let mut row = row;
+                    async move {
+                        row.id = RecordId::new("persistence_checkpoint", key.as_str());
+                        row.record_id = key;
+                        let _: Option<WorkflowCheckpointRow> = engine
+                            .db()
+                            .upsert(row.id.clone())
+                            .content(row)
+                            .await
+                            .map_err(|error| format!("cannot persist checkpoint: {error}"))?;
+                        Ok(())
+                    }
+                },
+                move || {
+                    let checkpoints = Arc::clone(&checkpoints);
+                    async move {
+                        checkpoints.write().await.insert(
+                            projected.run_id.clone(),
+                            projected,
+                        );
+                    }
+                },
+            )
+            .await
     }
 
     pub async fn save_checkpoint(&self, checkpoint: WorkflowCheckpoint) {
@@ -188,5 +397,100 @@ mod tests {
             "owner-a",
         );
         assert_eq!(other.load().await.expect("empty store loads"), 0);
+    }
+
+    #[test]
+    fn tagged_row_conversion_is_lossless_and_keeps_the_family_tag() {
+        let cp = checkpoint("run-1");
+        let row = CheckpointRow::from(("owner-a", &cp));
+        assert_eq!(row.kind, CheckpointKind::Workflow);
+        assert_eq!(row.key, "owner-a::run-1");
+        assert_eq!(row.owner_id, "owner-a");
+        assert_eq!(row.sequence, 1, "cp-1 carries sequence 1");
+        assert_eq!(row.at, cp.created_at.to_rfc3339());
+
+        let restored = WorkflowCheckpoint::try_from(&row).expect("workflow row decodes");
+        assert_eq!(restored.checkpoint_id, cp.checkpoint_id);
+        assert_eq!(restored.run_id, cp.run_id);
+        assert_eq!(restored.consumed_budget_usd, cp.consumed_budget_usd);
+
+        let git = CheckpointRow::from((
+            "owner-a".into(),
+            "owner-a::sha-1".into(),
+            "2026-01-01T00:00:00Z".into(),
+            "{}".into(),
+        ));
+        assert_eq!(git.kind, CheckpointKind::Git);
+        assert!(
+            WorkflowCheckpoint::try_from(&git).is_err(),
+            "a git row must not be read as a workflow checkpoint"
+        );
+    }
+
+    #[test]
+    fn aliases_name_two_distinct_checkpoint_families() {
+        let _workflow: Option<WorkflowCheckpointStore> = None;
+        let git: GitCheckpointStore = GitCheckpointFamily;
+        assert_eq!(git, GitCheckpointFamily);
+    }
+
+    #[tokio::test]
+    async fn durable_projection_derives_owner_keys_and_persists_before_projecting() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let projection = DurableProjection::<WorkflowCheckpoint>::new(
+            Some(engine),
+            "owner-a",
+            |owner_id: &str, cp: &WorkflowCheckpoint| {
+                CheckpointRow::workflow_key(owner_id, &cp.run_id)
+            },
+        );
+        let cp = checkpoint("run-1");
+        assert_eq!(projection.derive_key(&cp), "owner-a::run-1");
+
+        let mut projected = false;
+        let result = projection
+            .persist_then(
+                &cp,
+                |_engine, key| async move {
+                    assert_eq!(key, "owner-a::run-1");
+                    Ok(())
+                },
+                || {
+                    projected = true;
+                    async {}
+                },
+            )
+            .await;
+        assert!(result.is_ok());
+        assert!(projected, "projection runs only after a successful persist");
+    }
+
+    #[tokio::test]
+    async fn durable_projection_never_projects_a_failed_persist() {
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("engine opens");
+        let projection = DurableProjection::<WorkflowCheckpoint>::new(
+            Some(engine),
+            "owner-b",
+            |owner_id: &str, cp: &WorkflowCheckpoint| {
+                CheckpointRow::workflow_key(owner_id, &cp.run_id)
+            },
+        );
+        let mut projected = false;
+        let result = projection
+            .persist_then(
+                &checkpoint("run-2"),
+                |_engine, _key| async { Err("durable write failed".into()) },
+                || {
+                    projected = true;
+                    async {}
+                },
+            )
+            .await;
+        assert_eq!(result, Err("durable write failed".into()));
+        assert!(!projected, "a failed durable write must not touch the projection");
     }
 }

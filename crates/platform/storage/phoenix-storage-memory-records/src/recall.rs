@@ -15,6 +15,22 @@ const KNN_EF: usize = 256;
 
 pub use crate::repositories::common::RecallWeights;
 
+/// Canonical recall contract (owned by `phoenix-storage-contracts`). The
+/// endpoint-shaped DTOs below stay as wire/boundary shapes; the `From` impls
+/// are the adapters between them and the canonical types.
+pub use phoenix_storage_contracts::memory_substrate::{
+    RecallHit as CanonicalRecallHit, RecallOrder as CanonicalRecallOrder,
+    RecallQuery as CanonicalRecallQuery, SortKey as CanonicalSortKey,
+};
+
+/// Canonical names re-exported verbatim. The endpoint-shaped DTOs remain at
+/// the module root because out-of-scope consumers still construct them by
+/// name (e.g. `phoenix-memory-service` builds `recall::RecallHit` with a
+/// `graph_context` field).
+pub mod canonical {
+    pub use phoenix_storage_contracts::memory_substrate::{RecallHit, RecallQuery};
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallQuery {
     #[serde(default)]
@@ -72,6 +88,106 @@ pub struct RecallHit {
     pub at: String,
     #[serde(default)]
     pub graph_context: Vec<String>,
+}
+
+/// Canonical -> endpoint query. The canonical `scope` is folded into the
+/// endpoint `workspace` when the latter is empty, preserving the substrate's
+/// owner/scope filter. The canonical limit default (20) is preserved as-is.
+impl From<&CanonicalRecallQuery> for RecallQuery {
+    fn from(query: &CanonicalRecallQuery) -> Self {
+        let workspace = if query.workspace.trim().is_empty() {
+            query.scope.clone().unwrap_or_default()
+        } else {
+            query.workspace.clone()
+        };
+        Self {
+            workspace,
+            project: query.project.clone(),
+            owner: query.owner.clone(),
+            query_text: query.query_text.clone(),
+            query_vector: query.query_vector.clone(),
+            limit: query.limit,
+            weights: query.weights.clone(),
+            graph_depth: query.graph_depth,
+        }
+    }
+}
+
+impl From<CanonicalRecallQuery> for RecallQuery {
+    fn from(query: CanonicalRecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
+/// Endpoint -> canonical query. `all_scopes` is expressed by a missing scope;
+/// a named workspace becomes the canonical scope, matching the plugin
+/// strategy's adapter.
+impl From<&RecallQuery> for CanonicalRecallQuery {
+    fn from(query: &RecallQuery) -> Self {
+        Self {
+            owner: query.owner.clone(),
+            workspace: query.workspace.clone(),
+            scope: non_empty(&query.workspace).map(str::to_string),
+            project: query.project.clone(),
+            query_text: query.query_text.clone(),
+            query_vector: query.query_vector.clone(),
+            limit: query.limit,
+            weights: query.weights.clone(),
+            graph_depth: query.graph_depth,
+            include_uncertain: false,
+            category: None,
+            about: None,
+            valid_from: None,
+            valid_until: None,
+            order: CanonicalRecallOrder::Relevance,
+        }
+    }
+}
+
+impl From<RecallQuery> for CanonicalRecallQuery {
+    fn from(query: RecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
+/// `associations` (canonical) is the same signal as `graph_context` (endpoint).
+impl From<&CanonicalRecallHit> for RecallHit {
+    fn from(hit: &CanonicalRecallHit) -> Self {
+        Self {
+            record_id: hit.record_id.clone(),
+            text: hit.text.clone(),
+            score: hit.score,
+            source: hit.source.clone(),
+            at: hit.at.clone(),
+            graph_context: hit.associations.clone(),
+        }
+    }
+}
+
+impl From<CanonicalRecallHit> for RecallHit {
+    fn from(hit: CanonicalRecallHit) -> Self {
+        Self::from(&hit)
+    }
+}
+
+impl From<&RecallHit> for CanonicalRecallHit {
+    fn from(hit: &RecallHit) -> Self {
+        Self {
+            record_id: hit.record_id.clone(),
+            text: hit.text.clone(),
+            score: hit.score,
+            source: hit.source.clone(),
+            at: hit.at.clone(),
+            associations: hit.graph_context.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<RecallHit> for CanonicalRecallHit {
+    fn from(hit: RecallHit) -> Self {
+        Self::from(&hit)
+    }
 }
 
 const LEXICAL_CANDIDATES: &str = r#"LET $lex = (
@@ -356,4 +472,133 @@ pub async fn stamp_memory_tenancy(
             ],
         )
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, links: Vec<Value>) -> RecallRecordRow {
+        RecallRecordRow {
+            record_id: id.to_string(),
+            content: format!("content-{id}"),
+            summary: None,
+            source_kind: Some("test".to_string()),
+            source_ref: None,
+            created_at: "2026-01-01T00:00:00Z"
+                .parse()
+                .expect("valid RFC3339 datetime"),
+            graph_links: Some(links),
+        }
+    }
+
+    fn query(limit: usize) -> RecallQuery {
+        RecallQuery {
+            limit,
+            weights: RecallWeights {
+                vector: 0.6,
+                text: 0.3,
+                graph: 0.1,
+            },
+            ..RecallQuery::new("owner-a", "deploy", vec![])
+        }
+    }
+
+    #[test]
+    fn golden_ranking_blends_vector_text_and_graph_then_truncates() {
+        let envelope = RecallEnvelope {
+            lexical: vec![
+                LexicalCandidate { id: "r1".into(), bm25: 1.0 },
+                LexicalCandidate { id: "r2".into(), bm25: 0.5 },
+            ],
+            vector: vec![
+                VectorCandidate { id: "r1".into(), distance: 0.1 },
+                VectorCandidate { id: "r2".into(), distance: 0.2 },
+                VectorCandidate { id: "r3".into(), distance: 0.15 },
+            ],
+            records: vec![
+                record("r1", vec![]),
+                record("r2", vec![value("⟨memory_item:r1⟩")]),
+                record(
+                    "r3",
+                    vec![value("⟨memory_item:r1⟩"), value("⟨memory_item:r2⟩")],
+                ),
+            ],
+        };
+        let hits = blend(&query(3), envelope, 3);
+        assert_eq!(
+            hits.iter().map(|hit| hit.record_id.as_str()).collect::<Vec<_>>(),
+            vec!["r1", "r2", "r3"]
+        );
+        assert!((hits[0].score - 0.84).abs() < 0.001, "{}", hits[0].score);
+        assert!((hits[1].score - 0.6633).abs() < 0.001, "{}", hits[1].score);
+        assert!((hits[2].score - 0.5767).abs() < 0.001, "{}", hits[2].score);
+        assert!(hits[2].graph_context.contains(&"r2".to_string()));
+
+        let truncated = blend(&query(2), RecallEnvelope {
+            lexical: vec![],
+            vector: vec![
+                VectorCandidate { id: "r1".into(), distance: 0.2 },
+                VectorCandidate { id: "r2".into(), distance: 0.2 },
+            ],
+            records: vec![record("r1", vec![]), record("r2", vec![])],
+        }, 2);
+        assert_eq!(truncated.len(), 2);
+        assert_eq!(truncated[0].record_id, "r1", "ties break by record id");
+    }
+
+    #[test]
+    fn canonical_adapters_map_associations_and_pin_default_limits() {
+        let canonical_query = CanonicalRecallQuery::new("owner-a", "deploy", vec![]);
+        assert_eq!(canonical_query.limit, 20, "canonical default is 20");
+        let endpoint = RecallQuery::from(&canonical_query);
+        assert_eq!(endpoint.limit, 20);
+        let restored = CanonicalRecallQuery::from(&endpoint);
+        assert_eq!(restored.limit, 20);
+        assert_eq!(restored.owner, "owner-a");
+
+        let hit = RecallHit {
+            record_id: "r1".into(),
+            text: "content".into(),
+            score: 0.5,
+            source: "test".into(),
+            at: "2026-01-01T00:00:00Z".into(),
+            graph_context: vec!["r2".into(), "r3".into()],
+        };
+        let canonical_hit = CanonicalRecallHit::from(&hit);
+        assert_eq!(canonical_hit.associations, hit.graph_context);
+        let restored_hit = RecallHit::from(&canonical_hit);
+        assert_eq!(restored_hit.graph_context, hit.graph_context);
+        assert_eq!(restored_hit.record_id, hit.record_id);
+        assert_eq!(restored_hit.score, hit.score);
+    }
+
+    #[test]
+    fn canonical_order_signals_match_the_plugin_ranking() {
+        let key = |at: &str, score: f32| CanonicalSortKey {
+            at: Some(at.to_string()),
+            score,
+            ..CanonicalSortKey::default()
+        };
+        let a = key("2026-01-01T00:00:00Z", 0.9);
+        let b = key("2026-02-01T00:00:00Z", 0.5);
+        assert_eq!(
+            phoenix_storage_contracts::memory_substrate::compare_by(
+                CanonicalRecallOrder::Recency,
+                &a,
+                &b
+            ),
+            std::cmp::Ordering::Greater,
+            "the newer record ranks first"
+        );
+        assert_eq!(
+            phoenix_storage_contracts::memory_substrate::compare_by(
+                CanonicalRecallOrder::Relevance,
+                &a,
+                &b
+            ),
+            std::cmp::Ordering::Greater,
+            "relevance falls back to score"
+        );
+    }
 }

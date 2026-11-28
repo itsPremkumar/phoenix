@@ -483,6 +483,79 @@ impl RecallQuery {
     }
 }
 
+/// Canonical -> repository query. `candidate_pool` is derived from the
+/// canonical limit exactly as `lexical`/`hybrid` do; an absent or wildcard
+/// canonical scope becomes `all_scopes = true`.
+impl From<&crate::memory_substrate::RecallQuery> for RecallQuery {
+    fn from(query: &crate::memory_substrate::RecallQuery) -> Self {
+        let limit = query.limit;
+        let all_scopes = query
+            .scope
+            .as_deref()
+            .map(|scope| scope.trim().is_empty() || scope == "*")
+            .unwrap_or(true);
+        Self {
+            text: query.query_text.clone(),
+            owner_id: query.owner.clone(),
+            scope: query
+                .scope
+                .clone()
+                .filter(|scope| !scope.trim().is_empty() && scope != "*")
+                .unwrap_or_else(|| "*".to_string()),
+            all_scopes,
+            vector: (!query.query_vector.is_empty()).then(|| query.query_vector.clone()),
+            limit,
+            candidate_pool: limit.saturating_mul(4).max(64),
+        }
+    }
+}
+
+impl From<crate::memory_substrate::RecallQuery> for RecallQuery {
+    fn from(query: crate::memory_substrate::RecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
+/// Repository -> canonical query. A missing wildcard scope means
+/// `all_scopes`; a named scope is carried in both `scope` and `workspace`.
+impl From<&RecallQuery> for crate::memory_substrate::RecallQuery {
+    fn from(query: &RecallQuery) -> Self {
+        let wildcard = query.scope.trim().is_empty() || query.scope == "*";
+        let scope = if query.all_scopes || wildcard {
+            None
+        } else {
+            Some(query.scope.clone())
+        };
+        Self {
+            owner: query.owner_id.clone(),
+            workspace: if wildcard {
+                String::new()
+            } else {
+                query.scope.clone()
+            },
+            scope,
+            project: String::new(),
+            query_text: query.text.clone(),
+            query_vector: query.vector.clone().unwrap_or_default(),
+            limit: query.limit,
+            weights: crate::memory_substrate::RecallWeights::default(),
+            graph_depth: 1,
+            include_uncertain: false,
+            category: None,
+            about: None,
+            valid_from: None,
+            valid_until: None,
+            order: crate::memory_substrate::RecallOrder::Relevance,
+        }
+    }
+}
+
+impl From<RecallQuery> for crate::memory_substrate::RecallQuery {
+    fn from(query: RecallQuery) -> Self {
+        Self::from(&query)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RecallResult {
     pub hits: Vec<MemoryHit>,
@@ -3704,5 +3777,46 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         _hits: &[String],
     ) -> phoenix_core::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recall_adapter_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_query_adapter_keeps_owner_scope_pool_and_all_scopes() {
+        let mut canonical =
+            crate::memory_substrate::RecallQuery::new("owner-a", "deploy", vec![0.1; 128]);
+        canonical.limit = 9;
+        canonical.scope = Some("team".into());
+
+        let repository = RecallQuery::from(&canonical);
+        assert_eq!(repository.owner_id, "owner-a");
+        assert_eq!(repository.scope, "team");
+        assert!(!repository.all_scopes);
+        assert_eq!(repository.candidate_pool, 64, "9 * 4 saturates at the 64 floor");
+        assert_eq!(repository.vector.as_ref().map(Vec::len), Some(128));
+
+        let restored = crate::memory_substrate::RecallQuery::from(&repository);
+        assert_eq!(restored.owner, "owner-a");
+        assert_eq!(restored.scope.as_deref(), Some("team"));
+        assert_eq!(restored.limit, 9);
+
+        let all = RecallQuery::lexical("deploy", "owner-a", "*", 40);
+        assert!(all.all_scopes);
+        assert_eq!(all.candidate_pool, 160);
+        let canonical_all = crate::memory_substrate::RecallQuery::from(&all);
+        assert_eq!(canonical_all.scope, None);
+        assert!(canonical_all.query_vector.is_empty());
+    }
+
+    #[test]
+    fn canonical_limit_remains_twenty_while_plugin_strategy_defaults_to_ten() {
+        let canonical = crate::memory_substrate::RecallQuery::default();
+        assert_eq!(canonical.limit, 20);
+        let repository = RecallQuery::from(&canonical);
+        assert_eq!(repository.limit, 20);
+        assert_eq!(RecallQuery::from(&repository).limit, 20);
     }
 }

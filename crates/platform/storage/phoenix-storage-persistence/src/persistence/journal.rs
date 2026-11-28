@@ -7,6 +7,8 @@ use tokio::sync::Mutex;
 use phoenix_surreal_engine::{value, SurrealEngine, LOCAL_OWNER_SCOPE};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::checkpoint::DurableProjection;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalEntry {
     pub entry_id: String,
@@ -32,8 +34,7 @@ struct JournalRow {
 /// The in-memory entry list is a projection of `persistence_journal`.
 #[derive(Clone)]
 pub struct ExecutionJournal {
-    engine: Option<SurrealEngine>,
-    owner_id: String,
+    durable: DurableProjection<JournalEntry>,
     entries: Arc<Mutex<Vec<JournalEntry>>>,
 }
 
@@ -53,26 +54,37 @@ impl ExecutionJournal {
     }
 
     fn with_owner(engine: Option<SurrealEngine>, owner_id: impl Into<String>) -> Self {
-        Self {
+        let durable = DurableProjection::new(
             engine,
-            owner_id: owner_id.into(),
+            owner_id,
+            |owner_id: &str, entry: &JournalEntry| {
+                format!("{}::{}::{}", owner_id, entry.run_id, entry.sequence_number)
+            },
+        );
+        Self {
+            durable,
             entries: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     fn row_id(&self, run_id: &str, sequence_number: u64) -> String {
-        format!("{}::{}::{sequence_number}", self.owner_id, run_id)
+        format!(
+            "{}::{}::{}",
+            self.durable.owner_id(),
+            run_id,
+            sequence_number
+        )
     }
 
     /// Rebuild the projection from durable rows, ordered by sequence.
     pub async fn load(&self) -> std::result::Result<usize, String> {
-        let Some(engine) = &self.engine else {
+        let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
         let mut rows: Vec<JournalRow> = engine
             .query_with(
                 "SELECT * FROM persistence_journal WHERE owner_id = $owner ORDER BY sequence_number ASC;",
-                vec![("owner", value(self.owner_id.clone()))],
+                vec![("owner", value(self.durable.owner_id()))],
             )
             .await
             .map_err(|error| format!("cannot load journal: {error}"))?;
@@ -115,10 +127,6 @@ impl ExecutionJournal {
     }
 
     async fn persist(&self, entry: &JournalEntry) -> std::result::Result<(), String> {
-        let Some(engine) = &self.engine else {
-            return Ok(());
-        };
-        let key = self.row_id(&entry.run_id, entry.sequence_number);
         let payload = serde_json::to_string(entry)
             .map_err(|error| format!("cannot encode journal entry: {error}"))?;
         let created_at: Datetime = entry
@@ -127,21 +135,33 @@ impl ExecutionJournal {
             .parse()
             .map_err(|error| format!("invalid journal timestamp: {error}"))?;
         let row = JournalRow {
-            id: RecordId::new("persistence_journal", key.as_str()),
-            record_id: key,
-            owner_id: self.owner_id.clone(),
+            id: RecordId::new(
+                "persistence_journal",
+                self.row_id(&entry.run_id, entry.sequence_number).as_str(),
+            ),
+            record_id: self.row_id(&entry.run_id, entry.sequence_number),
+            owner_id: self.durable.owner_id().to_string(),
             run_id: entry.run_id.clone(),
             sequence_number: entry.sequence_number as i64,
             payload,
             created_at,
         };
-        let _: Option<JournalRow> = engine
-            .db()
-            .upsert(row.id.clone())
-            .content(row)
+        // The caller holds the projection lock while this runs; the helper
+        // only owns the engine/key derivation, so no lock is re-entered.
+        self.durable
+            .persist_first(entry, move |engine, key| async move {
+                let mut row = row;
+                row.id = RecordId::new("persistence_journal", key.as_str());
+                row.record_id = key;
+                let _: Option<JournalRow> = engine
+                    .db()
+                    .upsert(row.id.clone())
+                    .content(row)
+                    .await
+                    .map_err(|error| format!("cannot persist journal entry: {error}"))?;
+                Ok(())
+            })
             .await
-            .map_err(|error| format!("cannot persist journal entry: {error}"))?;
-        Ok(())
     }
 
     pub async fn try_append(
@@ -214,5 +234,23 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].sequence_number, 1);
         assert_eq!(entries[1].transition_type, "finished");
+    }
+
+    #[test]
+    fn journal_key_derivation_stays_owner_scoped() {
+        let journal = ExecutionJournal::new();
+        let mut entry = JournalEntry {
+            entry_id: "jrn-1".into(),
+            run_id: "run-1".into(),
+            task_id: "task-1".into(),
+            sequence_number: 3,
+            transition_type: "started".into(),
+            details: serde_json::json!({}),
+            timestamp: Utc::now(),
+        };
+        let owner = journal.durable.owner_id();
+        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-1::3"));
+        entry.run_id = "run-2".into();
+        assert_eq!(journal.durable.derive_key(&entry), format!("{owner}::run-2::3"));
     }
 }
