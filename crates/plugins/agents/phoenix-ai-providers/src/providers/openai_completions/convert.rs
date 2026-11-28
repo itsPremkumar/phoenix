@@ -10,6 +10,9 @@ pub use phoenix_provider_types::formats::openai as contract;
 
 use serde_json::{json, Map, Value};
 
+use crate::models::canonical_cost::{
+    self as cost, scale_to_reported_cost, CostBreakdown, TokenCounts,
+};
 use crate::models::{calculate_cost, CostOverrides};
 use crate::providers::openai_completions::{decode_reasoning_details, ResolvedCompat};
 use crate::providers::transform_messages::transform_messages_with_normalizer;
@@ -456,43 +459,30 @@ pub(crate) fn parse_chunk_usage(
             })
             .as_ref(),
     );
-    let reported_cost = reported_cost(raw_usage);
-    #[allow(clippy::cast_precision_loss)]
-    if let Some(reported_cost) = reported_cost {
-        if usage.cost.total.as_f64() > 0.0 {
-            let scale = reported_cost / usage.cost.total.as_f64();
-            usage.cost.input = (usage.cost.input.as_f64() * scale).into();
-            usage.cost.output = (usage.cost.output.as_f64() * scale).into();
-            usage.cost.cache_read = (usage.cost.cache_read.as_f64() * scale).into();
-            usage.cost.cache_write = (usage.cost.cache_write.as_f64() * scale).into();
-        } else if usage.total_tokens > 0 {
-            let total_tokens = usage.total_tokens as f64;
-            usage.cost.input = (reported_cost * usage.input as f64 / total_tokens).into();
-            usage.cost.output = (reported_cost * usage.output as f64 / total_tokens).into();
-            usage.cost.cache_read = (reported_cost * usage.cache_read as f64 / total_tokens).into();
-            usage.cost.cache_write =
-                (reported_cost * usage.cache_write as f64 / total_tokens).into();
-        }
-        usage.cost.total = reported_cost.into();
+    // Reported-cost extraction and scaling are the canonical cost engine's
+    // job; the previous local copies duplicated cost.rs verbatim.
+    if let Some(reported) = cost::reported_cost(raw_usage) {
+        let breakdown = CostBreakdown {
+            input: usage.cost.input.as_f64().into(),
+            output: usage.cost.output.as_f64().into(),
+            cache_read: usage.cost.cache_read.as_f64().into(),
+            cache_write: usage.cost.cache_write.as_f64().into(),
+            total: usage.cost.total.as_f64().into(),
+        };
+        let tokens = TokenCounts {
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_write: usage.cache_write,
+        };
+        let scaled = scale_to_reported_cost(breakdown, &tokens, reported);
+        usage.cost.input = scaled.input.as_f64().into();
+        usage.cost.output = scaled.output.as_f64().into();
+        usage.cost.cache_read = scaled.cache_read.as_f64().into();
+        usage.cost.cache_write = scaled.cache_write.as_f64().into();
+        usage.cost.total = scaled.total.as_f64().into();
     }
     usage
-}
-
-fn reported_cost(raw_usage: &Value) -> Option<f64> {
-    let credits = raw_usage
-        .get("cost")
-        .and_then(Value::as_f64)
-        .filter(|cost| *cost > 0.0);
-    if raw_usage.get("is_byok").and_then(Value::as_bool) == Some(true) {
-        let upstream = raw_usage
-            .get("cost_details")
-            .and_then(|details| details.get("upstream_inference_cost"))
-            .and_then(Value::as_f64);
-        return upstream
-            .filter(|upstream| *upstream > 0.0)
-            .map(|upstream| upstream + credits.unwrap_or(0.0));
-    }
-    credits
 }
 
 pub(crate) fn map_stop_reason(reason: &str) -> (StopReason, Option<String>) {

@@ -1,4 +1,9 @@
 use phoenix_agent_types::JsNumber;
+use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
+
+/// Canonical cost engine re-export so legacy provider call sites can share the
+/// same implementation without adding a new price authority.
+pub use phoenix_provider_contracts::cost as canonical_cost;
 
 pub use phoenix_agent_types::ai::thinking_levels::{
     clamp_thinking_level, get_supported_thinking_levels, models_are_equal, supports_thinking,
@@ -23,23 +28,34 @@ pub fn calculate_cost_values(
     usage: &Usage,
     overrides: Option<&CostOverrides>,
 ) -> UsageCost {
-    let cache_write_cost = overrides
-        .and_then(|overrides| overrides.cache_write)
-        .unwrap_or_else(|| model.cost.cache_write.as_f64());
-    #[allow(clippy::cast_precision_loss)]
-    let input = (model.cost.input.as_f64() / 1_000_000.0) * usage.input as f64;
-    #[allow(clippy::cast_precision_loss)]
-    let output = (model.cost.output.as_f64() / 1_000_000.0) * usage.output as f64;
-    #[allow(clippy::cast_precision_loss)]
-    let cache_read = (model.cost.cache_read.as_f64() / 1_000_000.0) * usage.cache_read as f64;
-    #[allow(clippy::cast_precision_loss)]
-    let cache_write = (cache_write_cost / 1_000_000.0) * usage.cache_write as f64;
+    // Thin wrapper: the arithmetic lives in CostMath, which preserves the
+    // legacy per-component division order and the cache-write override.
+    let canonical_overrides = overrides.map(|overrides| canonical_cost::CostOverrides {
+        cache_write: overrides.cache_write,
+    });
+    let breakdown = CostMath::breakdown(
+        CostInput::new(
+            CostRates {
+                input: model.cost.input.as_f64(),
+                output: model.cost.output.as_f64(),
+                cache_read: model.cost.cache_read.as_f64(),
+                cache_write: model.cost.cache_write.as_f64(),
+            },
+            TokenCounts {
+                input: usage.input,
+                output: usage.output,
+                cache_read: usage.cache_read,
+                cache_write: usage.cache_write,
+            },
+        ),
+        canonical_overrides.as_ref(),
+    );
     UsageCost {
-        input: JsNumber::from(input),
-        output: JsNumber::from(output),
-        cache_read: JsNumber::from(cache_read),
-        cache_write: JsNumber::from(cache_write),
-        total: JsNumber::from(input + output + cache_read + cache_write),
+        input: JsNumber::from(breakdown.input.as_f64()),
+        output: JsNumber::from(breakdown.output.as_f64()),
+        cache_read: JsNumber::from(breakdown.cache_read.as_f64()),
+        cache_write: JsNumber::from(breakdown.cache_write.as_f64()),
+        total: JsNumber::from(breakdown.total.as_f64()),
     }
 }
 

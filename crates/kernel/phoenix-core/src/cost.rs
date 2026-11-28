@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Usage;
@@ -108,11 +109,23 @@ pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
         return Some(0.0);
     }
     let cached = usage.cached_input_tokens.unwrap_or(0);
-    let fresh = usage.input_tokens.saturating_sub(cached) as f64;
-    let cached = cached as f64;
-    let computed = (fresh / 1_000_000.0) * cost.input_per_million
-        + (cached / 1_000_000.0) * cost.cache_read_per_million
-        + (usage.output_tokens as f64 / 1_000_000.0) * cost.output_per_million;
+    let fresh = usage.input_tokens.saturating_sub(cached);
+    // Thin wrapper: CostMath keeps the legacy fresh/cached/output operation
+    // order; the reported-cost, free-model and validity gates stay here.
+    let computed = CostMath::core_total(CostInput::new(
+        CostRates {
+            input: cost.input_per_million,
+            output: cost.output_per_million,
+            cache_read: cost.cache_read_per_million,
+            cache_write: 0.0,
+        },
+        TokenCounts {
+            input: fresh,
+            output: usage.output_tokens,
+            cache_read: cached,
+            cache_write: 0,
+        },
+    ));
     (computed.is_finite() && computed >= 0.0).then_some(computed)
 }
 

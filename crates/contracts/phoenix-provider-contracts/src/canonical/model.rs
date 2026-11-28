@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::token_usage::Usage;
+use crate::cost::{CostInput, CostMath, CostRates, TokenCounts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,20 +94,24 @@ impl Pricing {
             .or(self.cache_write)
             .unwrap_or(input_price);
 
-        let input_tokens = prompt_tokens as f64;
-        let output_tokens = usage.output_tokens.unwrap_or(0).max(0) as f64;
-        let cache_read_tokens = usage.cache_read_input_tokens.unwrap_or(0).max(0) as f64;
-        let cache_write_tokens = usage.cache_write_input_tokens.unwrap_or(0).max(0) as f64;
-        let uncached_input_tokens =
-            (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
-
-        Some(
-            (uncached_input_tokens * input_price
-                + cache_read_tokens * cache_read_price
-                + cache_write_tokens * cache_write_price
-                + output_tokens * output_price)
-                / 1_000_000.0,
-        )
+        // The tier policy stays here; all arithmetic goes through the single
+        // canonical engine. `CostMath::estimate_total` keeps the legacy
+        // summed-products / one-million division order and the cache clamp.
+        let tokens = TokenCounts {
+            input: prompt_tokens,
+            output: usage.output_tokens.unwrap_or(0).max(0) as u64,
+            cache_read: usage.cache_read_input_tokens.unwrap_or(0).max(0) as u64,
+            cache_write: usage.cache_write_input_tokens.unwrap_or(0).max(0) as u64,
+        };
+        Some(CostMath::estimate_total(CostInput::new(
+            CostRates {
+                input: input_price,
+                output: output_price,
+                cache_read: cache_read_price,
+                cache_write: cache_write_price,
+            },
+            tokens,
+        )))
     }
 }
 

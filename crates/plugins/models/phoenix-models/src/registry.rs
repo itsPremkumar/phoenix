@@ -1,5 +1,9 @@
 use std::collections::HashMap;
 
+// The canonical cost engine is re-exported by phoenix-agent-ai as
+// `canonical_cost`; registry estimation delegates there instead of repeating
+// the per-million row arithmetic.
+use phoenix_agent_ai::canonical_cost::{CostInput, CostMath, CostRates, TokenCounts};
 use phoenix_core::{
     Capabilities, CapabilitySource, CapabilityState, ModelDescriptor, Pricing, ProviderKind, Usage,
 };
@@ -244,7 +248,30 @@ impl ModelRegistry {
     }
 
     pub fn estimate_cost(&self, model_id: &str, usage: &Usage) -> Option<f64> {
-        self.get(model_id).and_then(|m| m.pricing.estimate(usage))
+        let descriptor = self.get(model_id)?;
+        let pricing = &descriptor.pricing;
+        // Keep the legacy usability gate exactly; only the arithmetic moves.
+        if !pricing.is_usable() {
+            return None;
+        }
+        let cached = usage.cached_input_tokens.unwrap_or(0);
+        let fresh = usage.input_tokens.saturating_sub(cached);
+        Some(CostMath::estimate_cost(CostInput::new(
+            CostRates {
+                input: pricing.input_per_million,
+                output: pricing.output_per_million,
+                cache_read: pricing
+                    .cached_input_per_million
+                    .unwrap_or(pricing.input_per_million),
+                cache_write: 0.0,
+            },
+            TokenCounts {
+                input: fresh,
+                output: usage.output_tokens,
+                cache_read: cached,
+                cache_write: 0,
+            },
+        )))
     }
 }
 

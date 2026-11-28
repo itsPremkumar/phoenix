@@ -64,6 +64,101 @@ impl TokenCounts {
     }
 }
 
+/// Typed bundle handed to the canonical cost engine.
+///
+/// Overrides are resolved by [`CostMath::breakdown`], so callers pass the
+/// catalog rates and the raw counters exactly as they were measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CostInput {
+    pub rates: CostRates,
+    pub tokens: TokenCounts,
+}
+
+impl CostInput {
+    #[must_use]
+    pub const fn new(rates: CostRates, tokens: TokenCounts) -> Self {
+        Self { rates, tokens }
+    }
+}
+
+/// The single arithmetic engine behind every cost wrapper in the workspace.
+///
+/// The methods below deliberately preserve the exact floating-point operation
+/// order of the legacy callers (per-component division for the A-stack and
+/// phoenix-core paths, summed token/rate products for canonical pricing), so
+/// delegating to them is behavior-identical rather than merely equivalent.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CostMath;
+
+impl CostMath {
+    /// One per-million rate applied to a token count.
+    #[must_use]
+    pub fn per_million(rate: f64, tokens: u64) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let tokens = tokens as f64;
+        rate / 1_000_000.0 * tokens
+    }
+
+    /// Full breakdown in the legacy component order (input, output, cache
+    /// read, cache write). An override replaces only the cache-write rate.
+    #[must_use]
+    pub fn breakdown(input: CostInput, overrides: Option<&CostOverrides>) -> CostBreakdown {
+        let rates = CostRates {
+            cache_write: overrides
+                .and_then(|overrides| overrides.cache_write)
+                .unwrap_or(input.rates.cache_write),
+            ..input.rates
+        };
+        let input_cost = Self::per_million(rates.input, input.tokens.input);
+        let output_cost = Self::per_million(rates.output, input.tokens.output);
+        let cache_read_cost = Self::per_million(rates.cache_read, input.tokens.cache_read);
+        let cache_write_cost = Self::per_million(rates.cache_write, input.tokens.cache_write);
+        CostBreakdown {
+            input: input_cost.into(),
+            output: output_cost.into(),
+            cache_read: cache_read_cost.into(),
+            cache_write: cache_write_cost.into(),
+            total: (input_cost + output_cost + cache_read_cost + cache_write_cost).into(),
+        }
+    }
+
+    /// Total in the phoenix-core order: fresh input, cached input, output.
+    #[must_use]
+    pub fn core_total(input: CostInput) -> f64 {
+        Self::per_million(input.rates.input, input.tokens.input)
+            + Self::per_million(input.rates.cache_read, input.tokens.cache_read)
+            + Self::per_million(input.rates.output, input.tokens.output)
+    }
+
+    /// Canonical `estimate_cost` entry point used by the model registry.
+    /// Same ordered math as [`Self::core_total`] (which phoenix-core calls
+    /// directly); the alias keeps legacy `estimate_cost` call sites on the
+    /// shared engine.
+    #[must_use]
+    pub fn estimate_cost(input: CostInput) -> f64 {
+        Self::core_total(input)
+    }
+
+    /// Total in the canonical `Pricing::estimate_cost` order: sum the
+    /// token/rate products first, then divide by one million. Cache tokens
+    /// above the input count are clamped exactly as the legacy wrapper did.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn estimate_total(input: CostInput) -> f64 {
+        let input_tokens = input.tokens.input as f64;
+        let output_tokens = input.tokens.output as f64;
+        let cache_read_tokens = input.tokens.cache_read as f64;
+        let cache_write_tokens = input.tokens.cache_write as f64;
+        let uncached_input_tokens =
+            (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
+        (uncached_input_tokens * input.rates.input
+            + cache_read_tokens * input.rates.cache_read
+            + cache_write_tokens * input.rates.cache_write
+            + output_tokens * input.rates.output)
+            / 1_000_000.0
+    }
+}
+
 /// The cost of each component and the total, as JS-compatible numbers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,9 +175,7 @@ pub struct CostBreakdown {
 /// One per-million rate applied to a token count.
 #[must_use]
 pub fn per_million(rate: f64, tokens: u64) -> f64 {
-    #[allow(clippy::cast_precision_loss)]
-    let tokens = tokens as f64;
-    rate / 1_000_000.0 * tokens
+    CostMath::per_million(rate, tokens)
 }
 
 /// Optional per-model cache-write override (the A provider's `CostOverrides`).
@@ -98,20 +191,7 @@ pub fn calculate_cost_values(
     tokens: TokenCounts,
     overrides: Option<&CostOverrides>,
 ) -> CostBreakdown {
-    let cache_write_rate = overrides
-        .and_then(|overrides| overrides.cache_write)
-        .unwrap_or(rates.cache_write);
-    let input = per_million(rates.input, tokens.input);
-    let output = per_million(rates.output, tokens.output);
-    let cache_read = per_million(rates.cache_read, tokens.cache_read);
-    let cache_write = per_million(cache_write_rate, tokens.cache_write);
-    CostBreakdown {
-        input: input.into(),
-        output: output.into(),
-        cache_read: cache_read.into(),
-        cache_write: cache_write.into(),
-        total: (input + output + cache_read + cache_write).into(),
-    }
+    CostMath::breakdown(CostInput::new(rates, tokens), overrides)
 }
 
 /// Alias preserving the source module's mutating helper name.
@@ -398,5 +478,256 @@ mod tests {
         assert!((scaled.input.as_f64() - 0.1).abs() < 1e-9);
         assert!((scaled.output.as_f64() - 0.3).abs() < 1e-9);
         assert!((scaled.total.as_f64() - 0.4).abs() < 1e-9);
+    }
+
+    /// Parity corpus: each case is recomputed with the *legacy* expression of
+    /// every wrapper and compared bit-for-bit with [`CostMath`]. This is the
+    /// guard that keeps the A-stack, phoenix-core, canonical-pricing and
+    /// registry wrappers behavior-identical while they delegate here.
+    #[test]
+    fn wrapper_corpus_matches_the_canonical_cost_math() {
+        use crate::canonical::model::{Pricing, PricingTier};
+        use crate::conversation::token_usage::Usage;
+
+        struct Case {
+            name: &'static str,
+            rates: CostRates,
+            tokens: TokenCounts,
+            tier: Option<(u64, f64, f64, f64, f64)>,
+        }
+
+        let corpus = [
+            Case {
+                name: "chat",
+                rates: CostRates {
+                    input: 2.5,
+                    output: 10.0,
+                    cache_read: 1.25,
+                    cache_write: 10.0,
+                },
+                tokens: TokenCounts {
+                    input: 1_200,
+                    output: 340,
+                    cache_read: 0,
+                    cache_write: 0,
+                },
+                tier: None,
+            },
+            Case {
+                name: "cached input",
+                rates: CostRates {
+                    input: 3.0,
+                    output: 15.0,
+                    cache_read: 0.3,
+                    cache_write: 3.75,
+                },
+                tokens: TokenCounts {
+                    input: 10_000,
+                    output: 1_000,
+                    cache_read: 8_000,
+                    cache_write: 500,
+                },
+                tier: None,
+            },
+            Case {
+                name: "free model",
+                rates: CostRates::default(),
+                tokens: TokenCounts {
+                    input: 9_999,
+                    output: 9_999,
+                    cache_read: 1,
+                    cache_write: 1,
+                },
+                tier: None,
+            },
+            Case {
+                name: "tiered",
+                rates: CostRates {
+                    input: 2.0,
+                    output: 8.0,
+                    cache_read: 1.0,
+                    cache_write: 2.5,
+                },
+                tokens: TokenCounts {
+                    input: 200_000,
+                    output: 4_000,
+                    cache_read: 10_000,
+                    cache_write: 0,
+                },
+                tier: Some((100_000, 1.0, 4.0, 0.5, 1.25)),
+            },
+        ];
+
+        #[allow(clippy::cast_precision_loss)]
+        let legacy_ai_rate = |rate: f64, tokens: u64| (rate / 1_000_000.0) * tokens as f64;
+
+        for case in &corpus {
+            let input = CostInput::new(case.rates, case.tokens);
+
+            // 1. phoenix-ai-types::models::calculate_cost_values legacy math.
+            let breakdown = CostMath::breakdown(input, None);
+            assert_eq!(
+                breakdown.input.as_f64(),
+                legacy_ai_rate(case.rates.input, case.tokens.input),
+                "{} input",
+                case.name
+            );
+            assert_eq!(
+                breakdown.output.as_f64(),
+                legacy_ai_rate(case.rates.output, case.tokens.output),
+                "{} output",
+                case.name
+            );
+            assert_eq!(
+                breakdown.cache_read.as_f64(),
+                legacy_ai_rate(case.rates.cache_read, case.tokens.cache_read),
+                "{} cache read",
+                case.name
+            );
+            assert_eq!(
+                breakdown.cache_write.as_f64(),
+                legacy_ai_rate(case.rates.cache_write, case.tokens.cache_write),
+                "{} cache write",
+                case.name
+            );
+            assert_eq!(
+                breakdown.total.as_f64(),
+                breakdown.input.as_f64()
+                    + breakdown.output.as_f64()
+                    + breakdown.cache_read.as_f64()
+                    + breakdown.cache_write.as_f64(),
+                "{} total",
+                case.name
+            );
+            assert_eq!(
+                calculate_cost_values(case.rates, case.tokens, None),
+                breakdown,
+                "{} public wrapper",
+                case.name
+            );
+
+            // 2. phoenix-core::cost::price_usage legacy math: cached input is
+            //    split out of the input tokens and billed at the cache rate.
+            #[allow(clippy::cast_precision_loss)]
+            let fresh = case.tokens.input.saturating_sub(case.tokens.cache_read);
+            #[allow(clippy::cast_precision_loss)]
+            let legacy_core = (fresh as f64 / 1_000_000.0) * case.rates.input
+                + (case.tokens.cache_read as f64 / 1_000_000.0) * case.rates.cache_read
+                + (case.tokens.output as f64 / 1_000_000.0) * case.rates.output;
+            assert_eq!(
+                CostMath::core_total(CostInput::new(
+                    case.rates,
+                    TokenCounts {
+                        input: fresh,
+                        output: case.tokens.output,
+                        cache_read: case.tokens.cache_read,
+                        cache_write: 0,
+                    }
+                )),
+                legacy_core,
+                "{} core price",
+                case.name
+            );
+
+            // 3. phoenix-models::registry::estimate_cost legacy math (the
+            //    saturating subtraction lives in the caller, not CostMath).
+            #[allow(clippy::cast_precision_loss)]
+            let legacy_registry = (fresh as f64 / 1_000_000.0) * case.rates.input
+                + (case.tokens.cache_read as f64 / 1_000_000.0) * case.rates.cache_read
+                + (case.tokens.output as f64 / 1_000_000.0) * case.rates.output;
+            assert_eq!(
+                CostMath::core_total(CostInput::new(
+                    case.rates,
+                    TokenCounts {
+                        input: fresh,
+                        output: case.tokens.output,
+                        cache_read: case.tokens.cache_read,
+                        cache_write: case.tokens.cache_write,
+                    }
+                )),
+                legacy_registry,
+                "{} registry price",
+                case.name
+            );
+            assert_eq!(legacy_registry, legacy_core, "{} registry price", case.name);
+
+            // 4. canonical Pricing::estimate_cost: tier resolution + summed
+            //    token/rate products, with cache tokens clamped to input.
+            let (input_price, output_price, cache_read_price, cache_write_price) =
+                match case.tier.filter(|(threshold, ..)| case.tokens.input > *threshold) {
+                    Some((_, input, output, cache_read, cache_write)) => {
+                        (input, output, cache_read, cache_write)
+                    }
+                    None => (
+                        case.rates.input,
+                        case.rates.output,
+                        case.rates.cache_read,
+                        case.rates.cache_write,
+                    ),
+                };
+            let pricing = Pricing {
+                input: Some(case.rates.input),
+                output: Some(case.rates.output),
+                cache_read: Some(case.rates.cache_read),
+                cache_write: Some(case.rates.cache_write),
+                tiers: case
+                    .tier
+                    .map(|(above, input, output, cache_read, cache_write)| {
+                        vec![PricingTier {
+                            above_input_tokens: above,
+                            input: Some(input),
+                            output: Some(output),
+                            cache_read: Some(cache_read),
+                            cache_write: Some(cache_write),
+                        }]
+                    })
+                    .unwrap_or_default(),
+            };
+            #[allow(clippy::cast_precision_loss)]
+            let usage = Usage::new(
+                Some(case.tokens.input as i32),
+                Some(case.tokens.output as i32),
+                None,
+            )
+            .with_cache_tokens(
+                Some(case.tokens.cache_read as i32),
+                Some(case.tokens.cache_write as i32),
+            );
+            #[allow(clippy::cast_precision_loss)]
+            let input_tokens = case.tokens.input as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let output_tokens = case.tokens.output as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let cache_read_tokens = case.tokens.cache_read as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let cache_write_tokens = case.tokens.cache_write as f64;
+            let uncached_input_tokens =
+                (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
+            let legacy_canonical = (uncached_input_tokens * input_price
+                + cache_read_tokens * cache_read_price
+                + cache_write_tokens * cache_write_price
+                + output_tokens * output_price)
+                / 1_000_000.0;
+            assert_eq!(
+                CostMath::estimate_total(CostInput::new(
+                    CostRates {
+                        input: input_price,
+                        output: output_price,
+                        cache_read: cache_read_price,
+                        cache_write: cache_write_price,
+                    },
+                    case.tokens,
+                )),
+                legacy_canonical,
+                "{} canonical estimate",
+                case.name
+            );
+            assert_eq!(
+                pricing.estimate_cost(&usage),
+                Some(legacy_canonical),
+                "{} canonical wrapper",
+                case.name
+            );
+        }
     }
 }

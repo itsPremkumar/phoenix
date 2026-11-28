@@ -10,6 +10,7 @@ description = "Shared types, models and provider-trait vocabulary extracted from
 
 [dependencies]
 phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
+phoenix-provider-contracts = { path = "../../../contracts/phoenix-provider-contracts" }
 phoenix-provider-types = { path = "../../../contracts/phoenix-provider-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
