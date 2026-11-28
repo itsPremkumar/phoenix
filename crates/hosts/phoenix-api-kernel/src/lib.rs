@@ -1326,14 +1326,26 @@ async fn apply_goal_plan(
 
 
 /// Response and ledger helpers historically provided by `routes::parity`.
+///
+/// This module is the single canonical implementation of the parity helper
+/// surface. `phoenix-api-shared-helpers::parity_helpers` is a pure `pub use`
+/// facade of it, so every historical re-export path resolves to the same
+/// functions. The kernel must own the implementation because the shared
+/// helpers crate already depends on the kernel (a reverse dependency would be
+/// a Cargo cycle).
 pub mod parity_helpers {
+    pub use super::{
+        browser_unavailable_body, error_body, map_error_with, unavailable_with, ErrorProfile,
+    };
     use super::{memory_owner_for_principal, AppState, Principal};
     use axum::http::StatusCode;
     use axum::response::{IntoResponse, Response};
     use axum::Json;
     use phoenix_core::PhoenixError;
     use phoenix_security::identity::Role;
-    use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
+    use phoenix_storage_surrealdb::capability_ledger::{
+        CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
+    };
     use serde_json::{json, Value};
     use std::sync::Arc;
 
@@ -1367,12 +1379,36 @@ pub mod parity_helpers {
         ledger_for(state, principal)
     }
 
+    pub async fn validate_credential_reference(
+        ledger: &Arc<dyn CapabilityLedger>,
+        credential_ref: &str,
+    ) -> Result<(), Response> {
+        let raw_reference = credential_ref;
+        let credential_ref = raw_reference.trim();
+        if !credential_ref.starts_with("credref_") {
+            return Ok(());
+        }
+        if credential_ref != raw_reference {
+            return Err(bad(
+                "credential references must not contain surrounding whitespace",
+            ));
+        }
+        match ledger.get("credential_vault", credential_ref).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(not_found(format!(
+                "credential reference `{credential_ref}`"
+            ))),
+            Err(error) => Err(map_error(error)),
+        }
+    }
+
+    /// 503 with the exact historical SurrealDB capability envelope.
+    ///
+    /// The body is characterized by [`ErrorProfile::SurrealUnavailable`], so
+    /// the historical `{"error", "backend", "durable"}` keys and sentence are
+    /// emitted verbatim; no `detail` key is merged in.
     pub fn unavailable(message: impl AsRef<str>) -> Response {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error": message.as_ref(), "backend": "surrealdb", "durable": false})),
-        )
-            .into_response()
+        unavailable_with(ErrorProfile::SurrealUnavailable, message)
     }
 
     pub fn ok(value: Value) -> Response {
@@ -1433,6 +1469,214 @@ pub mod parity_helpers {
 
     pub fn new_id(prefix: &str) -> String {
         format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
+    }
+
+    pub fn record_json(record: &LedgerRecord) -> Value {
+        json!({
+            "id": record.record_id,
+            "collection": record.collection,
+            "state": record.state,
+            "version": record.version,
+            "body": record.body,
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+        })
+    }
+
+    pub fn record_with_events_json(value: &RecordWithEvents) -> Value {
+        let mut body = record_json(&value.record);
+        body["events"] = json!(value.events.iter().map(event_json).collect::<Vec<_>>());
+        body
+    }
+
+    pub fn event_json(event: &LedgerEvent) -> Value {
+        json!({
+            "event_id": event.event_id,
+            "seq": event.seq,
+            "kind": event.kind,
+            "body": event.body,
+            "at": event.at,
+        })
+    }
+
+    pub async fn load(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+    ) -> Result<LedgerRecord, Response> {
+        ledger
+            .get(collection, id)
+            .await
+            .map_err(map_error)?
+            .ok_or_else(|| not_found(format!("{collection} `{id}`")))
+    }
+
+    pub fn require_state(record: &LedgerRecord, allowed: &[&str]) -> Result<(), Response> {
+        if allowed.iter().any(|state| *state == record.state) {
+            Ok(())
+        } else {
+            Err(conflict(format!(
+                "`{}` is in state `{}`; this operation requires one of: {}",
+                record.record_id,
+                record.state,
+                allowed.join(", ")
+            )))
+        }
+    }
+
+    pub async fn mutate_with_state<F>(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+        next_state: Option<&str>,
+        mut apply: F,
+    ) -> Result<LedgerRecord, Response>
+    where
+        F: FnMut(&mut Value) -> Result<(), Response>,
+    {
+        for attempt in 0..2 {
+            let record = load(ledger, collection, id).await?;
+            let mut body = record.body.clone();
+            apply(&mut body)?;
+            let state = next_state.unwrap_or(&record.state).to_owned();
+            match ledger
+                .put(collection, id, &state, body, Some(record.version))
+                .await
+            {
+                Ok(updated) => return Ok(updated),
+                Err(PhoenixError::Invalid(message))
+                    if message.starts_with("version_conflict") && attempt == 0 =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(map_error(error)),
+            }
+        }
+        Err(conflict(format!(
+            "`{id}` changed while it was being updated; retry the request"
+        )))
+    }
+
+    pub async fn mutate<F>(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+        apply: F,
+    ) -> Result<LedgerRecord, Response>
+    where
+        F: FnMut(&mut Value) -> Result<(), Response>,
+    {
+        mutate_with_state(ledger, collection, id, None, apply).await
+    }
+
+    pub async fn transition<F>(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+        allowed: &[&str],
+        next_state: &str,
+        kind: &str,
+        mut apply: F,
+    ) -> Result<RecordWithEvents, Response>
+    where
+        F: FnMut(&mut Value) -> Result<(), Response>,
+    {
+        let current = load(ledger, collection, id).await?;
+        require_state(&current, allowed)?;
+        let updated = mutate_with_state(ledger, collection, id, Some(next_state), &mut apply).await?;
+        let events = ledger
+            .record_event(
+                collection,
+                id,
+                kind,
+                json!({"from": current.state, "to": next_state}),
+            )
+            .await
+            .map_err(map_error)?;
+        let _ = updated;
+        Ok(events)
+    }
+
+    pub async fn journal(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+        kind: &str,
+        body: Value,
+    ) -> Result<RecordWithEvents, Response> {
+        ledger
+            .record_event(collection, id, kind, body)
+            .await
+            .map_err(map_error)
+    }
+
+    pub async fn mutate_and_journal<F, E>(
+        ledger: &Arc<dyn CapabilityLedger>,
+        collection: &str,
+        id: &str,
+        next_state: Option<&str>,
+        allowed_states: Option<&[&str]>,
+        event_kind: &str,
+        mut event_body: E,
+        mut apply: F,
+    ) -> Result<LedgerRecord, Response>
+    where
+        F: FnMut(&mut Value) -> Result<(), Response>,
+        E: FnMut(&Value) -> Value,
+    {
+        for attempt in 0..2 {
+            let record = load(ledger, collection, id).await?;
+            if let Some(allowed) = allowed_states {
+                if !allowed.iter().any(|state| *state == record.state) {
+                    return Err(conflict(format!(
+                        "`{id}` is in state `{}`; this operation requires one of: {}",
+                        record.state,
+                        allowed.join(", ")
+                    )));
+                }
+            }
+            let mut body = record.body.clone();
+            apply(&mut body)?;
+            let state = next_state.unwrap_or(&record.state);
+            let event_payload = event_body(&body);
+            match ledger
+                .put_and_append_event(
+                    collection,
+                    id,
+                    state,
+                    body,
+                    Some(record.version),
+                    event_kind,
+                    event_payload,
+                )
+                .await
+            {
+                Ok((updated, _event)) => return Ok(updated),
+                Err(PhoenixError::Invalid(message))
+                    if message.starts_with("version_conflict") && attempt == 0 =>
+                {
+                    continue
+                }
+                Err(error) => return Err(map_error(error)),
+            }
+        }
+        Err(conflict(format!(
+            "`{id}` changed while it was being updated; retry the request"
+        )))
+    }
+
+    pub fn limit_from(raw: Option<&str>) -> usize {
+        raw.and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(phoenix_storage_surrealdb::capability_ledger::DEFAULT_LIST_LIMIT)
+    }
+
+    pub fn required_str(body: &Value, field: &str) -> Result<String, Response> {
+        match body.get(field).and_then(Value::as_str) {
+            Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
+            _ => Err(bad(format!(
+                "`{field}` is required and must be a non-empty string"
+            ))),
+        }
     }
 }
 
@@ -1519,6 +1763,11 @@ pub enum ErrorProfile {
     Browser,
     Autopilot,
     SurrealRequired,
+    /// Exact body of the historical `parity_helpers::unavailable` wrapper:
+    /// `{"error": ..., "backend": "surrealdb", "durable": false}`.
+    /// Additive variant; it exists so that wrapper can delegate to
+    /// [`unavailable_with`] without changing a single key or sentence.
+    SurrealUnavailable,
 }
 
 /// Build the exact JSON body for a profile without constructing a `Response`.
@@ -1536,6 +1785,9 @@ pub fn error_body(profile: ErrorProfile, message: impl AsRef<str>) -> Value {
         | ErrorProfile::Parity
         | ErrorProfile::Autopilot
         | ErrorProfile::SurrealRequired => json!({"error": message}),
+        ErrorProfile::SurrealUnavailable => json!({
+            "error": message, "backend": "surrealdb", "durable": false
+        }),
         ErrorProfile::Browser => browser_unavailable_body("browser", message),
     }
 }
@@ -1556,7 +1808,7 @@ pub fn browser_unavailable_body(capability: impl AsRef<str>, message: impl AsRef
 
 /// Build an "unavailable" response for a profile, preserving the historical
 /// status code exactly: 503 for `Main`, `RouteFamily`, `Parity`, `Browser`,
-/// `Autopilot` and `SurrealRequired`; 501 for `Graph`.
+/// `Autopilot`, `SurrealRequired` and `SurrealUnavailable`; 501 for `Graph`.
 ///
 /// The body is exactly [`error_body`] for the same profile, so no key is
 /// merged, renamed or added relative to the existing handlers.
@@ -1568,7 +1820,8 @@ pub fn unavailable_with(profile: ErrorProfile, message: impl AsRef<str>) -> Resp
         | ErrorProfile::Parity
         | ErrorProfile::Browser
         | ErrorProfile::Autopilot
-        | ErrorProfile::SurrealRequired => StatusCode::SERVICE_UNAVAILABLE,
+        | ErrorProfile::SurrealRequired
+        | ErrorProfile::SurrealUnavailable => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, Json(error_body(profile, message))).into_response()
 }
@@ -1576,8 +1829,10 @@ pub fn unavailable_with(profile: ErrorProfile, message: impl AsRef<str>) -> Resp
 /// Map a [`PhoenixError`] using a profile.
 ///
 /// `Main` delegates to the existing [`phoenix_error`] unchanged (including its
-/// rate-limit `Retry-After` header). The remaining profiles use the historical
-/// parity-style mapping: `version_conflict` invalids are 409, other invalids
+/// rate-limit `Retry-After` header). The remaining profiles — including
+/// `SurrealUnavailable`, whose `error_body` carries the extra SurrealDB markers
+/// for the `unavailable` wrapper — use the historical parity-style mapping:
+/// `version_conflict` invalids are 409, other invalids
 /// 400, not-found 404, permission denied 403, everything else 500 — each with
 /// the `error` key and the exact original message text.
 pub fn map_error_with(profile: ErrorProfile, error: PhoenixError) -> Response {
@@ -1727,5 +1982,176 @@ mod error_profile_tests {
                 json!({"error": "task `t_1` not found"})
             );
         }
+    }
+
+    #[tokio::test]
+    async fn parity_unavailable_profile_is_byte_identical_to_the_legacy_wrapper() {
+        let message = "the durable capability ledger is not configured; select SurrealDB as the primary engine";
+        let expected = json!({"error": message, "backend": "surrealdb", "durable": false});
+        // The wrapper now delegates to unavailable_with; both must still emit
+        // exactly these three keys and this exact sentence.
+        assert_eq!(error_body(ErrorProfile::SurrealUnavailable, message), expected);
+        let via_wrapper = parity_helpers::unavailable(message);
+        let via_profile = unavailable_with(ErrorProfile::SurrealUnavailable, message);
+        assert_eq!(via_wrapper.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(via_profile.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body_json(via_wrapper).await, expected);
+        assert_eq!(body_json(via_profile).await, expected);
+    }
+
+    #[tokio::test]
+    async fn unavailable_with_body_is_exact_for_every_profile() {
+        let expected = [
+            (ErrorProfile::Main, StatusCode::SERVICE_UNAVAILABLE, json!({"detail": "down"})),
+            (ErrorProfile::RouteFamily, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (ErrorProfile::Graph, StatusCode::NOT_IMPLEMENTED, json!({"error": "down"})),
+            (ErrorProfile::Parity, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (
+                ErrorProfile::Browser,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({
+                    "status": "unavailable",
+                    "capability": "browser",
+                    "message": "down",
+                    "use": "/api/threads/{thread_id}/browser/*"
+                }),
+            ),
+            (ErrorProfile::Autopilot, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (ErrorProfile::SurrealRequired, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (
+                ErrorProfile::SurrealUnavailable,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "down", "backend": "surrealdb", "durable": false}),
+            ),
+        ];
+        for (profile, status, body) in expected {
+            let response = unavailable_with(profile, "down");
+            assert_eq!(response.status(), status, "profile {profile:?}");
+            assert_eq!(body_json(response).await, body, "profile {profile:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn main_api_error_body_and_status_contract() {
+        let cases = [
+            (PhoenixError::Invalid("bad".into()), StatusCode::BAD_REQUEST, "invalid input: bad"),
+            (
+                PhoenixError::NotFound { entity: "task", id: "t_1".into() },
+                StatusCode::NOT_FOUND,
+                "task not found: t_1",
+            ),
+            (
+                PhoenixError::PermissionDenied("denied".into()),
+                StatusCode::FORBIDDEN,
+                "permission denied: denied",
+            ),
+            (PhoenixError::Conflict("c".into()), StatusCode::CONFLICT, "conflict: c"),
+            (PhoenixError::Config("x".into()), StatusCode::SERVICE_UNAVAILABLE, "configuration error: x"),
+            (PhoenixError::Unavailable("x".into()), StatusCode::SERVICE_UNAVAILABLE, "service unavailable: x"),
+            (
+                PhoenixError::Provider { provider: "p".into(), message: "boom".into(), status: None, retryable: false },
+                StatusCode::BAD_GATEWAY,
+                "provider `p` failed: boom",
+            ),
+            (PhoenixError::Timeout("t".into()), StatusCode::BAD_GATEWAY, "operation timed out: t"),
+            (PhoenixError::BudgetExhausted("b".into()), StatusCode::TOO_MANY_REQUESTS, "budget exhausted: b"),
+            (
+                PhoenixError::ApprovalRequired { tool: "shell".into(), reason: "risk".into(), approval_id: "a".into() },
+                StatusCode::FORBIDDEN,
+                "approval required for shell: risk",
+            ),
+            (
+                PhoenixError::UnsupportedCapability { model: "m".into(), capability: "tools".into(), detail: "d".into() },
+                StatusCode::BAD_REQUEST,
+                "model `m` does not support tools: d",
+            ),
+            (
+                PhoenixError::Storage("secret disk path".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error; see server logs for the correlation id",
+            ),
+        ];
+        for (error, status, detail) in cases {
+            let response = phoenix_error(error);
+            assert_eq!(response.status(), status);
+            assert_eq!(body_json(response).await, json!({"detail": detail}));
+        }
+    }
+
+    #[tokio::test]
+    async fn rate_limited_keeps_retry_after_and_detail_shape() {
+        let response = phoenix_error(PhoenixError::RateLimited {
+            provider: "p".into(),
+            retry_after_ms: 1500,
+        });
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER].to_str().unwrap(), "2");
+        assert_eq!(
+            body_json(response).await,
+            json!({"detail": "provider `p` rate limited (retry after 1500ms)"})
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_unavailable_wrappers_map_byte_identically_to_profiles() {
+        // These exact sentences/statuses come from the three duplicate wrappers
+        // (cognitive/proactive.rs:1002, cognitive/letta.rs:889,
+        // execution/control_plane.rs:275). Their files are outside this wave's
+        // edit scope, so the wrappers stay untouched; this test pins the
+        // profile outputs they would get if rewired.
+        let proactive = "the proactive agenda requires its primary SurrealDB repository";
+        let response = unavailable_with(ErrorProfile::RouteFamily, proactive);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body_json(response).await, json!({"error": proactive}));
+
+        let letta = "the stateful-agent layer is not enabled; set `[letta] enabled = true`";
+        let response = unavailable_with(ErrorProfile::Graph, letta);
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body_json(response).await, json!({"error": letta}));
+
+        let control_plane = "this feature requires the SurrealDB engine";
+        let response = unavailable_with(ErrorProfile::RouteFamily, control_plane);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body_json(response).await, json!({"error": control_plane}));
+
+        // The browser diagnostic mapper carries `detail` + `diagnostic`; no
+        // profile reproduces it, so that mapper must remain local.
+        assert!(
+            error_body(ErrorProfile::Browser, "boom")
+                .get("diagnostic")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn api_error_shapes_are_not_merged() {
+        let detail = api_error(StatusCode::BAD_REQUEST, "main detail");
+        assert_eq!(detail.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(detail).await, json!({"detail": "main detail"}));
+        let error = api_error_json(StatusCode::BAD_REQUEST, "family error");
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(error).await, json!({"error": "family error"}));
+        assert!(
+            error_body(ErrorProfile::Main, "x").get("error").is_none(),
+            "detail and error bodies must never be merged"
+        );
+        assert!(
+            error_body(ErrorProfile::Parity, "x").get("detail").is_none(),
+            "detail and error bodies must never be merged"
+        );
+    }
+
+    #[test]
+    fn all_26_parity_helper_paths_resolve_from_kernel() {
+        // Compile-time resolution check for every historical function path.
+        #[allow(unused_imports)]
+        use crate::parity_helpers::{
+            bad, browser_unavailable_body, conflict, created, error_body, event_json, journal,
+            ledger_for, limit_from, load, map_error, map_error_with, mcp_ledger_for, mutate,
+            mutate_and_journal, mutate_with_state, new_id, not_found, ok, owner, record_json,
+            record_with_events_json, require_state, required_str, transition, unavailable,
+            unavailable_with, unprocessable, validate_credential_reference, ErrorProfile,
+        };
+        let _: fn(&str) -> Response = |prefix| ok(json!({"prefix": prefix}));
     }
 }

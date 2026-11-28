@@ -734,9 +734,9 @@ fn require_write(state: &AppState, principal: &Principal) -> Result<(), Response
     phoenix_api_kernel::require_permission(state, principal, Resource::Threads, Action::Write)
 }
 
-fn owner(principal: &Principal) -> String {
-    phoenix_api_kernel::memory_owner_for_principal(principal)
-}
+/// Local `owner` helper replaced by the kernel's canonical owner resolver;
+/// identical `memory_owner_for_principal` behavior for every principal.
+pub use phoenix_api_kernel::parity_helpers::owner;
 
 fn ledger_for(
     state: &AppState,

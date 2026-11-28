@@ -58,7 +58,8 @@ pub mod routes {
 // crate and are copied verbatim below until they are promoted to the kernel.
 // ---------------------------------------------------------------------------
 pub use phoenix_api_kernel::parity_helpers::{
-    bad, conflict, created, ledger_for, map_error, new_id, not_found, ok, unprocessable,
+    bad, conflict, created, event_json, ledger_for, map_error, new_id, not_found, ok,
+    unprocessable,
 };
 
 pub fn record_json(record: &LedgerRecord) -> Value {
@@ -70,16 +71,6 @@ pub fn record_json(record: &LedgerRecord) -> Value {
         "body": record.body,
         "created_at": record.created_at,
         "updated_at": record.updated_at,
-    })
-}
-
-pub fn event_json(event: &LedgerEvent) -> Value {
-    json!({
-        "event_id": event.event_id,
-        "seq": event.seq,
-        "kind": event.kind,
-        "body": event.body,
-        "at": event.at,
     })
 }
 
@@ -214,3 +205,41 @@ pub fn required_str(body: &Value, field: &str) -> Result<String, Response> {
 // ---------------------------------------------------------------------------
 pub mod completion;
 pub mod completion_engine;
+
+#[cfg(test)]
+mod reexport_contract_tests {
+    use super::*;
+
+    /// The historical `super::event_json` path must still resolve to the one
+    /// canonical implementation, with byte-identical keys and sentence.
+    #[test]
+    fn event_json_reexport_preserves_exact_shape() {
+        let event = LedgerEvent {
+            event_id: "ev_1".into(),
+            collection: "goal".into(),
+            record_id: "g_1".into(),
+            seq: 7,
+            kind: "created".into(),
+            body: json!({"from": "draft", "to": "planning"}),
+            at: "2026-11-28T00:00:00Z".into(),
+        };
+        let value = event_json(&event);
+        assert_eq!(
+            value,
+            json!({
+                "event_id": "ev_1",
+                "seq": 7,
+                "kind": "created",
+                "body": {"from": "draft", "to": "planning"},
+                "at": "2026-11-28T00:00:00Z"
+            })
+        );
+        let mut keys = value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["at", "body", "event_id", "kind", "seq"],
+            "no key may be added, renamed or merged"
+        );
+    }
+}

@@ -7,9 +7,10 @@ pub use phoenix_api_kernel::*;
 
 pub mod parity_helpers;
 
-/// Additive convenience re-export; the full set stays available under
-/// `parity_helpers::*` (and kernel items via the glob above).
-pub use parity_helpers::{ErrorField, ResponseProfile};
+/// Additive error-profile seam is re-exported by the kernel glob above; the
+/// obsolete `ErrorField` / `ResponseProfile` experiment is replaced by the
+/// single canonical `ErrorProfile` / `map_error_with` / `unavailable_with`.
+/// The full parity helper set stays available under `parity_helpers::*`.
 
 /// Shared read-only permission check used by enterprise/parity route modules.
 pub fn require_workflows_read(
@@ -57,6 +58,87 @@ pub async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<St
             Some(memory_owner_for_principal(principal))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod parity_reexport_contract_tests {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    // All 26 canonical functions/types must resolve through BOTH historical
+    // paths. An unresolved import here is a compile failure by design.
+    #[allow(unused_imports)]
+    use crate::parity_helpers::{
+        bad, browser_unavailable_body, conflict, created, error_body, event_json, journal,
+        ledger_for, limit_from, load, map_error, map_error_with, mcp_ledger_for, mutate,
+        mutate_and_journal, mutate_with_state, new_id, not_found, ok, owner, record_json,
+        record_with_events_json, require_state, required_str, transition, unavailable,
+        unavailable_with, unprocessable, validate_credential_reference, ErrorProfile,
+    };
+    #[allow(unused_imports)]
+    use phoenix_api_kernel::parity_helpers::{
+        bad as kernel_bad, browser_unavailable_body as kernel_browser_body,
+        conflict as kernel_conflict, created as kernel_created, error_body as kernel_body,
+        event_json as kernel_event_json, journal as kernel_journal, ledger_for as kernel_ledger,
+        limit_from as kernel_limit, load as kernel_load, map_error as kernel_map_error,
+        map_error_with as kernel_map_error_with, mcp_ledger_for as kernel_mcp_ledger,
+        mutate as kernel_mutate, mutate_and_journal as kernel_mutate_and_journal,
+        mutate_with_state as kernel_mutate_with_state, new_id as kernel_new_id,
+        not_found as kernel_not_found, ok as kernel_ok, owner as kernel_owner,
+        record_json as kernel_record_json,
+        record_with_events_json as kernel_record_with_events_json,
+        require_state as kernel_require_state, required_str as kernel_required_str,
+        transition as kernel_transition, unavailable as kernel_unavailable,
+        unavailable_with as kernel_unavailable_with, unprocessable as kernel_unprocessable,
+        validate_credential_reference as kernel_validate_credential_reference,
+        ErrorProfile as KernelErrorProfile,
+    };
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let (_, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .expect("read response body");
+        serde_json::from_slice(&bytes).expect("response body is JSON")
+    }
+
+    #[tokio::test]
+    async fn facade_and_kernel_paths_are_byte_identical() {
+        let message = "the durable capability ledger is not configured";
+        let via_facade = unavailable(message);
+        let via_kernel = kernel_unavailable(message);
+        assert_eq!(via_facade.status(), via_kernel.status());
+        assert_eq!(body_json(via_facade).await, body_json(via_kernel).await);
+
+        let response = unavailable(message);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body_json(response).await,
+            json!({"error": message, "backend": "surrealdb", "durable": false})
+        );
+    }
+
+    #[tokio::test]
+    async fn every_parity_error_body_keeps_its_exact_shape_and_sentence() {
+        let cases = [
+            (bad("bad input"), StatusCode::BAD_REQUEST, json!({"error": "bad input"})),
+            (not_found("task `t_1`"), StatusCode::NOT_FOUND, json!({"error": "task `t_1` not found"})),
+            (conflict("version_conflict: expected 1"), StatusCode::CONFLICT, json!({"error": "version_conflict: expected 1"})),
+            (unprocessable("nope"), StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "nope"})),
+        ];
+        for (response, status, body) in cases {
+            assert_eq!(response.status(), status);
+            assert_eq!(body_json(response).await, body);
+        }
+
+        let response = map_error(phoenix_core::PhoenixError::PermissionDenied("denied".into()));
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(body_json(response).await, json!({"error": "denied"}));
+
+        let response = map_error(phoenix_core::PhoenixError::Invalid("oops".into()));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(response).await, json!({"error": "oops"}));
     }
 }
 

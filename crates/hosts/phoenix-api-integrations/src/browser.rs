@@ -54,23 +54,25 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-pub fn require_permission(
-    state: &AppState,
-    principal: &Principal,
-    resource: Resource,
-    action: Action,
-) -> Result<(), Response> {
-    if !state.auth.is_enabled() && !principal.is_authenticated() {
-        return Ok(());
-    }
-    state
-        .auth
-        .require(principal, Permission::new(resource, action))
-        .map_err(|error| crate::phoenix_error(error))
-}
+/// Historical `routes::browser::require_permission` path. The implementation
+/// is the kernel's shared auth helper: identical guard and identical
+/// `phoenix_error` mapping, so all 403/503 bodies and sentences are unchanged.
+pub use phoenix_api_kernel::require_permission;
 
 pub fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
     crate::http_security::origin_allowed(&state.config.server, &parts.headers, true)
+}
+
+/// Exact body contract of the browser diagnostic mapper. Kept as a pure
+/// function so its keys and sentences can be characterized without building an
+/// `AppState`. No kernel `ErrorProfile` emits this shape (it has both `detail`
+/// and `diagnostic`), so this mapper is intentionally not rewired.
+fn diagnostic_body(diagnostic: &PublicDiagnostic, unimplemented: bool) -> Value {
+    let mut body = json!({"detail": diagnostic.message, "diagnostic": diagnostic});
+    if unimplemented {
+        body["unimplemented"] = json!(true);
+    }
+    body
 }
 
 pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Response {
@@ -93,10 +95,7 @@ pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Respons
         PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    let mut body = json!({"detail":diagnostic.message, "diagnostic":diagnostic});
-    if unimplemented {
-        body["unimplemented"] = json!(true);
-    }
+    let mut body = diagnostic_body(&diagnostic, unimplemented);
     let mut response = (status, Json(body)).into_response();
     if let PhoenixError::RateLimited {
         provider,
@@ -595,5 +594,70 @@ async fn inspect_task(
     match task_inspection(repository.as_ref(), row).await {
         Ok(value) => Json(state.agent.browser_redactor().redact_json(&value)).into_response(),
         Err(error) => diagnostic_error(&state, error),
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_contract_tests {
+    use super::*;
+    use phoenix_api_kernel::{error_body, ErrorProfile};
+
+    fn sample_diagnostic() -> PublicDiagnostic {
+        PublicDiagnostic {
+            code: "browser_unavailable",
+            message: "browser capability is not configured".into(),
+            remediation: "enable the browser plugin",
+            retryable: false,
+            provider: None,
+            upstream_status: None,
+            request_id: None,
+            retry_after_ms: None,
+        }
+    }
+
+    #[test]
+    fn diagnostic_body_preserves_exact_keys_and_sentence() {
+        let diagnostic = sample_diagnostic();
+        let body = diagnostic_body(&diagnostic, false);
+        let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, vec!["detail", "diagnostic"]);
+        assert_eq!(body["detail"], json!("browser capability is not configured"));
+
+        let body = diagnostic_body(&diagnostic, true);
+        let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, vec!["detail", "diagnostic", "unimplemented"]);
+        assert_eq!(body["unimplemented"], json!(true));
+    }
+
+    #[test]
+    fn no_error_profile_reproduces_the_browser_diagnostic_shape() {
+        let diagnostic = sample_diagnostic();
+        let body = diagnostic_body(&diagnostic, false);
+        for profile in [
+            ErrorProfile::Main,
+            ErrorProfile::RouteFamily,
+            ErrorProfile::Graph,
+            ErrorProfile::Parity,
+            ErrorProfile::Browser,
+            ErrorProfile::Autopilot,
+            ErrorProfile::SurrealRequired,
+            ErrorProfile::SurrealUnavailable,
+        ] {
+            assert_ne!(
+                error_body(profile, "browser capability is not configured"),
+                body,
+                "profile {profile:?} would change the browser diagnostic wire shape"
+            );
+        }
+    }
+
+    /// The deleted local helper's path still resolves to the kernel helper.
+    #[test]
+    fn require_permission_reexport_path_resolves() {
+        let check: fn(&AppState, &Principal, Resource, Action) -> Result<(), Response> =
+            require_permission;
+        let _ = check;
     }
 }
