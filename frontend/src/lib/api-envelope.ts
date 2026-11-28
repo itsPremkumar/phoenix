@@ -119,3 +119,6 @@ export function countMap(value: unknown): Record<string, number> {
   }
   return out
 }
+
+/** Compatibility aliases for the nullable scalar readers above. */
+export { optStr as strOrNull, optNum as numOrNull }

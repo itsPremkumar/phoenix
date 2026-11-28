@@ -132,3 +132,20 @@ export function isRecent(value: TimeInput, windowSeconds: number, now: number = 
  * drift apart.
  */
 export const PRESENCE_WINDOW_SECONDS = 90;
+
+/**
+ * Absolute stamp with an explicit fallback for values that cannot be read.
+ *
+ * The default (`null`) keeps the module's honesty rule: an unreadable value
+ * stays unreadable. Callers that must paint a cell can opt into `""` (blank)
+ * or `"raw"` (show the wire value verbatim) without changing any other
+ * formatter. Readable values always take the normal `absoluteStamp` path.
+ */
+export function stampOr(value: unknown, fallback: null | "" | "raw" = null): string | null {
+  const parsed = parseTime(value as TimeInput);
+  if (parsed !== null) return absoluteStamp(value as TimeInput);
+  if (fallback === null) return null;
+  if (fallback === "") return "";
+  if (value === null || value === undefined) return "";
+  return typeof value === "string" ? value : String(value);
+}
