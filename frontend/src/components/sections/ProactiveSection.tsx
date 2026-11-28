@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { stampOr } from "@/lib/time";
 import {
   Section,
   StatCard,
@@ -88,8 +89,8 @@ const STATUS_FILTERS: ProactiveCandidateStatusFilter[] = [
 
 function when(value: string | null | undefined): string {
   if (!value) return "not reported";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+  // `raw` keeps an unreadable Gateway stamp visible instead of inventing one.
+  return stampOr(value, "raw") ?? value;
 }
 
 function statusTone(status: string): "green" | "amber" | "gray" | "blue" | "red" {

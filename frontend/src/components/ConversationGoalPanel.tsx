@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Clock3, Edit3, PauseCircle, Target, X } from "lucide-react";
+import { stampOr } from "@/lib/time";
 import type { ThreadGoal } from "@/lib/threads-ext";
 import { budgetPairLabel } from "@/lib/goal-view";
 
@@ -24,16 +25,14 @@ interface ConversationGoalPanelProps {
 }
 
 function updatedLabel(value: string | null | undefined): string | null {
-  if (!value) return null;
+  if (!value || stampOr(value) === null) return null;
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
   return `Updated ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date)}`;
 }
 
 function formattedTimestamp(value: string | null | undefined): string {
-  if (!value) return "Not reported";
+  if (!value || stampOr(value) === null) return "Not reported";
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "Not reported";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Section, EmptyState, ErrorBox, Notice, Badge, SkeletonList, StatCard } from "@/components/ui";
 import { fetchReliability, matrixHeadline, verdictTone, type ReliabilityMatrix } from "@/lib/reliability";
 import { errMsg } from "@/lib/http";
+import { stampOr } from "@/lib/time";
 import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
 
 /**
@@ -32,10 +33,8 @@ const NOT_REPORTED = "—";
 
 function when(iso: string | null): string {
   if (!iso) return NOT_REPORTED;
-  const parsed = Date.parse(iso);
-  // `new Date("")` is the epoch, which would claim the check happened in 1970.
-  if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleString();
+  // `stampOr` refuses `new Date("")`'s epoch; raw preserves a bad server stamp.
+  return stampOr(iso, "raw") ?? iso;
 }
 
 function seconds(value: number | null): string {

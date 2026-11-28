@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { stampOr } from "@/lib/time";
 import {
   Section,
   StatCard,
@@ -60,8 +61,7 @@ const PANELS: { id: Panel; label: string; blurb: string }[] = [
 
 function when(value: string | null | undefined): string {
   if (!value) return "not reported";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+  return stampOr(value, "raw") ?? value;
 }
 
 function ToolsPanel() {

@@ -1,0 +1,983 @@
+﻿{
+    "schema_version":  1,
+    "checker":  "scripts/qa-plugin-format.ps1",
+    "generated_utc":  "2026-11-28T02:47:38.9168129Z",
+    "method":  "Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry",
+    "baseline":  "config/qa/plugin-format-ledger.json",
+    "summary":  {
+                    "rust_files_scanned":  2202,
+                    "plugin_definitions":  85,
+                    "snapshot_items":  160,
+                    "baseline_items":  0,
+                    "removed_items":  0,
+                    "failures":  0
+                },
+    "removed":  [
+
+                ],
+    "failures":  [
+
+                 ],
+    "items":  [
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.agent.runner",
+                      "plugin":  "phoenix.agent.runner",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/loop_contract.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.agent.runs",
+                      "plugin":  "phoenix.agent.runs",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.agent_eye",
+                      "plugin":  "phoenix.agent_eye",
+                      "source":  "crates/plugins/agents/phoenix-agent-eye/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.cognitive",
+                      "plugin":  "phoenix.api.cognitive",
+                      "source":  "crates/hosts/phoenix-api-cognitive/src/cognitive/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.collaboration",
+                      "plugin":  "phoenix.api.collaboration",
+                      "source":  "crates/hosts/phoenix-api-collaboration/src/collaboration/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.core",
+                      "plugin":  "phoenix.api.core",
+                      "source":  "crates/hosts/phoenix-api/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.enterprise",
+                      "plugin":  "phoenix.api.enterprise",
+                      "source":  "crates/hosts/phoenix-api/src/routes/company/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.evolution",
+                      "plugin":  "phoenix.api.evolution",
+                      "source":  "crates/hosts/phoenix-api-evolution/src/evolution/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.api.governance",
+                      "plugin":  "phoenix.api.governance",
+                      "source":  "crates/hosts/phoenix-api-governance/src/governance/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.artifact",
+                      "plugin":  "phoenix.artifact",
+                      "source":  "crates/platform/storage/phoenix-storage-artifacts/src/artifact/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.audit.recorder",
+                      "plugin":  "phoenix.observability.audit",
+                      "source":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.automation.core",
+                      "plugin":  "phoenix.automation.core",
+                      "source":  "crates/plugins/scheduling/phoenix-scheduler/src/automations/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.automation.service",
+                      "plugin":  "phoenix.automation.core",
+                      "source":  "crates/plugins/scheduling/phoenix-scheduler/src/automations/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.bot.core",
+                      "plugin":  "phoenix.bot.core",
+                      "source":  "crates/plugins/work/phoenix-bot/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.bot.service",
+                      "plugin":  "phoenix.bot.core",
+                      "source":  "crates/plugins/work/phoenix-bot/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.bots.directory",
+                      "plugin":  "phoenix.bots.directory",
+                      "source":  "crates/plugins/work/phoenix-bot/src/storage/directory.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.bots.mode_registry",
+                      "plugin":  "phoenix.bots.mode_registry",
+                      "source":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.bots.modes.{}",
+                      "plugin":  "phoenix.bots.modes.{}",
+                      "source":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.brain",
+                      "plugin":  "phoenix.brain",
+                      "source":  "crates/plugins/memory/phoenix-memory-brain/src/brain/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.browser.core",
+                      "plugin":  "phoenix.browser.core",
+                      "source":  "crates/plugins/tools/phoenix-browser/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.channels.core",
+                      "plugin":  "phoenix.channels.core",
+                      "source":  "crates/plugins/protocols/phoenix-channels/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.codeintel.core",
+                      "plugin":  "phoenix.codeintel.core",
+                      "source":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.cognition.service",
+                      "plugin":  "phoenix.memory.cognition",
+                      "source":  "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.collaboration.core",
+                      "plugin":  "phoenix.collaboration.core",
+                      "source":  "crates/plugins/protocols/phoenix-a2a/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.company.core",
+                      "plugin":  "phoenix.company.core",
+                      "source":  "crates/plugins/work/phoenix-company/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.company.service",
+                      "plugin":  "phoenix.company.core",
+                      "source":  "crates/plugins/work/phoenix-company/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.company.workspace",
+                      "plugin":  "phoenix.company.workspace",
+                      "source":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.concurrency.core",
+                      "plugin":  "phoenix.concurrency.core",
+                      "source":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.continuity.core",
+                      "plugin":  "phoenix.continuity.core",
+                      "source":  "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.decisions",
+                      "plugin":  "phoenix.decisions",
+                      "source":  "crates/plugins/governance/phoenix-decisions/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.decisions.cache.service",
+                      "plugin":  "phoenix.decisions",
+                      "source":  "crates/plugins/governance/phoenix-decisions/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.diagnostics.vitals",
+                      "plugin":  "phoenix.diagnostics.vitals",
+                      "source":  "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.durable",
+                      "plugin":  "phoenix.durable",
+                      "source":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.durable.harness",
+                      "plugin":  "phoenix.durable",
+                      "source":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.evals.diagnostics",
+                      "plugin":  "phoenix.evals.diagnostics",
+                      "source":  "crates/plugins/governance/phoenix-evals/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.evolution.core",
+                      "plugin":  "phoenix.evolution.core",
+                      "source":  "crates/plugins/learning/phoenix-evolution/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.experts.panel",
+                      "plugin":  "phoenix.experts.panel",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/experts.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.fleet.core",
+                      "plugin":  "phoenix.fleet.core",
+                      "source":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.goals.core",
+                      "plugin":  "phoenix.goals.core",
+                      "source":  "crates/plugins/goals/phoenix-goals-core/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.governance.core",
+                      "plugin":  "phoenix.governance.core",
+                      "source":  "crates/plugins/governance/phoenix-governance/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.governance.estop",
+                      "plugin":  "phoenix.governance.core",
+                      "source":  "crates/plugins/governance/phoenix-governance/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.graph.engine",
+                      "plugin":  "phoenix.graph.engine",
+                      "source":  "crates/plugins/memory/phoenix-graph-engine/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.graph.engine.service",
+                      "plugin":  "phoenix.graph.engine",
+                      "source":  "crates/plugins/memory/phoenix-graph-engine/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.groupchat",
+                      "plugin":  "phoenix.groupchat",
+                      "source":  "crates/plugins/work/phoenix-groupchat/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.journal",
+                      "plugin":  "phoenix.journal",
+                      "source":  "crates/plugins/memory/phoenix-journal/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.kanban.core",
+                      "plugin":  "phoenix.kanban.core",
+                      "source":  "crates/plugins/work/phoenix-kanban/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.kanban.service",
+                      "plugin":  "phoenix.kanban.core",
+                      "source":  "crates/plugins/work/phoenix-kanban/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.learning.graph",
+                      "plugin":  "phoenix.learning.graph",
+                      "source":  "crates/plugins/learning/phoenix-learning/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.letta.service",
+                      "plugin":  "phoenix.memory.stateful_agent",
+                      "source":  "crates/plugins/memory/phoenix-memory-letta/src/letta/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.link",
+                      "plugin":  "phoenix.link",
+                      "source":  "crates/plugins/integrations/phoenix-link/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.cognition",
+                      "plugin":  "phoenix.memory.cognition",
+                      "source":  "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.consolidation",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.context",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.core",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.core",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.core",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.core",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.preferences",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.reranker.registry.service",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.retrieval.service",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.retriever",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.service",
+                      "plugin":  "phoenix.memory.core",
+                      "source":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.memory.stateful_agent",
+                      "plugin":  "phoenix.memory.stateful_agent",
+                      "source":  "crates/plugins/memory/phoenix-memory-letta/src/letta/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.messages.core",
+                      "plugin":  "phoenix.messages.core",
+                      "source":  "crates/plugins/work/phoenix-messages/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.messages.service",
+                      "plugin":  "phoenix.messages.core",
+                      "source":  "crates/plugins/work/phoenix-messages/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.models.catalog",
+                      "plugin":  "phoenix.models.catalog",
+                      "source":  "crates/plugins/models/phoenix-models/src/catalog_plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.models.catalog.registry",
+                      "plugin":  "phoenix.models.catalog",
+                      "source":  "crates/plugins/models/phoenix-models/src/catalog_plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.models.usage",
+                      "plugin":  "phoenix.models.usage",
+                      "source":  "crates/plugins/models/phoenix-models/src/usage_plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.multimodal",
+                      "plugin":  "phoenix.multimodal",
+                      "source":  "crates/plugins/tools/phoenix-multimodal/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.observability.audit",
+                      "plugin":  "phoenix.observability.audit",
+                      "source":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.orchestration.scheduler",
+                      "plugin":  "phoenix.orchestration.scheduler",
+                      "source":  "crates/plugins/scheduling/phoenix-scheduler/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.persistence.core",
+                      "plugin":  "phoenix.persistence.core",
+                      "source":  "crates/platform/storage/phoenix-storage-persistence/src/persistence/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.proactive.core",
+                      "plugin":  "phoenix.proactive.core",
+                      "source":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.proactive.engine",
+                      "plugin":  "phoenix.proactive.core",
+                      "source":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.proactive.inbox",
+                      "plugin":  "phoenix.proactive.core",
+                      "source":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.projects.core",
+                      "plugin":  "phoenix.projects.core",
+                      "source":  "crates/plugins/work/phoenix-projects/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.projects.service",
+                      "plugin":  "phoenix.projects.core",
+                      "source":  "crates/plugins/work/phoenix-projects/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.research",
+                      "plugin":  "phoenix.research",
+                      "source":  "crates/plugins/learning/phoenix-research/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.scheduler.service",
+                      "plugin":  "phoenix.orchestration.scheduler",
+                      "source":  "crates/plugins/scheduling/phoenix-scheduler/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.security.core",
+                      "plugin":  "phoenix.security.core",
+                      "source":  "crates/platform/security/phoenix-security/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.session.format",
+                      "plugin":  "phoenix.session.format",
+                      "source":  "crates/plugins/memory/phoenix-session-format/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.spill",
+                      "plugin":  "phoenix.spill",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.spill",
+                      "plugin":  "phoenix.spill",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagent.control",
+                      "plugin":  "phoenix.subagent.control",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/control.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.{}.{}",
+                      "plugin":  "phoenix.subagents.{}.{}",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.event_sink",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.extension_registry",
+                      "plugin":  "phoenix.subagents.extension_registry",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.provider_registry",
+                      "plugin":  "phoenix.subagents.provider_registry",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/delegation.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.providers.{slug}",
+                      "plugin":  "phoenix.subagents.providers.{slug}",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/delegation.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.run_store",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.subagents.storage.surreal",
+                      "plugin":  "phoenix.subagents.storage.surreal",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.superagent",
+                      "plugin":  "phoenix.superagent",
+                      "source":  "crates/plugins/proactive/phoenix-superagent/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.swarm.core",
+                      "plugin":  "phoenix.swarm.core",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.swarms",
+                      "plugin":  "phoenix.swarms",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/swarms_plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.swarms.context",
+                      "plugin":  "phoenix.swarms",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/swarms_plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.tools.core",
+                      "plugin":  "phoenix.tools.core",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.tools.filesystem",
+                      "plugin":  "phoenix.tools.filesystem",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.tools.filesystem",
+                      "plugin":  "phoenix.tools.filesystem",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.tools.registry",
+                      "plugin":  "phoenix.tools.core",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.verifier.acceptance",
+                      "plugin":  "phoenix.verifier.acceptance",
+                      "source":  "crates/plugins/delegation/phoenix-orchestrator/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.verifier.acceptance.task_verifier",
+                      "plugin":  "phoenix.verifier.acceptance",
+                      "source":  "crates/plugins/delegation/phoenix-orchestrator/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.voice.core",
+                      "plugin":  "phoenix.voice.core",
+                      "source":  "crates/plugins/tools/phoenix-voice/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.web",
+                      "plugin":  "phoenix.web",
+                      "source":  "crates/hosts/phoenix-web/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.workforce.core",
+                      "plugin":  "phoenix.workforce.core",
+                      "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.workforce.roster",
+                      "plugin":  "phoenix.workforce.core",
+                      "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.agent.runs/v1",
+                      "plugin":  "phoenix.agent.runs",
+                      "source":  "crates/plugins/agents/phoenix-agent/src/runs_surface.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.automation.core/v1",
+                      "plugin":  "phoenix.automation.core",
+                      "source":  "crates/plugins/scheduling/phoenix-scheduler/src/automations/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.bot.core/v1",
+                      "plugin":  "phoenix.bot.core",
+                      "source":  "crates/plugins/work/phoenix-bot/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.channels.core/v1",
+                      "plugin":  "phoenix.channels.core",
+                      "source":  "crates/plugins/protocols/phoenix-channels/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.codeintel.core/v1",
+                      "plugin":  "phoenix.codeintel.core",
+                      "source":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.company.core/v1",
+                      "plugin":  "phoenix.company.core",
+                      "source":  "crates/plugins/work/phoenix-company/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.company.workspace/v1",
+                      "plugin":  "phoenix.company.workspace",
+                      "source":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.concurrency.core/v1",
+                      "plugin":  "phoenix.concurrency.core",
+                      "source":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.continuity.core/v1",
+                      "plugin":  "phoenix.continuity.core",
+                      "source":  "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.diagnostics.vitals/v1",
+                      "plugin":  "phoenix.diagnostics.vitals",
+                      "source":  "crates/plugins/diagnostics/phoenix-vitals/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.evals.diagnostics/v1",
+                      "plugin":  "phoenix.evals.diagnostics",
+                      "source":  "crates/plugins/governance/phoenix-evals/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.evolution.core/v1",
+                      "plugin":  "phoenix.evolution.core",
+                      "source":  "crates/plugins/learning/phoenix-evolution/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.fleet.core/v1",
+                      "plugin":  "phoenix.fleet.core",
+                      "source":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.goals.core/v1",
+                      "plugin":  "phoenix.goals.core",
+                      "source":  "crates/plugins/goals/phoenix-goals-core/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.governance.core/v1",
+                      "plugin":  "phoenix.governance.core",
+                      "source":  "crates/plugins/governance/phoenix-governance/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.graph.engine/v1",
+                      "plugin":  "phoenix.graph.engine",
+                      "source":  "crates/plugins/memory/phoenix-graph-engine/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.kanban.core/v1",
+                      "plugin":  "phoenix.kanban.core",
+                      "source":  "crates/plugins/work/phoenix-kanban/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.learning.graph/v1",
+                      "plugin":  "phoenix.learning.graph",
+                      "source":  "crates/plugins/learning/phoenix-learning/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.messages.core/v1",
+                      "plugin":  "phoenix.messages.core",
+                      "source":  "crates/plugins/work/phoenix-messages/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.models.catalog/v1",
+                      "plugin":  "phoenix.models.catalog",
+                      "source":  "crates/plugins/models/phoenix-models/src/catalog_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.models.usage/v1",
+                      "plugin":  "phoenix.models.usage",
+                      "source":  "crates/plugins/models/phoenix-models/src/usage_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.persistence.core/v1",
+                      "plugin":  "phoenix.persistence.core",
+                      "source":  "crates/platform/storage/phoenix-storage-persistence/src/persistence/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.proactive.core/v1",
+                      "plugin":  "phoenix.proactive.core",
+                      "source":  "crates/plugins/proactive/phoenix-proactive/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.projects.core/v1",
+                      "plugin":  "phoenix.projects.core",
+                      "source":  "crates/plugins/work/phoenix-projects/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.security.core/v1",
+                      "plugin":  "phoenix.security.core",
+                      "source":  "crates/platform/security/phoenix-security/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.superagent/v1",
+                      "plugin":  "phoenix.superagent",
+                      "source":  "crates/plugins/proactive/phoenix-superagent/src/lib.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.swarm/v1",
+                      "plugin":  "phoenix.swarm.core",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.swarms/v1",
+                      "plugin":  "phoenix.swarms",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/swarms_plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.tools.core/v1",
+                      "plugin":  "phoenix.tools.core",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "route",
+                      "value":  "/api/plugins/phoenix.workforce.core/v1",
+                      "plugin":  "phoenix.workforce.core",
+                      "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "company.workspace",
+                      "plugin":  "phoenix.company.workspace",
+                      "source":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "session.format",
+                      "plugin":  "phoenix.session.format",
+                      "source":  "crates/plugins/memory/phoenix-session-format/src/lib.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "spill.policy",
+                      "plugin":  "phoenix.spill",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "spill.store",
+                      "plugin":  "phoenix.spill",
+                      "source":  "crates/plugins/tools/phoenix-tools/src/spill_store.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "subagents.catalog",
+                      "plugin":  "phoenix.subagent.control",
+                      "source":  "crates/plugins/delegation/phoenix-subagents/src/control.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "swarm.config",
+                      "plugin":  "phoenix.swarm.core",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "service",
+                      "value":  "swarm.store",
+                      "plugin":  "phoenix.swarm.core",
+                      "source":  "crates/plugins/delegation/phoenix-swarm/src/plugin.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "bot_fleet_manage",
+                      "plugin":  "phoenix.bot.core",
+                      "source":  "crates/plugins/work/phoenix-bot/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "company_os_manage",
+                      "plugin":  "phoenix.company.core",
+                      "source":  "crates/plugins/work/phoenix-company/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "governance_estop_status",
+                      "plugin":  "phoenix.governance.core",
+                      "source":  "crates/plugins/governance/phoenix-governance/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "group_chat",
+                      "plugin":  "phoenix.groupchat",
+                      "source":  "crates/plugins/work/phoenix-groupchat/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "kanban_board_manage",
+                      "plugin":  "phoenix.kanban.core",
+                      "source":  "crates/plugins/work/phoenix-kanban/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "messages_room_manage",
+                      "plugin":  "phoenix.messages.core",
+                      "source":  "crates/plugins/work/phoenix-messages/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "project_manage",
+                      "plugin":  "phoenix.projects.core",
+                      "source":  "crates/plugins/work/phoenix-projects/src/lib.rs"
+                  },
+                  {
+                      "kind":  "tool",
+                      "value":  "workforce_roster_query",
+                      "plugin":  "phoenix.workforce.core",
+                      "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
+                  }
+              ]
+}

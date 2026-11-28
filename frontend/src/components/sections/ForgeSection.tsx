@@ -1,5 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { stampOr } from "@/lib/time";
 
 import React, { useEffect, useState } from "react";
 import {
@@ -42,7 +43,7 @@ function statusTone(status: string): Tone {
 
 function fmtEpoch(sec: number | null | undefined): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
-  return new Date(sec * 1000).toLocaleString();
+  return stampOr(sec * 1000) ?? "—";
 }
 
 /** Parse user-entered JSON honestly; throws with the real parse error. */
@@ -807,8 +808,8 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
 /** ISO timestamp → locale string, honestly falling back to the raw text. */
 function fmtEpochSafe(iso: string | null): string {
   if (!iso) return "never";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  // `raw`: an unreadable server stamp is shown verbatim, never as "now".
+  return stampOr(iso, "raw") ?? iso;
 }
 
 /**
@@ -819,8 +820,7 @@ function fmtEpochSafe(iso: string | null): string {
  */
 function fmtCreatedAt(iso: string | null | undefined): string {
   if (!iso) return "time not reported";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+  return stampOr(iso, "raw") ?? String(iso);
 }
 
 /* ───────────────────────────────── Policy ───────────────────────────────── */

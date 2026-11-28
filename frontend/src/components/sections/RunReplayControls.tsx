@@ -11,6 +11,7 @@ import {
 } from "@/lib/runs";
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { stampOr } from "@/lib/time";
 import { AlertTriangle, ChevronLeft, ChevronRight, ListTree, Pause, Play } from "lucide-react";
 
 /** Delay between two automatic replay steps. */
@@ -24,8 +25,8 @@ function severityTone(severity: ReturnType<typeof runEventSeverity>) {
 
 function eventTime(value: string | null): string {
   if (!value) return "";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleTimeString();
+  // `raw` validation, clock-time rendering: an unreadable stamp stays verbatim.
+  return stampOr(value, "raw") === value ? value : new Date(value).toLocaleTimeString();
 }
 
 /**

@@ -1,5 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { stampOr } from "@/lib/time";
 
 import React, { useEffect, useState } from "react";
 import {
@@ -153,13 +154,12 @@ function statusTone(status: string): Tone {
 
 function fmtEpoch(sec: number | null | undefined): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
-  return new Date(sec * 1000).toLocaleString();
+  return stampOr(sec * 1000) ?? "—";
 }
 
 function fmtIso(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return stampOr(iso, "raw") ?? iso;
 }
 
 /** Parse user-entered JSON honestly; throws with the real parse error. */

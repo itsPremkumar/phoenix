@@ -1,5 +1,6 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
+import { stampOr } from "@/lib/time";
 
 // SupervisorSection — the AutonomySupervisor + Sentinel repair loop, finally visible.
 //
@@ -50,7 +51,7 @@ function loopTone(loop: LoopStatus): Tone {
 
 function fmtEpoch(sec: number | null): string {
   if (sec === null) return "never";
-  return new Date(sec * 1000).toLocaleString();
+  return stampOr(sec * 1000) ?? "never";
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Cpu, PauseCircle, Power, Radio, ShieldCheck } from "lucide-react";
+import { stampOr } from "@/lib/time";
 
 import {
   Badge,
@@ -1163,10 +1164,7 @@ function SessionControlCard({
 
 function sessionTimestamp(value: number | null): string {
   if (value === null) return "Time not reported";
-  const date = new Date(value * 1000);
-  return Number.isNaN(date.getTime())
-    ? "Time not reported"
-    : date.toLocaleString();
+  return stampOr(value * 1000) ?? "Time not reported";
 }
 
 /** Load a failed run's real RunManager diagnostic only when its history row is opened. */

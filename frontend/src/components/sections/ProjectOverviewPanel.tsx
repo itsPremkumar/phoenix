@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { stampOr } from "@/lib/time";
 import {
   fetchProjectDetail,
   type DetailSection,
@@ -58,8 +59,7 @@ const When = (props: { value: string; prefix?: string }) => {
   if (!props.value) {
     return <span className="text-muted-foreground">{props.prefix ? `${props.prefix} ` : ""}time not reported</span>;
   }
-  const parsed = new Date(props.value);
-  const label = Number.isNaN(parsed.getTime()) ? props.value : parsed.toLocaleString();
+  const label = stampOr(props.value, "raw") ?? props.value;
   return (
     <time dateTime={props.value} title={props.value}>
       {props.prefix ? `${props.prefix} ` : ""}
