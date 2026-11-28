@@ -83,3 +83,7 @@ test-results/
 
 # Pre-existing local agent checkout (user work, never commit; 29k files)
 /hermes-agent/
+
+# Local agent-review scratch (SDD ledgers and security scanner baselines)
+/.superpowers/
+/.safe-anything-baseline.json
