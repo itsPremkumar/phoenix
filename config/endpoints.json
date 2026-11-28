@@ -1,4 +1,5 @@
 {
+  "$schema": "./schema/endpoints.schema.json",
   "host": "127.0.0.1",
   "phoenix": 8181,
   "dev_ui": 3000,

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phoenix.local/schema/endpoints.schema.json",
+  "title": "Phoenix endpoint topology (config/endpoints.json)",
+  "description": "Single source of truth for the local service ports in config/endpoints.json.",
+  "$comment": "Generated from crates/kernel/phoenix-config/src/config_schema.rs::endpoints_rule(); the required keys and 1..=65535 port range must stay in sync with validate.rs::REQUIRED_KEYS / PORT_KEYS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "host",
+    "phoenix",
+    "dev_ui",
+    "surreal",
+    "ollama",
+    "lm_studio",
+    "vllm",
+    "peer_hints",
+    "otlp"
+  ],
+  "properties": {
+    "host": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^(\\[[0-9A-Fa-f:.]+\\]|[^\\s/\\\\@?#:]+)$",
+      "description": "Host shared by every local endpoint (e.g. 127.0.0.1 or [::1]). No whitespace, URL delimiters, or unbracketed colon."
+    },
+    "phoenix": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Phoenix HTTP API port."
+    },
+    "dev_ui": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Frontend dev UI port."
+    },
+    "surreal": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "SurrealDB port."
+    },
+    "ollama": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Ollama port."
+    },
+    "lm_studio": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "LM Studio port."
+    },
+    "vllm": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "vLLM port."
+    },
+    "peer_hints": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Peer discovery/hints port."
+    },
+    "otlp": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "OTLP receiver port."
+    }
+  }
+}

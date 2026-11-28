@@ -1,4 +1,4 @@
-#:schema ./schema/operator.schema.json
+#:schema ../schema/operator.schema.json
 # OPERATOR SELECTIONS template (architecture doc §3/§4.3) — copy to
 # $PHOENIX_HOME/operator.toml or .phoenix/operator.toml and edit there.
 # This file may POINT at models/providers and set caps/budgets/retries ONLY.

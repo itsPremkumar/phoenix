@@ -3,6 +3,7 @@
   "$id": "https://phoenix.local/schema/providers.schema.json",
   "title": "Phoenix provider authority (config/providers.toml)",
   "description": "JSON Schema 2020-12 for the parsed TOML. One base URL and one optional env NAME per provider id; protocol variants are distinct ids.",
+  "$comment": "Field vocabulary is owned by crates/contracts/phoenix-model-config/src/schema.rs (ProvidersConfig / ProviderEntry / WireProtocol / AuthType). The canonical providerId pattern below is mirrored byte-for-byte by models.schema.json and operator.schema.json.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "providers"],
@@ -20,21 +21,26 @@
         "type": "array",
         "minItems": 2,
         "uniqueItems": true,
-        "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$" }
+        "items": { "$ref": "#/$defs/providerId" }
       }
     }
   },
   "$defs": {
+    "providerId": {
+      "type": "string",
+      "description": "Canonical provider id. Referenced as a foreign key by models.schema.json and operator.schema.json.",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "display_name", "api", "wire_protocol", "base_url", "enabled"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$" },
+        "id": { "$ref": "#/$defs/providerId" },
         "display_name": { "type": "string", "minLength": 1 },
         "api": { "type": "string", "minLength": 1 },
         "wire_protocol": {
-          "enum": ["openai_compatible", "anthropic", "gemini", "bedrock", "ollama"]
+          "enum": ["openai_compatible", "anthropic", "gemini", "ollama", "responses", "bedrock", "vertex"]
         },
         "base_url": {
           "type": "string",

@@ -55,6 +55,10 @@ pub enum CapabilityLevel {
     Unsupported,
     Supported,
     Required,
+    Unknown,
+    // config/models.toml uses `not_verified`; the legacy config accepted it too.
+    #[serde(rename = "not_verified")]
+    NotVerified,
 }
 
 /// Capability declarations for a single model.

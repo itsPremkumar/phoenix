@@ -3,6 +3,7 @@
   "$id": "https://phoenix.local/schema/models.schema.json",
   "title": "Phoenix model authority (config/models.toml)",
   "description": "JSON Schema 2020-12 for the parsed TOML. config/models.toml is the single editable authority for identity, limits, price and capabilities.",
+  "$comment": "Field vocabulary is owned by crates/contracts/phoenix-model-config/src/schema.rs (ModelsConfig / ModelEntry / CostPerMillion / PriceTier / Capabilities). Shared definitions (providerId, priceTier, capabilityState) live in this file only; other authority schemas must mirror them byte-for-byte.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "models", "aliases"],
@@ -21,7 +22,25 @@
   },
   "$defs": {
     "nonNegativeNumber": { "type": "number", "minimum": 0 },
-    "capabilityState": { "enum": ["supported", "not_verified", "unsupported"] },
+    "capabilityState": { "enum": ["unsupported", "supported", "required", "unknown", "not_verified"] },
+    "providerId": {
+      "type": "string",
+      "description": "Canonical provider id (foreign key to providers.schema.json#/$defs/provider.id).",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
+    "priceTier": {
+      "type": "object",
+      "description": "One token-count price tier. Single definition shared by ModelEntry.tiers and CostPerMillion.tiers.",
+      "additionalProperties": false,
+      "required": ["above_input_tokens", "input", "output"],
+      "properties": {
+        "above_input_tokens": { "type": "integer", "minimum": 0 },
+        "input": { "$ref": "#/$defs/nonNegativeNumber" },
+        "output": { "$ref": "#/$defs/nonNegativeNumber" },
+        "cache_read": { "$ref": "#/$defs/nonNegativeNumber" },
+        "cache_write": { "$ref": "#/$defs/nonNegativeNumber" }
+      }
+    },
     "model": {
       "type": "object",
       "additionalProperties": false,
@@ -43,7 +62,7 @@
           "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:-]+$",
           "description": "Unique identity: <provider>/<model>[:free]."
         },
-        "provider": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "provider": { "$ref": "#/$defs/providerId" },
         "upstream_name": { "type": "string", "minLength": 1 },
         "display_name": { "type": "string", "minLength": 1 },
         "context_window": { "type": "integer", "minimum": 0 },
@@ -52,33 +71,19 @@
         "enabled": { "type": "boolean" },
         "cost_per_million": { "$ref": "#/$defs/cost" },
         "capabilities": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "text_input": { "$ref": "#/$defs/capabilityState" },
-              "tool_calling": { "$ref": "#/$defs/capabilityState" },
-              "streaming": { "$ref": "#/$defs/capabilityState" },
-              "reasoning": { "$ref": "#/$defs/capabilityState" }
-            }
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "text_input": { "$ref": "#/$defs/capabilityState" },
+            "tool_calling": { "$ref": "#/$defs/capabilityState" },
+            "streaming": { "$ref": "#/$defs/capabilityState" },
+            "vision": { "$ref": "#/$defs/capabilityState" },
+            "reasoning": { "$ref": "#/$defs/capabilityState" }
           }
         },
         "tiers": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["above_input_tokens", "input", "output"],
-            "properties": {
-              "above_input_tokens": { "type": "integer", "minimum": 0 },
-              "input": { "$ref": "#/$defs/nonNegativeNumber" },
-              "output": { "$ref": "#/$defs/nonNegativeNumber" },
-              "cache_read": { "$ref": "#/$defs/nonNegativeNumber" },
-              "cache_write": { "$ref": "#/$defs/nonNegativeNumber" }
-            }
-          }
+          "items": { "$ref": "#/$defs/priceTier" }
         }
       }
     },
@@ -90,7 +95,11 @@
         "input": { "$ref": "#/$defs/nonNegativeNumber" },
         "output": { "$ref": "#/$defs/nonNegativeNumber" },
         "cache_read": { "$ref": "#/$defs/nonNegativeNumber" },
-        "cache_write": { "$ref": "#/$defs/nonNegativeNumber" }
+        "cache_write": { "$ref": "#/$defs/nonNegativeNumber" },
+        "tiers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/priceTier" }
+        }
       }
     }
   }

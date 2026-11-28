@@ -3,9 +3,10 @@
   "$id": "https://phoenix.local/schema/operator.schema.json",
   "title": "Phoenix operator selections (operator.toml / models.example.toml)",
   "description": "JSON Schema 2020-12 for the parsed TOML. Operator config selects and caps; it never defines models, prices, endpoints or secret values.",
+  "$comment": "Field vocabulary is owned by crates/contracts/phoenix-model-config/src/schema.rs (OperatorConfig / Defaults / Budget / Profile / Cap). The canonical providerId pattern below is mirrored byte-for-byte by models.schema.json and providers.schema.json.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "profile", "defaults", "profiles"],
+  "required": ["schema_version", "profile", "defaults"],
   "properties": {
     "schema_version": { "const": 1 },
     "profile": { "type": "string", "minLength": 1 },
@@ -17,12 +18,17 @@
     }
   },
   "$defs": {
+    "providerId": {
+      "type": "string",
+      "description": "Canonical provider id (foreign key to providers.schema.json#/$defs/provider.id).",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["default_provider", "timeout_ms", "max_retries", "retry_base_delay_ms", "retry_max_delay_ms", "budget"],
+      "required": ["default_provider"],
       "properties": {
-        "default_provider": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "default_provider": { "$ref": "#/$defs/providerId" },
         "timeout_ms": { "type": "integer", "minimum": 1 },
         "max_retries": { "type": "integer", "minimum": 0 },
         "retry_base_delay_ms": { "type": "integer", "minimum": 0 },
@@ -33,7 +39,7 @@
     "budget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["max_total_tokens", "max_cost_usd", "max_steps", "max_tool_calls", "max_wall_clock_secs"],
+      "description": "All limits are optional in the Rust type (Budget fields use #[serde(default)]).",
       "properties": {
         "max_total_tokens": { "type": "integer", "minimum": 1 },
         "max_cost_usd": { "type": "number", "minimum": 0 },
@@ -62,11 +68,12 @@
       "required": ["canonical_id"],
       "properties": {
         "canonical_id": { "type": "string", "minLength": 1 },
-        "provider": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "provider": { "$ref": "#/$defs/providerId" },
         "max_output_tokens_cap": { "type": "integer", "minimum": 1 },
+        "context_window_cap": { "type": "integer", "minimum": 1 },
         "tags": { "type": "array", "items": { "type": "string" } }
       },
-      "description": "Pointer plus operator cap only. Authoritative context_window/max_output_tokens and prices are forbidden here."
+      "description": "Pointer plus operator caps only (Rust Cap). Authoritative context_window/max_output_tokens and prices are forbidden here."
     }
   }
 }
