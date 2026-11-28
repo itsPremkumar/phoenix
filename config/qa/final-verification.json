@@ -1,7 +1,7 @@
 {
   "generated_utc": "2026-11-28T06:57:20.7749225Z",
   "scope": "Final verification of the non-Rust layers. Verify-only: no cargo run, no source edits, no commits. Only this report file was authored by the verifier.",
-  "working_directory": "C:\\Users\\PREM KUMAR\\Videos\\phoenix",
+  "working_directory": "<workspace-root>",
   "results": {
     "frontend_tsc": {
       "command": "pnpm -C frontend exec tsc --noEmit",
