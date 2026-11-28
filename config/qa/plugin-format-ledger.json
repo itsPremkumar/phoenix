@@ -1,14 +1,14 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-format.ps1",
-    "generated_utc":  "2026-11-28T02:47:38.9168129Z",
+    "generated_utc":  "2026-11-28T06:03:17.6024064Z",
     "method":  "Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry",
     "baseline":  "config/qa/plugin-format-ledger.json",
     "summary":  {
-                    "rust_files_scanned":  2202,
+                    "rust_files_scanned":  2213,
                     "plugin_definitions":  85,
                     "snapshot_items":  160,
-                    "baseline_items":  0,
+                    "baseline_items":  160,
                     "removed_items":  0,
                     "failures":  0
                 },

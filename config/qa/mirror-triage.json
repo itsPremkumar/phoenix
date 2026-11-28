@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  2,
     "checker":  "scripts/qa-mirror-manifest.ps1",
-    "generated_utc":  "2026-11-28T04:54:08.6404874Z",
+    "generated_utc":  "2026-11-28T06:04:55.5520241Z",
     "informational":  true,
     "non_destructive":  true,
     "method":  "SHA-256 per tests/cfg file; header source resolved; #[test] attributes and test fn names extracted; wired corpus = source-inline #[cfg(test)] + #[path] + [[test]] targets; M5 from endpoint-drift allowlist regexes; precedence M5 \u003e M4 \u003e M1 \u003e M2 \u003e M3",
@@ -23,7 +23,7 @@
                     "at_risk_mirrors":  10,
                     "cargo_test_paths":  4,
                     "path_attributes":  78,
-                    "wired_test_names":  9626,
+                    "wired_test_names":  9639,
                     "drift_allowlist_patterns":  74,
                     "triage_counts":  {
                                           "M1":  480,

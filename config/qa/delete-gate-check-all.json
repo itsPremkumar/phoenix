@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-delete-gate.ps1 -CheckAll",
-    "generated_utc":  "2026-11-28T02:46:44.3804005Z",
+    "generated_utc":  "2026-11-28T06:02:23.7396136Z",
     "candidates":  0,
     "failed_candidates":  0,
     "results":  [

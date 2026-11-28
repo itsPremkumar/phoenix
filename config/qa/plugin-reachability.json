@@ -1,10 +1,10 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-11-27T20:31:13.8282239Z",
-    "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate",
+    "generated_utc":  "2026-11-28T06:14:33.8750918Z",
+    "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage",
     "summary":  {
-                    "rust_files_scanned":  2190,
+                    "rust_files_scanned":  2213,
                     "plugin_definitions":  85,
                     "registered_plugins":  18,
                     "reachable_plugins":  13,
@@ -110,6 +110,186 @@
                                           "crates/hosts/phoenix-host-composition/src/lib.rs:1614",
                                           "crates/hosts/phoenix-host-composition/src/lib.rs:1631"
                                       ],
+    "governance":  {
+                       "classifications":  {
+                                               "reachable":  {
+                                                                 "count":  13,
+                                                                 "blocking":  false,
+                                                                 "disposition":  "explicit non-self consumer found; passes"
+                                                             },
+                                               "family_template":  {
+                                                                       "count":  3,
+                                                                       "blocking":  false,
+                                                                       "disposition":  "placeholder id mounted dynamically; triage with evidence, non-blocking"
+                                                                   },
+                                               "library_only":  {
+                                                                    "count":  57,
+                                                                    "blocking":  false,
+                                                                    "disposition":  "library crate imported elsewhere, never mounted; non-blocking with evidence"
+                                                                },
+                                               "unconsumed":  {
+                                                                  "count":  12,
+                                                                  "blocking":  true,
+                                                                  "disposition":  "registered_unconsumed + unwired_unconsumed; blocking until wired or DELETE GATE"
+                                                              }
+                                           },
+                       "unresolved_sites":  [
+                                                {
+                                                    "site":  "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:757",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:981",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1030",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1034",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1037",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1059",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1094",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1111",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1203",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1614",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                },
+                                                {
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1631",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
+                                                }
+                                            ],
+                       "waiver_registry":  {
+                                               "path":  "config/qa/registration-waivers.json",
+                                               "present":  true,
+                                               "parse_error":  null,
+                                               "required_fields":  [
+                                                                       "site",
+                                                                       "reason",
+                                                                       "dynamic_factory_evidence",
+                                                                       "runtime_smoke",
+                                                                       "expires"
+                                                                   ],
+                                               "waivers":  [
+
+                                                           ],
+                                               "duplicate_sites":  [
+
+                                                                   ],
+                                               "active":  0,
+                                               "expired":  0,
+                                               "invalid":  0
+                                           },
+                       "gate_policy":  "Report-only triage: waivers carry evidence and expiry; they never suppress an unconsumed plugin or an unresolved registration site."
+                   },
     "plugins":  [
                     {
                         "id":  "phoenix.verifier.acceptance",
@@ -140,7 +320,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  17
+                        "library_evidence":  19
                     },
                     {
                         "id":  "phoenix.agent_eye",
@@ -264,7 +444,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  5
+                        "library_evidence":  6
                     },
                     {
                         "id":  "phoenix.observability.audit",
@@ -886,13 +1066,13 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  776
+                                              "line":  789
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api-kernel/src/lib.rs",
-                                              "line":  764
+                                              "line":  769
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1369,7 +1549,7 @@
                     {
                         "id":  "phoenix.kanban.core",
                         "type":  "KanbanPlugin",
-                        "definition":  "crates/plugins/work/phoenix-kanban/src/lib.rs:434",
+                        "definition":  "crates/plugins/work/phoenix-kanban/src/lib.rs:444",
                         "registered_at":  [
 
                                           ],
@@ -1844,7 +2024,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.proactive.core",
                                               "path":  "frontend/src/components/sections/ProactiveSection.tsx",
-                                              "line":  393
+                                              "line":  394
                                           }
                                       ],
                         "consumer_count":  2,
@@ -2018,7 +2198,7 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  114
+                        "library_evidence":  113
                     },
                     {
                         "id":  "phoenix.session.format",

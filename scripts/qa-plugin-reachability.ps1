@@ -151,7 +151,13 @@ foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) 
     foreach ($dir in @((Join-Path $Root 'frontend/src'), (Join-Path $Root 'config'))) {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $pattern) {
+            # All generated QA ledgers/reports under config/qa list plugin ids
+            # by construction (reachability, plugin-format, mirror triage,
+            # delete-gate, status). None is a real code/UI call site; counting
+            # any of them makes the gate self-fulfilling.
+            $relCandidate = Get-RelativePath $file.FullName
             if ([System.IO.Path]::GetFullPath($file.FullName) -eq $reportFull) { continue }
+            if ($relCandidate -like 'config/qa/*.json') { continue }
             $callSiteSources += [pscustomobject]@{
                 Rel  = Get-RelativePath $file.FullName
                 Full = $file.FullName
