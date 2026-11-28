@@ -1,15 +1,25 @@
-//! `phoenix config models ...` — additive Wave 1 operator surface for the
-//! editable runtime model configuration (architecture plan §11).
+//! `phoenix config models ...` — operator surface for the editable runtime
+//! model configuration (architecture plan §11).
 //!
-//! Operations that need a running host are explicit stubs: they report
-//! `SKIP — not yet wired` instead of inventing a second loader or pretending
-//! to talk to a service that composition has only just started publishing.
-//! `validate` and `build` delegate to the checked-in deterministic generator
-//! script when it (and `node`) are available.
+//! There is exactly one TOML parser in this command: the checked-in generator
+//! script `scripts/generate-model-config.mjs`. This module asks `node` for a
+//! JSON projection of the three authority files (models, providers, operator)
+//! and never parses TOML itself. `validate` and `build` keep delegating to the
+//! same scripts, unchanged from Wave 1.
+//!
+//! Host-facing operations (`status`, `reload`) use a bounded, synchronous HTTP
+//! request against the running host. When no host answers they say so plainly
+//! and fall back to local file inspection; they never claim a live service.
 
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
 use crate::cli::{
     ConfigModelsArgs, ConfigModelsBuildArgs, ConfigModelsJsonArgs, ConfigModelsListArgs,
@@ -19,6 +29,20 @@ use crate::cli::{
 
 const CHECK_SCRIPT: &str = "scripts/check-model-config.mjs";
 const GENERATOR: &str = "scripts/generate-model-config.mjs";
+
+/// SDK-bound namespace published by `phoenix.config.models`, plus the canonical
+/// operator-facing alias documented in the architecture plan.
+const HEALTH_ROUTES: [&str; 2] = [
+    "/api/plugins/phoenix.config.models/v1/health",
+    "/api/config/models",
+];
+const RELOAD_ROUTES: [&str; 2] = [
+    "/api/plugins/phoenix.config.models/v1/reload",
+    "/api/config/models/reload",
+];
+const MODELS_FILE: &str = "config/models.toml";
+const PROVIDERS_FILE: &str = "config/providers.toml";
+const OPERATOR_FILE: &str = "config/operator/models.example.toml";
 
 enum Check {
     Pass(String),
@@ -65,6 +89,34 @@ fn script_path(relative: &str) -> Option<PathBuf> {
         }
         if !dir.pop() {
             return None;
+        }
+    }
+}
+
+/// Root that owns the authority files. An explicit override wins; otherwise we
+/// walk ancestors looking for `config/models.toml` (same shape as the generator
+/// script's own root discovery).
+fn authority_root() -> PathBuf {
+    if let Ok(root) = std::env::var("PHOENIX_MODEL_CONFIG_ROOT") {
+        if !root.trim().is_empty() {
+            return PathBuf::from(root);
+        }
+    }
+    if let Ok(dir) = std::env::var("PHOENIX_CONFIG_DIR") {
+        let dir = PathBuf::from(dir);
+        if dir.join("models.toml").is_file() {
+            if let Some(parent) = dir.parent() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    loop {
+        if dir.join(MODELS_FILE).is_file() {
+            return dir;
+        }
+        if !dir.pop() {
+            return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         }
     }
 }
@@ -154,39 +206,1055 @@ fn build(args: ConfigModelsBuildArgs) -> Result<i32> {
     Ok(code)
 }
 
-fn not_wired(operation: &str, detail: &str) -> Result<i32> {
-    println!("Phoenix model config: {operation}");
-    println!("  [SKIP] {detail} — not yet wired (requires a running host service)");
-    Ok(0)
+// ---------------------------------------------------------------------------
+// One projection of the authority files (parsed by the generator script).
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+struct Cost {
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct ModelFact {
+    canonical_id: String,
+    provider: String,
+    #[allow(dead_code)]
+    upstream_name: String,
+    display_name: String,
+    context_window: u64,
+    max_output_tokens: u64,
+    enabled: bool,
+    cost_per_million: Cost,
+    #[allow(dead_code)]
+    capabilities: Vec<BTreeMap<String, String>>,
+    #[allow(dead_code)]
+    tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct ProviderFact {
+    id: String,
+    base_url: String,
+    api_key_env: Option<String>,
+    aliases: Vec<String>,
+    #[allow(dead_code)]
+    wire_protocol: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct LocalModel {
+    canonical_id: String,
+    provider: Option<String>,
+    max_output_tokens_cap: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct OperatorProfile {
+    default_model: Option<String>,
+    eval_model: Option<String>,
+    judge_model: Option<String>,
+    local_models: BTreeMap<String, LocalModel>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct FileFact {
+    path: String,
+    bytes: u64,
+    sha256: String,
+    exists: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct ProviderLines {
+    base_url: Option<usize>,
+    api_key_env: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct Catalog {
+    models: Vec<ModelFact>,
+    aliases: BTreeMap<String, String>,
+    providers: Vec<ProviderFact>,
+    profiles: BTreeMap<String, OperatorProfile>,
+    default_profile: String,
+    env_names: Vec<String>,
+    template_env_names: Vec<String>,
+    sources: BTreeMap<String, FileFact>,
+    cache_drift: Vec<String>,
+    manifest_drift: Vec<String>,
+    model_lines: BTreeMap<String, usize>,
+    alias_lines: BTreeMap<String, usize>,
+    provider_lines: BTreeMap<String, ProviderLines>,
+}
+
+/// The projection script. It imports the checked-in generator and uses its
+/// `parseToml`; the only line scans here are for `file:line` provenance.
+const PROJECT_SCRIPT: &str = r###"
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.argv[1];
+const { PATHS, parseToml, sha256Hex, generateModelConfig } =
+  await import(pathToFileURL(process.argv[2]).href);
+const full = (rel) => path.join(root, rel);
+const read = (rel) => fs.readFileSync(full(rel), "utf8");
+const exists = (rel) => fs.existsSync(full(rel));
+
+const modelsText = read(PATHS.models);
+const providersText = read(PATHS.providers);
+const operatorText = exists(PATHS.operator) ? read(PATHS.operator) : "";
+const models = parseToml(modelsText, PATHS.models);
+const providers = parseToml(providersText, PATHS.providers);
+const operator = operatorText ? parseToml(operatorText, PATHS.operator) : {};
+
+const lines = (text) => text.split(/\r?\n/);
+const lineOf = (text, re) => {
+  const found = lines(text).findIndex((line) => re.test(line.replace(/#.*$/, "")));
+  return found >= 0 ? found + 1 : null;
+};
+const quote = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const modelLines = {};
+for (const model of models.models ?? []) {
+  if (typeof model?.canonical_id !== "string") continue;
+  const id = model.canonical_id;
+  modelLines[id] = lineOf(modelsText, new RegExp("^\\s*canonical_id\\s*=\\s*[\"']" + quote(id) + "[\"']"));
+}
+const aliasLines = {};
+for (const alias of Object.keys(models.aliases ?? {})) {
+  aliasLines[alias] = lineOf(modelsText, new RegExp("^\\s*[\"']?" + quote(alias) + "[\"']?\\s*="));
+}
+const providerLines = {};
+let currentBlock = null;
+for (const [index, physical] of lines(providersText).entries()) {
+  const line = physical.replace(/#.*$/, "").trim();
+  if (line === "[[providers]]") { currentBlock = {}; continue; }
+  if (line.startsWith("[")) { currentBlock = null; continue; }
+  if (!currentBlock) continue;
+  const match = line.match(/^([A-Za-z0-9_]+)\s*=\s*(.*)$/);
+  if (!match) continue;
+  currentBlock[match[1]] = index + 1;
+  if (match[1] === "id") {
+    const id = match[2].trim().replace(/^["']|["']$/g, "");
+    if (id) providerLines[id] = currentBlock;
+  }
+}
+
+const profiles = {};
+for (const [name, profile] of Object.entries(operator.profiles ?? {})) {
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) continue;
+  const localModels = {};
+  for (const [localId, model] of Object.entries(profile.models ?? {})) {
+    if (!model || typeof model !== "object") continue;
+    localModels[localId] = {
+      canonical_id: typeof model.canonical_id === "string" ? model.canonical_id : "",
+      provider: typeof model.provider === "string" ? model.provider : null,
+      max_output_tokens_cap: typeof model.max_output_tokens_cap === "number"
+        ? model.max_output_tokens_cap : null,
+    };
+  }
+  profiles[name] = {
+    default_model: typeof profile.default_model === "string" ? profile.default_model : null,
+    eval_model: typeof profile.eval_model === "string" ? profile.eval_model : null,
+    judge_model: typeof profile.judge_model === "string" ? profile.judge_model : null,
+    local_models: localModels,
+  };
+}
+
+const envNames = [...new Set((providers.providers ?? [])
+  .map((provider) => provider?.api_key_env)
+  .filter((name) => typeof name === "string" && name))];
+// Tracked templates declare NAMES with blank values. Read names only; never
+// read or emit an actual .env value.
+const templateNames = new Set();
+for (const rel of [".env.example", "config/secrets.example.env"]) {
+  if (!exists(rel)) continue;
+  for (const physical of lines(read(rel))) {
+    const line = physical.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = line.match(/^([A-Z][A-Z0-9_]*)\s*=/);
+    if (match) templateNames.add(match[1]);
+  }
+}
+
+const fileFact = (rel) => {
+  if (!exists(rel)) return { path: rel, bytes: 0, sha256: "", exists: false };
+  const bytes = fs.readFileSync(full(rel));
+  return { path: rel, bytes: bytes.length, sha256: sha256Hex(bytes), exists: true };
+};
+const sources = {};
+for (const rel of [PATHS.models, PATHS.providers, PATHS.operator,
+                   PATHS.catalog, PATHS.pricing, PATHS.manifest]) {
+  sources[rel] = fileFact(rel);
+}
+
+const cacheDrift = [];
+try {
+  cacheDrift.push(...generateModelConfig(root, { check: true, quiet: true }).drift);
+} catch (error) {
+  cacheDrift.push("generation failed: " + error.message);
+}
+const manifestDrift = [];
+if (exists(PATHS.manifest)) {
+  let manifest = null;
+  try { manifest = JSON.parse(read(PATHS.manifest).replace(/^\uFEFF/, "")); }
+  catch (error) { manifestDrift.push("invalid manifest JSON: " + error.message); }
+  if (manifest) {
+    for (const [rel, info] of Object.entries(manifest.sources ?? {})) {
+      if (!exists(rel)) { manifestDrift.push(rel + ": source missing"); continue; }
+      const bytes = fs.readFileSync(full(rel));
+      if (bytes.length !== info.bytes || sha256Hex(bytes) !== info.sha256) {
+        manifestDrift.push(rel + ": source hash mismatch");
+      }
+    }
+  }
+}
+
+process.stdout.write(JSON.stringify({
+  models: models.models ?? [],
+  aliases: models.aliases ?? {},
+  providers: providers.providers ?? [],
+  profiles,
+  default_profile: typeof operator.profile === "string" ? operator.profile : "default",
+  env_names: envNames,
+  template_env_names: [...templateNames].sort(),
+  sources,
+  cache_drift: cacheDrift,
+  manifest_drift: manifestDrift,
+  model_lines: modelLines,
+  alias_lines: aliasLines,
+  provider_lines: providerLines,
+}));
+"###;
+
+fn load_catalog() -> Result<Catalog> {
+    let generator = script_path(GENERATOR).context(
+        "scripts/generate-model-config.mjs was not found; run this command from the repository",
+    )?;
+    let output = std::process::Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(PROJECT_SCRIPT)
+        .arg(authority_root())
+        .arg(&generator)
+        .output()
+        .context("node is unavailable; the model configuration projection requires node")?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "model config projection failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&output.stdout).context("invalid model config projection from node")
+}
+
+// ---------------------------------------------------------------------------
+// Pure rendering helpers (also exercised by the fixture tests below).
+// ---------------------------------------------------------------------------
+
+fn money(value: f64) -> String {
+    let rendered = format!("{value:.4}");
+    let trimmed = rendered.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn aliases_for(catalog: &Catalog, canonical_id: &str) -> String {
+    let names: Vec<&str> = catalog
+        .aliases
+        .iter()
+        .filter(|(_, target)| target.as_str() == canonical_id)
+        .map(|(alias, _)| alias.as_str())
+        .collect();
+    if names.is_empty() {
+        "-".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn provider_for<'a>(catalog: &'a Catalog, id_or_alias: &str) -> Option<&'a ProviderFact> {
+    let id = catalog
+        .providers
+        .iter()
+        .find(|provider| provider.aliases.iter().any(|alias| alias == id_or_alias))
+        .map(|provider| provider.id.as_str())
+        .unwrap_or(id_or_alias);
+    catalog.providers.iter().find(|provider| provider.id == id)
+}
+
+fn source_line(label: &str, lines: &BTreeMap<String, usize>, key: &str) -> String {
+    match lines.get(key) {
+        Some(line) => format!("{label}:{line}"),
+        None => format!("{label}:-"),
+    }
+}
+
+fn list_rows(catalog: &Catalog, include_source: bool) -> Vec<Value> {
+    catalog
+        .models
+        .iter()
+        .map(|model| {
+            let aliases = aliases_for(catalog, &model.canonical_id);
+            let mut row = json!({
+                "canonical_id": model.canonical_id,
+                "aliases": aliases,
+                "provider": model.provider,
+                "price_per_million": {
+                    "input": model.cost_per_million.input,
+                    "output": model.cost_per_million.output,
+                    "cache_read": model.cost_per_million.cache_read,
+                    "cache_write": model.cost_per_million.cache_write,
+                },
+                "context_window": model.context_window,
+                "max_output_tokens": model.max_output_tokens,
+                "enabled": model.enabled,
+            });
+            if include_source {
+                row["source"] = json!(source_line(
+                    MODELS_FILE,
+                    &catalog.model_lines,
+                    &model.canonical_id
+                ));
+                row["alias_sources"] = json!(
+                    catalog
+                        .aliases
+                        .iter()
+                        .filter(|(_, target)| target.as_str() == model.canonical_id.as_str())
+                        .map(|(alias, _)| json!({
+                            "alias": alias,
+                            "source": source_line(MODELS_FILE, &catalog.alias_lines, alias),
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
+            row
+        })
+        .collect()
+}
+
+fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool) -> String {
+    if json {
+        return serde_json::to_string_pretty(&json!({
+            "profile": profile,
+            "models": list_rows(catalog, include_source),
+            "alias_count": catalog.aliases.len(),
+        }))
+        .unwrap_or_else(|_| "{}".to_string());
+    }
+    let mut out = format!("Phoenix model configuration (profile: {profile})\n");
+    let id_width = catalog
+        .models
+        .iter()
+        .map(|model| model.canonical_id.len())
+        .max()
+        .unwrap_or(15)
+        .max(15);
+    let alias_width = catalog
+        .models
+        .iter()
+        .map(|model| aliases_for(catalog, &model.canonical_id).len())
+        .max()
+        .unwrap_or(7)
+        .max(7);
+    let provider_width = catalog
+        .providers
+        .iter()
+        .map(|provider| provider.id.len())
+        .max()
+        .unwrap_or(8)
+        .max(8);
+    out.push_str(&format!(
+        "  {:<id_width$}  {:<alias_width$}  {:<provider_width$}  {:<14}  {:<18}",
+        "canonical id",
+        "aliases",
+        "provider",
+        "in/out $/M",
+        "ctx/max",
+        id_width = id_width,
+        alias_width = alias_width,
+        provider_width = provider_width,
+    ));
+    if include_source {
+        out.push_str("  source");
+    }
+    out.push('\n');
+    for model in &catalog.models {
+        let cost = format!(
+            "{}/{}",
+            money(model.cost_per_million.input),
+            money(model.cost_per_million.output)
+        );
+        out.push_str(&format!(
+            "  {:<id_width$}  {:<alias_width$}  {:<provider_width$}  {:<14}  {:<18}",
+            model.canonical_id,
+            aliases_for(catalog, &model.canonical_id),
+            model.provider,
+            cost,
+            format!("{}/{}", model.context_window, model.max_output_tokens),
+            id_width = id_width,
+            alias_width = alias_width,
+            provider_width = provider_width,
+        ));
+        if include_source {
+            out.push_str(&format!(
+                "  {}",
+                source_line(MODELS_FILE, &catalog.model_lines, &model.canonical_id)
+            ));
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "Summary: {} model(s), {} alias(es)\n",
+        catalog.models.len(),
+        catalog.aliases.len()
+    ));
+    out
+}
+
+fn resolve_target<'a>(
+    catalog: &'a Catalog,
+    target: &str,
+) -> Option<(&'a ModelFact, Option<&'a ProviderFact>, Option<&'a String>)> {
+    // A canonical id always wins over an alias of the same spelling.
+    let model = catalog
+        .models
+        .iter()
+        .find(|model| model.canonical_id == target)
+        .or_else(|| {
+            catalog
+                .aliases
+                .get(target)
+                .and_then(|canonical| catalog.models.iter().find(|m| &m.canonical_id == canonical))
+        })?;
+    let alias = catalog
+        .aliases
+        .iter()
+        .find(|(_, canonical)| canonical.as_str() == model.canonical_id.as_str())
+        .map(|(name, _)| name);
+    Some((model, provider_for(catalog, &model.provider), alias))
+}
+
+fn show_text(catalog: &Catalog, target: &str, explain: bool, json: bool) -> Result<String> {
+    let (model, provider, alias) = resolve_target(catalog, target)
+        .with_context(|| format!("`{target}` does not resolve to a configured model or alias"))?;
+    let base_url = provider.map(|provider| provider.base_url.clone());
+    let api_key_env = provider.and_then(|provider| provider.api_key_env.clone());
+    let model_source = source_line(MODELS_FILE, &catalog.model_lines, &model.canonical_id);
+    let alias_source = alias
+        .map(|alias| source_line(MODELS_FILE, &catalog.alias_lines, alias));
+    let provider_source = provider.and_then(|provider| catalog.provider_lines.get(&provider.id));
+    let provider_line = provider_source.and_then(|lines| lines.base_url);
+    let env_line = provider_source.and_then(|lines| lines.api_key_env);
+    let provider_source_text = provider
+        .map(|provider| match provider_line {
+            Some(line) => format!("{PROVIDERS_FILE}:{line}"),
+            None => PROVIDERS_FILE.to_string(),
+        })
+        .unwrap_or_default();
+    let env_source_text = match env_line {
+        Some(line) => format!("{PROVIDERS_FILE}:{line}"),
+        None => PROVIDERS_FILE.to_string(),
+    };
+
+    if json {
+        return Ok(serde_json::to_string_pretty(&json!({
+            "target": target,
+            "canonical_id": model.canonical_id,
+            "aliases": aliases_for(catalog, &model.canonical_id),
+            "provider": model.provider,
+            "base_url": base_url,
+            "api_key_env": api_key_env,
+            "price_per_million": model.cost_per_million,
+            "context_window": model.context_window,
+            "max_output_tokens": model.max_output_tokens,
+            "source": {
+                "model": model_source,
+                "alias": alias_source,
+                "provider": provider_source_text,
+                "api_key_env": env_source_text,
+            },
+        }))
+        .unwrap_or_else(|_| "{}".to_string()));
+    }
+
+    let mut out = format!("Phoenix model config: {}\n", if explain { "explain" } else { "show" });
+    out.push_str(&format!("Resolution trace for \"{target}\":\n"));
+    if let Some(alias) = alias {
+        out.push_str(&format!(
+            "  1. input \"{target}\" -> alias in {}\n",
+            alias_source.unwrap_or_else(|| MODELS_FILE.to_string())
+        ));
+        out.push_str(&format!(
+            "  2. alias \"{alias}\" -> canonical id \"{}\"\n",
+            model.canonical_id
+        ));
+        out.push_str(&format!(
+            "  3. model \"{}\" -> provider \"{}\" ({})\n",
+            model.canonical_id, model.provider, model_source
+        ));
+    } else {
+        out.push_str(&format!(
+            "  1. input \"{target}\" -> canonical id \"{}\" ({})\n",
+            model.canonical_id, model_source
+        ));
+        out.push_str(&format!(
+            "  2. model \"{}\" -> provider \"{}\"\n",
+            model.canonical_id, model.provider
+        ));
+    }
+    match provider {
+        Some(provider) => {
+            out.push_str(&format!(
+                "  {}. provider \"{}\" -> base_url \"{}\" ({})\n",
+                if alias.is_some() { 4 } else { 3 },
+                provider.id,
+                provider.base_url,
+                provider_source_text
+            ));
+            match &provider.api_key_env {
+                Some(name) => out.push_str(&format!(
+                    "  {}. provider \"{}\" -> api_key_env \"{}\" ({}) — NAME only, value never read\n",
+                    if alias.is_some() { 5 } else { 4 },
+                    provider.id,
+                    name,
+                    env_source_text
+                )),
+                None => out.push_str(&format!(
+                    "  {}. provider \"{}\" -> keyless (no api_key_env)\n",
+                    if alias.is_some() { 5 } else { 4 },
+                    provider.id
+                )),
+            }
+        }
+        None => out.push_str(&format!(
+            "  {}. provider \"{}\" is not declared in {}\n",
+            if alias.is_some() { 4 } else { 3 },
+            model.provider,
+            PROVIDERS_FILE
+        )),
+    }
+    out.push_str(&format!(
+        "  resolved: {} ({} in / {} out $/M; ctx {} / max {})\n",
+        model.canonical_id,
+        money(model.cost_per_million.input),
+        money(model.cost_per_million.output),
+        model.context_window,
+        model.max_output_tokens
+    ));
+    if explain {
+        out.push_str(&format!(
+            "  aliases: {}\n  upstream_name: {}\n  display_name: {}\n",
+            aliases_for(catalog, &model.canonical_id),
+            model.upstream_name,
+            model.display_name
+        ));
+        if let Some(profile) = catalog.profiles.get(&catalog.default_profile) {
+            out.push_str(&format!(
+                "  default profile \"{}\": default_model={}, eval_model={}, judge_model={}\n",
+                catalog.default_profile,
+                profile.default_model.as_deref().unwrap_or("-"),
+                profile.eval_model.as_deref().unwrap_or("-"),
+                profile.judge_model.as_deref().unwrap_or("-"),
+            ));
+        }
+    }
+    Ok(out)
 }
 
 fn list(args: ConfigModelsListArgs) -> Result<i32> {
-    let detail = format!(
-        "list (profile={}, json={}, source={})",
-        args.profile.as_deref().unwrap_or("default"),
-        args.json,
-        args.source
-    );
-    not_wired("list", &detail)
+    let profile = args
+        .profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("default")
+        .to_string();
+    let catalog = load_catalog()?;
+    print!("{}", list_text(&catalog, &profile, args.json, args.source));
+    Ok(0)
 }
 
 fn show(args: ConfigModelsTargetArgs, operation: &str) -> Result<i32> {
-    not_wired(
-        operation,
-        &format!("{} (json={})", args.target, args.json),
-    )
+    let catalog = load_catalog()?;
+    let explain = operation == "explain";
+    match show_text(&catalog, &args.target, explain, args.json) {
+        Ok(rendered) => {
+            print!("{rendered}");
+            Ok(0)
+        }
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            Ok(1)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bounded synchronous HTTP: the CLI is called from an async command worker, so
+// it cannot start (or block inside) a tokio runtime here.
+// ---------------------------------------------------------------------------
+
+fn decode_chunked(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    loop {
+        let Some(end) = rest.windows(2).position(|pair| pair == b"\r\n") else {
+            break;
+        };
+        let size_text = String::from_utf8_lossy(&rest[..end]);
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("0").trim(), 16)
+            .unwrap_or(0);
+        if size == 0 {
+            break;
+        }
+        let start = end + 2;
+        if rest.len() < start + size + 2 {
+            break;
+        }
+        out.extend_from_slice(&rest[start..start + size]);
+        rest = &rest[start + size + 2..];
+    }
+    out
+}
+
+fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option<(u16, Value)> {
+    let host = phoenix_config::ports::host();
+    let host = if host == "0.0.0.0" || host == "::" {
+        "127.0.0.1"
+    } else {
+        host
+    };
+    let authority = format!("{host}:{}", phoenix_config::ports::phoenix_port());
+    let address = authority.parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    let request = format!(
+        "{method} {route} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    stream.flush().ok()?;
+    let mut raw = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buffer[..n]),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                break;
+            }
+            Err(_) => return None,
+        }
+    }
+    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())?;
+    let mut payload = &raw[split + 4..];
+    if head
+        .lines()
+        .skip(1)
+        .any(|line| line.to_ascii_lowercase().contains("transfer-encoding: chunked"))
+    {
+        let decoded = decode_chunked(payload);
+        // Keep the decoded bytes alive for the borrow below.
+        return serde_json::from_slice(&decoded)
+            .ok()
+            .map(|value| (status, value));
+    }
+    if let Some(start) = payload.iter().position(|byte| *byte != b' ' && *byte != b'\r' && *byte != b'\n') {
+        payload = &payload[start..];
+    }
+    let value = serde_json::from_slice(payload).ok()?;
+    Some((status, value))
+}
+
+/// Look for a scalar field by any of its known names, including one level of
+/// nesting (hosts may wrap the report in a `model_config` object).
+fn field_text(value: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(text) = value.get(*key).and_then(Value::as_str) {
+            return Some(text.to_string());
+        }
+    }
+    for nested in value.as_object()?.values() {
+        if nested.is_object() {
+            if let Some(text) = field_text(nested, keys) {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn field_u64(value: &Value, keys: &[&str]) -> Option<u64> {
+    for key in keys {
+        if let Some(number) = value.get(*key).and_then(Value::as_u64) {
+            return Some(number);
+        }
+    }
+    for nested in value.as_object()?.values() {
+        if nested.is_object() {
+            if let Some(number) = field_u64(nested, keys) {
+                return Some(number);
+            }
+        }
+    }
+    None
+}
+
+fn host_report() -> Option<(String, Value)> {
+    for route in HEALTH_ROUTES {
+        if let Some((status, value)) = http_json("GET", route, "", Duration::from_millis(900)) {
+            if (200..300).contains(&status) && value.is_object() {
+                return Some((route.to_string(), value));
+            }
+        }
+    }
+    None
+}
+
+fn status_label(status: &str) -> String {
+    match status.to_ascii_lowercase().as_str() {
+        "applied" | "ok" | "healthy" => "Applied".to_string(),
+        "rejected" | "error" => "Rejected".to_string(),
+        "degraded" => "Degraded (last-good still applied)".to_string(),
+        "no_config" | "noconfig" => "NoConfig".to_string(),
+        other => other.to_string(),
+    }
 }
 
 fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
-    not_wired("status", &format!("json={}", args.json))
+    let base = phoenix_config::ports::phoenix_base_url();
+    match host_report() {
+        Some((route, report)) => {
+            let status = field_text(&report, &["status", "state", "health", "load_status"])
+                .unwrap_or_else(|| "unknown".to_string());
+            let generation = field_u64(&report, &["generation", "config_generation"]);
+            let sha = field_text(&report, &["sha256", "hash", "source_sha256", "config_sha256"]);
+            let last_good = field_u64(&report, &["last_good_generation", "last_good"]);
+            let last_error = field_text(&report, &["last_error", "error", "last_rejection"]);
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "live": true,
+                        "base_url": base,
+                        "route": route,
+                        "status": status_label(&status),
+                        "generation": generation,
+                        "sha256": sha,
+                        "last_good_generation": last_good,
+                        "last_error": last_error,
+                    }))
+                    .unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                println!("Phoenix model config: status");
+                println!("  live host: {base} ({route})");
+                println!("  status: {}", status_label(&status));
+                println!("  generation: {}", generation.map_or_else(|| "n/a".to_string(), |g| g.to_string()));
+                println!("  sha256: {}", sha.unwrap_or_else(|| "n/a".to_string()));
+                println!(
+                    "  last good generation: {}",
+                    last_good.map_or_else(|| "n/a".to_string(), |g| g.to_string())
+                );
+                println!("  last error: {}", last_error.unwrap_or_else(|| "none".to_string()));
+            }
+            Ok(if status.eq_ignore_ascii_case("rejected") { 1 } else { 0 })
+        }
+        None => {
+            println!("Phoenix model config: status");
+            println!("  [INFO] no running host at {base}; local files only (no service is claimed live)");
+            let catalog = load_catalog().ok();
+            let mut counts = (0usize, 0usize, 0usize);
+            if let Some(catalog) = catalog.as_ref() {
+                for rel in [MODELS_FILE, PROVIDERS_FILE, OPERATOR_FILE] {
+                    match catalog.sources.get(rel) {
+                        Some(file) if file.exists => record(
+                            rel,
+                            Check::Pass(format!("{} bytes, sha256 {}", file.bytes, file.sha256)),
+                            &mut counts,
+                        ),
+                        _ => record(rel, Check::Fail("file not found".into()), &mut counts),
+                    }
+                }
+                if catalog.cache_drift.is_empty() && catalog.manifest_drift.is_empty() {
+                    record("generated cache", Check::Pass("fresh".into()), &mut counts);
+                } else {
+                    for drift in catalog.cache_drift.iter().chain(catalog.manifest_drift.iter()) {
+                        record("generated cache", Check::Fail(drift.clone()), &mut counts);
+                    }
+                }
+                record(
+                    "live generation",
+                    Check::Skip("requires a running host".into()),
+                    &mut counts,
+                );
+            } else {
+                record(
+                    "authority files",
+                    Check::Skip("could not project local files (node unavailable)".into()),
+                    &mut counts,
+                );
+            }
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "live": false,
+                        "base_url": base,
+                        "note": "no host; validated locally only",
+                    }))
+                    .unwrap_or_else(|_| "{}".to_string())
+                );
+            }
+            println!(
+                "Summary: {} passed, {} failed, {} skipped (local files only)",
+                counts.0, counts.1, counts.2
+            );
+            Ok(if counts.1 == 0 { 0 } else { 1 })
+        }
+    }
 }
 
 fn reload(args: ConfigModelsReloadArgs) -> Result<i32> {
-    not_wired("reload", &format!("wait_ms={}", args.wait_ms))
+    let base = phoenix_config::ports::phoenix_base_url();
+    let body = r#"{"dry_run":false}"#;
+    let timeout = Duration::from_millis(args.wait_ms.max(1));
+    for route in RELOAD_ROUTES {
+        if let Some((status, value)) = http_json("POST", route, body, timeout) {
+            if (200..300).contains(&status) {
+                // Print selected fields only: the response may carry config data.
+                let accepted = field_text(&value, &["status", "state"]);
+                let generation = field_u64(&value, &["generation", "config_generation"]);
+                println!("Phoenix model config: reload");
+                println!("  live host: {base} ({route}) — HTTP {status}");
+                if let Some(accepted) = accepted {
+                    println!("  status: {}", status_label(&accepted));
+                }
+                if let Some(generation) = generation {
+                    println!("  generation: {generation}");
+                }
+                return Ok(0);
+            }
+        }
+    }
+    println!("Phoenix model config: reload");
+    println!("  [INFO] no running host at {base}; validating local authority files instead");
+    let mut counts = (0usize, 0usize, 0usize);
+    let code = delegate(CHECK_SCRIPT, &[], &mut counts)?;
+    println!("  [INFO] no host; validated locally only");
+    println!(
+        "Summary: {} passed, {} failed, {} skipped",
+        counts.0, counts.1, counts.2
+    );
+    Ok(code)
 }
 
 fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
-    not_wired("doctor", &format!("json={}", args.json))
+    let catalog = load_catalog()?;
+    let mut counts = (0usize, 0usize, 0usize);
+    let mut json_rows: Vec<Value> = Vec::new();
+    let mut add = |label: &str, result: Check, json_rows: &mut Vec<Value>| {
+        let row = match &result {
+            Check::Pass(detail) => json!({"check": label, "status": "pass", "detail": detail}),
+            Check::Fail(detail) => json!({"check": label, "status": "fail", "detail": detail}),
+            Check::Skip(detail) => json!({"check": label, "status": "skip", "detail": detail}),
+        };
+        json_rows.push(row);
+        record(label, result, &mut counts);
+    };
+
+    // 1. Env NAME presence. Values are never read or printed.
+    for name in &catalog.env_names {
+        let present = std::env::var_os(name).is_some();
+        let users: Vec<&str> = catalog
+            .providers
+            .iter()
+            .filter(|provider| provider.api_key_env.as_deref() == Some(name.as_str()))
+            .map(|provider| provider.id.as_str())
+            .collect();
+        add(
+            &format!("env NAME {name}"),
+            if present {
+                Check::Pass(format!("set in process environment (used by {})", users.join(", ")))
+            } else {
+                Check::Fail(format!("not set in process environment (used by {})", users.join(", ")))
+            },
+            &mut json_rows,
+        );
+    }
+
+    // 2. Drift between tracked templates and local config, by NAME only.
+    let templates: std::collections::BTreeSet<&str> = catalog
+        .template_env_names
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let missing: Vec<&str> = catalog
+        .env_names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !templates.contains(name))
+        .collect();
+    if missing.is_empty() {
+        add(
+            "env template drift",
+            Check::Pass("every required env NAME is declared in a tracked template".into()),
+            &mut json_rows,
+        );
+    } else {
+        add(
+            "env template drift",
+            Check::Fail(format!("missing from tracked templates: {}", missing.join(", "))),
+            &mut json_rows,
+        );
+    }
+
+    // 3. Generated cache freshness.
+    let mut drift = catalog.cache_drift.clone();
+    drift.extend(catalog.manifest_drift.iter().cloned());
+    if drift.is_empty() {
+        add(
+            "generated cache",
+            Check::Pass("catalog, pricing and manifest match the authorities".into()),
+            &mut json_rows,
+        );
+    } else {
+        for line in drift {
+            add("generated cache", Check::Fail(line), &mut json_rows);
+        }
+    }
+
+    // 4. Aliases and capability caps.
+    let canonical: std::collections::BTreeSet<&str> = catalog
+        .models
+        .iter()
+        .map(|model| model.canonical_id.as_str())
+        .collect();
+    let provider_ids: std::collections::BTreeSet<&str> = catalog
+        .providers
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect();
+    for (alias, target) in &catalog.aliases {
+        let detail = if !canonical.contains(target.as_str()) {
+            Check::Fail(format!("alias {alias} -> unknown canonical id {target}"))
+        } else if canonical.contains(alias.as_str()) || provider_ids.contains(alias.as_str()) {
+            Check::Fail(format!("alias {alias} collides with a canonical id or provider id"))
+        } else {
+            Check::Pass(format!("{alias} -> {target}"))
+        };
+        add(&format!("alias {alias}"), detail, &mut json_rows);
+    }
+    for (name, profile) in &catalog.profiles {
+        for field in ["default_model", "eval_model", "judge_model"] {
+            let value = match field {
+                "default_model" => profile.default_model.as_deref(),
+                "eval_model" => profile.eval_model.as_deref(),
+                "judge_model" => profile.judge_model.as_deref(),
+                _ => None,
+            };
+            if let Some(value) = value {
+                let local = profile.local_models.contains_key(value);
+                let resolves = canonical.contains(value) || catalog.aliases.contains_key(value) || local;
+                add(
+                    &format!("profile {name}.{field}"),
+                    if resolves {
+                        Check::Pass(format!("{value} resolves inside the profile"))
+                    } else {
+                        Check::Fail(format!("{value} does not resolve inside the profile"))
+                    },
+                    &mut json_rows,
+                );
+            }
+        }
+        for (local_id, model) in &profile.local_models {
+            let detail = match catalog
+                .models
+                .iter()
+                .find(|candidate| candidate.canonical_id == model.canonical_id)
+            {
+                None => Check::Fail(format!(
+                    "profile {name}.{local_id} -> unknown canonical id {}",
+                    model.canonical_id
+                )),
+                Some(canonical_model) => {
+                    let provider_ok = model
+                        .provider
+                        .as_deref()
+                        .map(|provider| provider_ids.contains(provider))
+                        .unwrap_or(true);
+                    let cap_ok = model
+                        .max_output_tokens_cap
+                        .map(|cap| cap <= canonical_model.max_output_tokens)
+                        .unwrap_or(true);
+                    if !provider_ok {
+                        Check::Fail(format!(
+                            "profile {name}.{local_id} references an unknown provider"
+                        ))
+                    } else if !cap_ok {
+                        Check::Fail(format!(
+                            "profile {name}.{local_id} cap {} exceeds canonical {}",
+                            model.max_output_tokens_cap.unwrap_or_default(),
+                            canonical_model.max_output_tokens
+                        ))
+                    } else {
+                        Check::Pass(format!(
+                            "{} cap {} <= {}",
+                            local_id,
+                            model
+                                .max_output_tokens_cap
+                                .map_or_else(|| "n/a".to_string(), |cap| cap.to_string()),
+                            canonical_model.max_output_tokens
+                        ))
+                    }
+                }
+            };
+            add(&format!("profile {name}.models.{local_id}"), detail, &mut json_rows);
+        }
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "passed": counts.0,
+                "failed": counts.1,
+                "skipped": counts.2,
+                "checks": json_rows,
+            }))
+            .unwrap_or_else(|_| "{}".to_string())
+        );
+    }
+    println!(
+        "Summary: {} passed, {} failed, {} skipped",
+        counts.0, counts.1, counts.2
+    );
+    Ok(if counts.1 == 0 { 0 } else { 1 })
 }
 
 #[cfg(test)]
@@ -204,6 +1272,48 @@ mod tests {
             },
             _ => panic!("expected `phoenix config`"),
         }
+    }
+
+    /// A small authority projection in the exact shape emitted by the node
+    /// script. Tests stay hermetic: no node process and no live config edits.
+    const FIXTURE: &str = r#"{
+        "models": [{
+            "canonical_id": "openai/gpt-4o-mini",
+            "provider": "openrouter",
+            "upstream_name": "openai/gpt-4o-mini",
+            "display_name": "GPT-4o mini",
+            "context_window": 128000,
+            "max_output_tokens": 16384,
+            "enabled": true,
+            "cost_per_million": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0.0},
+            "capabilities": [{"text_input": "supported"}],
+            "tags": ["chat", "vision"]
+        }],
+        "aliases": {"chat": "openai/gpt-4o-mini"},
+        "providers": [{
+            "id": "openrouter",
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key_env": "OPENROUTER_API_KEY",
+            "aliases": ["or"],
+            "wire_protocol": "openai_compatible"
+        }],
+        "profiles": {"default": {"default_model": "chat", "eval_model": "chat", "judge_model": "chat",
+            "local_models": {"fast": {"canonical_id": "openai/gpt-4o-mini", "provider": "openrouter",
+                "max_output_tokens_cap": 512}}}},
+        "default_profile": "default",
+        "env_names": ["OPENROUTER_API_KEY"],
+        "template_env_names": ["OPENROUTER_API_KEY"],
+        "sources": {"config/models.toml": {"path": "config/models.toml", "bytes": 100,
+            "sha256": "abc", "exists": true}},
+        "cache_drift": [],
+        "manifest_drift": [],
+        "model_lines": {"openai/gpt-4o-mini": 129},
+        "alias_lines": {"chat": 216},
+        "provider_lines": {"openrouter": {"base_url": 20, "api_key_env": 21}}
+    }"#;
+
+    fn fixture() -> Catalog {
+        serde_json::from_str(FIXTURE).expect("fixture must deserialize")
     }
 
     #[test]
@@ -249,7 +1359,12 @@ mod tests {
     #[test]
     fn target_validate_reload_and_build_flags_parse() {
         let args = parse_models(&[
-            "phoenix", "config", "models", "show", "chat", "--json",
+            "phoenix",
+            "config",
+            "models",
+            "show",
+            "chat",
+            "--json",
         ]);
         match args.command {
             ConfigModelsSubcommand::Show(show) => {
@@ -279,7 +1394,12 @@ mod tests {
         }
 
         let args = parse_models(&[
-            "phoenix", "config", "models", "reload", "--wait-ms", "750",
+            "phoenix",
+            "config",
+            "models",
+            "reload",
+            "--wait-ms",
+            "750",
         ]);
         match args.command {
             ConfigModelsSubcommand::Reload(reload) => assert_eq!(reload.wait_ms, 750),
@@ -300,5 +1420,85 @@ mod tests {
             ConfigModelsSubcommand::Reload(reload) => assert_eq!(reload.wait_ms, 2000),
             _ => panic!("expected reload"),
         }
+    }
+
+    #[test]
+    fn status_and_doctor_json_flags_parse() {
+        let args = parse_models(&["phoenix", "config", "models", "status", "--json"]);
+        match args.command {
+            ConfigModelsSubcommand::Status(status) => assert!(status.json),
+            _ => panic!("expected status"),
+        }
+        let args = parse_models(&["phoenix", "config", "models", "doctor", "--json"]);
+        match args.command {
+            ConfigModelsSubcommand::Doctor(doctor) => assert!(doctor.json),
+            _ => panic!("expected doctor"),
+        }
+        let args = parse_models(&["phoenix", "config", "models", "explain", "chat"]);
+        match args.command {
+            ConfigModelsSubcommand::Explain(target) => assert_eq!(target.target, "chat"),
+            _ => panic!("expected explain"),
+        }
+    }
+
+    #[test]
+    fn list_fixture_renders_ids_aliases_prices_caps_and_provenance() {
+        let rendered = list_text(&fixture(), "default", false, true);
+        assert!(rendered.contains("openai/gpt-4o-mini"));
+        assert!(rendered.contains("chat"));
+        assert!(rendered.contains("openrouter"));
+        assert!(rendered.contains("0.15/0.6"));
+        assert!(rendered.contains("128000/16384"));
+        assert!(rendered.contains("config/models.toml:129"));
+        assert!(rendered.contains("Summary: 1 model(s), 1 alias(es)"));
+
+        let no_source = list_text(&fixture(), "default", false, false);
+        assert!(!no_source.contains("config/models.toml:129"));
+    }
+
+    #[test]
+    fn list_fixture_json_is_machine_readable() {
+        let rendered = list_text(&fixture(), "prod", true, true);
+        let value: Value = serde_json::from_str(&rendered).expect("list JSON must parse");
+        assert_eq!(value["profile"], "prod");
+        assert_eq!(value["alias_count"], 1);
+        assert_eq!(value["models"][0]["canonical_id"], "openai/gpt-4o-mini");
+        assert_eq!(value["models"][0]["source"], "config/models.toml:129");
+    }
+
+    #[test]
+    fn show_fixture_resolves_alias_to_provider_and_env_name_only() {
+        let rendered = show_text(&fixture(), "chat", false, false).expect("alias must resolve");
+        assert!(rendered.contains("Resolution trace"));
+        assert!(rendered.contains("chat"));
+        assert!(rendered.contains("openai/gpt-4o-mini"));
+        assert!(rendered.contains("https://openrouter.ai/api/v1"));
+        assert!(rendered.contains("OPENROUTER_API_KEY"));
+        assert!(rendered.contains("config/providers.toml:21"));
+        assert!(!rendered.contains("sk-")); // no secret values can appear here
+    }
+
+    #[test]
+    fn explain_fixture_includes_profile_and_caps() {
+        let rendered = show_text(&fixture(), "openai/gpt-4o-mini", true, false)
+            .expect("canonical id must resolve");
+        assert!(rendered.contains("explain"));
+        assert!(rendered.contains("canonical id"));
+        assert!(rendered.contains("default profile"));
+        let json = show_text(&fixture(), "chat", true, true).expect("json must render");
+        let value: Value = serde_json::from_str(&json).expect("show JSON must parse");
+        assert_eq!(value["api_key_env"], "OPENROUTER_API_KEY");
+    }
+
+    #[test]
+    fn unknown_target_is_reported_without_panicking() {
+        assert!(show_text(&fixture(), "missing", false, false).is_err());
+    }
+
+    #[test]
+    fn base_url_and_env_are_never_read_from_the_process_environment() {
+        // `show` renders only authority data; it must not depend on secret values.
+        let rendered = show_text(&fixture(), "chat", false, false).expect("alias must resolve");
+        assert!(rendered.contains("NAME only"));
     }
 }
