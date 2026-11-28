@@ -1597,13 +1597,9 @@ impl Config {
                     message,
                 }])
             })?;
-        if let Some(resolved) = self
-            .default_model
-            .as_deref()
-            .and_then(|name| self.resolve_model_id(name))
-        {
-            self.default_model = Some(resolved);
-        }
+        // No hidden alias -> id rewrite here. `Config::default_model_id()` is the
+        // only resolver; the operator's configured value (id or alias) is kept
+        // verbatim so every reader sees the same source of truth.
         Ok(())
     }
 
@@ -2092,13 +2088,16 @@ impl Config {
                 }
             }
         }
-        if let Some(ref default) = self.default_model {
-            if !self.models.iter().any(|m| m.id == *default) {
-                errs.push(ValidationError {
-                    path: "default_model".into(),
-                    message: format!("default model `{}` not found in models list", default),
-                });
-            }
+        // Aliases are accepted exactly where the one resolver accepts them.
+        // Never keep a stricter copy of the rule here: ask `default_model_id()`.
+        if self.default_model.is_some() && self.default_model_id().is_none() {
+            let default = self.default_model.as_deref().unwrap_or_default();
+            errs.push(ValidationError {
+                path: "default_model".into(),
+                message: format!(
+                    "default model `{default}` is unresolved: no configured model id or alias matches it"
+                ),
+            });
         }
         if !(1..=200).contains(&self.agent.max_steps) {
             errs.push(ValidationError {
@@ -3060,6 +3059,25 @@ fn apply_llm_file(
         }
     }
     *root = deep_merge(root.clone(), layer);
+    // A profile that declares models must declare exactly one `default_model`.
+    // The removed code guessed one from tags/first-model order, which made the
+    // default a second source of truth. Report the unresolved default instead.
+    let has_models = root
+        .get("models")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|models| !models.is_empty());
+    let has_default = root
+        .get("default_model")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    if has_models && !has_default {
+        return Err(llm_error(
+            &path,
+            "default_model",
+            "a profile with models must declare exactly one `default_model`; \
+             it may be a model id or an alias resolved by the operator config",
+        ));
+    }
     if force_local_embeddings {
         clear_remote_embeddings(root);
     }
@@ -4070,23 +4088,9 @@ fn normalize_llm_layer(
         path,
     )?;
 
-    if !object.contains_key("default_model") && !models.is_empty() {
-        let candidate = models
-            .iter()
-            .find(|model| {
-                model
-                    .get("tags")
-                    .and_then(JsonValue::as_array)
-                    .is_some_and(|tags| tags.iter().any(|tag| tag == "chat"))
-            })
-            .or_else(|| models.first())
-            .and_then(|model| model.get("id"))
-            .and_then(JsonValue::as_str)
-            .map(str::to_string);
-        if let Some(candidate) = candidate {
-            object.insert("default_model".into(), JsonValue::String(candidate));
-        }
-    }
+    // No invented default. A profile that declares models must declare exactly
+    // one `default_model` itself; `Config::default_model_id()` is the only
+    // resolver and the merged config reports an explicit error when unresolved.
     object.insert("models".into(), JsonValue::Array(models));
 
     if let Some(budgets) = object.remove("budgets") {
@@ -7936,6 +7940,7 @@ profiles:
         model: openai/gpt-4o-mini
         max_output_tokens: 1024
   fast:
+    default_model: chat
     models:
       chat:
         model: openai/gpt-4o-mini
@@ -7996,6 +8001,7 @@ profiles:
             &dir,
             r#"
 default_provider: openai
+default_model: mini
 providers:
   openai:
     preset: openai
@@ -8060,6 +8066,76 @@ profiles:
         assert_eq!(config.default_model_id(), Some("openrouter/gpt-4o-mini"));
         assert!(config.validate_model_id("openrouter/gpt-4o-mini").is_ok());
         assert!(config.validate_model_id("nemotron").is_err());
+    }
+
+    #[test]
+    fn an_alias_valued_default_validates_resolves_and_is_never_rewritten() {
+        let mut config = configured_host();
+        config.default_model = Some("chat".into());
+        config.models.push(ModelConfig {
+            id: "openrouter/gpt-4o-mini".into(),
+            provider: "test-local".into(),
+            aliases: vec!["chat".into()],
+            ..ModelConfig::default()
+        });
+        assert!(config.validate().is_empty(), "{:?}", config.validate());
+        assert_eq!(config.default_model_id(), Some("openrouter/gpt-4o-mini"));
+
+        // Reading through the one resolver does not mutate the operator value.
+        assert_eq!(config.default_model.as_deref(), Some("chat"));
+        config
+            .finalize_env_overrides(std::path::Path::new("."))
+            .expect("finalizing an alias-valued default must not rewrite or reject it");
+        assert_eq!(
+            config.default_model.as_deref(),
+            Some("chat"),
+            "no hidden alias -> id rewrite"
+        );
+        assert_eq!(config.default_model_id(), Some("openrouter/gpt-4o-mini"));
+    }
+
+    #[test]
+    fn an_unresolvable_default_model_is_rejected_by_validation() {
+        let mut config = configured_host();
+        config.default_model = Some("does-not-exist".into());
+        config.models.push(ModelConfig {
+            id: "configured-model".into(),
+            provider: "test-local".into(),
+            ..ModelConfig::default()
+        });
+        let errs = config.validate();
+        assert!(
+            errs.iter().any(|error| {
+                error.path == "default_model" && error.message.contains("unresolved")
+            }),
+            "{errs:?}"
+        );
+        assert_eq!(config.default_model_id(), None);
+    }
+
+    #[test]
+    fn a_profile_with_models_and_no_default_model_is_rejected() {
+        std::env::set_var("PHOENIX_TEST_LLM_NO_DEFAULT_KEY", "test-secret");
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            r#"
+default_provider: openai
+providers:
+  openai:
+    preset: openai
+    api_key_env: PHOENIX_TEST_LLM_NO_DEFAULT_KEY
+models:
+  mini: gpt-4o-mini
+"#,
+        );
+        let error = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+            .expect_err("a profile with models must declare exactly one default_model");
+        assert!(
+            format!("{error}").contains("default_model"),
+            "unexpected error: {error}"
+        );
+        std::env::remove_var("PHOENIX_TEST_LLM_NO_DEFAULT_KEY");
     }
 
     #[test]

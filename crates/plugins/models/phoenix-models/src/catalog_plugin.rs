@@ -17,6 +17,7 @@ pub struct ModelCatalogPlugin {
     manifest: PluginManifest,
     router: Arc<ModelRouter>,
     policy: Arc<RbacPolicy>,
+    /// Resolved default id via `Config::default_model_id()`; adapter only.
     default_model: Option<String>,
     model_catalog: Vec<phoenix_config::ModelCatalogProvider>,
     model_configs: Vec<phoenix_config::ModelConfig>,
@@ -48,7 +49,7 @@ impl ModelCatalogPlugin {
             manifest,
             router,
             policy: Arc::new(policy),
-            default_model: config.default_model.clone(),
+            default_model: config.default_model_id().map(str::to_string),
             model_catalog: config.model_catalog()?,
             model_configs: config.models.clone(),
             configured_providers: config
@@ -98,12 +99,15 @@ impl PhoenixPlugin for ModelCatalogPlugin {
 struct CatalogState {
     registry: ModelRegistry,
     policy: Arc<RbacPolicy>,
+    /// Resolved default id passed in by the plugin; adapter only.
     default_model: Option<String>,
     model_catalog: Arc<Vec<phoenix_config::ModelCatalogProvider>>,
     model_configs: Arc<Vec<phoenix_config::ModelConfig>>,
     configured_providers: Arc<std::collections::BTreeSet<String>>,
 }
 
+/// `default_model` is an adapter argument: callers pass the id returned by
+/// `Config::default_model_id()` so the catalog never re-resolves or redefines it.
 pub fn create_router(
     registry: ModelRegistry,
     policy: Arc<RbacPolicy>,
@@ -235,7 +239,7 @@ mod tests {
         CatalogState {
             registry: ModelRegistry::build(&config.models, &providers),
             policy: Arc::new(RbacPolicy::default_policy()),
-            default_model: config.default_model,
+            default_model: config.default_model_id().map(str::to_string),
             model_catalog: Arc::new(model_catalog),
             model_configs: Arc::new(config.models.clone()),
             configured_providers: Arc::new(configured_providers),

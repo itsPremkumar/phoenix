@@ -96,6 +96,11 @@ pub struct ProviderProfile {
     pub supports_model_listing: bool,
     #[serde(default)]
     pub supports_vision: bool,
+    /// Import-only pointer into operator config (until Stage D removes the
+    /// built-in catalogue). This is NOT a competing default: the single source
+    /// is operator config and the single resolver is
+    /// [`crate::Config::default_model_id()`], which accepts a model id or alias.
+    /// Readers must resolve through `Config`, never through this field.
     #[serde(default)]
     pub default_model: Option<String>,
 }

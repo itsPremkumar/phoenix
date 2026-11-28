@@ -61,6 +61,8 @@ pub struct ModelRouter {
     breakers: Arc<HashMap<String, CircuitBreaker>>,
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
+    /// Resolved default model id (aliases already collapsed by
+    /// `Config::default_model_id()`). An adapter, not a config source.
     default_model: Option<String>,
     tier_selection: Option<crate::smart_routing::TierSelection>,
     strict_capabilities: bool,
@@ -213,7 +215,8 @@ impl ModelRouter {
             breakers: Arc::new(breakers),
             usage_sink,
             metrics,
-            default_model: config.default_model.clone(),
+            // Adapter: hold the single resolved id, never a second source.
+            default_model: config.default_model_id().map(str::to_string),
             tier_selection: None,
             strict_capabilities: config.agent.strict_capabilities,
             scoped_budget: None,
@@ -306,7 +309,8 @@ impl ModelRouter {
             breakers: Arc::new(breakers),
             usage_sink: self.usage_sink.clone(),
             metrics: self.metrics.clone(),
-            default_model: config.default_model.clone(),
+            // Adapter: re-resolve from the incoming config, not from the raw field.
+            default_model: config.default_model_id().map(str::to_string),
             tier_selection: self.tier_selection.clone(),
             strict_capabilities: config.agent.strict_capabilities,
             scoped_budget: self.scoped_budget.clone(),

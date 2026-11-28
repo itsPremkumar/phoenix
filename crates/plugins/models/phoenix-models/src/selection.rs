@@ -21,11 +21,25 @@ impl UserModelPreference {
 pub struct ModelSelectionPolicy {
     #[serde(default)]
     pub selectable: BTreeSet<String>,
+    /// Adapter: the resolved id from `Config::default_model_id()`, never a
+    /// second source of truth and never re-resolved here.
     #[serde(default)]
     pub default_model: Option<String>,
 }
 
 impl ModelSelectionPolicy {
+    /// Build a policy from operator config. The default is the one resolved id;
+    /// this type does not resolve aliases or invent fallbacks of its own.
+    pub fn from_config(
+        config: &phoenix_config::Config,
+        selectable: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            selectable: selectable.into_iter().collect(),
+            default_model: config.default_model_id().map(str::to_string),
+        }
+    }
+
     pub fn unrestricted() -> Self {
         Self::default()
     }
@@ -166,5 +180,20 @@ mod tests {
     fn a_user_without_a_preference_and_without_a_default_gets_nothing() {
         let policy = ModelSelectionPolicy::unrestricted();
         assert_eq!(policy.resolve(None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_config_built_policy_carries_the_resolved_default_id() {
+        let config = phoenix_config::Config {
+            default_model: Some("chat".into()),
+            models: vec![phoenix_config::ModelConfig {
+                id: "canonical-chat".into(),
+                aliases: vec!["chat".into()],
+                ..phoenix_config::ModelConfig::default()
+            }],
+            ..phoenix_config::Config::default()
+        };
+        let policy = ModelSelectionPolicy::from_config(&config, ["canonical-chat".to_string()]);
+        assert_eq!(policy.resolve(None).unwrap(), Some("canonical-chat"));
     }
 }

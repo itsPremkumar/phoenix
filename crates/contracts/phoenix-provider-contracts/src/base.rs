@@ -30,6 +30,9 @@ pub struct ProviderMetadata {
     pub name: String,
     pub display_name: String,
     pub description: String,
+    /// Adapter slot for the resolved default model id. Callers populate it from
+    /// `Config::default_model_id()` (or the operator `ModelConfigHandle`); the
+    /// metadata itself is never a second source of truth for the default.
     pub default_model: String,
     pub known_models: Vec<ModelInfo>,
     pub model_doc_link: String,
@@ -110,6 +113,13 @@ impl ProviderMetadata {
             setup: None,
             deprecated: None,
         }
+    }
+
+    /// Adapter helper: store the id already resolved by operator config
+    /// (`Config::default_model_id()`), without re-resolving or inventing one.
+    pub fn with_resolved_default_model(mut self, resolved_default_model: impl Into<String>) -> Self {
+        self.default_model = resolved_default_model.into();
+        self
     }
 
     pub fn with_setup_steps(mut self, steps: Vec<&str>) -> Self {
