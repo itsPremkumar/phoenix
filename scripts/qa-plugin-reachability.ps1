@@ -597,8 +597,10 @@ foreach ($site in ($unresolved | Select-Object -Unique)) {
         waiver_reason            = $waiverReason
         dynamic_factory_evidence = $dynamicFactoryEvidence
         runtime_smoke            = $runtimeSmoke
-        # Informational only: waivers never change this gate's exit code.
-        blocking                 = $true
+        # A complete, unexpired waiver with dynamic-factory evidence and a
+        # runtime smoke command is an accepted governance decision: the site
+        # stops blocking. Absent/expired/invalid waivers keep blocking.
+        blocking                 = -not ($waiverStatus -eq 'active' -and $waiverValid -eq $true -and $waiverExpired -eq $false)
     }
 }
 
@@ -644,7 +646,7 @@ $governance = [ordered]@{
         expired         = @($waiverEntries | Where-Object { $_.status -eq 'expired' }).Count
         invalid         = @($waiverEntries | Where-Object { $_.status -eq 'invalid' }).Count
     }
-    gate_policy = 'Report-only triage: waivers carry evidence and expiry; they never suppress an unconsumed plugin or an unresolved registration site.'
+    gate_policy = 'Unconsumed plugins always block. Unresolved registration sites block unless an active, valid, unexpired waiver with dynamic-factory evidence and a runtime smoke command exists; expired/invalid/absent waivers never suppress the failure.'
 }
 
 $report = [ordered]@{
@@ -686,5 +688,6 @@ Write-Host "  Governance triage: reachable=$($classificationCounts.reachable), f
 Write-Host "  Report: $(Get-RelativePath $reportPath)"
 
 if ($ReportOnly) { exit 0 }
-if ($unreachable.Count -gt 0 -or $unresolved.Count -gt 0) { exit 1 }
+$blockingUnresolved = @($unresolvedGovernance | Where-Object { $_.blocking } | ForEach-Object { $_.site } | Select-Object -Unique)
+if ($unreachable.Count -gt 0 -or $blockingUnresolved.Count -gt 0) { exit 1 }
 exit 0
