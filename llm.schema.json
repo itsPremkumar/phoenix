@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://phoenix.local/schemas/llm.schema.json",
-  "title": "Phoenix LLM YAML (deprecated alias)",
-  "description": "DEPRECATED: llm.yaml / llm.example.yaml are import-only. Operator-selection semantics live in config/schema/operator.schema.json; model identity, limits and pricing live in config/models.toml and config/providers.toml (generated cache config/generated/).",
-  "deprecated": true,
-  "$comment": "Alias retained only for the yaml-language-server directive in llm.example.yaml. Do not add field vocabulary here; no validator in this repository loads this file.",
-  "$ref": "./config/schema/operator.schema.json"
-}
