@@ -93,3 +93,6 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 .verification/
+
+# Pre-existing local agent checkout (user work, never commit; 29k files)
+/hermes-agent/
