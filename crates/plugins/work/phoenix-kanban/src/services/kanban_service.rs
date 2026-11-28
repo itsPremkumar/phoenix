@@ -281,7 +281,7 @@ impl KanbanService {
     ) -> Result<KanbanCard> {
         let card_id = format!("card-{}", uuid::Uuid::new_v4());
         let st = status.unwrap_or(CardStatus::Backlog);
-        let mut card = KanbanCard::new(&card_id, title, st);
+        let mut card = KanbanCard::new(&card_id, title, st.clone());
         card.description = description;
         card.assignee = assignee;
         if let Some(p) = priority {
