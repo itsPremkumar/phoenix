@@ -43,21 +43,27 @@ pub fn runtime_catalog_path() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Legacy, build-time-installed registry.
-///
-/// Deprecated by the runtime-editable architecture (plan §7 S3): the
-/// `include_bytes!` of the `build.rs` artifact is kept as the fallback for
-/// when the generated catalog is absent or invalid. The default activation
-/// path is [`activate_default`] / [`activate_from_generated_file`], both of
-/// which install through [`activate_from_runtime`].
+/// Runtime-only registry. There is no compile-time catalog: the process starts
+/// empty and [`activate_default`] (called automatically by [`bundled`] on the
+/// first read) installs the generated `model-catalog.json` when it exists.
+/// Reads that happen before activation, or when the file is absent, get a
+/// descriptive `Err` instead of a stale embedded snapshot.
 static ACTIVE_REGISTRY: Lazy<RwLock<Result<CanonicalModelRegistry>>> = Lazy::new(|| {
-    let bundled = zstd::decode_all(
-        include_bytes!(concat!(env!("OUT_DIR"), "/canonical_models.json.zst")).as_slice(),
-    )
-    .context("Failed to decompress bundled canonical models JSON")
-    .and_then(|json| CanonicalModelRegistry::from_json(std::str::from_utf8(&json)?));
-    RwLock::new(bundled)
+    RwLock::new(Err(anyhow::anyhow!(
+        "no runtime model catalog installed; call `canonical::activate_default()` or place \
+         config/generated/model-catalog.json on disk"
+    )))
 });
+
+/// One-time default activation. The generated JSON path is automatic for every
+/// reader of [`CanonicalModelRegistry::bundled`] so callers need no startup
+/// hook; an explicit `PHOENIX_MODEL_CONFIG_V2=off` keeps the legacy opt-out.
+static DEFAULT_ACTIVATION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn v2_enabled() -> bool {
+    !std::env::var("PHOENIX_MODEL_CONFIG_V2")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("off"))
+}
 
 pub struct CanonicalModelRegistryGuard(RwLockReadGuard<'static, Result<CanonicalModelRegistry>>);
 
@@ -82,6 +88,10 @@ impl CanonicalModelRegistry {
     }
 
     pub fn bundled() -> Result<CanonicalModelRegistryGuard> {
+        // Automatic startup hook: install the generated catalog before the
+        // first read. `OnceLock` keeps this to one attempt per process and a
+        // rejected/invalid file leaves the last-good registry untouched.
+        DEFAULT_ACTIVATION.get_or_init(|| v2_enabled() && activate_default());
         let guard = ACTIVE_REGISTRY
             .read()
             .map_err(|_| anyhow::anyhow!("canonical model registry lock poisoned"))?;

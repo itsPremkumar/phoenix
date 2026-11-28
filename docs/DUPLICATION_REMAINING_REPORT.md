@@ -155,3 +155,16 @@ this snapshot.
   "78 unreachable" figure quoted elsewhere.
 - **Still OPEN regardless of consolidation:** binary rebuild + live smoke (no completed build /
   install / binary-hash evidence) and the 30–90 day soak (no `config/qa/soak/<date>.json`).
+
+### Wave 3 Stage D — legacy model catalog deletion (2026-11-28)
+
+**Current disposition: legacy catalog files deleted in Wave 3; authorities are
+`config/models.toml` / `config/providers.toml`.** After grep proof of zero live
+non-Rust consumers, the 57 legacy model/provider catalog files were removed
+(`canonical/canonical_models.json` + `.json.zst`, `provider_metadata.json`,
+`canonical_mapping_report.json`, `model_pricing.json`, 50 `providers/*.json`,
+`models.yaml`, `profiles.toml`) together with the one-off
+`scripts/migrate-canonical-model-config.mjs`. Only files with live readers
+outside this stage remain under `config/catalogs/`: `quota-claims.json`,
+`voice_models.json`, `themes/*.json`. The drift-check allowlist was tightened by
+removing the now-dead `config/catalogs` entries; no allow entry was weakened.

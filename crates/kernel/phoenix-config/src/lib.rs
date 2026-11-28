@@ -76,8 +76,9 @@ pub mod serde_optional_secret {
     }
 }
 
-const BUILTIN_MODEL_CATALOG: &str =
-    include_str!("../../../../config/catalogs/models.yaml");
+/// Legacy embedded catalog removed in Wave 3. Model facts now come from
+/// `config/models.toml` / `config/generated/model-catalog.json` at runtime.
+const BUILTIN_MODEL_CATALOG: &str = "";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {

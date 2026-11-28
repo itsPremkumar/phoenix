@@ -6,9 +6,6 @@ use crate::base::{ConfigKey, ProviderMetadata};
 
 use super::CanonicalModelRegistry;
 
-const PROVIDER_METADATA_JSON: &str =
-    include_str!("../../../../../config/catalogs/canonical/provider_metadata.json");
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProviderMetadataEntry {
     pub id: String,
@@ -20,15 +17,82 @@ struct ProviderMetadataEntry {
     pub model_count: usize,
 }
 
-static PROVIDER_METADATA: Lazy<HashMap<String, ProviderMetadataEntry>> = Lazy::new(|| {
-    serde_json::from_str::<Vec<ProviderMetadataEntry>>(PROVIDER_METADATA_JSON)
-        .unwrap_or_else(|e| {
-            eprintln!("Failed to parse provider metadata: {}", e);
-            Vec::new()
-        })
+/// Runtime provider catalog. `config/providers.toml` is the single authority;
+/// there is no compile-time provider metadata blob. `PHOENIX_PROVIDER_METADATA_FILE`
+/// can point at an alternative TOML document (e.g. a generated JSON copy).
+pub const PROVIDER_METADATA_FILE_ENV: &str = "PHOENIX_PROVIDER_METADATA_FILE";
+pub const PROVIDER_METADATA_RELATIVE: &str = "config/providers.toml";
+
+fn provider_metadata_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os(PROVIDER_METADATA_FILE_ENV)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(std::path::PathBuf::from(path));
+    }
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.extend(cwd.ancestors().map(std::path::Path::to_path_buf));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.extend(parent.ancestors().map(std::path::Path::to_path_buf));
+        }
+    }
+    roots
         .into_iter()
-        .map(|p| (p.id.clone(), p))
+        .map(|root| root.join(PROVIDER_METADATA_RELATIVE))
+        .find(|candidate| candidate.is_file())
+}
+
+fn load_provider_metadata(text: &str) -> Vec<ProviderMetadataEntry> {
+    if text.trim_start().starts_with('[') {
+        // Tolerate a JSON array (the old generated shape) as an input format;
+        // this is runtime data, never an embedded copy.
+        return serde_json::from_str(text).unwrap_or_default();
+    }
+    #[derive(serde::Deserialize)]
+    struct Document {
+        #[serde(default)]
+        providers: Vec<toml::Value>,
+    }
+    let Ok(document) = toml::from_str::<Document>(text) else {
+        return Vec::new();
+    };
+    let text_field = |entry: &toml::Value, key: &str| {
+        entry
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    document
+        .providers
+        .into_iter()
+        .filter_map(|entry| {
+            let id = text_field(&entry, "id")?;
+            let display_name = text_field(&entry, "display_name").unwrap_or_else(|| id.clone());
+            let wire = text_field(&entry, "wire_protocol").unwrap_or_default();
+            let env = text_field(&entry, "api_key_env")
+                .into_iter()
+                .collect::<Vec<_>>();
+            Some(ProviderMetadataEntry {
+                id,
+                display_name,
+                npm: Some(wire),
+                api: text_field(&entry, "base_url"),
+                doc: None,
+                env,
+                model_count: 0,
+            })
+        })
         .collect()
+}
+
+static PROVIDER_METADATA: Lazy<HashMap<String, ProviderMetadataEntry>> = Lazy::new(|| {
+    let entries = provider_metadata_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| load_provider_metadata(&text))
+        .unwrap_or_default();
+    entries.into_iter().map(|p| (p.id.clone(), p)).collect()
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]

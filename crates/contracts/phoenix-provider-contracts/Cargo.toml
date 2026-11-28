@@ -27,10 +27,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 tracing = "0.1"
 unicode-normalization = { version = "0.1.22", default-features = false, features = ["std"] }
 uuid = { version = "1", features = ["v4", "std"] }
-zstd = "0.14"
-
-[build-dependencies]
-zstd = "0.14"
+toml = "0.8"
 
 [dev-dependencies]
 env-lock = "1"

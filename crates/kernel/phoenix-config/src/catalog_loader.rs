@@ -124,7 +124,7 @@ mod tests {
     const TEST_PROFILE_ENV: &str = "PHOENIX_TEST_PROFILE_CATALOG_OVERRIDE";
 
     #[test]
-    fn a_missing_override_falls_back_to_the_embedded_blob() {
+    fn a_missing_override_falls_back_to_the_empty_legacy_constant() {
         assert_eq!(MODEL_CATALOG_ENV, "PHOENIX_MODEL_CATALOG_FILE");
         let dir = tempfile::tempdir().expect("create temp dir");
         let missing = dir.path().join("missing-model-catalog.yaml");

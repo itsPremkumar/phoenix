@@ -141,3 +141,14 @@ verbatim; the notes below are the only current-status content in this file.
   30–90 day soak (no `config/qa/soak/<date>.json` artifacts). `docs/STATUS.md` is a
   `partial-fallback` regeneration of `config/qa/status.json` (no cargo metadata; four BOM-prefixed
   reports render as `{}` with `parse_error`).
+
+### Wave 3 Stage D — legacy model catalog deletion (2026-11-28)
+
+**Current disposition: legacy catalog files deleted in Wave 3; authorities are
+`config/models.toml` / `config/providers.toml`.** The 57 duplicate catalog files
+under `config/catalogs/` and the one-off `scripts/migrate-canonical-model-config.mjs`
+were removed after per-file grep proof found no live consumer other than Rust
+embeds being retired in the parallel Stage B work. `quota-claims.json`,
+`voice_models.json` and `themes/*.json` are intentionally kept: their runtime
+readers are outside this stage. No item in the historical checklist above was
+re-opened by this deletion.

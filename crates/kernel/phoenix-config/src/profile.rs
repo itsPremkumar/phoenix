@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use phoenix_core::ProviderKind;
 use serde::{Deserialize, Serialize};
 
-pub const BUILTIN_PROFILES: &str =
-    include_str!("../../../../config/catalogs/profiles.toml");
+/// Legacy embedded profiles removed in Wave 3. Provider facts now come from
+/// `config/providers.toml` at runtime.
+pub const BUILTIN_PROFILES: &str = "";
 
 /// Provider profile catalogue text: prefers `config/catalogs/profiles.toml`
 /// (or `PHOENIX_PROFILE_CATALOG_FILE`) and falls back to [`BUILTIN_PROFILES`].

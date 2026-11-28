@@ -23,9 +23,9 @@ $versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Esc
 # directory wildcard — or an exact (file, literal) pair. With a pair, a new
 # detected literal in that same file fails CI too. A literal planted anywhere
 # else (including a new file under a formerly allowlisted directory) now fails
-# CI. The only directory-scoped entries are generated data (config/catalogs,
-# generated per-run config), which the config-consistency job owns and
-# validates independently.
+# CI. Legacy model/provider catalog entries under config/catalogs/ were removed
+# in Wave 3 (those files no longer exist). Remaining allowances are exact files
+# (generated per-run config, sources of truth, and named test fixtures).
 # Inline `#[cfg(test)]` modules are stripped by line range below; standalone
 # test fixtures are named explicitly rather than hidden by `^tests/`.
 $patterns = @(
@@ -49,7 +49,6 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'surreal-port'; Regex = '(?:\b127\.0\.0\.1:8000\b|\blocalhost:8000\b)'; Message = 'hardcoded SurrealDB port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
-    '^config/catalogs/profiles\.toml$', '^config/catalogs/providers/omlx\.json$', # generated catalog data
     '^llm(\.example)?\.yaml$',
     @{ File = '^crates/platform/storage/phoenix-surreal-engine/src/connection/mod\.rs$'; Literal = @('127\.0\.0\.1:8000') }, # reviewed error hint only
     '^tests/cfg/crates/phoenix-storage-surrealdb/src/config_tests\.rs$', # test fixture
@@ -57,7 +56,6 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'ollama-port'; Regex = '(?:\b127\.0\.0\.1:11434\b|\blocalhost:11434\b)'; Message = 'hardcoded Ollama port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
-    '^config/catalogs/models\.yaml$', '^config/catalogs/profiles\.toml$', # generated catalog data
     '^llm(\.example)?\.yaml$',
     '^tests/cfg/crates/phoenix-api/src/routes/parity/surfaces_tests\.rs$', # test fixture
     '^tests/cfg/crates/phoenix-security/src/ssrf_tests\.rs$', # test fixture
@@ -65,8 +63,6 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'lm-studio-port'; Regex = '(?:\b127\.0\.0\.1:1234\b|\blocalhost:1234\b)'; Message = 'hardcoded LM Studio port; use config/endpoints.json'; Allow = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
-    '^config/catalogs/canonical/provider_metadata\.json$', '^config/catalogs/profiles\.toml$',
-    '^config/catalogs/providers/lmstudio\.json$', # generated catalog data
     '^llm(\.example)?\.yaml$',
     '^tests/cfg/crates/phoenix-api/src/routes/parity/surfaces_tests\.rs$', # test fixture
     '^scripts/check-endpoint-drift\.ps1$'
@@ -84,7 +80,6 @@ $patterns = @(
     '^scripts/check-endpoint-drift\.ps1$'
   ) }
   [pscustomobject]@{ Name = 'model-id'; Regex = '\b(?:gemini-2\.5-pro|claude-3-5-sonnet|nemotron)\b|\bgpt-4o(?![-\w])'; Message = 'hardcoded model id; use the catalog or config resolver'; Allow = @(
-    '^config/catalogs/', # generated catalog data; config-consistency job is the owner
     '^llm(\.example)?\.yaml$', '^\.phoenix-agent-run\.toml$', # generated per-run config
     '^crates/plugins/agents/phoenix-ai-types/src/models_generated\.rs$', # generated catalog mirror
     @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/google\.rs$'; Literal = @('gemini-2\.5-pro') }, # upstream default
@@ -127,7 +122,6 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'repo-slug'; Regex = 'itsPremkumar'; Message = 'hardcoded repository slug; use config/repo.json or github.repository'; Allow = @(
     '^config/repo\.json$', # source of truth
-    '^config/catalogs/providers/(?:aimlapi|eurouter|orcarouter|pleumrouter|vercel_ai_gateway)\.json$', # generated referer data
     @{ File = '^frontend/scripts/generate-sitemap\.ts$'; Literal = @('itsPremkumar') }, # generated sitemap
     @{ File = '^crates/contracts/phoenix-provider-contracts/src/canonical/registry\.rs$'; Literal = @('itsPremkumar') }, # upstream URL
     @{ File = '^crates/hosts/phoenix-web/src/http\.rs$'; Literal = @('itsPremkumar') }, # user-agent URL

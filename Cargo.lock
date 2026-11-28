@@ -8849,6 +8849,7 @@ name = "phoenix-host-composition"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "chrono",
  "phoenix-agent",
  "phoenix-bot",
@@ -8889,6 +8890,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
+ "tower",
  "tracing",
 ]
 

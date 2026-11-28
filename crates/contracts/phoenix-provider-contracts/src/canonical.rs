@@ -94,12 +94,82 @@ fn google_generate_content_model(name: &str) -> bool {
         && !name.contains("embedding")
 }
 
+/// Runtime mapping report. The checked-in report is optional; when it is
+/// absent the mapping view is derived from the generated catalog so wire-name
+/// lookups keep working without a compile-time embed.
+pub const MAPPING_REPORT_FILE_ENV: &str = "PHOENIX_MAPPING_REPORT_FILE";
+pub const MAPPING_REPORT_RELATIVE: &str =
+    "config/catalogs/canonical/canonical_mapping_report.json";
+
+fn mapping_report_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os(MAPPING_REPORT_FILE_ENV)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(std::path::PathBuf::from(path));
+    }
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.extend(cwd.ancestors().map(std::path::Path::to_path_buf));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.extend(parent.ancestors().map(std::path::Path::to_path_buf));
+        }
+    }
+    roots
+        .into_iter()
+        .map(|root| root.join(MAPPING_REPORT_RELATIVE))
+        .find(|candidate| candidate.is_file())
+}
+
+fn mapping_report_from_generated_catalog() -> serde_json::Value {
+    let Some(path) = runtime_catalog_path() else {
+        return serde_json::json!({"all_mappings": {}, "unmapped_models": []});
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return serde_json::json!({"all_mappings": {}, "unmapped_models": []});
+    };
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return serde_json::json!({"all_mappings": {}, "unmapped_models": []});
+    };
+    let Some(models) = catalog.get("models").and_then(serde_json::Value::as_array) else {
+        return serde_json::json!({"all_mappings": {}, "unmapped_models": []});
+    };
+    let mut all_mappings = serde_json::Map::new();
+    for model in models {
+        let Some(id) = model.get("canonical_id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some((provider, name)) = id.split_once('/') else {
+            continue;
+        };
+        let wire = model
+            .get("upstream_name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(name);
+        let entry = serde_json::json!({
+            "provider_model": wire,
+            "canonical_model": id,
+        });
+        all_mappings
+            .entry(provider.to_string())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            .as_array_mut()
+            .expect("mapping array")
+            .push(entry);
+    }
+    serde_json::json!({
+        "all_mappings": all_mappings,
+        "unmapped_models": [],
+    })
+}
+
 fn mapping_report() -> &'static serde_json::Value {
     static REPORT: once_cell::sync::Lazy<serde_json::Value> = once_cell::sync::Lazy::new(|| {
-        serde_json::from_str(include_str!(
-            "../../../../config/catalogs/canonical/canonical_mapping_report.json"
-        ))
-            .expect("bundled canonical mapping report must be valid")
+        mapping_report_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .unwrap_or_else(mapping_report_from_generated_catalog)
     });
     &REPORT
 }

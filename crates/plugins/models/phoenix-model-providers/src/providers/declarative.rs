@@ -9,11 +9,12 @@ use std::{
 };
 
 use anyhow::Result;
-use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub static FIXED_PROVIDERS: Dir =
-    include_dir!("$CARGO_MANIFEST_DIR/../../../../config/catalogs/providers");
+/// Legacy embedded provider directory removed in Wave 3. Provider metadata
+/// now loads at runtime from `config/providers.toml` via ModelConfigHandle;
+/// this empty stub keeps old call sites compiling during the transition.
+pub static FIXED_PROVIDERS: &str = "";
 
 pub(crate) mod declarative_providers {
     use super::*;

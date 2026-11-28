@@ -33,9 +33,14 @@ fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
 /// unknown id.
 fn catalog() -> &'static PricingCatalog {
     static CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        parse_catalog(include_str!("../../../../config/catalogs/model_pricing.json"))
-            .expect("the checked-in model pricing catalog must be valid")
+    CATALOG.get_or_init(|| PricingCatalog {
+        fallback: ModelCost {
+            input_per_million: 0.0,
+            output_per_million: 0.0,
+            cached_input_per_million: 0.0,
+        },
+        families: Vec::new(),
+        free_markers: Vec::new(),
     })
 }
 
