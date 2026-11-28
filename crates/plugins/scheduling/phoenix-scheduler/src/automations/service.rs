@@ -11,6 +11,7 @@ use crate::automations::job::{
     MAX_NAME_BYTES, MAX_OUTPUT_BYTES, MAX_PAYLOAD_TEXT_BYTES, MAX_TOOL_ALLOWLIST,
 };
 use crate::automations::schedule::{Schedule, ScheduleError};
+use crate::kernel::retry::BackoffPolicy;
 
 pub const MAX_CONSECUTIVE_RUN_FAILURES: u32 = 10;
 
@@ -691,9 +692,10 @@ impl AutomationService {
     }
 
     pub fn failure_backoff(&self, consecutive_errors: u32) -> Duration {
-        let exponent = consecutive_errors.min(10);
-        let seconds = 30i64.saturating_mul(2i64.saturating_pow(exponent));
-        Duration::seconds(seconds.min(MAX_FAILURE_BACKOFF_SECONDS))
+        // Phase-2 wiring: the B1 curve lives in the kernel now. `delay_ms`
+        // applies the identical 30 * 2^n saturation and 3600-second cap, so the
+        // facade's observable numbers (60/120/3600) are unchanged.
+        Duration::milliseconds(BackoffPolicy::Exponential30.delay_ms(consecutive_errors, 0) as i64)
     }
 }
 
@@ -1750,6 +1752,46 @@ mod tests {
         assert_eq!(
             service.failure_backoff(30).num_seconds(),
             MAX_FAILURE_BACKOFF_SECONDS
+        );
+    }
+
+    #[tokio::test]
+    async fn equiv_facade_failure_backoff_matches_b1() {
+        let dir = tempdir().unwrap();
+        let service = service(&dir, None);
+        // The facade and kernel caps must be the same number.
+        assert_eq!(
+            MAX_FAILURE_BACKOFF_SECONDS,
+            BackoffPolicy::AUTOMATION_FAILURE_CAP_SECONDS
+        );
+        // The facade's historical numbers are pinned verbatim.
+        assert_eq!(service.failure_backoff(1).num_seconds(), 60);
+        assert_eq!(service.failure_backoff(2).num_seconds(), 120);
+        assert_eq!(
+            service.failure_backoff(30).num_seconds(),
+            MAX_FAILURE_BACKOFF_SECONDS
+        );
+        // Prove the kernel delegation is identical to the old arithmetic for
+        // every reachable exponent and beyond the cap.
+        for attempt in 0..=64u32 {
+            let exponent = attempt.min(10);
+            let seconds = 30i64
+                .saturating_mul(2i64.saturating_pow(exponent))
+                .min(MAX_FAILURE_BACKOFF_SECONDS);
+            assert_eq!(
+                service.failure_backoff(attempt),
+                Duration::seconds(seconds),
+                "attempt {attempt}"
+            );
+            assert_eq!(
+                service.failure_backoff(attempt),
+                Duration::milliseconds(BackoffPolicy::Exponential30.delay_ms(attempt, 0) as i64),
+                "attempt {attempt}"
+            );
+        }
+        assert_eq!(
+            service.failure_backoff(u32::MAX),
+            Duration::seconds(MAX_FAILURE_BACKOFF_SECONDS)
         );
     }
 

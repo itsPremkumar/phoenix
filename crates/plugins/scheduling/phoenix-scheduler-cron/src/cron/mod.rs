@@ -717,4 +717,83 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn equiv_parser_p1_dst_spring_missing_hour() {
+        // 02:30 does not exist on 2026-03-08 in America/New_York: skip the day.
+        let schedule = sched("30 2 * * *", "America/New_York");
+        let next = schedule
+            .next_after(at("2026-03-07T12:00:00Z"))
+            .expect("a fire time");
+        assert_eq!(next, at("2026-03-09T06:30:00Z"));
+
+        // The fall-back overlap still fires once, at the earliest instant.
+        let overlap = sched("30 1 * * *", "America/New_York");
+        assert_eq!(
+            overlap.next_after(at("2026-11-01T00:00:00Z")),
+            Some(at("2026-11-01T05:30:00Z"))
+        );
+    }
+
+    #[test]
+    fn equiv_parser_p1_leap_day() {
+        let schedule = sched("0 0 29 2 *", "UTC");
+        assert_eq!(
+            schedule.next_after(at("2026-03-01T00:00:00Z")),
+            Some(at("2028-02-29T00:00:00Z"))
+        );
+        assert_eq!(
+            sched("0 0 30 2 *", "UTC").next_after(at("2026-01-01T00:00:00Z")),
+            None
+        );
+    }
+
+    #[test]
+    fn equiv_parser_p1_and_union_and_sunday() {
+        // Restricted day-of-month + day-of-week is a union in this grammar.
+        let schedule = sched("0 0 13 * 6", "UTC");
+        let mut cursor = at("2026-10-01T00:00:00Z");
+        let mut fires = Vec::new();
+        for _ in 0..4 {
+            let next = schedule.next_after(cursor).expect("a fire time");
+            fires.push(next);
+            cursor = next;
+        }
+        assert_eq!(
+            fires,
+            vec![
+                at("2026-10-02T00:00:00Z"),
+                at("2026-10-09T00:00:00Z"),
+                at("2026-10-13T00:00:00Z"),
+                at("2026-10-16T00:00:00Z"),
+            ]
+        );
+
+        // Canonical weekday numbering: 1 is Sunday, 7 is Saturday, 0 rejected.
+        let sunday = sched("0 3 * * 1", "UTC");
+        assert_eq!(
+            sunday.next_after(at("2026-10-01T00:00:00Z")),
+            Some(at("2026-10-04T03:00:00Z"))
+        );
+        let saturday = sched("0 3 * * 7", "UTC");
+        assert_eq!(
+            saturday.next_after(at("2026-10-01T00:00:00Z")),
+            Some(at("2026-10-03T03:00:00Z"))
+        );
+        assert!(matches!(
+            CronSchedule::parse("0 3 * * 0", "UTC"),
+            Err(CronError::OutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn equiv_parser_p1_seconds_and_l_are_not_in_the_five_field_grammar() {
+        // Boundary pin: P1 is the five-field IANA parser. Seconds and `L`
+        // belong to the automations grammar and must stay out of P1.
+        assert!(matches!(
+            CronSchedule::parse("30 0 0 * * *", "UTC"),
+            Err(CronError::WrongFieldCount { found: 6 })
+        ));
+        assert!(CronSchedule::parse("0 0 L * *", "UTC").is_err());
+    }
 }

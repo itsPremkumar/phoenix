@@ -68,3 +68,29 @@ impl Default for TerminalPolicy {
         Self::DeadLetterAfter10
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equiv_terminal_thresholds_10_5_3() {
+        assert_eq!(TerminalPolicy::CANONICAL_FAILURE_LIMIT, 10);
+        assert_eq!(TerminalPolicy::LEGACY_FAILURE_LIMIT, 5);
+        assert_eq!(TerminalPolicy::CONTROL_PLANE_FAILURE_LIMIT, 3);
+        assert_eq!(TerminalPolicy::dead_letter_after_10().failure_limit(), 10);
+        assert_eq!(TerminalPolicy::dead_letter_after_5().failure_limit(), 5);
+        assert_eq!(TerminalPolicy::dead_letter_after_3().failure_limit(), 3);
+        assert_eq!(TerminalPolicy::default().failure_limit(), 10);
+    }
+
+    #[test]
+    fn equiv_terminal_e4_unwind_clean() {
+        let policy = TerminalPolicy::reversible_effect_unwind(7);
+        assert_eq!(policy.failure_limit(), 7);
+        assert!(policy.unwind_reversible_effects());
+        assert!(!TerminalPolicy::DeadLetterAfter10.unwind_reversible_effects());
+        assert!(!TerminalPolicy::DeadLetterAfter5.unwind_reversible_effects());
+        assert!(!TerminalPolicy::DeadLetterAfter3.unwind_reversible_effects());
+    }
+}

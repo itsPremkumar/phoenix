@@ -551,4 +551,70 @@ mod tests {
         assert_eq!(stored.kind, "every");
         assert_eq!(stored.interval_seconds, Some(1_800));
     }
+
+    #[test]
+    fn equiv_parser_p2_natural_language() {
+        let Schedule::Cron(expr) = parse("every monday 9am").unwrap() else {
+            panic!("a weekday phrase should be a cron schedule");
+        };
+        assert_eq!(expr.hours, vec![9]);
+        assert_eq!(expr.minutes, vec![0]);
+        assert_eq!(expr.days_of_week, vec![1]);
+
+        // No named weekday means every day, not Sunday only.
+        let Schedule::Cron(daily) = parse("every day at 9am").unwrap() else {
+            panic!("a daily phrase should be a cron schedule");
+        };
+        assert_eq!(daily.days_of_week.len(), 7);
+
+        assert_eq!(
+            parse("every 2h").unwrap(),
+            Schedule::Every(Duration::hours(2))
+        );
+    }
+
+    #[test]
+    fn equiv_parser_p2_clock_shapes() {
+        assert_eq!(
+            parse_clock_time("9am"),
+            Some(ClockTime { hour: 9, minute: 0 })
+        );
+        assert_eq!(
+            parse_clock_time("09:30"),
+            Some(ClockTime {
+                hour: 9,
+                minute: 30
+            })
+        );
+        assert_eq!(
+            parse_clock_time("9:30pm"),
+            Some(ClockTime {
+                hour: 21,
+                minute: 30
+            })
+        );
+        assert_eq!(
+            parse_clock_time("12:00am"),
+            Some(ClockTime { hour: 0, minute: 0 })
+        );
+        assert_eq!(parse_clock_time("25:00"), None);
+
+        let Schedule::Cron(expr) = parse("every friday 9:30pm").unwrap() else {
+            panic!("a clock phrase should be a cron schedule");
+        };
+        assert_eq!(expr.hours, vec![21]);
+        assert_eq!(expr.minutes, vec![30]);
+        assert_eq!(expr.days_of_week, vec![5]);
+    }
+
+    #[test]
+    fn equiv_parser_p2_bare_date() {
+        let schedule = parse("2026-06-01").unwrap();
+        assert_eq!(schedule.kind(), "once");
+        assert_eq!(schedule, Schedule::Once(at("2026-06-01T00:00:00Z")));
+        assert_eq!(
+            schedule.next_after(at("2026-05-31T00:00:00Z")),
+            Some(at("2026-06-01T00:00:00Z"))
+        );
+    }
 }

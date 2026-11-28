@@ -8,6 +8,8 @@ use phoenix_storage_surrealdb::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::kernel::features::{CatchUpPolicy, ClaimBatch};
+
 pub mod automations;
 pub use phoenix_scheduler_cron::cron;
 pub mod plugin;
@@ -36,6 +38,85 @@ impl Default for SchedulerConfig {
             inactivity_timeout_seconds: 600,
             tick_seconds: 30,
         }
+    }
+}
+
+/// Host-independent mirror of `phoenix_orchestrator::scheduler::SchedulerSettings`.
+///
+/// The orchestrator depends on this crate, so the foreign type cannot be
+/// referenced from here (that would be a dependency cycle). The field defaults
+/// are copied verbatim from that struct; the conversion below preserves its
+/// catch-up OFF / 3600-second grace and its `clamp(1, 32)` claim bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerSettings {
+    pub catch_up: bool,
+    pub max_catch_up_age_seconds: i64,
+    pub max_concurrency: usize,
+}
+
+impl Default for SchedulerSettings {
+    fn default() -> Self {
+        Self {
+            catch_up: false,
+            max_catch_up_age_seconds: 3600,
+            max_concurrency: 4,
+        }
+    }
+}
+
+/// Maps an observed parallelism setting onto the kernel's three claim bounds.
+fn claim_batch_from_limit(limit: usize) -> ClaimBatch {
+    if limit <= ClaimBatch::CANONICAL {
+        ClaimBatch::Two
+    } else if limit <= ClaimBatch::LEGACY {
+        ClaimBatch::ThirtyTwo
+    } else {
+        ClaimBatch::Hundred
+    }
+}
+
+impl From<SchedulerSettings> for ClaimPolicy {
+    fn from(settings: SchedulerSettings) -> Self {
+        let grace_seconds = settings.max_catch_up_age_seconds.max(0);
+        Self {
+            catch_up: if settings.catch_up {
+                CatchUpPolicy::On { grace_seconds }
+            } else {
+                CatchUpPolicy::Off { grace_seconds }
+            },
+            batch: claim_batch_from_limit(settings.max_concurrency),
+            rearm_before_execute: false,
+            manual: crate::kernel::features::ManualMode::default(),
+        }
+    }
+}
+
+impl From<SchedulerConfig> for ClaimPolicy {
+    fn from(config: SchedulerConfig) -> Self {
+        let grace_seconds = config.catch_up_grace_seconds.max(0);
+        Self {
+            catch_up: if config.catch_up_missed {
+                CatchUpPolicy::On { grace_seconds }
+            } else {
+                CatchUpPolicy::Off { grace_seconds }
+            },
+            batch: claim_batch_from_limit(config.max_parallel_jobs.max(1)),
+            // The durable facade re-arms `next_run_at` before dispatch.
+            rearm_before_execute: true,
+            manual: crate::kernel::features::ManualMode::default(),
+        }
+    }
+}
+
+impl From<&SchedulerSettings> for ClaimPolicy {
+    fn from(settings: &SchedulerSettings) -> Self {
+        Self::from(*settings)
+    }
+}
+
+impl From<&SchedulerConfig> for ClaimPolicy {
+    fn from(config: &SchedulerConfig) -> Self {
+        Self::from(SchedulerConfig::clone(config))
     }
 }
 
@@ -314,6 +395,49 @@ mod tests {
             schedule: schedule.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn equiv_scheduler_config_into_claim_policy_defaults() {
+        let policy = ClaimPolicy::from(SchedulerConfig::default());
+        assert_eq!(policy.catch_up, CatchUpPolicy::on());
+        assert_eq!(policy.catch_up.grace_seconds(), 120);
+        assert!(policy.catch_up.enabled());
+        assert_eq!(policy.batch, ClaimBatch::Two);
+        assert_eq!(policy.batch_limit(), 2);
+        assert!(policy.rearm_before_execute);
+        assert_eq!(policy, ClaimPolicy::canonical());
+    }
+
+    #[test]
+    fn equiv_scheduler_settings_into_claim_policy_defaults() {
+        let policy = ClaimPolicy::from(SchedulerSettings::default());
+        assert_eq!(policy.catch_up, CatchUpPolicy::off());
+        assert_eq!(policy.catch_up.grace_seconds(), 3600);
+        assert!(!policy.catch_up.enabled());
+        assert_eq!(policy.batch, ClaimBatch::ThirtyTwo);
+        assert_eq!(policy.batch_limit(), 32);
+        assert!(!policy.rearm_before_execute);
+    }
+
+    #[test]
+    fn equiv_from_conversions_preserve_catchup_off_and_on() {
+        let off = ClaimPolicy::from(SchedulerConfig {
+            catch_up_missed: false,
+            catch_up_grace_seconds: 3600,
+            max_parallel_jobs: 32,
+            ..SchedulerConfig::default()
+        });
+        assert_eq!(off.catch_up, CatchUpPolicy::off());
+        assert_eq!(off.batch, ClaimBatch::ThirtyTwo);
+
+        let on = ClaimPolicy::from(SchedulerSettings {
+            catch_up: true,
+            max_catch_up_age_seconds: 120,
+            max_concurrency: 100,
+        });
+        assert_eq!(on.catch_up, CatchUpPolicy::on());
+        assert_eq!(on.batch, ClaimBatch::Hundred);
     }
 
     #[tokio::test]

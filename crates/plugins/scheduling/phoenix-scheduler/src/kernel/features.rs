@@ -463,3 +463,252 @@ pub trait SchedulerFeature: Send + Sync {
         Vec::new()
     }
 }
+
+/// Default implementation bound to the canonical plugin ID.
+///
+/// It deliberately accepts every hook's inert default: behaviour still lives
+/// in the facades during phase 2, so registering this feature cannot change a
+/// running loop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CanonicalSchedulerFeature;
+
+impl SchedulerFeature for CanonicalSchedulerFeature {
+    fn id(&self) -> &'static str {
+        SCHEDULER_PLUGIN_ID
+    }
+}
+
+/// Default implementation bound to the legacy automations compatibility ID.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LegacySchedulerFeature;
+
+impl SchedulerFeature for LegacySchedulerFeature {
+    fn id(&self) -> &'static str {
+        LEGACY_PLUGIN_ID
+    }
+}
+
+/// Registry of scheduler features keyed by their stable [`SchedulerFeature::id`].
+///
+/// Registration rejects duplicate IDs so a route prefix or plugin ID can never
+/// be mounted twice. The registry is additive: nothing consults it from a
+/// running scheduler loop until the later cutover phases.
+pub struct SchedulerFeatureRegistry {
+    features: Vec<Box<dyn SchedulerFeature>>,
+}
+
+impl SchedulerFeatureRegistry {
+    /// Creates an empty registry.
+    pub fn new() -> Self {
+        Self {
+            features: Vec::new(),
+        }
+    }
+
+    /// Creates a registry preloaded with both default feature implementations.
+    pub fn with_defaults() -> Self {
+        let mut registry = Self::new();
+        let _ = registry.register(Box::new(CanonicalSchedulerFeature));
+        let _ = registry.register(Box::new(LegacySchedulerFeature));
+        registry
+    }
+
+    /// Registers a feature, refusing IDs that are already present.
+    pub fn register(&mut self, feature: Box<dyn SchedulerFeature>) -> Result<(), KernelError> {
+        if self.features.iter().any(|known| known.id() == feature.id()) {
+            return Err(KernelError::Invalid(format!(
+                "duplicate scheduler feature id: {}",
+                feature.id()
+            )));
+        }
+        self.features.push(feature);
+        Ok(())
+    }
+
+    /// Looks up a feature by its stable ID.
+    pub fn get(&self, id: &str) -> Option<&dyn SchedulerFeature> {
+        self.features
+            .iter()
+            .find(|feature| feature.id() == id)
+            .map(|feature| feature.as_ref())
+    }
+
+    /// Stable IDs in registration order.
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.features.iter().map(|feature| feature.id()).collect()
+    }
+
+    /// Number of registered features.
+    pub fn len(&self) -> usize {
+        self.features.len()
+    }
+
+    /// Whether no features are registered.
+    pub fn is_empty(&self) -> bool {
+        self.features.is_empty()
+    }
+
+    /// Iterates over the registered features.
+    pub fn iter(&self) -> std::slice::Iter<'_, Box<dyn SchedulerFeature>> {
+        self.features.iter()
+    }
+}
+
+impl Default for SchedulerFeatureRegistry {
+    fn default() -> Self {
+        Self::with_defaults()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .expect("a valid timestamp")
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn equiv_plugin_ids_and_route_prefixes_are_stable() {
+        assert_eq!(SCHEDULER_PLUGIN_ID, "phoenix.orchestration.scheduler");
+        assert_eq!(LEGACY_PLUGIN_ID, "phoenix.automation.core");
+        assert_eq!(
+            CANONICAL_ROUTE_PREFIX,
+            "/api/plugins/phoenix.orchestration.scheduler/v1"
+        );
+        assert_eq!(
+            LEGACY_ROUTE_PREFIX,
+            "/api/plugins/phoenix.automation.core/v1"
+        );
+        assert!(CANONICAL_ROUTE_PREFIX.contains(SCHEDULER_PLUGIN_ID));
+        assert!(LEGACY_ROUTE_PREFIX.contains(LEGACY_PLUGIN_ID));
+    }
+
+    #[test]
+    fn equiv_plugin_ids_both_registered() {
+        let registry = SchedulerFeatureRegistry::with_defaults();
+        assert!(registry.get(SCHEDULER_PLUGIN_ID).is_some());
+        assert!(registry.get(LEGACY_PLUGIN_ID).is_some());
+        assert!(registry.get("phoenix.unknown.scheduler").is_none());
+        assert_eq!(CanonicalSchedulerFeature.id(), SCHEDULER_PLUGIN_ID);
+        assert_eq!(LegacySchedulerFeature.id(), LEGACY_PLUGIN_ID);
+    }
+
+    #[test]
+    fn equiv_feature_registry_ids_are_unique() {
+        let registry = SchedulerFeatureRegistry::default();
+        let ids = registry.ids();
+        assert_eq!(ids.len(), 2);
+        let unique: HashSet<_> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "feature ids must be unique");
+
+        let mut registry = SchedulerFeatureRegistry::new();
+        assert!(registry
+            .register(Box::new(CanonicalSchedulerFeature))
+            .is_ok());
+        assert!(registry.register(Box::new(LegacySchedulerFeature)).is_ok());
+        assert!(registry
+            .register(Box::new(CanonicalSchedulerFeature))
+            .is_err());
+        assert_eq!(
+            registry.len(),
+            2,
+            "a rejected registration must not be kept"
+        );
+        assert!(!registry.is_empty());
+    }
+
+    #[test]
+    fn equiv_catchup_off_skips_overdue() {
+        let on = CatchUpPolicy::on();
+        let off = CatchUpPolicy::off();
+        assert_eq!(on.grace_seconds(), 120);
+        assert_eq!(off.grace_seconds(), 3600);
+        assert!(on.enabled());
+        assert!(!off.enabled());
+        // Both variants are preserved verbatim; neither is unified.
+        assert_eq!(ClaimPolicy::canonical().catch_up, on);
+        assert_eq!(ClaimPolicy::legacy_automations().catch_up, off);
+    }
+
+    #[test]
+    fn equiv_rearm_before_execute_qa122() {
+        assert!(ClaimPolicy::canonical().rearm_before_execute);
+        assert!(!ClaimPolicy::legacy_automations().rearm_before_execute);
+        assert!(!ClaimPolicy::control_plane().rearm_before_execute);
+    }
+
+    #[test]
+    fn equiv_run_now_manual_bypasses_receipt() {
+        let manual = ManualMode::run_now_bypass();
+        assert!(manual.bypasses_receipt());
+        assert_eq!(manual.trigger_label(), "manual");
+        assert_eq!(ManualMode::TRIGGER_LABEL, "manual");
+        assert_eq!(ManualMode::SCHEDULE_LABEL, "schedule");
+        assert!(!ManualMode::default().bypasses_receipt());
+        assert_eq!(ManualMode::default().trigger_label(), "schedule");
+        // The "due now" wording bug stays pinned (master plan §6.2): the
+        // facade re-arms to a future occurrence while keeping this label.
+    }
+
+    #[tokio::test]
+    async fn equiv_feature_defaults_all_thirteen_hooks_callable() {
+        let registry = SchedulerFeatureRegistry::with_defaults();
+        for feature in registry.iter() {
+            let _id = feature.id(); // hook 1
+
+            // hook 2: parse stays inert; the facades still own parsing.
+            assert!(feature.parse("0 9 * * *").is_err());
+            // hook 3: validate accepts every trigger.
+            assert!(feature.validate(&Trigger::cron("0 9 * * *")).is_ok());
+            // hook 4 / 5: no occurrence computation in the default feature.
+            assert_eq!(
+                feature.next_after(&Trigger::every(60), at("2026-01-01T00:00:00Z")),
+                None
+            );
+            assert_eq!(
+                feature.previous_at_or_before(&Trigger::every(60), at("2026-01-01T00:00:00Z")),
+                None
+            );
+            // hook 6: stagger is exposed by the facade, not the default feature.
+            assert_eq!(
+                feature.stagger_window(&Trigger::cron_staggered("0 * * * *", 300)),
+                None
+            );
+            // hook 7: claim policy defaults to the canonical bundle.
+            let claim_ctx = ClaimCtx {
+                job_id: "job-1".into(),
+                owner_id: None,
+                now: at("2026-01-01T00:00:00Z"),
+                next_run_at: None,
+                trigger: None,
+            };
+            assert_eq!(
+                feature.before_claim(&claim_ctx).await,
+                ClaimPolicy::default()
+            );
+            // hook 8 / 9: run hooks succeed with zero side effects.
+            let run_ctx = RunCtx {
+                job_id: "job-1".into(),
+                run_id: "run-1".into(),
+                owner_id: None,
+                started_at: at("2026-01-01T00:00:00Z"),
+                trigger: ManualMode::TRIGGER_LABEL.to_string(),
+            };
+            assert!(feature.before_run(&run_ctx).await.is_ok());
+            assert!(feature
+                .after_run(&run_ctx, &Outcome::completed(None))
+                .await
+                .is_ok());
+            // hook 10 / 11: policy curves keep their inert defaults.
+            assert_eq!(feature.retry_policy(), BackoffPolicy::default());
+            assert_eq!(feature.terminal_policy(), TerminalPolicy::default());
+            // hook 12 / 13: health and routes.
+            assert!(feature.health().await.is_healthy());
+            assert!(feature.routes().is_empty());
+        }
+    }
+}

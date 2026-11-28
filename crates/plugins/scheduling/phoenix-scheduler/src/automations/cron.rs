@@ -694,6 +694,79 @@ mod tests {
     }
 
     #[test]
+    fn equiv_parser_p3_seconds_and_l() {
+        let seconds = CronExpr::parse("30 * * * * *").unwrap();
+        assert_eq!(
+            seconds.next_after(at("2026-03-01T00:00:00Z")),
+            Some(at("2026-03-01T00:00:30Z"))
+        );
+        assert!(seconds.matches(at("2026-03-01T05:06:30Z")));
+        assert!(!seconds.matches(at("2026-03-01T05:06:31Z")));
+
+        let last_day = CronExpr::parse("0 0 L * *").unwrap();
+        assert_eq!(
+            last_day.next_after(at("2026-02-01T00:00:00Z")),
+            Some(at("2026-02-28T00:00:00Z"))
+        );
+        // A leap year moves `L` to the 29th.
+        assert_eq!(
+            last_day.next_after(at("2028-02-01T00:00:00Z")),
+            Some(at("2028-02-29T00:00:00Z"))
+        );
+        assert!(matches!(
+            CronExpr::parse("0 0 1,L * *").unwrap_err(),
+            CronError::InvalidValue { .. }
+        ));
+    }
+
+    #[test]
+    fn equiv_parser_p3_plus_and_sunday() {
+        // Without `+`, a restricted day-of-month and day-of-week are a union.
+        let union = CronExpr::parse("0 9 15 * 1").unwrap();
+        assert_eq!(
+            union.next_after(at("2026-03-01T00:00:00Z")),
+            Some(at("2026-03-02T09:00:00Z"))
+        );
+        // With `+`, they are an intersection (AND).
+        let plus = CronExpr::parse("0 9 15 * +1").unwrap();
+        assert_eq!(
+            plus.next_after(at("2026-06-01T00:00:00Z")),
+            Some(at("2026-06-15T09:00:00Z"))
+        );
+
+        // Zero and seven both mean Sunday in this grammar.
+        let zero = CronExpr::parse("0 0 * * 0").unwrap();
+        let seven = CronExpr::parse("0 0 * * 7").unwrap();
+        assert_eq!(
+            zero.next_after(at("2026-02-28T00:00:00Z")),
+            Some(at("2026-03-01T00:00:00Z"))
+        );
+        assert_eq!(
+            seven.next_after(at("2026-02-28T00:00:00Z")),
+            Some(at("2026-03-01T00:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn equiv_parser_p3_previous_at_or_back() {
+        let daily = CronExpr::parse("0 7 * * *").unwrap();
+        assert_eq!(
+            daily.previous_at_or_before(at("2026-03-02T00:00:00Z")),
+            Some(at("2026-03-01T07:00:00Z"))
+        );
+        assert_eq!(
+            daily.previous_at_or_before(at("2026-03-01T07:00:00Z")),
+            Some(at("2026-03-01T07:00:00Z"))
+        );
+
+        let seconds = CronExpr::parse("30 * * * * *").unwrap();
+        assert_eq!(
+            seconds.previous_at_or_before(at("2026-03-01T00:00:45Z")),
+            Some(at("2026-03-01T00:00:30Z"))
+        );
+    }
+
+    #[test]
     fn top_of_hour_expressions_are_recognized() {
         assert!(is_recurring_top_of_hour("0 * * * *"));
         assert!(is_recurring_top_of_hour("0 */2 * * *"));

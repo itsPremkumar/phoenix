@@ -86,3 +86,39 @@ impl Trigger {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equiv_parser_p4_trigger_serde() {
+        let staggered = Trigger::cron_staggered("0 9 * * *", 300);
+        let json = serde_json::to_string(&staggered).unwrap();
+        assert_eq!(serde_json::from_str::<Trigger>(&json).unwrap(), staggered);
+        assert!(json.contains("\"kind\":\"cron\""));
+        assert!(json.contains("\"stagger_seconds\":300"));
+
+        let plain: Trigger =
+            serde_json::from_str(r#"{"kind":"cron","expression":"0 9 * * *"}"#).unwrap();
+        assert_eq!(plain, Trigger::cron("0 9 * * *"));
+
+        let every = Trigger::every_from(
+            60,
+            chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+        );
+        assert_eq!(
+            serde_json::from_str::<Trigger>(&serde_json::to_string(&every).unwrap()).unwrap(),
+            every
+        );
+        assert_eq!(Trigger::at(every_anchor()).kind(), "at");
+    }
+
+    fn every_anchor() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+}

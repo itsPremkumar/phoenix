@@ -248,4 +248,48 @@ mod tests {
             ScheduleError::Cron(CronError::FieldCount(_))
         ));
     }
+
+    #[test]
+    fn equiv_parser_p4_stagger() {
+        let explicit = Schedule::cron_staggered("0 9 * * *", 300);
+        assert_eq!(explicit.stagger_window(), Some(Duration::seconds(300)));
+        assert_eq!(
+            explicit.describe(),
+            "cron 0 9 * * * (UTC, staggered up to 300s)"
+        );
+
+        // A recurring top-of-hour schedule is implicitly staggered.
+        let top_of_hour = Schedule::cron("0 * * * *");
+        assert_eq!(
+            top_of_hour.stagger_window(),
+            Some(Duration::seconds(
+                crate::automations::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS as i64
+            ))
+        );
+        assert_eq!(Schedule::cron("0 9 * * *").stagger_window(), None);
+        assert_eq!(
+            Schedule::at(at("2026-03-01T09:00:00Z")).stagger_window(),
+            None
+        );
+    }
+
+    #[test]
+    fn equiv_parser_p4_serde() {
+        let schedule = Schedule::cron_staggered("0 9 * * *", 120);
+        let json = serde_json::to_string(&schedule).unwrap();
+        let decoded: Schedule = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, schedule);
+        assert!(json.contains("\"kind\":\"cron\""));
+        assert!(json.contains("\"stagger_seconds\":120"));
+
+        let plain: Schedule =
+            serde_json::from_str(r#"{"kind":"cron","expr":"0 9 * * *"}"#).unwrap();
+        assert_eq!(plain, Schedule::cron("0 9 * * *"));
+        assert_eq!(plain.stagger_window(), None);
+
+        let every = Schedule::every(Duration::minutes(30), at("2026-03-01T00:00:00Z"));
+        let decoded: Schedule =
+            serde_json::from_str(&serde_json::to_string(&every).unwrap()).unwrap();
+        assert_eq!(decoded, every);
+    }
 }

@@ -71,6 +71,13 @@ impl BackoffPolicy {
         Self::Notification
     }
 
+    /// Design-name alias for the automation failure curve (`30 * 2^n` seconds,
+    /// capped at 3600 seconds). This is the B1 curve observed in the automations
+    /// facade's `failure_backoff`; it is the same value as
+    /// [`BackoffPolicy::AutomationFailure`] and delegates to its arithmetic.
+    #[allow(non_upper_case_globals)]
+    pub const Exponential30: Self = Self::AutomationFailure;
+
     /// The curve used by the canonical scheduler today.
     pub const fn canonical() -> Self {
         Self::AutomationFailure
@@ -113,5 +120,36 @@ impl BackoffPolicy {
 impl Default for BackoffPolicy {
     fn default() -> Self {
         Self::canonical()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equiv_backoff_b1_exact_numbers() {
+        // B1: the exponential-30 automation failure curve (facade `failure_backoff`).
+        let policy = BackoffPolicy::Exponential30;
+        assert_eq!(policy, BackoffPolicy::automation_failure());
+        assert_eq!(policy.delay_ms(0, 0), 30_000);
+        assert_eq!(policy.delay_ms(1, 0), 60_000);
+        assert_eq!(policy.delay_ms(2, 0), 120_000);
+        assert_eq!(policy.delay_ms(3, 0), 240_000);
+        assert_eq!(policy.delay_ms(10, 0), 3_600_000);
+        assert_eq!(policy.delay_ms(30, 0), 3_600_000);
+        assert_eq!(policy.delay_ms(u32::MAX, 0), 3_600_000);
+    }
+
+    #[test]
+    fn equiv_backoff_b2_exact_numbers() {
+        // B2: the reconnect curve (`2000 << n` ms, capped at 60000 ms).
+        let policy = BackoffPolicy::Reconnect;
+        assert_eq!(policy.delay_ms(0, 0), 2_000);
+        assert_eq!(policy.delay_ms(1, 0), 4_000);
+        assert_eq!(policy.delay_ms(2, 0), 8_000);
+        assert_eq!(policy.delay_ms(4, 0), 32_000);
+        assert_eq!(policy.delay_ms(5, 0), 60_000);
+        assert_eq!(policy.delay_ms(30, 0), 60_000);
     }
 }
