@@ -7,5 +7,6 @@ pub mod event_stream;
 pub mod models;
 pub mod models_generated;
 pub mod oauth_helpers;
+pub mod oauth_token_fields;
 pub mod registry;
 pub mod types;

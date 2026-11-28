@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use url::Url;
 
+use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
+
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::OAuthLoginUi;
 
@@ -242,22 +244,16 @@ fn credentials_from_response(
     body: &serde_json::Map<String, serde_json::Value>,
     previous_refresh: Option<&str>,
 ) -> Result<XaiCredentials, String> {
-    let access = required_string(body, "access_token")?;
-    let refresh = match body.get("refresh_token") {
-        None => previous_refresh
-            .map(str::to_string)
-            .ok_or_else(|| "Invalid xAI OAuth response field: refresh_token".to_string())?,
-        Some(value) => value
-            .as_str()
-            .filter(|token| !token.trim().is_empty())
-            .map(str::to_string)
-            .ok_or_else(|| "Invalid xAI OAuth response field: refresh_token".to_string())?,
-    };
-    let lifetime_ms = positive_seconds(body.get("expires_in").or(Some(&serde_json::json!(3600))))?
-        .saturating_mul(1000);
+    let fields = validate_token_response(
+        &serde_json::Value::Object(body.clone()),
+        TokenFieldOptions::xai(),
+        previous_refresh,
+    )
+    .map_err(|error| format!("Invalid xAI OAuth response field: {}", error.field()))?;
+    let lifetime_ms = (fields.ttl_seconds as i64).saturating_mul(1000);
     Ok(XaiCredentials {
-        access,
-        refresh,
+        access: fields.access,
+        refresh: fields.refresh,
         expires: now_ms()
             .saturating_add(lifetime_ms)
             .saturating_sub(REFRESH_SKEW_MS.min(lifetime_ms / 2)),
@@ -739,5 +735,48 @@ mod tests {
         let http = ScriptedHttp::new().queue(TOKEN_URL, vec![ScriptedHttp::entry(200, "[1, 2]")]);
         let error = refresh_xai_token(&http, "grok-old").await.unwrap_err();
         assert_eq!(error, "Invalid xAI OAuth response field: access_token");
+    }
+
+    #[test]
+    fn an_explicit_zero_ttl_is_not_repaired_by_the_default() {
+        let body = serde_json::json!({
+            "access_token": "grok-access",
+            "refresh_token": "grok-refresh",
+            "expires_in": 0,
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let error = credentials_from_response(&body, Some("grok-old")).unwrap_err();
+        assert_eq!(error, "Invalid xAI OAuth response field: expires_in");
+
+        let absent = serde_json::json!({"access_token": "grok-access"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let credentials = credentials_from_response(&absent, Some("grok-old")).unwrap();
+        assert_eq!(credentials.refresh, "grok-old");
+        #[allow(clippy::cast_possible_truncation)]
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let skew = (credentials.expires - now - (3600 * 1000 - 300_000)).abs();
+        assert!(skew < 10_000, "the default lifetime: {skew}");
+    }
+
+    #[test]
+    fn a_malformed_token_response_never_leaks_the_secrets() {
+        let body = serde_json::json!({
+            "access_token": "access-super-secret",
+            "refresh_token": "refresh-super-secret",
+            "expires_in": 0,
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let error = credentials_from_response(&body, Some("fallback-super-secret")).unwrap_err();
+        assert_eq!(error, "Invalid xAI OAuth response field: expires_in");
+        assert!(!error.contains("super-secret"), "{error}");
     }
 }

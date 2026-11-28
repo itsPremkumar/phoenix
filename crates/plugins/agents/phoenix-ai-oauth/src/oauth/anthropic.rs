@@ -3,6 +3,8 @@ use std::time::Duration;
 use serde_json::json;
 use url::Url;
 
+use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
+
 use super::anthropic_callback::{AnthropicCallbackServer, CallbackCode, REDIRECT_URI};
 use super::pkce::generate_pkce;
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
@@ -252,29 +254,19 @@ async fn json_token_request(
     let json: serde_json::Value = serde_json::from_str(&response.body).map_err(|error| {
         format!("{label} returned invalid JSON. url={url}; body=[redacted]; details=Error: {error}")
     })?;
-    let missing = || format!("{label} response missing fields: {}", super::http_util::redact_token_fields(&json));
-    let access = json
-        .get("access_token")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token| !token.is_empty())
-        .ok_or_else(missing)?
-        .to_string();
-    let refresh = json
-        .get("refresh_token")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token| !token.is_empty())
-        .ok_or_else(missing)?
-        .to_string();
-    let expires_in = json
-        .get("expires_in")
-        .and_then(serde_json::Value::as_f64)
-        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-        .ok_or_else(missing)?;
+    let missing = || {
+        format!(
+            "{label} response missing fields: {}",
+            super::http_util::redact_token_fields(&json)
+        )
+    };
+    let fields = validate_token_response(&json, TokenFieldOptions::anthropic(), None)
+        .map_err(|_| missing())?;
     #[allow(clippy::cast_possible_truncation)]
-    let expires_in_seconds = expires_in as i64;
+    let expires_in_seconds = fields.ttl_seconds as i64;
     Ok(TokenResponse {
-        access,
-        refresh,
+        access: fields.access,
+        refresh: fields.refresh,
         expires_in: expires_in_seconds,
     })
 }

@@ -8,6 +8,8 @@ use rand::Rng;
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
+
 use super::callback::CodexCallbackServer;
 use super::CodexHttp;
 use super::pkce::base64url;
@@ -249,36 +251,18 @@ async fn token_post_bounded(
             super::http_util::redact_token_fields(&json)
         )
     };
-    let Some(access) = json
-        .get("access_token")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token| !token.is_empty())
-    else {
-        return Err(missing());
-    };
-    let Some(refresh) = json
-        .get("refresh_token")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token| !token.is_empty())
-    else {
-        return Err(missing());
-    };
-    let Some(expires_in) = json.get("expires_in").and_then(serde_json::Value::as_f64) else {
-        return Err(missing());
-    };
-    if !expires_in.is_finite() || expires_in <= 0.0 {
-        return Err(missing());
-    }
+    let fields =
+        validate_token_response(&json, TokenFieldOptions::codex(), None).map_err(|_| missing())?;
     // A pre-epoch clock must not fabricate a never-expiring credential.
     #[allow(clippy::cast_possible_truncation)]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     #[allow(clippy::cast_possible_truncation)]
-    let expires = now.saturating_add((expires_in * 1000.0) as i64);
+    let expires = now.saturating_add((fields.ttl_seconds * 1000.0) as i64);
     Ok(TokenSuccess {
-        access: access.to_string(),
-        refresh: refresh.to_string(),
+        access: fields.access,
+        refresh: fields.refresh,
         expires,
     })
 }
