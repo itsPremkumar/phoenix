@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
 use anyhow::{bail, Context, Result};
 use phoenix_config::ports;
 use phoenix_config::{Config, ModelConfig, ProviderConfig};
@@ -72,6 +75,120 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
         default_model: "mistral-large-latest",
     },
 ];
+
+/// The subset of `config/providers.toml` the onboard wizard can consume. Only
+/// fields that have a literal counterpart in [`KnownProvider`] are kept; the
+/// authority never stores a value, only an env NAME and wire metadata.
+#[derive(Debug, Clone, Default)]
+struct AuthorityProvider {
+    env: Option<String>,
+    base_url: Option<String>,
+    kind: Option<ProviderKind>,
+}
+
+#[derive(Debug, Default)]
+struct ProviderAuthority {
+    by_id: BTreeMap<String, AuthorityProvider>,
+}
+
+/// Reads the editable authority at runtime (discovery follows
+/// `phoenix_config::model_config::locator`, including the `PHOENIX_PROVIDERS_CONFIG_FILE`
+/// override), never at compile time. Parsing as `toml::Value` is deliberately
+/// tolerant of authority keys the typed model-config schema has not modelled
+/// yet (`extra_env`, `[shared_env]`).
+fn provider_authority() -> &'static ProviderAuthority {
+    static AUTHORITY: OnceLock<ProviderAuthority> = OnceLock::new();
+    AUTHORITY.get_or_init(|| {
+        let mut authority = ProviderAuthority::default();
+        let Ok(sources) = phoenix_config::model_config::locator::discover() else {
+            return authority;
+        };
+        let Ok(text) = std::fs::read_to_string(&sources.providers) else {
+            return authority;
+        };
+        let Ok(document) = toml::from_str::<toml::Value>(&text) else {
+            return authority;
+        };
+        let Some(providers) = document.get("providers").and_then(toml::Value::as_array) else {
+            return authority;
+        };
+        for provider in providers {
+            let Some(id) = provider.get("id").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let entry = AuthorityProvider {
+                env: provider
+                    .get("api_key_env")
+                    .and_then(toml::Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string),
+                base_url: provider
+                    .get("base_url")
+                    .and_then(toml::Value::as_str)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_string),
+                kind: provider
+                    .get("wire_protocol")
+                    .and_then(toml::Value::as_str)
+                    .map(onboard_kind),
+            };
+            authority.by_id.insert(id.to_string(), entry.clone());
+            let aliases = provider
+                .get("aliases")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str);
+            for alias in aliases {
+                authority.by_id.insert(alias.to_string(), entry.clone());
+            }
+        }
+        authority
+    })
+}
+
+fn onboard_kind(protocol: &str) -> ProviderKind {
+    match protocol {
+        value if value.starts_with("anthropic") => ProviderKind::Anthropic,
+        "gemini" => ProviderKind::Gemini,
+        "ollama" => ProviderKind::Ollama,
+        _ => ProviderKind::OpenAiCompatible,
+    }
+}
+
+/// `KnownProvider` keeps its `&'static str` shape. Runtime strings are leaked
+/// once when the authority is first read and cached by [`provider_authority`],
+/// so the wizard can keep returning borrowed values without changing its API.
+fn onboard_static(value: &str) -> &'static str {
+    Box::leak(value.to_owned().into_boxed_str())
+}
+
+/// The eight wizard candidates, with `env`, `base_url` and `kind` overlaid from
+/// the runtime authority when it has a record. Ids and `default_model` values
+/// stay exactly as in [`KNOWN_PROVIDERS`]: the authority has no per-provider
+/// default-model field and the wizard's verification flow is unchanged.
+fn known_providers() -> Vec<KnownProvider> {
+    let authority = provider_authority();
+    KNOWN_PROVIDERS
+        .iter()
+        .map(|base| {
+            let Some(overlay) = authority.by_id.get(base.id) else {
+                return *base;
+            };
+            let mut resolved = *base;
+            if let Some(env) = overlay.env.as_deref() {
+                resolved.env = onboard_static(env);
+            }
+            if let Some(url) = overlay.base_url.as_deref() {
+                resolved.base_url = onboard_static(url);
+            }
+            if let Some(kind) = overlay.kind {
+                resolved.kind = kind;
+            }
+            resolved
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LocalServer {
@@ -310,7 +427,7 @@ fn ask_line(question: &str) -> Result<Option<String>> {
 
 fn detect_from_environment(get_env: impl Fn(&str) -> Option<String>) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    for provider in KNOWN_PROVIDERS {
+    for provider in known_providers() {
         let Some(value) = get_env(provider.env) else {
             continue;
         };
@@ -504,7 +621,7 @@ fn render_toml_with(candidate: &Candidate, workspace: &str, host: &str, port: u1
 }
 
 pub fn known_credential_sources() -> Vec<(&'static str, &'static str)> {
-    let mut sources: Vec<(&'static str, &'static str)> = KNOWN_PROVIDERS
+    let mut sources: Vec<(&'static str, &'static str)> = known_providers()
         .iter()
         .map(|provider| (provider.env, provider.id))
         .collect();

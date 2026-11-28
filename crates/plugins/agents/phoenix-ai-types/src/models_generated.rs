@@ -1,3 +1,20 @@
+//! # DEPRECATED — OFFLINE FALLBACK ONLY
+//!
+//! This file is a **hand-maintained, generated-from / verified-against** copy of
+//! `config/generated/model-catalog.json`. It is retained as an offline fallback
+//! for builds and hosts that have no editable configuration on disk; it is **not**
+//! the authority for provider or model metadata.
+//!
+//! The runtime catalog is **disk-based**: `config/models.toml`,
+//! `config/providers.toml` and the operator configuration are discovered and
+//! parsed at runtime through `phoenix_config::model_config`, which publishes an
+//! atomically swapped `ResolvedCatalog` snapshot. New providers, models and
+//! wire names belong in those editable files, never here.
+//!
+//! Do not extend this table. Removal of its embedded model/inference URLs is
+//! tracked behind the repository's delete-gate and is intentionally deferred to
+//! a later phase; until then every entry below stays intact as a safety net.
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 

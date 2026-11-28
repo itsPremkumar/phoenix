@@ -3255,7 +3255,35 @@ struct ProviderPreset {
     api_key_env: &'static str,
 }
 
+/// Process-wide index of provider presets declared by the editable authority
+/// (`config/providers.toml`). Built once from the already-loaded model-config
+/// snapshot and cached so repeated `Config::load` calls never re-read or
+/// re-parse the authority.
+struct RuntimePresetIndex {
+    by_id: BTreeMap<String, ProviderPreset>,
+}
+
+static PRESETS_FROM_AUTHORITY: std::sync::OnceLock<RuntimePresetIndex> =
+    std::sync::OnceLock::new();
+
+/// Resolves `name` against the runtime provider authority first. Only when the
+/// authority has no record for the id/alias does the historical literal table
+/// (kept below, unchanged) supply the preset. This keeps every existing preset
+/// name working while making new `providers.toml` entries usable immediately.
 fn provider_preset(name: &str) -> Option<ProviderPreset> {
+    PRESETS_FROM_AUTHORITY
+        .get_or_init(runtime_preset_index)
+        .by_id
+        .get(name)
+        .cloned()
+        .or_else(|| legacy_provider_preset(name))
+}
+
+/// The compatibility shim: the original literal preset table. Kept byte-for-byte
+/// in behaviour (all 15 arms, the `gemini`/`google` alias and the two
+/// `openai_compatible`/`custom` spellings) for providers the authority does not
+/// declare.
+fn legacy_provider_preset(name: &str) -> Option<ProviderPreset> {
     let preset = match name {
         "openrouter" => ProviderPreset {
             kind: "open_ai_compatible",
@@ -3335,6 +3363,121 @@ fn provider_preset(name: &str) -> Option<ProviderPreset> {
         _ => return None,
     };
     Some(preset)
+}
+
+/// Builds the runtime index. The generated catalog snapshot is consulted first:
+/// `ModelConfigHandle::snapshot()` is the authoritative, atomically swapped view
+/// of `providers.toml`, and `ResolvedCatalog::provider_for` resolves both ids and
+/// declared aliases. When no snapshot can be built (for example while the
+/// operator config is incomplete), the same authority file is read directly as
+/// `toml::Value` — a tolerant reader that ignores keys the typed schema does not
+/// yet model (`extra_env`, `[shared_env]`). Neither path embeds config bytes.
+fn runtime_preset_index() -> RuntimePresetIndex {
+    let mut by_id: BTreeMap<String, ProviderPreset> = BTreeMap::new();
+
+    if let Ok(snapshot) = model_config::load() {
+        for (id, entry) in snapshot.catalog.providers() {
+            let preset = ProviderPreset {
+                kind: runtime_wire_kind(entry.wire_protocol),
+                base_url: entry.base_url.clone(),
+                api_key_env: runtime_static_str(entry.api_key_env.as_deref().unwrap_or("")),
+            };
+            by_id.insert(id.clone(), preset.clone());
+            for alias in &entry.aliases {
+                by_id.insert(alias.clone(), preset.clone());
+            }
+        }
+    }
+
+    if by_id.is_empty() {
+        if let Ok(sources) = model_config::locator::discover() {
+            by_id = runtime_presets_from_toml(&sources.providers);
+        }
+    }
+
+    RuntimePresetIndex { by_id }
+}
+
+fn runtime_presets_from_toml(path: &Path) -> BTreeMap<String, ProviderPreset> {
+    let mut by_id = BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return by_id;
+    };
+    let Ok(authority) = toml::from_str::<toml::Value>(&text) else {
+        return by_id;
+    };
+    let Some(providers) = authority.get("providers").and_then(toml::Value::as_array) else {
+        return by_id;
+    };
+
+    for provider in providers {
+        let Some(id) = provider.get("id").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        let preset = ProviderPreset {
+            kind: runtime_wire_kind_str(
+                provider
+                    .get("wire_protocol")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(""),
+            ),
+            base_url: provider
+                .get("base_url")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            api_key_env: runtime_static_str(
+                provider
+                    .get("api_key_env")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(""),
+            ),
+        };
+        by_id.insert(id.to_string(), preset.clone());
+        let aliases = provider
+            .get("aliases")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str);
+        for alias in aliases {
+            by_id.insert(alias.to_string(), preset.clone());
+        }
+    }
+    by_id
+}
+
+fn runtime_wire_kind(protocol: phoenix_model_config::schema::WireProtocol) -> &'static str {
+    use phoenix_model_config::schema::WireProtocol;
+    match protocol {
+        WireProtocol::Anthropic => "anthropic",
+        WireProtocol::Gemini => "gemini",
+        WireProtocol::Ollama => "ollama",
+        // The legacy preset vocabulary has no distinct entries for the newer
+        // wire variants; they are OpenAI-compatible at this shim's boundary.
+        // The wildcard also keeps future authority-only variants compiling.
+        _ => "open_ai_compatible",
+    }
+}
+
+fn runtime_wire_kind_str(protocol: &str) -> &'static str {
+    match protocol {
+        value if value.starts_with("anthropic") => "anthropic",
+        "gemini" => "gemini",
+        "ollama" => "ollama",
+        _ => "open_ai_compatible",
+    }
+}
+
+/// `ProviderPreset` keeps its historical `&'static str` fields. Runtime names
+/// are interned once per distinct value (the index is built once), so this
+/// bounded leak is the compatibility cost of keeping the public shape intact.
+fn runtime_static_str(value: &str) -> &'static str {
+    if value.is_empty() {
+        ""
+    } else {
+        Box::leak(value.to_owned().into_boxed_str())
+    }
 }
 
 const PROVIDER_KEYS: &[&str] = &[

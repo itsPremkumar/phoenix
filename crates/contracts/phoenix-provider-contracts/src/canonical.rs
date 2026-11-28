@@ -98,8 +98,12 @@ fn google_generate_content_model(name: &str) -> bool {
 /// absent the mapping view is derived from the generated catalog so wire-name
 /// lookups keep working without a compile-time embed.
 pub const MAPPING_REPORT_FILE_ENV: &str = "PHOENIX_MAPPING_REPORT_FILE";
-pub const MAPPING_REPORT_RELATIVE: &str =
-    "config/catalogs/canonical/canonical_mapping_report.json";
+/// Retired default location. `config/catalogs/canonical/canonical_mapping_report.json`
+/// was deleted when the report became runtime-generated; the name is kept for
+/// API compatibility and is intentionally empty so path discovery finds no
+/// stale file. Use `MAPPING_REPORT_FILE_ENV` to point at an operator-supplied
+/// report.
+pub const MAPPING_REPORT_RELATIVE: &str = "";
 
 fn mapping_report_path() -> Option<std::path::PathBuf> {
     if let Some(path) = std::env::var_os(MAPPING_REPORT_FILE_ENV)
