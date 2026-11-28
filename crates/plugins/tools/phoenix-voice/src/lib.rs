@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::env;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-/// Engine model/voice defaults live in the catalog next to the model catalog.
+/// Engine model/voice defaults live in an external catalog, never in Rust.
+/// See [`voice_catalog`] for the runtime discovery rules; there is deliberately
+/// no embedded fallback (the engines fail closed).
 #[derive(Debug, Deserialize)]
 struct VoiceCatalog {
     stt_models: BTreeMap<String, String>,
@@ -13,12 +16,115 @@ struct VoiceCatalog {
     tts_voices: BTreeMap<String, String>,
 }
 
-fn voice_catalog() -> &'static VoiceCatalog {
-    static CATALOG: OnceLock<VoiceCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../../config/catalogs/voice_models.json"))
-            .expect("the checked-in voice catalog must be valid")
+/// Environment override holding the full path to the voice catalog file. An
+/// override is authoritative: a set-but-missing path fails closed instead of
+/// silently discovering a different file elsewhere on disk.
+const VOICE_MODELS_ENV: &str = "VOICE_MODELS_FILE";
+
+const VOICE_MODELS_RELATIVE: &str = "config/catalogs/voice_models.json";
+
+/// A catalog that could not be found, read or parsed. The message always lists
+/// every path searched so operators can repair the install without guessing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the voice model catalog could not be loaded: {0}")]
+struct VoiceCatalogError(String);
+
+/// Read the override from `key`, ignoring empty values. Parameterised so tests
+/// can use a dedicated env var without racing the process-wide cache.
+fn env_override_from(key: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+/// Roots searched for `config/catalogs/voice_models.json`, in priority order:
+/// current-directory ancestors, `$PHOENIX_HOME`, then the installed share dir.
+///
+/// INSTALLERS: ship `config/catalogs/voice_models.json` next to the binary (or
+/// under `<install>/share/phoenix/`). The catalog is no longer embedded in this
+/// crate; without it the voice engines fail closed. Nothing is fabricated.
+fn discovery_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Some(home) = env::var_os("PHOENIX_HOME") {
+        let home = PathBuf::from(home);
+        if !home.as_os_str().is_empty() {
+            roots.push(home);
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.extend(dir.ancestors().map(Path::to_path_buf));
+            if let Some(install_root) = dir.parent() {
+                roots.push(install_root.join("share").join("phoenix"));
+                roots.push(install_root.join("share"));
+            }
+        }
+    }
+    roots
+}
+
+/// Candidate paths, highest priority first. An explicit override is
+/// authoritative and suppresses every other tier.
+fn candidate_paths(override_path: Option<PathBuf>, roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    match override_path {
+        Some(path) => vec![path],
+        None => roots
+            .into_iter()
+            .map(|root| root.join(VOICE_MODELS_RELATIVE))
+            .collect(),
+    }
+}
+
+fn describe_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_catalog(path: &Path) -> Result<VoiceCatalog, VoiceCatalogError> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|error| VoiceCatalogError(format!("cannot read {}: {error}", path.display())))?;
+    serde_json::from_str(&raw).map_err(|error| {
+        VoiceCatalogError(format!("invalid JSON in {}: {error}", path.display()))
     })
+}
+
+/// Pure load core. Tests pass explicit paths/roots so they never touch the
+/// process-wide cache. Every searched path is reported on failure.
+fn load_with(
+    override_path: Option<PathBuf>,
+    roots: Vec<PathBuf>,
+) -> Result<VoiceCatalog, VoiceCatalogError> {
+    let candidates = candidate_paths(override_path, roots);
+    let path = candidates
+        .iter()
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            VoiceCatalogError(format!(
+                "no voice model catalog found; searched: {}",
+                describe_paths(&candidates)
+            ))
+        })?;
+    parse_catalog(path)
+}
+
+fn load_voice_catalog() -> Result<VoiceCatalog, VoiceCatalogError> {
+    load_with(env_override_from(VOICE_MODELS_ENV), discovery_roots())
+}
+
+static VOICE_CATALOG: OnceLock<Result<VoiceCatalog, VoiceCatalogError>> = OnceLock::new();
+
+/// Cached runtime accessor. Loads the catalog from disk on first use and caches
+/// both success and failure for the process lifetime. Fail closed: a missing or
+/// unreadable catalog returns an error listing every path searched and never
+/// falls back to fabricated defaults.
+fn voice_catalog() -> Result<&'static VoiceCatalog, &'static VoiceCatalogError> {
+    VOICE_CATALOG.get_or_init(load_voice_catalog).as_ref()
 }
 
 fn catalog_default<'a>(table: &'a BTreeMap<String, String>, engine: &str) -> &'a str {
@@ -207,11 +313,19 @@ pub struct SttConfig {
 
 impl SttConfig {
     pub fn new(engine: SttEngine) -> Self {
-        let catalog = voice_catalog();
+        let model = match voice_catalog() {
+            Ok(catalog) => catalog_default(&catalog.stt_models, engine.as_str()).to_string(),
+            Err(error) => {
+                // Fail closed: no fabricated model default. The error lists every
+                // path searched; an empty model cannot drive a transcription.
+                tracing::error!(error = %error, "voice catalog unavailable; leaving STT model empty");
+                String::new()
+            }
+        };
         Self {
             base_url: engine.default_base_url().to_string(),
             engine,
-            model: catalog_default(&catalog.stt_models, engine.as_str()).to_string(),
+            model,
             ..Self::default()
         }
     }
@@ -229,13 +343,24 @@ pub struct TtsConfig {
 
 impl TtsConfig {
     pub fn new(engine: TtsEngine) -> Self {
-        let catalog = voice_catalog();
+        let (model, voice) = match voice_catalog() {
+            Ok(catalog) => (
+                catalog_default(&catalog.tts_models, engine.as_str()).to_string(),
+                catalog_default(&catalog.tts_voices, engine.as_str()).to_string(),
+            ),
+            Err(error) => {
+                // Fail closed: no fabricated model/voice defaults. The error lists
+                // every path searched; empty values cannot drive a synthesis.
+                tracing::error!(error = %error, "voice catalog unavailable; leaving TTS model and voice empty");
+                (String::new(), String::new())
+            }
+        };
         Self {
             base_url: engine.default_base_url().to_string(),
             api_key: None,
             engine,
-            model: catalog_default(&catalog.tts_models, engine.as_str()).to_string(),
-            voice: catalog_default(&catalog.tts_voices, engine.as_str()).to_string(),
+            model,
+            voice,
         }
     }
 }
@@ -681,27 +806,95 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_engine_has_a_default_base_url_and_model() {
-        let config = SttConfig::new(SttEngine::Groq);
-        assert_eq!(config.base_url, "https://api.groq.com/openai/v1");
-        assert_eq!(config.model, "whisper-large-v3-turbo");
-        let synthesis = TtsConfig::new(TtsEngine::OpenAiCompatible);
-        assert_eq!(synthesis.voice, "alloy");
+    // Dedicated env var keeps the override test from racing production callers
+    // of the cached `voice_catalog()` accessor when tests run in parallel.
+    const TEST_VOICE_MODELS_ENV: &str = "PHOENIX_TEST_VOICE_MODELS_FILE";
+
+    fn restore_env(name: &str, previous: Option<std::ffi::OsString>) {
+        match previous {
+            Some(value) => env::set_var(name, value),
+            None => env::remove_var(name),
+        }
+    }
+
+    /// Sentinel values distinct from the deleted checked-in catalog: a stale
+    /// embed could never satisfy these assertions.
+    fn catalog_fixture() -> &'static str {
+        r#"{
+            "stt_models": {"groq": "sentinel-stt", "voicebox": "sentinel-vb"},
+            "tts_models": {"local_piper": "sentinel-tts"},
+            "tts_voices": {"local_piper": "sentinel-voice"}
+        }"#
     }
 
     #[test]
-    fn engine_model_defaults_come_from_the_catalog() {
-        let catalog = voice_catalog();
+    fn an_engine_has_a_default_base_url() {
+        assert_eq!(
+            SttEngine::Groq.default_base_url(),
+            "https://api.groq.com/openai/v1"
+        );
+        assert_eq!(
+            TtsEngine::OpenAiCompatible.default_base_url(),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(SttEngine::Voicebox.default_base_url(), "");
+    }
+
+    #[test]
+    fn an_env_override_loads_the_catalog_from_a_temp_file() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let file = dir.path().join("catalog-fixture.json");
+        std::fs::write(&file, catalog_fixture()).expect("write fixture");
+
+        let previous = env::var_os(TEST_VOICE_MODELS_ENV);
+        env::set_var(TEST_VOICE_MODELS_ENV, &file);
+        let override_path = env_override_from(TEST_VOICE_MODELS_ENV);
+        // An override is authoritative: no other root is consulted.
+        let candidates = candidate_paths(override_path.clone(), vec![dir.path().to_path_buf()]);
+        restore_env(TEST_VOICE_MODELS_ENV, previous);
+
+        assert_eq!(candidates, vec![file.clone()]);
+        let catalog = load_with(override_path, Vec::new()).expect("load fixture");
         assert_eq!(
             catalog_default(&catalog.stt_models, SttEngine::Groq.as_str()),
-            "whisper-large-v3-turbo"
+            "sentinel-stt"
         );
         assert_eq!(
             catalog_default(&catalog.tts_voices, TtsEngine::LocalPiper.as_str()),
-            "ryan"
+            "sentinel-voice"
         );
         assert_eq!(catalog_default(&catalog.stt_models, "unknown"), "");
+    }
+
+    #[test]
+    fn a_missing_catalog_fails_closed_and_lists_every_searched_path() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let missing = dir.path().join("missing-voice-models.json");
+
+        // An explicit (but missing) override is authoritative and reported.
+        let error = load_with(Some(missing.clone()), Vec::new()).expect_err("must fail closed");
+        let message = error.to_string();
+        assert!(message.contains("voice model catalog"), "{message}");
+        assert!(message.contains(&missing.display().to_string()), "{message}");
+
+        // With no override, the relative path is searched under each root and
+        // each candidate appears in the error.
+        let expected = dir.path().join(VOICE_MODELS_RELATIVE);
+        let error = load_with(None, vec![dir.path().to_path_buf()]).expect_err("must fail closed");
+        let message = error.to_string();
+        assert!(message.contains(&expected.display().to_string()), "{message}");
+    }
+
+    #[test]
+    fn an_invalid_catalog_fails_closed() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let file = dir.path().join("invalid-catalog.json");
+        std::fs::write(&file, "{ not json").expect("write fixture");
+
+        let error = load_with(Some(file.clone()), Vec::new()).expect_err("must fail closed");
+        let message = error.to_string();
+        assert!(message.contains("invalid JSON"), "{message}");
+        assert!(message.contains(&file.display().to_string()), "{message}");
     }
 
     #[tokio::test]
