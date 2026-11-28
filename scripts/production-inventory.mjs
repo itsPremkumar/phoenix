@@ -21,6 +21,71 @@ const STATUS_REPORTS = [
   ["endpoint_manifest", "config/qa/endpoint-manifest.json"],
   ["baseline_get", "config/qa/baseline-get.json"],
 ];
+const UNVERIFIED_RELEASE_GATES = [
+  "runtime bindings and required-plugin readiness", "reference-based persistence parity",
+  "all intended/excluded package builds", "host-enforced API namespaces and ownership", "browser-to-database E2E",
+  "populated schema upgrades and interruption recovery", "live backup/restore and production deployment",
+];
+
+/** Machine QA reports are UTF-8 (frequently BOM-prefixed by PowerShell); hash the exact bytes read. */
+function readReportBytes(path) {
+  const bytes = readFileSync(path);
+  return { bytes, text: bytes.toString("utf8").replace(/^\uFEFF/, "") };
+}
+
+function finite(value) {
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Report layouts differ; derive counts from the fields that actually carry them. */
+function normalizeReportSummary(name, parsed) {
+  const summary = parsed?.summary ?? {};
+  if (name === "plugin_reachability") {
+    return {
+      plugin_definitions: finite(summary.plugin_definitions),
+      registered_plugins: finite(summary.registered_plugins),
+      reachable_plugins: finite(summary.reachable_plugins),
+      unreachable_plugins: finite(summary.unreachable_plugins),
+      library_only_plugins: finite(summary.library_only_plugins),
+      family_template_plugins: finite(summary.family_template_plugins),
+      unresolved_plugins: finite(summary.unresolved_registrations) || (parsed?.governance?.unresolved_sites?.length ?? 0),
+      unresolved_registration_sites: parsed?.unresolved_registration_sites?.length ?? 0,
+    };
+  }
+  if (name === "plugin_format") {
+    return {
+      plugin_definitions: finite(summary.plugin_definitions),
+      snapshot_items: finite(summary.snapshot_items),
+      baseline_items: finite(summary.baseline_items),
+      removed_items: finite(summary.removed_items),
+      failures: finite(summary.failures),
+    };
+  }
+  if (name === "mirror_manifest") {
+    const triageCounts = summary.triage_counts ?? {};
+    return {
+      mirror_files: finite(summary.mirror_files),
+      owned_mirrors: finite(summary.owned_mirrors),
+      at_risk_mirrors: finite(summary.at_risk_mirrors),
+      triaged_items: Object.values(triageCounts).reduce((total, value) => total + finite(value), 0),
+      triage_counts: triageCounts,
+    };
+  }
+  if (name === "delete_gate") {
+    return {
+      candidates: finite(parsed?.candidates ?? summary.candidates),
+      failed_candidates: finite(parsed?.failed_candidates ?? summary.failed_candidates),
+      results: Array.isArray(parsed?.results) ? parsed.results.length : 0,
+    };
+  }
+  if (name === "endpoint_manifest") {
+    return { endpoint_count: finite(parsed?.total ?? summary.total) || (Array.isArray(parsed?.endpoints) ? parsed.endpoints.length : 0) };
+  }
+  if (name === "baseline_get") {
+    return { result_count: finite(parsed?.total ?? summary.total) || (Array.isArray(parsed?.results) ? parsed.results.length : 0) };
+  }
+  return { ...summary };
+}
 
 function portable(root, path) {
   return relative(root, path).split(sep).join("/");
@@ -268,9 +333,7 @@ export function collectInventory({ root = ROOT, metadata, sourceState = null, st
       root_ci_workflows_present: existsSync(join(root, ".github/workflows")),
     },
     skipped_paths: skipped.sort((a, b) => a.path.localeCompare(b.path, "en")),
-    unverified_release_gates: ["runtime bindings and required-plugin readiness", "reference-based persistence parity",
-      "all intended/excluded package builds", "host-enforced API namespaces and ownership", "browser-to-database E2E",
-      "populated schema upgrades and interruption recovery", "live backup/restore and production deployment"],
+    unverified_release_gates: UNVERIFIED_RELEASE_GATES,
   };
 }
 
@@ -308,7 +371,7 @@ export function renderMarkdown(report) {
 }
 
 /** Governance status layer: config/qa/status.json -> generated docs/STATUS.md. */
-export function buildStatusReport(report, root = ROOT) {
+export function buildStatusReport(report, root = ROOT, generatedUtc = new Date().toISOString()) {
   const gates = {};
   const hashes = {};
   for (const [name, path] of STATUS_REPORTS) {
@@ -318,40 +381,49 @@ export function buildStatusReport(report, root = ROOT) {
       hashes[name] = null;
       continue;
     }
+    const { bytes, text } = readReportBytes(absolute);
     let parsed = null;
     let parseError = null;
     try {
-      parsed = JSON.parse(readFileSync(absolute, "utf8"));
+      parsed = JSON.parse(text);
     } catch (error) {
       parseError = error.message;
     }
     gates[name] = {
       present: true,
       path,
-      sha256: fileDigest(absolute),
-      summary: parsed?.summary ?? {},
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      summary: parseError ? {} : normalizeReportSummary(name, parsed),
       parse_error: parseError,
     };
     hashes[name] = gates[name].sha256;
   }
-  const number = (value) => Number.isFinite(value) ? value : 0;
+  const reachability = gates.plugin_reachability.summary;
+  const mirror = gates.mirror_manifest.summary;
+  const deleteGate = gates.delete_gate.summary;
   const summary = {
-    workspace_packages: number(report?.summary?.workspace_packages),
-    rust_files_inspected: number(report?.summary?.rust_files_inspected),
+    // Cargo-derived fields are null when the --no-cargo fallback is used; a zero would imply measurement.
+    workspace_packages: report?.summary?.workspace_packages ?? null,
+    rust_files_inspected: report?.summary?.rust_files_inspected ?? null,
     gate_reports_present: Object.values(gates).filter((gate) => gate.present).length,
-    plugin_definitions: number(gates.plugin_reachability.summary.plugin_definitions),
-    unreachable_plugins: number(gates.plugin_reachability.summary.unreachable_plugins),
-    plugin_format_failures: number(gates.plugin_format.summary.failures),
-    mirror_manifest_at_risk: number(gates.mirror_manifest.summary.at_risk),
-    delete_gate_failed_candidates: number(gates.delete_gate.summary.failed_candidates),
+    plugin_definitions: finite(reachability.plugin_definitions),
+    reachable_plugins: finite(reachability.reachable_plugins),
+    unreachable_plugins: finite(reachability.unreachable_plugins),
+    unresolved_plugins: finite(reachability.unresolved_plugins),
+    plugin_format_failures: finite(gates.plugin_format.summary.failures),
+    mirror_manifest_at_risk: finite(mirror.at_risk_mirrors),
+    mirror_manifest_triaged: finite(mirror.triaged_items),
+    delete_gate_candidates: finite(deleteGate.candidates),
+    delete_gate_failed_candidates: finite(deleteGate.failed_candidates),
+    endpoint_count: finite(gates.endpoint_manifest.summary.endpoint_count),
     production_ready: false,
   };
   return {
     schema_version: 1,
     banner: STATUS_BANNER,
-    generated_utc: new Date().toISOString(),
+    generated_utc: generatedUtc,
     generator: "scripts/production-inventory.mjs",
-    verification: "Generated status layer. Machine reports are source evidence only; no build, runtime, database or deployment claim is made here.",
+    verification: report?.verification ?? "Generated status layer. Machine reports are source evidence only; no build, runtime, database or deployment claim is made here.",
     source_state: report?.source_state ?? null,
     source_hashes: {
       rust_source_fingerprint: report?.rust_source_fingerprint ?? null,
@@ -361,7 +433,7 @@ export function buildStatusReport(report, root = ROOT) {
     gates,
     summary,
     production_ready: false,
-    unverified_release_gates: report?.unverified_release_gates ?? [],
+    unverified_release_gates: report?.unverified_release_gates ?? UNVERIFIED_RELEASE_GATES,
   };
 }
 
@@ -410,20 +482,41 @@ export function writeStatusArtifacts(status, root = ROOT) {
   writeFileSync(join(root, "docs", "STATUS.md"), `${renderStatusMarkdown(status)}\n`);
 }
 
-export function inspectRepository(root = ROOT) {
+export function inspectRepository(root = ROOT, { noCargo = false } = {}) {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const status = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 });
+  const sourceState = { head, dirty_paths: status.split(/\r?\n/).filter(Boolean) };
+  if (noCargo) {
+    // Status generation must still work when cargo metadata is unavailable. Source-derived
+    // fields are explicitly absent (not zero) so they cannot be mistaken for clean results.
+    return {
+      schema_version: 1,
+      verification: "PARTIAL fallback generated without cargo metadata: source fingerprints and cargo-derived counts are absent. Machine QA reports are parsed from current on-disk bytes with UTF-8 BOM stripping and freshly computed SHA-256 hashes. No build, runtime, database or deployment claim is made.",
+      source_state: sourceState,
+      rust_source_fingerprint: null,
+      verification_input_fingerprint: null,
+      summary: {},
+      storage_audit: null,
+      packages: [],
+      plugin_candidates: [],
+      route_candidates: [],
+      interface_candidates: [],
+      frontend: { tests: [] },
+      skipped_paths: [],
+      unverified_release_gates: UNVERIFIED_RELEASE_GATES,
+    };
+  }
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"], {
     cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
   }));
-  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const status = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 });
-  return collectInventory({ root, metadata, sourceState: { head, dirty_paths: status.split(/\r?\n/).filter(Boolean) }, storage: storageInventory().summary });
+  return collectInventory({ root, metadata, sourceState, storage: storageInventory().summary });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = new Set(process.argv.slice(2));
-  for (const arg of args) if (!["--summary", "--markdown"].includes(arg)) throw new Error(`Unknown option ${arg}`);
+  for (const arg of args) if (!["--summary", "--markdown", "--no-cargo"].includes(arg)) throw new Error(`Unknown option ${arg}`);
   if (args.has("--summary") && args.has("--markdown")) throw new Error("Choose --summary or --markdown, not both");
-  const report = inspectRepository();
+  const report = inspectRepository(ROOT, { noCargo: args.has("--no-cargo") });
   writeStatusArtifacts(buildStatusReport(report));
   console.log(args.has("--markdown") ? renderMarkdown(report) : JSON.stringify(args.has("--summary") ? report.summary : report, null, 2));
 }

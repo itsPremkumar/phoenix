@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { collectInventory, renderMarkdown, sourceDeclarations } from "./production-inventory.mjs";
+import { buildStatusReport, collectInventory, renderMarkdown, renderStatusMarkdown, sourceDeclarations, writeStatusArtifacts } from "./production-inventory.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "phoenix-inventory-test-"));
@@ -131,4 +132,78 @@ test("build configuration, frontend locks, and bundled prompt edits invalidate e
     assert.notEqual(previous, current, path);
     previous = current;
   }
+});
+
+const BOM = "\uFEFF";
+
+function statusFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "phoenix-status-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => {
+    const file = join(root, path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  };
+  put("config/qa/plugin-reachability.json", BOM + JSON.stringify({
+    summary: { plugin_definitions: 85, registered_plugins: 18, reachable_plugins: 13, unreachable_plugins: 12,
+      library_only_plugins: 57, family_template_plugins: 3, unresolved_registrations: 12 },
+    governance: { unresolved_sites: Array.from({ length: 12 }, () => ({})) },
+    unresolved_registration_sites: Array.from({ length: 12 }, () => "site"),
+  }));
+  put("config/qa/plugin-format-ledger.json", BOM + JSON.stringify({ summary: { plugin_definitions: 85,
+    snapshot_items: 160, baseline_items: 160, removed_items: 0, failures: 2 } }));
+  put("config/qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 573, owned_mirrors: 52,
+    at_risk_mirrors: 10, triage_counts: { M1: 480, M2: 0, M3: 11, M4: 68, M5: 14 } } }));
+  put("config/qa/delete-gate-check-all.json", BOM + JSON.stringify({ candidates: 7, failed_candidates: 3, results: [1, 2, 3, 4, 5, 6, 7] }));
+  put("config/qa/endpoint-manifest.json", JSON.stringify({ total: 839, endpoints: Array.from({ length: 839 }, () => ({})) }));
+  put("config/qa/baseline-get.json", JSON.stringify({ total: 322, results: Array.from({ length: 322 }, () => ({})) }));
+  return { root, put };
+}
+
+test("UTF-8 BOM reports parse without parse_error and yield real counts and fresh hashes", (t) => {
+  const { root } = statusFixture(t);
+  const status = buildStatusReport(null, root, "2026-01-01T00:00:00.000Z");
+  assert.equal(status.generated_utc, "2026-01-01T00:00:00.000Z");
+  assert.ok(Object.values(status.gates).every((gate) => gate.present && gate.parse_error === null));
+  assert.equal(status.summary.plugin_definitions, 85);
+  assert.equal(status.summary.reachable_plugins, 13);
+  assert.equal(status.summary.unreachable_plugins, 12);
+  assert.equal(status.summary.unresolved_plugins, 12);
+  assert.equal(status.summary.plugin_format_failures, 2);
+  assert.equal(status.summary.mirror_manifest_at_risk, 10);
+  assert.equal(status.summary.mirror_manifest_triaged, 573);
+  assert.equal(status.summary.delete_gate_candidates, 7);
+  assert.equal(status.summary.delete_gate_failed_candidates, 3);
+  assert.equal(status.summary.endpoint_count, 839);
+  assert.equal(status.summary.workspace_packages, null);
+  for (const [name, gate] of Object.entries(status.gates)) {
+    const expected = createHash("sha256").update(readFileSync(join(root, gate.path))).digest("hex");
+    assert.equal(gate.sha256, expected, name);
+    assert.equal(status.source_hashes.machine_reports[name], expected, name);
+  }
+  // Cargo-derived fingerprints are absent, not silently zero in fallback mode.
+  assert.equal(status.source_hashes.rust_source_fingerprint, null);
+});
+
+test("report edits invalidate only the changed report hash; no stale hash is cached", (t) => {
+  const { root, put } = statusFixture(t);
+  const before = buildStatusReport(null, root, "2026-01-01T00:00:00.000Z");
+  put("config/qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 574, owned_mirrors: 52,
+    at_risk_mirrors: 11, triage_counts: { M1: 480, M3: 11, M4: 68, M5: 14 } } }));
+  const after = buildStatusReport(null, root, "2026-01-02T00:00:00.000Z");
+  assert.equal(after.generated_utc, "2026-01-02T00:00:00.000Z");
+  assert.notEqual(after.gates.mirror_manifest.sha256, before.gates.mirror_manifest.sha256);
+  assert.equal(after.gates.plugin_reachability.sha256, before.gates.plugin_reachability.sha256);
+  assert.equal(after.summary.mirror_manifest_at_risk, 11);
+  assert.equal(after.summary.mirror_manifest_triaged, 573);
+});
+
+test("generated STATUS.md is byte-equal to renderStatusMarkdown(status.json)", (t) => {
+  const { root } = statusFixture(t);
+  const status = buildStatusReport(null, root, "2026-01-01T00:00:00.000Z");
+  writeStatusArtifacts(status, root);
+  const onDisk = JSON.parse(readFileSync(join(root, "config/qa/status.json"), "utf8"));
+  assert.deepEqual(onDisk, status);
+  assert.equal(readFileSync(join(root, "docs/STATUS.md"), "utf8"), `${renderStatusMarkdown(onDisk)}\n`);
 });
