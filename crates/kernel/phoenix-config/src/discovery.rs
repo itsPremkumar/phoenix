@@ -1,15 +1,19 @@
 //! Deterministic file-discovery policies for the config resolvers.
 //!
-//! The individual resolvers (`versions.rs`, `owner.rs`, `ports.rs`,
-//! `catalog_loader.rs`, `phoenix-core::redact`) currently carry their own copy
-//! of "look in an env-provided file, then walk some roots, then fall back".
-//! This module describes that search as data so the precedence can be
-//! characterised and, in a later wave, shared by the resolvers themselves.
+//! The individual resolvers (`versions.rs`, `owner.rs`, `ports.rs` and
+//! `phoenix-core::redact`) each carry their own copy of "look in an
+//! env-provided file, then walk some roots, then fall back". This module
+//! describes that search as data. `versions.rs`, `owner.rs` and `ports.rs`
+//! now enumerate their candidate paths through [`candidates`]; the
+//! `phoenix-core::redact` loader cannot depend on this crate (it sits below
+//! `phoenix-config` in the dependency graph), so its policy is characterised
+//! by equivalence tests here instead.
 //!
-//! Nothing here is wired into config loading yet: this is an additive shim.
-//! [`resolve`] walks [`DiscoveryPolicy::tiers`] in the exact order stored in the
-//! policy, so each resolver's historical precedence can be encoded without
-//! changing behaviour when the modules are eventually switched over.
+//! [`candidates`] walks [`DiscoveryPolicy::tiers`] in the exact order stored in
+//! the policy and does not filter by existence. [`resolve`] additionally
+//! applies the policy's existence rule and env-authority rule. The policies in
+//! [`policy_for`] encode each resolver's *historical* precedence verbatim, so
+//! delegation changes no resolution results.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,9 @@ pub enum Tier {
     CwdAncestors,
     /// Walk the ancestors of the directory containing the running executable.
     ExeAncestors,
+    /// Only the directory containing the running executable (no ancestors).
+    /// `versions.rs` and `owner.rs` push a single executable-relative path.
+    ExeDir,
     /// `$PHOENIX_HOME`.
     PhoenixHome,
     /// `$APPDATA/phoenix`.
@@ -58,6 +65,10 @@ pub struct DiscoveryPolicy {
     /// When true only regular files satisfy a tier (the redaction loader
     /// refuses a directory in place of its JSON file).
     pub require_is_file: bool,
+    /// When the env override is set, no other tier is consulted. The redaction
+    /// loader and `phoenix_home_dir()` both treat their env var as authoritative;
+    /// the other resolvers fall through when the env path is not a file.
+    pub env_authoritative: bool,
 }
 
 /// Return a non-empty path held in `key`, if any.
@@ -78,7 +89,7 @@ fn exists(path: &Path, require_is_file: bool) -> bool {
     }
 }
 
-fn find_in_roots<I>(roots: I, relative: &str, require_is_file: bool) -> Option<PathBuf>
+fn paths_in_roots<I>(roots: I, relative: &str) -> Vec<PathBuf>
 where
     I: IntoIterator<Item = PathBuf>,
 {
@@ -91,76 +102,110 @@ where
                 root.join(relative)
             }
         })
-        .find(|candidate| exists(candidate, require_is_file))
+        .collect()
+}
+
+/// Enumerate every candidate path for `policy`, highest priority first.
+///
+/// No existence filtering happens here: the delegating resolvers keep their
+/// original `.find(|path| path.is_file())` step, so switching them to this
+/// function cannot change which file they pick.
+pub fn candidates(policy: &DiscoveryPolicy) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for tier in &policy.tiers {
+        match tier {
+            Tier::EnvFile => {
+                if let Some(path) = env_path(policy.env_file_key) {
+                    paths.push(path);
+                }
+            }
+            Tier::CwdAncestors => {
+                if let Ok(cwd) = env::current_dir() {
+                    paths.extend(paths_in_roots(ancestors(cwd), policy.relative_path));
+                }
+            }
+            Tier::ExeAncestors => {
+                if let Ok(exe) = env::current_exe() {
+                    if let Some(parent) = exe.parent() {
+                        paths.extend(paths_in_roots(
+                            ancestors(parent.to_path_buf()),
+                            policy.relative_path,
+                        ));
+                    }
+                }
+            }
+            Tier::ExeDir => {
+                if let Ok(exe) = env::current_exe() {
+                    if let Some(parent) = exe.parent() {
+                        paths.extend(paths_in_roots(
+                            std::iter::once(parent.to_path_buf()),
+                            policy.relative_path,
+                        ));
+                    }
+                }
+            }
+            Tier::PhoenixHome => {
+                if let Some(home) = env_path("PHOENIX_HOME") {
+                    paths.extend(paths_in_roots(std::iter::once(home), policy.relative_path));
+                }
+            }
+            Tier::AppData => {
+                if let Some(dir) = env_path("APPDATA") {
+                    paths.extend(paths_in_roots(
+                        std::iter::once(dir.join("phoenix")),
+                        policy.relative_path,
+                    ));
+                }
+            }
+            Tier::Xdg => {
+                if let Some(dir) = env_path("XDG_CONFIG_HOME") {
+                    paths.extend(paths_in_roots(
+                        std::iter::once(dir.join("phoenix")),
+                        policy.relative_path,
+                    ));
+                }
+            }
+            Tier::Home => {
+                if let Some(home) = env_path("HOME") {
+                    paths.extend(paths_in_roots(
+                        std::iter::once(home.join(".config").join("phoenix")),
+                        policy.relative_path,
+                    ));
+                }
+            }
+            Tier::ManifestDir => paths.extend(paths_in_roots(
+                ancestors(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+                policy.relative_path,
+            )),
+        }
+    }
+    paths
 }
 
 /// Resolve the first existing candidate, walking `policy.tiers` in order.
 ///
-/// The canonical tier semantics are: env-provided path, cwd ancestors, exe
-/// ancestors, `$PHOENIX_HOME`, `$APPDATA/phoenix`, `$XDG_CONFIG_HOME/phoenix`,
-/// `$HOME/.config/phoenix`, then `CARGO_MANIFEST_DIR` ancestors. A given policy
-/// may reorder or omit tiers to preserve its resolver's existing precedence.
+/// An authoritative env override is honoured even when the path is missing:
+/// `phoenix-core::redact` then falls back to its built-in lists rather than
+/// searching other roots, and `phoenix_home_dir()` returns the configured
+/// directory without checking it exists.
 pub fn resolve(policy: &DiscoveryPolicy) -> Option<PathBuf> {
-    for tier in &policy.tiers {
-        let found = match tier {
-            Tier::EnvFile => env_path(policy.env_file_key)
-                .filter(|path| exists(path, policy.require_is_file)),
-            Tier::CwdAncestors => env::current_dir()
-                .ok()
-                .and_then(|cwd| {
-                    find_in_roots(ancestors(cwd), policy.relative_path, policy.require_is_file)
-                }),
-            Tier::ExeAncestors => env::current_exe().ok().and_then(|exe| {
-                let parent = exe.parent()?.to_path_buf();
-                find_in_roots(ancestors(parent), policy.relative_path, policy.require_is_file)
-            }),
-            Tier::PhoenixHome => env_path("PHOENIX_HOME").and_then(|home| {
-                find_in_roots(
-                    std::iter::once(home),
-                    policy.relative_path,
-                    policy.require_is_file,
-                )
-            }),
-            Tier::AppData => env_path("APPDATA").and_then(|dir| {
-                find_in_roots(
-                    std::iter::once(dir.join("phoenix")),
-                    policy.relative_path,
-                    policy.require_is_file,
-                )
-            }),
-            Tier::Xdg => env_path("XDG_CONFIG_HOME").and_then(|dir| {
-                find_in_roots(
-                    std::iter::once(dir.join("phoenix")),
-                    policy.relative_path,
-                    policy.require_is_file,
-                )
-            }),
-            Tier::Home => env_path("HOME").and_then(|home| {
-                find_in_roots(
-                    std::iter::once(home.join(".config").join("phoenix")),
-                    policy.relative_path,
-                    policy.require_is_file,
-                )
-            }),
-            Tier::ManifestDir => find_in_roots(
-                ancestors(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
-                policy.relative_path,
-                policy.require_is_file,
-            ),
-        };
-        if let Some(path) = found {
-            return Some(path);
+    if policy.env_authoritative {
+        if let Some(path) = env_path(policy.env_file_key) {
+            return exists(&path, policy.require_is_file).then_some(path);
         }
     }
-    None
+    candidates(policy)
+        .into_iter()
+        .find(|path| exists(path, policy.require_is_file))
 }
 
 /// The policy encoding each resolver's *current* precedence.
 pub fn policy_for(kind: DiscoveryKind) -> DiscoveryPolicy {
     use Tier::*;
     match kind {
-        // versions.rs / owner.rs: env, cwd, phoenix home, appdata,
-        // xdg + home, finally the executable directory.
+        // versions.rs / owner.rs, verbatim: env file, cwd ancestors,
+        // PHOENIX_HOME, APPDATA/phoenix, HOME/.config/phoenix, then the single
+        // executable directory. There is no XDG tier in either resolver.
         DiscoveryKind::Versions | DiscoveryKind::Owner => {
             let (env_file_key, relative_path) = match kind {
                 DiscoveryKind::Versions => ("PHOENIX_VERSIONS_FILE", "config/versions.json"),
@@ -175,35 +220,53 @@ pub fn policy_for(kind: DiscoveryKind) -> DiscoveryPolicy {
                     CwdAncestors,
                     PhoenixHome,
                     AppData,
-                    Xdg,
                     Home,
-                    ExeAncestors,
+                    ExeDir,
                 ],
-                require_is_file: false,
+                require_is_file: true,
+                env_authoritative: false,
             }
         }
-        // ports.rs: env, cwd, exe ancestors, phoenix home, appdata.
+        // ports.rs, verbatim: env file, cwd ancestors, exe ancestors,
+        // PHOENIX_HOME, APPDATA/phoenix, HOME/.config/phoenix.
         DiscoveryKind::Endpoints => DiscoveryPolicy {
             env_file_key: "PHOENIX_ENDPOINTS_FILE",
             relative_path: "config/endpoints.json",
-            tiers: vec![EnvFile, CwdAncestors, ExeAncestors, PhoenixHome, AppData],
-            require_is_file: false,
+            tiers: vec![
+                EnvFile,
+                CwdAncestors,
+                ExeAncestors,
+                PhoenixHome,
+                AppData,
+                Home,
+            ],
+            require_is_file: true,
+            env_authoritative: false,
         },
-        // phoenix-core::redact: env, cwd, manifest dir; the env override is
-        // honoured only when it points at an actual file.
+        // phoenix-core::redact::find_config_file, verbatim: an env override is
+        // authoritative (a missing file ends the search), then cwd ancestors,
+        // then CARGO_MANIFEST_DIR ancestors.
+        // TODO(W2/PARTIAL): phoenix-core cannot `use phoenix_config` (it is a
+        // dependency of this crate), so the loader itself is still not a
+        // delegate. `redaction_policy_matches_the_legacy_loader` is the
+        // equivalence gate; move the policy down into phoenix-core in a later
+        // wave if the loader must share this code.
         DiscoveryKind::Redaction => DiscoveryPolicy {
             env_file_key: "PHOENIX_SECURITY_REDACTION_FILE",
             relative_path: "config/security-redaction.json",
             tiers: vec![EnvFile, CwdAncestors, ManifestDir],
             require_is_file: true,
+            env_authoritative: true,
         },
         // phoenix_home_dir(): env (PHOENIX_HOME), appdata, xdg, home. The
-        // result is a directory, so no relative path is appended.
+        // result is a directory, so no relative path is appended and its env
+        // value is authoritative even when the directory does not exist.
         DiscoveryKind::Home => DiscoveryPolicy {
             env_file_key: "PHOENIX_HOME",
             relative_path: "",
             tiers: vec![EnvFile, AppData, Xdg, Home],
             require_is_file: false,
+            env_authoritative: true,
         },
     }
 }
@@ -260,27 +323,50 @@ pub fn apply_env_overrides(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::ffi::{OsStr, OsString};
     use std::fs;
     use std::sync::Mutex;
 
-    /// Env vars are process-global; serialise the tests that mutate them.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    /// Env vars and the current directory are process-global. Resolver
+    /// equivalence tests in sibling modules share this lock and guard.
+    pub(crate) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    struct EnvGuard {
+    pub(crate) struct EnvGuard {
         saved: Vec<(&'static str, Option<OsString>)>,
     }
 
     impl EnvGuard {
-        fn set<'a>(items: impl IntoIterator<Item = (&'static str, &'a OsStr)>) -> Self {
+        pub(crate) fn set<'a>(items: impl IntoIterator<Item = (&'static str, &'a OsStr)>) -> Self {
             let mut saved = Vec::new();
             for (key, value) in items {
                 saved.push((key, env::var_os(key)));
                 env::set_var(key, value);
             }
             Self { saved }
+        }
+
+        /// Remove `key`, restoring its original value on drop.
+        pub(crate) fn remove(key: &'static str) -> Self {
+            let saved = vec![(key, env::var_os(key))];
+            env::remove_var(key);
+            Self { saved }
+        }
+    }
+
+    /// `set_current_dir` is process-global too; restore it on every exit path.
+    pub(crate) struct CwdGuard(PathBuf);
+    impl CwdGuard {
+        pub(crate) fn change_to(path: &Path) -> Self {
+            let previous = env::current_dir().expect("read current dir");
+            env::set_current_dir(path).expect("change current dir");
+            Self(previous)
+        }
+    }
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            env::set_current_dir(&self.0).expect("restore current dir");
         }
     }
 
@@ -299,20 +385,27 @@ mod tests {
     fn policies_encode_current_tier_order() {
         use Tier::*;
 
+        // Mirrors the candidate builders that shipped before the delegation.
         let expected_shared = vec![
             EnvFile,
             CwdAncestors,
             PhoenixHome,
             AppData,
-            Xdg,
             Home,
-            ExeAncestors,
+            ExeDir,
         ];
         assert_eq!(policy_for(DiscoveryKind::Versions).tiers, expected_shared);
         assert_eq!(policy_for(DiscoveryKind::Owner).tiers, expected_shared);
         assert_eq!(
             policy_for(DiscoveryKind::Endpoints).tiers,
-            vec![EnvFile, CwdAncestors, ExeAncestors, PhoenixHome, AppData]
+            vec![
+                EnvFile,
+                CwdAncestors,
+                ExeAncestors,
+                PhoenixHome,
+                AppData,
+                Home,
+            ]
         );
         assert_eq!(
             policy_for(DiscoveryKind::Redaction).tiers,
@@ -329,25 +422,32 @@ mod tests {
         let versions = policy_for(DiscoveryKind::Versions);
         assert_eq!(versions.env_file_key, "PHOENIX_VERSIONS_FILE");
         assert_eq!(versions.relative_path, "config/versions.json");
-        assert!(!versions.require_is_file);
+        assert!(versions.require_is_file);
+        assert!(!versions.env_authoritative);
 
         let owner = policy_for(DiscoveryKind::Owner);
         assert_eq!(owner.env_file_key, "PHOENIX_OWNER_FILE");
         assert_eq!(owner.relative_path, "config/owner.json");
+        assert!(owner.require_is_file);
+        assert!(!owner.env_authoritative);
 
         let endpoints = policy_for(DiscoveryKind::Endpoints);
         assert_eq!(endpoints.env_file_key, "PHOENIX_ENDPOINTS_FILE");
         assert_eq!(endpoints.relative_path, "config/endpoints.json");
+        assert!(endpoints.require_is_file);
+        assert!(!endpoints.env_authoritative);
 
         let redaction = policy_for(DiscoveryKind::Redaction);
         assert_eq!(redaction.env_file_key, "PHOENIX_SECURITY_REDACTION_FILE");
         assert_eq!(redaction.relative_path, "config/security-redaction.json");
         assert!(redaction.require_is_file);
+        assert!(redaction.env_authoritative);
 
         let home = policy_for(DiscoveryKind::Home);
         assert_eq!(home.env_file_key, "PHOENIX_HOME");
         assert_eq!(home.relative_path, "");
         assert!(!home.require_is_file);
+        assert!(home.env_authoritative);
     }
 
     #[test]
@@ -363,6 +463,7 @@ mod tests {
             relative_path: "config/versions.json",
             tiers: vec![Tier::EnvFile, Tier::CwdAncestors],
             require_is_file: true,
+            env_authoritative: false,
         };
         assert_eq!(resolve(&policy), Some(file));
     }
@@ -375,6 +476,7 @@ mod tests {
             relative_path: "Cargo.toml",
             tiers: vec![Tier::ManifestDir],
             require_is_file: true,
+            env_authoritative: false,
         };
         let found = resolve(&policy).expect("find Cargo.toml in manifest ancestors");
         assert_eq!(found.file_name(), Some(OsStr::new("Cargo.toml")));
@@ -389,6 +491,68 @@ mod tests {
         let mut policy = policy_for(DiscoveryKind::Home);
         policy.tiers.retain(|tier| *tier == Tier::EnvFile);
         assert_eq!(resolve(&policy), Some(dir.path().to_path_buf()));
+    }
+
+    /// Verbatim copy of `phoenix-core/src/redact.rs::find_config_file`. The
+    /// compile-time manifest dir is passed in: both crates are under the same
+    /// workspace root, so phoenix-config's manifest gives identical ancestors.
+    fn legacy_redact_find_config_file(manifest_dir: &Path) -> Option<PathBuf> {
+        if let Some(path) = env::var_os("PHOENIX_SECURITY_REDACTION_FILE") {
+            let path = PathBuf::from(path);
+            return path.is_file().then_some(path);
+        }
+        let relative = PathBuf::from("config").join("security-redaction.json");
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Ok(current_dir) = env::current_dir() {
+            roots.extend(current_dir.ancestors().map(std::path::Path::to_path_buf));
+        }
+        roots.extend(manifest_dir.ancestors().map(std::path::Path::to_path_buf));
+        roots
+            .into_iter()
+            .map(|root| root.join(&relative))
+            .find(|candidate| candidate.is_file())
+    }
+
+    /// Equivalence test for the one resolver we cannot delegate to: phoenix-core
+    /// sits *below* phoenix-config (see phoenix-config/Cargo.toml), so importing
+    /// this policy there would create a dependency cycle. The policy must still
+    /// describe its precedence exactly, which is what this test proves.
+    #[test]
+    fn redaction_policy_matches_the_legacy_loader() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let policy = policy_for(DiscoveryKind::Redaction);
+        let temp = tempfile::tempdir().expect("create temp dir");
+
+        // An existing env override wins.
+        let env_file = temp.path().join("override.json");
+        fs::write(&env_file, "{}").expect("write override");
+        let _env = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", env_file.as_os_str())]);
+        assert_eq!(resolve(&policy), Some(env_file.clone()));
+        assert_eq!(
+            legacy_redact_find_config_file(&manifest_dir),
+            Some(env_file.clone())
+        );
+        drop(_env);
+
+        // A missing env override ends the search; there is no cwd fallback.
+        let missing = temp.path().join("missing.json");
+        let _env = EnvGuard::set([("PHOENIX_SECURITY_REDACTION_FILE", missing.as_os_str())]);
+        assert_eq!(resolve(&policy), None);
+        assert_eq!(legacy_redact_find_config_file(&manifest_dir), None);
+        drop(_env);
+
+        // Without an override, cwd ancestors beat manifest ancestors.
+        let _env = EnvGuard::remove("PHOENIX_SECURITY_REDACTION_FILE");
+        let root = temp.path();
+        fs::create_dir_all(root.join("config")).expect("create config dir");
+        let cwd_file = root.join("config/security-redaction.json");
+        fs::write(&cwd_file, "{}").expect("write cwd config");
+        let nested = root.join("crates/kernel/phoenix-core");
+        fs::create_dir_all(&nested).expect("create nested dir");
+        let _cwd = CwdGuard::change_to(&nested);
+        assert_eq!(resolve(&policy), Some(cwd_file.clone()));
+        assert_eq!(legacy_redact_find_config_file(&manifest_dir), Some(cwd_file));
     }
 
     #[test]

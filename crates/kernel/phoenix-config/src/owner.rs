@@ -113,7 +113,17 @@ fn validate_display_value(field: &str, value: &str) -> Result<(), String> {
 
 static OWNER: OnceLock<OwnerConfig> = OnceLock::new();
 
+/// Candidate enumeration lives in `phoenix-config::discovery`; the policy
+/// reproduces the order of the original builder (kept below for equivalence
+/// testing). `load()` still picks the first `is_file()` candidate itself.
 fn config_path_candidates() -> Vec<PathBuf> {
+    crate::discovery::candidates(&crate::discovery::policy_for(
+        crate::discovery::DiscoveryKind::Owner,
+    ))
+}
+
+#[cfg(test)]
+fn legacy_config_path_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(file) = env::var("PHOENIX_OWNER_FILE") {
         if !file.trim().is_empty() {
@@ -255,6 +265,40 @@ mod tests {
         assert!(config.validate().is_ok());
         assert_eq!(config.local_owner_scope, fallback::LOCAL_OWNER_SCOPE);
         assert_eq!(config.legacy_owner, fallback::LEGACY_OWNER);
+    }
+
+    /// The delegated policy must produce the legacy candidate sequence in the
+    /// same order, with and without the explicit env override.
+    #[test]
+    fn discovery_policy_matches_the_legacy_candidate_order() {
+        use crate::discovery::tests::{CwdGuard, EnvGuard, ENV_LOCK};
+        use std::fs;
+
+        let _guard = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::tempdir().expect("create temp dir");
+
+        let env_file = temp.path().join("override-owner.json");
+        fs::write(&env_file, "{}").expect("write override");
+        let _env = EnvGuard::set([("PHOENIX_OWNER_FILE", env_file.as_os_str())]);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
+        assert_eq!(config_path_candidates().first(), Some(&env_file));
+        drop(_env);
+
+        let _env = EnvGuard::remove("PHOENIX_OWNER_FILE");
+        let root = temp.path();
+        fs::create_dir_all(root.join("config")).expect("create config dir");
+        let expected = root.join("config/owner.json");
+        fs::write(&expected, "{}").expect("write cwd config");
+        let nested = root.join("crates/kernel/phoenix-config");
+        fs::create_dir_all(&nested).expect("create nested dir");
+        let _cwd = CwdGuard::change_to(&nested);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
+        assert_eq!(
+            crate::discovery::resolve(&crate::discovery::policy_for(
+                crate::discovery::DiscoveryKind::Owner
+            )),
+            Some(expected)
+        );
     }
 
     #[test]

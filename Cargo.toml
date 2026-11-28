@@ -182,6 +182,11 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+# MSRV floor: the oldest compiler this workspace is known to build with.
+# This is intentionally lower than the toolchain actually used for builds and
+# CI, which is pinned in rust-toolchain.toml from config/versions.json.
+# Keep it as a floor; do not raise it to the pinned version without an explicit
+# policy decision to drop older compilers.
 rust-version = "1.82"
 license = "MIT"
 repository = "https://github.com/itsPremkumar/phoenix"

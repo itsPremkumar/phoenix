@@ -6,7 +6,7 @@
 //! only if no configuration file can be found.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -56,7 +56,19 @@ impl Default for Endpoints {
 
 static ENDPOINTS: OnceLock<Endpoints> = OnceLock::new();
 
+/// Candidate enumeration is owned by `phoenix-config::discovery`; its
+/// `Endpoints` policy encodes this resolver's original tier order verbatim.
+/// The original builder is retained below as a test-only equivalence oracle.
 fn config_path_candidates() -> Vec<PathBuf> {
+    crate::discovery::candidates(&crate::discovery::policy_for(
+        crate::discovery::DiscoveryKind::Endpoints,
+    ))
+}
+
+#[cfg(test)]
+fn legacy_config_path_candidates() -> Vec<PathBuf> {
+    use std::path::Path;
+
     let mut paths = Vec::new();
     if let Ok(file) = env::var("PHOENIX_ENDPOINTS_FILE") {
         if !file.trim().is_empty() {
@@ -65,9 +77,7 @@ fn config_path_candidates() -> Vec<PathBuf> {
     }
     // Walk ancestors so the file is found from the repository root, a crate
     // directory or a nested workspace — the same discovery rule used by
-    // `owner.rs`, `versions.rs` and the catalog loaders. A single hard-coded
-    // `config/endpoints.json` relative to the current directory silently fell
-    // back to built-in ports as soon as a process started in a subdirectory.
+    // `owner.rs`, `versions.rs` and the catalog loaders.
     if let Ok(cwd) = env::current_dir() {
         paths.extend(cwd.ancestors().map(|dir| dir.join("config/endpoints.json")));
     }
@@ -255,33 +265,54 @@ mod tests {
 
     #[test]
     fn endpoints_config_is_discovered_from_an_ancestor_directory() {
-        // Environment and cwd are process-global; serialize with the other
-        // discovery tests and restore both on every exit path.
-        static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = TEST_LOCK.lock().unwrap();
-        let previous_dir = env::current_dir().unwrap();
-        let previous_file = env::var_os("PHOENIX_ENDPOINTS_FILE");
+        // Environment and cwd are process-global; the shared discovery lock
+        // serialises this test with the other resolver equivalence tests.
+        use crate::discovery::tests::{CwdGuard, EnvGuard, ENV_LOCK};
 
+        let _guard = ENV_LOCK.lock().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::create_dir_all(root.join("config")).unwrap();
-        fs::write(root.join("config/endpoints.json"), "{}").unwrap();
+        let expected = root.join("config/endpoints.json");
+        fs::write(&expected, "{}").unwrap();
         let nested = root.join("crates/kernel/phoenix-config");
         fs::create_dir_all(&nested).unwrap();
-        env::set_current_dir(&nested).unwrap();
-        env::remove_var("PHOENIX_ENDPOINTS_FILE");
 
-        let expected = root.join("config/endpoints.json");
-        let found = config_path_candidates()
-            .into_iter()
-            .any(|candidate| candidate == expected);
+        let _env = EnvGuard::remove("PHOENIX_ENDPOINTS_FILE");
+        let _cwd = CwdGuard::change_to(&nested);
 
-        env::set_current_dir(previous_dir).unwrap();
-        match previous_file {
-            Some(value) => env::set_var("PHOENIX_ENDPOINTS_FILE", value),
-            None => env::remove_var("PHOENIX_ENDPOINTS_FILE"),
-        }
-        assert!(found, "ancestor endpoints config must be a candidate");
+        let candidates = config_path_candidates();
+        assert!(
+            candidates.iter().any(|candidate| candidate == &expected),
+            "ancestor endpoints config must be a candidate"
+        );
+        assert_eq!(candidates, legacy_config_path_candidates());
+        assert_eq!(
+            crate::discovery::resolve(&crate::discovery::policy_for(
+                crate::discovery::DiscoveryKind::Endpoints
+            )),
+            Some(expected)
+        );
+    }
+
+    /// Explicit override and HOME tier parity with the pre-delegation builder.
+    #[test]
+    fn discovery_policy_matches_the_legacy_candidate_order() {
+        use crate::discovery::tests::{EnvGuard, ENV_LOCK};
+
+        let _guard = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+
+        let env_file = temp.path().join("override-endpoints.json");
+        fs::write(&env_file, "{}").expect("write override");
+        let _env = EnvGuard::set([("PHOENIX_ENDPOINTS_FILE", env_file.as_os_str())]);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
+        assert_eq!(config_path_candidates().first(), Some(&env_file));
+
+        // A missing override used to fall through to the other roots.
+        let missing = temp.path().join("missing.json");
+        let _env = EnvGuard::set([("PHOENIX_ENDPOINTS_FILE", missing.as_os_str())]);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
     }
 
     #[test]

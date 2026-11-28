@@ -1,0 +1,286 @@
+{
+  "description": "Validation rules for checked-in config files; generated from Rust.",
+  "directories": [
+    {
+      "dir": "config/catalogs/providers",
+      "extension": ".json",
+      "id": "provider-catalogs",
+      "optional": true,
+      "rule": {
+        "kind": "object",
+        "properties": {
+          "base_url": {
+            "kind": "nonEmptyString"
+          },
+          "display_name": {
+            "kind": "nonEmptyString"
+          },
+          "engine": {
+            "kind": "nonEmptyString"
+          },
+          "models": {
+            "kind": "arrayOfObjects",
+            "properties": {
+              "name": {
+                "kind": "nonEmptyString"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "name": {
+            "kind": "nonEmptyString"
+          },
+          "supports_streaming": {
+            "kind": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "engine",
+          "display_name",
+          "base_url",
+          "models",
+          "supports_streaming"
+        ]
+      }
+    },
+    {
+      "dir": "config/defaults",
+      "extension": ".toml",
+      "id": "defaults",
+      "optional": true,
+      "toml": {
+        "minValues": 1,
+        "requiredTable": "defaults"
+      }
+    }
+  ],
+  "files": [
+    {
+      "id": "endpoints",
+      "path": "config/endpoints.json",
+      "rule": {
+        "kind": "object",
+        "properties": {
+          "dev_ui": {
+            "kind": "port"
+          },
+          "host": {
+            "kind": "host",
+            "maxLength": 253
+          },
+          "lm_studio": {
+            "kind": "port"
+          },
+          "ollama": {
+            "kind": "port"
+          },
+          "otlp": {
+            "kind": "port"
+          },
+          "peer_hints": {
+            "kind": "port"
+          },
+          "phoenix": {
+            "kind": "port"
+          },
+          "surreal": {
+            "kind": "port"
+          },
+          "vllm": {
+            "kind": "port"
+          }
+        },
+        "required": [
+          "host",
+          "phoenix",
+          "dev_ui",
+          "surreal",
+          "ollama",
+          "lm_studio",
+          "vllm",
+          "peer_hints",
+          "otlp"
+        ]
+      }
+    },
+    {
+      "id": "owner",
+      "path": "config/owner.json",
+      "rule": {
+        "distinct": [
+          [
+            "local_owner_scope",
+            "legacy_owner"
+          ]
+        ],
+        "kind": "object",
+        "properties": {
+          "legacy_owner": {
+            "kind": "token",
+            "maxLength": 128
+          },
+          "local_owner_scope": {
+            "kind": "token",
+            "maxLength": 128
+          },
+          "owner_role": {
+            "kind": "noWhitespaceString",
+            "maxLength": 128
+          },
+          "session_cookie": {
+            "kind": "noWhitespaceString",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "local_owner_scope",
+          "legacy_owner",
+          "owner_role",
+          "session_cookie"
+        ]
+      }
+    },
+    {
+      "id": "quota-claims",
+      "path": "config/catalogs/quota-claims.json",
+      "rule": {
+        "kind": "object",
+        "properties": {
+          "providers": {
+            "kind": "arrayOfObjects",
+            "properties": {
+              "claim": {
+                "kind": "nonEmptyString"
+              },
+              "id": {
+                "kind": "nonEmptyString"
+              },
+              "label": {
+                "kind": "nonEmptyString"
+              },
+              "tier": {
+                "kind": "nonEmptyString"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "claim",
+              "tier"
+            ]
+          },
+          "tierLabels": {
+            "kind": "stringMap",
+            "optional": true
+          }
+        },
+        "required": [
+          "providers"
+        ]
+      }
+    },
+    {
+      "id": "protocol",
+      "path": "config/protocol.json",
+      "rule": {
+        "kind": "object",
+        "properties": {
+          "invite": {
+            "kind": "object",
+            "properties": {
+              "uriScheme": {
+                "kind": "nonEmptyString"
+              }
+            },
+            "required": [
+              "uriScheme"
+            ]
+          },
+          "sseKeys": {
+            "kind": "object",
+            "properties": {
+              "toolMeta": {
+                "kind": "nonEmptyString"
+              },
+              "toolReceipt": {
+                "kind": "nonEmptyString"
+              }
+            },
+            "required": [
+              "toolMeta",
+              "toolReceipt"
+            ]
+          },
+          "storageKeys": {
+            "kind": "object",
+            "properties": {
+              "density": {
+                "kind": "nonEmptyString"
+              },
+              "history": {
+                "kind": "nonEmptyString"
+              },
+              "operatorName": {
+                "kind": "nonEmptyString"
+              },
+              "themeMode": {
+                "kind": "nonEmptyString"
+              }
+            },
+            "required": [
+              "history",
+              "operatorName",
+              "themeMode",
+              "density"
+            ]
+          }
+        },
+        "required": [
+          "storageKeys",
+          "invite",
+          "sseKeys"
+        ]
+      }
+    },
+    {
+      "id": "security-redaction",
+      "path": "config/security-redaction.json",
+      "rule": {
+        "kind": "object",
+        "properties": {
+          "key_prefix_min_lengths": {
+            "kind": "array"
+          },
+          "protected_fragments": {
+            "kind": "array"
+          },
+          "protected_names": {
+            "kind": "array"
+          },
+          "secret_prefixes": {
+            "kind": "array"
+          },
+          "sensitive_key_hints": {
+            "kind": "array"
+          },
+          "sets": {
+            "kind": "object"
+          }
+        },
+        "required": [
+          "secret_prefixes",
+          "sensitive_key_hints",
+          "protected_names",
+          "protected_fragments",
+          "key_prefix_min_lengths",
+          "sets"
+        ]
+      }
+    }
+  ],
+  "generator": "phoenix-config::config_schema::schema",
+  "schemaVersion": 1
+}

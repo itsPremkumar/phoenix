@@ -6,7 +6,7 @@
 //! without the config directory.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -40,7 +40,21 @@ impl Default for Versions {
 
 static VERSIONS: OnceLock<Versions> = OnceLock::new();
 
+/// The candidate sequence is now owned by `phoenix-config::discovery`; the
+/// policy encodes exactly the order this function used before the delegation.
+/// The original body is kept below, under `#[cfg(test)]`, as the equivalence
+/// oracle. `load()` still performs its own `.find(is_file)`, so resolution is
+/// byte-for-byte identical.
 fn config_path_candidates() -> Vec<PathBuf> {
+    crate::discovery::candidates(&crate::discovery::policy_for(
+        crate::discovery::DiscoveryKind::Versions,
+    ))
+}
+
+#[cfg(test)]
+fn legacy_config_path_candidates() -> Vec<PathBuf> {
+    use std::path::Path;
+
     let mut paths = Vec::new();
     if let Ok(file) = env::var("PHOENIX_VERSIONS_FILE") {
         if !file.trim().is_empty() {
@@ -152,6 +166,105 @@ mod tests {
             assert!(!value.is_empty());
             assert!(value.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
         }
+    }
+
+    /// The policy must enumerate exactly the paths the pre-W2 resolver did,
+    /// in the same order, both with and without an env override.
+    #[test]
+    fn discovery_policy_matches_the_legacy_candidate_order() {
+        use crate::discovery::tests::{CwdGuard, EnvGuard, ENV_LOCK};
+        use std::fs;
+
+        let _guard = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::tempdir().expect("create temp dir");
+
+        let env_file = temp.path().join("override-versions.json");
+        fs::write(&env_file, "{}").expect("write override");
+        let _env = EnvGuard::set([("PHOENIX_VERSIONS_FILE", env_file.as_os_str())]);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
+        assert_eq!(config_path_candidates().first(), Some(&env_file));
+        drop(_env);
+
+        let _env = EnvGuard::remove("PHOENIX_VERSIONS_FILE");
+        let root = temp.path();
+        fs::create_dir_all(root.join("config")).expect("create config dir");
+        let expected = root.join("config/versions.json");
+        fs::write(&expected, "{}").expect("write cwd config");
+        let nested = root.join("crates/kernel/phoenix-config");
+        fs::create_dir_all(&nested).expect("create nested dir");
+        let _cwd = CwdGuard::change_to(&nested);
+        assert_eq!(config_path_candidates(), legacy_config_path_candidates());
+        assert_eq!(
+            crate::discovery::resolve(&crate::discovery::policy_for(
+                crate::discovery::DiscoveryKind::Versions
+            )),
+            Some(expected)
+        );
+    }
+
+    /// `config/versions.json` is the source of truth; `rust-toolchain.toml`
+    /// pins that exact version with the target suffix, and Cargo.toml records
+    /// only an MSRV floor that must never exceed the pin.
+    #[test]
+    fn toolchain_pins_agree() {
+        use std::fs;
+        use std::path::Path;
+
+        fn version_tuple(value: &str) -> Option<(u64, u64, u64)> {
+            let mut parts = value.split('.');
+            let major = parts.next()?.parse().ok()?;
+            let minor = parts.next()?.parse().ok()?;
+            let patch = match parts.next() {
+                Some(part) => part.parse().ok()?,
+                None => 0,
+            };
+            Some((major, minor, patch))
+        }
+
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let workspace = crate_dir
+            .parent()
+            .and_then(Path::parent)
+            .expect("crate dir has two parents");
+
+        let versions_text = fs::read_to_string(workspace.join("config/versions.json"))
+            .expect("read config/versions.json");
+        let versions: serde_json::Value =
+            serde_json::from_str(&versions_text).expect("parse config/versions.json");
+        let rust = versions["rust"].as_str().expect("versions.json rust");
+        assert_eq!(
+            rust, fallback::RUST,
+            "versions.rs fallback drifted from config/versions.json"
+        );
+
+        let toolchain_text = fs::read_to_string(workspace.join("rust-toolchain.toml"))
+            .expect("read rust-toolchain.toml");
+        let toolchain: toml::Value = toolchain_text.parse().expect("parse rust-toolchain.toml");
+        let channel = toolchain
+            .get("toolchain")
+            .and_then(|section| section.get("channel"))
+            .and_then(toml::Value::as_str)
+            .expect("toolchain.channel");
+        assert_eq!(
+            channel,
+            format!("{rust}-x86_64-pc-windows-msvc"),
+            "rust-toolchain.toml must pin the config/versions.json rust version with the target suffix"
+        );
+
+        let manifest_text =
+            fs::read_to_string(workspace.join("Cargo.toml")).expect("read root Cargo.toml");
+        let manifest: toml::Value = manifest_text.parse().expect("parse root Cargo.toml");
+        let floor = manifest
+            .get("workspace")
+            .and_then(|section| section.get("package"))
+            .and_then(|section| section.get("rust-version"))
+            .and_then(toml::Value::as_str)
+            .expect("workspace.package.rust-version");
+        assert!(
+            version_tuple(floor) <= version_tuple(rust),
+            "MSRV floor {floor} must not exceed the pinned toolchain {rust}"
+        );
+        assert!(version_tuple(floor).is_some(), "MSRV floor must be a version");
     }
 
     #[test]

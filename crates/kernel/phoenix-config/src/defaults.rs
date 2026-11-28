@@ -370,11 +370,275 @@ memory_retrieval_limit = 9
         assert!(lib.contains("const fn default_voice_max_sessions()"));
     }
 
-    /// Value-level counterpart to `generated_toml_matches_lib_rs_wrappers`:
-    /// the generated TOML files must still mirror the Rust literals handed to
-    /// `crate::defaults::configured` for a representative set of keys.
+    /// A type-aware value from either side of the parity check. Comparing this
+    /// (rather than a key name or a raw literal string) is what makes the check
+    /// value-level: `64 * 1024 * 1024` and `67108864` compare equal, while a
+    /// genuine drift such as `900` vs `120` does not.
+    #[derive(Debug, Clone, PartialEq)]
+    enum Canon {
+        Int(i128),
+        Float(String),
+        Bool(bool),
+        Str(String),
+        Array(Vec<Canon>),
+        Unknown(String),
+    }
+
+    fn canon_toml(value: &toml::Value) -> Canon {
+        match value {
+            toml::Value::Integer(value) => Canon::Int(*value as i128),
+            toml::Value::Float(value) => Canon::Float(value.to_string()),
+            toml::Value::Boolean(value) => Canon::Bool(*value),
+            toml::Value::String(value) => Canon::Str(value.clone()),
+            toml::Value::Array(values) => {
+                Canon::Array(values.iter().map(canon_toml).collect())
+            }
+            other => Canon::Unknown(format!("{other:?}")),
+        }
+    }
+
+    /// Drop whitespace outside string literals so the multi-line array
+    /// fallbacks used by `lib.rs` parse the same way as their single-line form.
+    fn compact_rust_expr(expr: &str) -> String {
+        let mut out = String::new();
+        let mut in_string = false;
+        let mut escaped = false;
+        for ch in expr.chars() {
+            if in_string {
+                out.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+            } else if ch == '"' {
+                in_string = true;
+                out.push(ch);
+            } else if !ch.is_whitespace() {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    fn strip_conversions(mut expr: &str) -> &str {
+        loop {
+            // Longest first: the array fallbacks use a three-method chain.
+            if let Some(rest) = expr.strip_suffix(".into_iter().map(str::to_string).collect()") {
+                expr = rest;
+            } else if let Some(rest) = expr.strip_suffix(".into()") {
+                expr = rest;
+            } else if let Some(rest) = expr.strip_suffix(".to_string()") {
+                expr = rest;
+            } else if let Some(rest) = expr.strip_suffix(".to_owned()") {
+                expr = rest;
+            } else if let Some(rest) = expr.strip_suffix(".collect()") {
+                expr = rest;
+            } else if let Some(inner) = expr
+                .strip_prefix("String::from(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            {
+                expr = inner;
+            } else if let Some(inner) = expr
+                .strip_prefix("PathBuf::from(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            {
+                expr = inner;
+            } else {
+                return expr;
+            }
+        }
+    }
+
+    fn split_items(inner: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut start = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        for (index, ch) in inner.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(inner[start..index].trim());
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < inner.len() {
+            out.push(inner[start..].trim());
+        }
+        out.into_iter().filter(|item| !item.is_empty()).collect()
+    }
+
+    fn eval_integer(expr: &str) -> Option<i128> {
+        if expr.contains('.') {
+            // Floats are handled by `expr.parse::<f64>()` in `canon_rust`.
+            return None;
+        }
+        let cleaned: String = expr
+            .chars()
+            .filter(|ch| ch.is_ascii_digit() || matches!(ch, '_' | '+' | '-' | '*' | '/'))
+            .collect();
+        if cleaned.is_empty() {
+            return None;
+        }
+        let mut value: i128 = 0;
+        let mut op = '+';
+        let mut digits = String::new();
+        for ch in cleaned.chars() {
+            if ch.is_ascii_digit() || ch == '_' {
+                digits.push(ch);
+                continue;
+            }
+            let atom = digits.replace('_', "").parse::<i128>().ok()?;
+            digits.clear();
+            value = match op {
+                '+' => value.checked_add(atom)?,
+                '-' => value.checked_sub(atom)?,
+                '*' => value.checked_mul(atom)?,
+                '/' => value.checked_div(atom)?,
+                _ => return None,
+            };
+            op = ch;
+        }
+        let atom = digits.replace('_', "").parse::<i128>().ok()?;
+        match op {
+            '+' => Some(value.checked_add(atom)?),
+            '-' => Some(value.checked_sub(atom)?),
+            '*' => Some(value.checked_mul(atom)?),
+            '/' => Some(value.checked_div(atom)?),
+            _ => None,
+        }
+    }
+
+    fn pascal_to_snake(value: &str) -> String {
+        let mut out = String::new();
+        for (index, ch) in value.chars().enumerate() {
+            if ch.is_uppercase() && index > 0 {
+                out.push('_');
+            }
+            out.extend(ch.to_lowercase());
+        }
+        out
+    }
+
+    fn canon_rust(expr: &str) -> Canon {
+        let compact = compact_rust_expr(expr);
+        let expr = strip_conversions(&compact);
+
+        if let Some(inner) = expr.strip_prefix("vec![").and_then(|s| s.strip_suffix(']')) {
+            return Canon::Array(split_items(inner).into_iter().map(canon_rust).collect());
+        }
+        if let Some(inner) = expr.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            return Canon::Array(split_items(inner).into_iter().map(canon_rust).collect());
+        }
+        if expr.starts_with('"') && expr.ends_with('"') {
+            return serde_json::from_str::<String>(expr)
+                .map(Canon::Str)
+                .unwrap_or_else(|_| Canon::Unknown(expr.to_string()));
+        }
+        match expr {
+            "true" => return Canon::Bool(true),
+            "false" => return Canon::Bool(false),
+            _ => {}
+        }
+
+        // One fallback is a symbolic constant from another crate; evaluate it
+        // with the real constant rather than treating the identifier as a value.
+        const SYMBOLIC_VALUES: &[(&str, &str)] = &[(
+            "phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE",
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )];
+        for (name, value) in SYMBOLIC_VALUES {
+            if expr == *name {
+                return Canon::Str((*value).to_string());
+            }
+        }
+        if let Some((_, variant)) = expr.rsplit_once("::") {
+            // serde renames enum variants with `rename_all = "snake_case"`.
+            return Canon::Str(pascal_to_snake(variant));
+        }
+        if let Some(value) = eval_integer(expr) {
+            return Canon::Int(value);
+        }
+        if let Ok(value) = expr.parse::<f64>() {
+            return Canon::Float(value.to_string());
+        }
+        Canon::Unknown(expr.to_string())
+    }
+
+    /// Extract `(key, fallback expression)` from every
+    /// `crate::defaults::configured("defaults.key", <literal>)` call site.
+    fn extract_default_calls(source: &str, out: &mut Vec<(String, String)>) {
+        const MARKER: &str = r#"crate::defaults::configured(""#;
+        let mut rest = source;
+        while let Some(position) = rest.find(MARKER) {
+            let after = &rest[position + MARKER.len()..];
+            let Some(end) = after.find('"') else { break };
+            let key = &after[..end];
+            let after_key = &after[end + 1..];
+            let Some(comma) = after_key.find(',') else { break };
+            if !key.starts_with("defaults.") {
+                rest = &after_key[comma + 1..];
+                continue;
+            }
+            let raw_expr = &after_key[comma + 1..];
+            let mut depth = 1i32;
+            let mut in_string = false;
+            let mut escaped = false;
+            let mut close = None;
+            for (offset, ch) in raw_expr.char_indices() {
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == '"' {
+                        in_string = false;
+                    }
+                    continue;
+                }
+                match ch {
+                    '"' => in_string = true,
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(offset);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(close) = close else { break };
+            out.push((key.to_string(), raw_expr[..close].to_string()));
+            rest = &raw_expr[close + 1..];
+        }
+    }
+
+    /// Value-level counterpart to `generated_toml_matches_lib_rs_wrappers`.
+    /// Every generated key is compared to the *value* of its Rust fallback
+    /// literal, not just to its name. `config/defaults` is the source of truth:
+    /// if this test fails, update the Rust literal in `lib.rs`, never the TOML.
     #[test]
-    fn defaults_values_match_rust_literals_when_available() {
+    fn defaults_values_match_rust_literals_for_all_keys() {
         let _guard = TEST_LOCK.lock().unwrap();
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let workspace = crate_dir
@@ -382,42 +646,62 @@ memory_retrieval_limit = 9
             .and_then(Path::parent)
             .expect("crate dir has two parents");
         let defaults_dir = workspace.join("config").join("defaults");
+        let src_dir = crate_dir.join("src");
 
-        struct DefaultsDirGuard(Option<std::ffi::OsString>);
-        impl Drop for DefaultsDirGuard {
-            fn drop(&mut self) {
-                match &self.0 {
-                    Some(value) => env::set_var(DEFAULTS_DIR_ENV, value),
-                    None => env::remove_var(DEFAULTS_DIR_ENV),
-                }
+        let mut from_rust: Vec<(String, String)> = Vec::new();
+        let mut sources: Vec<PathBuf> = fs::read_dir(&src_dir)
+            .expect("read crate src")
+            .map(|entry| entry.expect("read src entry").path())
+            .filter(|path| {
+                path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                    && path.file_name().and_then(|name| name.to_str()) != Some("defaults.rs")
+            })
+            .collect();
+        sources.sort();
+        for source in sources {
+            let text = fs::read_to_string(&source).expect("read Rust source");
+            extract_default_calls(&text, &mut from_rust);
+        }
+        from_rust.sort_by(|left, right| left.0.cmp(&right.0));
+
+        let mut from_toml: Vec<(String, Canon)> = Vec::new();
+        for entry in fs::read_dir(&defaults_dir).expect("read config/defaults") {
+            let path = entry.expect("read defaults entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
+                continue;
+            }
+            let parsed: toml::Value = fs::read_to_string(&path)
+                .expect("read default file")
+                .parse()
+                .expect("parse default file");
+            let table = parsed
+                .get("defaults")
+                .and_then(toml::Value::as_table)
+                .unwrap_or_else(|| panic!("{} has no [defaults] table", path.display()));
+            for (key, value) in table {
+                from_toml.push((format!("defaults.{key}"), canon_toml(value)));
             }
         }
-        let _dir_guard = DefaultsDirGuard(env::var_os(DEFAULTS_DIR_ENV));
-        env::set_var(DEFAULTS_DIR_ENV, &defaults_dir);
+        from_toml.sort_by(|left, right| left.0.cmp(&right.0));
 
-        fn assert_literal<T>(key: &str, literal: T)
-        where
-            T: DeserializeOwned + PartialEq + std::fmt::Debug + Clone,
-        {
+        assert_eq!(
+            from_rust.len(),
+            from_toml.len(),
+            "Rust fallback call sites vs config/defaults keys"
+        );
+        assert!(
+            from_toml.len() >= 190,
+            "expected ~201 externalized defaults, found {}",
+            from_toml.len()
+        );
+
+        for ((key, expr), (toml_key, toml_value)) in from_rust.iter().zip(from_toml.iter()) {
+            assert_eq!(key, toml_key, "key sets diverged at {key}");
             assert_eq!(
-                configured(key, literal.clone()),
-                literal,
-                "configured({key}) diverged from its Rust literal"
-            );
-            assert_eq!(
-                get::<T>(key),
-                Some(literal.clone()),
-                "TOML has no value for {key} matching the Rust literal"
+                &canon_rust(expr),
+                toml_value,
+                "{key}: Rust literal `{expr}` disagrees with config/defaults"
             );
         }
-
-        assert_literal("defaults.peer_agent_turn_limit", 4usize);
-        assert_literal("defaults.harness_split", "all".to_string());
-        assert_literal("defaults.harness_modes", vec!["agg".to_string()]);
-        assert_literal("defaults.service_enabled", true);
-        assert_literal("defaults.service_backoff_multiplier", 2.0f64);
-        assert_literal("defaults.brain_root", PathBuf::from("brain"));
-        assert_literal("defaults.service_log_max_bytes", 64u64 * 1024 * 1024);
-        assert_literal("defaults.harness_max_steps", 24usize);
     }
 }

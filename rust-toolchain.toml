@@ -12,5 +12,10 @@
 # Do NOT set `linker = "rust-lld.exe"` on the `windows-gnu` target: it
 # breaks MinGW CRT/stdio initialisation (see
 # docs/WINDOWS_FAST_BUILD_PLAN.md).
-channel = "stable-x86_64-pc-windows-msvc"
+#
+# W2 toolchain unification: the version prefix is the exact `rust` value in
+# config/versions.json (the repo's source of truth). `phoenix-config`'s
+# `toolchain_pins_agree` test keeps these two files in lockstep. The root
+# Cargo.toml `rust-version` is an MSRV *floor*, not this pin.
+channel = "1.99.1-x86_64-pc-windows-msvc"
 profile = "minimal"

@@ -11,6 +11,7 @@ use phoenix_plugin_sdk::{PluginActivation, PluginComposition};
 use phoenix_security::Secret;
 
 pub mod catalog_loader;
+pub mod config_schema;
 pub mod defaults;
 pub mod discovery;
 pub mod owner;
