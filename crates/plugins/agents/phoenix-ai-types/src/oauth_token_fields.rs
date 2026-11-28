@@ -9,7 +9,7 @@
 use serde_json::Value;
 
 /// Which legacy flow is being served.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TokenFieldOptions {
     /// xAI reuses the previous refresh token when a refresh response omits it;
     /// Codex and Anthropic require a fresh one.
