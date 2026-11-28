@@ -29,6 +29,7 @@ import {
   parseToml,
   sha256Hex,
 } from "./generate-model-config.mjs";
+import { walkFiles as sharedWalkFiles } from "./lib/fs-walk.mjs";
 
 export const INVARIANTS = Object.freeze(["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10"]);
 
@@ -40,15 +41,6 @@ export const INVARIANTS = Object.freeze(["I1", "I2", "I3", "I4", "I5", "I6", "I7
  */
 const { patterns } = SPEC;
 
-const IGNORED_DIRS = new Set([
-  ".git",
-  "target",
-  "node_modules",
-  ".pnpm-store",
-  ".npm-cache",
-  ".tmp",
-  ".phoenix",
-]);
 // 302AI_API_KEY legitimately starts with a digit (decisions.env_first_digit_allowed);
 // wafer.ai is a canonical provider prefix from the migration source. Both
 // shapes are declared by the spec, never re-declared in this gate.
@@ -92,22 +84,10 @@ const RULE_TOKENS = patterns.pricing_rule_tokens.filter((token) => !PRICE_FIELDS
 const GENERATED_RULE_KEY = new RegExp(`"(?:${alternation(RULE_TOKENS)})"\\s*:`);
 const AUTHORITY_RULE_KEY = new RegExp(`\\b(?:${alternation(RULE_TOKENS)})\\s*=`);
 
+// Shared walker with the frozen `ci-gate` exclusion profile (same depth and
+// readdir order as the former local implementation).
 function walkFiles(root, extensions, maxDepth = 12) {
-  const found = [];
-  const stack = [[root, 0]];
-  while (stack.length) {
-    const [dir, depth] = stack.pop();
-    if (depth > maxDepth || !fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name)) stack.push([full, depth + 1]);
-      } else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) {
-        found.push(full);
-      }
-    }
-  }
-  return found;
+  return sharedWalkFiles(root, "ci-gate", { extensions, maxDepth });
 }
 
 function withoutComment(line) {
