@@ -1,3 +1,10 @@
+//! Wire-only checkpoint adapters and the workflow store's durable projection.
+//!
+//! Persistence owns only the workflow checkpoint DTO, the tagged `CheckpointRow`
+//! adapter and the runtime keys/queries. The git-artifact checkpoint store is
+//! owned by `phoenix-storage-artifacts`; this module aliases the real type
+//! rather than mirroring it. Canonical contracts stay in their owning crates.
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -26,16 +33,20 @@ pub struct WorkflowCheckpoint {
 /// checkpoints own commits and refs; workflow checkpoints own step progress.
 /// Keeping the names distinct prevents a caller from projecting one into the
 /// other store.
+///
+/// This alias names this crate's own workflow store; the DDL and runtime
+/// queries below are unchanged.
 pub type WorkflowCheckpointStore = CheckpointStore;
 
-/// The git-artifact checkpoint family. Its concrete implementation is
-/// `phoenix_storage_artifacts::checkpoint::CheckpointStore`; this crate does
-/// not depend on that crate in this lane, so the alias names the family via a
-/// marker rather than aliasing the concrete store type. The DDL and runtime
-/// behaviour here are untouched.
-pub type GitCheckpointStore = GitCheckpointFamily;
+/// The git-artifact checkpoint family. This resolves to the real store type
+/// owned by `phoenix-storage-artifacts` (`CheckpointStore` in its `checkpoint`
+/// module); it is not a local mirror or a marker. The DDL and runtime behaviour
+/// here are untouched.
+pub type GitCheckpointStore = phoenix_storage_artifacts::checkpoint::CheckpointStore;
 
-/// Marker for the git-artifact checkpoint family (see `GitCheckpointStore`).
+/// Legacy marker for the git-artifact checkpoint family, retained for source
+/// compatibility. `GitCheckpointStore` now aliases the real artifact store, so
+/// new code should use that alias instead.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GitCheckpointFamily;
 
@@ -349,6 +360,7 @@ impl CheckpointStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::any::TypeId;
 
     fn checkpoint(run_id: &str) -> WorkflowCheckpoint {
         WorkflowCheckpoint {
@@ -409,10 +421,16 @@ mod tests {
         assert_eq!(row.sequence, 1, "cp-1 carries sequence 1");
         assert_eq!(row.at, cp.created_at.to_rfc3339());
 
+        assert_eq!(serde_json::to_value(&row).unwrap()["kind"], "workflow");
         let restored = WorkflowCheckpoint::try_from(&row).expect("workflow row decodes");
         assert_eq!(restored.checkpoint_id, cp.checkpoint_id);
         assert_eq!(restored.run_id, cp.run_id);
         assert_eq!(restored.consumed_budget_usd, cp.consumed_budget_usd);
+        assert_eq!(
+            serde_json::to_value(&restored).expect("restored JSON"),
+            serde_json::to_value(&cp).expect("original JSON"),
+            "the tagged row conversion must be lossless"
+        );
 
         let git = CheckpointRow::from((
             "owner-a".into(),
@@ -421,6 +439,7 @@ mod tests {
             "{}".into(),
         ));
         assert_eq!(git.kind, CheckpointKind::Git);
+        assert_eq!(serde_json::to_value(&git).unwrap()["kind"], "git");
         assert!(
             WorkflowCheckpoint::try_from(&git).is_err(),
             "a git row must not be read as a workflow checkpoint"
@@ -428,10 +447,27 @@ mod tests {
     }
 
     #[test]
-    fn aliases_name_two_distinct_checkpoint_families() {
-        let _workflow: Option<WorkflowCheckpointStore> = None;
-        let git: GitCheckpointStore = GitCheckpointFamily;
-        assert_eq!(git, GitCheckpointFamily);
+    fn aliases_resolve_to_the_real_checkpoint_store_types() {
+        // These assignments only typecheck when each alias resolves to exactly
+        // the named concrete store type, not to a local stand-in.
+        let git: Option<GitCheckpointStore> = None;
+        let _real_git: Option<phoenix_storage_artifacts::checkpoint::CheckpointStore> = git;
+        let workflow: Option<WorkflowCheckpointStore> = None;
+        let _real_workflow: Option<CheckpointStore> = workflow;
+
+        assert_eq!(
+            TypeId::of::<GitCheckpointStore>(),
+            TypeId::of::<phoenix_storage_artifacts::checkpoint::CheckpointStore>()
+        );
+        assert_eq!(
+            TypeId::of::<WorkflowCheckpointStore>(),
+            TypeId::of::<CheckpointStore>()
+        );
+        assert_ne!(
+            TypeId::of::<GitCheckpointStore>(),
+            TypeId::of::<WorkflowCheckpointStore>(),
+            "the two checkpoint families must stay distinct"
+        );
     }
 
     #[tokio::test]
