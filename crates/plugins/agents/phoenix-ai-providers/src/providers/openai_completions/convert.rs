@@ -1,3 +1,10 @@
+//! Legacy A-stack OpenAI-completions conversion.
+//!
+//! DEPRECATED (W3, master plan §8.3): the total-token decision now delegates to
+//! the canonical `phoenix_provider_contracts::usage_marker::reported_total_or_sum`
+//! through `crate::providers::usage_guard`. Canonical wire types live in
+//! `phoenix_provider_formats`; this module remains the compatibility facade.
+
 #[allow(unused_imports)]
 pub use phoenix_provider_types::formats::openai as contract;
 
@@ -6,6 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::models::{calculate_cost, CostOverrides};
 use crate::providers::openai_completions::{decode_reasoning_details, ResolvedCompat};
 use crate::providers::transform_messages::transform_messages_with_normalizer;
+use crate::providers::usage_guard;
 use crate::types::{
     AssistantContent, Context, MessageExt, Model, ModelInput, StopReason, TextContent,
     ThinkingContent, Tool, ToolCall, Usage, UsageCost, UserMessageContent, UserOrToolContent,
@@ -421,12 +429,21 @@ pub(crate) fn parse_chunk_usage(
         .saturating_sub(cache_read_tokens)
         .saturating_sub(cache_write_tokens);
     let output_tokens = raw_usage.get("completion_tokens").map_or(0, get_u64);
+    // Same component sum as before, now decided by the canonical helper.
+    let total_tokens = usage_guard::reported_total_or_sum(
+        None,
+        Some(input),
+        Some(output_tokens),
+        Some(cache_read_tokens),
+        Some(cache_write_tokens),
+    )
+    .unwrap_or(0);
     let mut usage = Usage {
         input,
         output: output_tokens,
         cache_read: cache_read_tokens,
         cache_write: cache_write_tokens,
-        total_tokens: input + output_tokens + cache_read_tokens + cache_write_tokens,
+        total_tokens,
         cost: UsageCost::default(),
         usage_reported: true,
     };
@@ -599,5 +616,34 @@ mod tests {
         assert!((usage.cost.input.as_f64() - 0.035).abs() < 1e-9);
         assert!((usage.cost.output.as_f64() - 0.035).abs() < 1e-9);
         assert!((usage.cost.total.as_f64() - 0.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn canonical_component_sum_equals_the_pre_consolidation_total() {
+        let model = model("openai", 0.0, 0.0);
+        for (prompt, completion, cached, cache_write) in [
+            (0, 0, 0, 0),
+            (50_000, 50_000, 0, 0),
+            (1_000, 400, 250, 50),
+            (1_000_000_000, 1_000_000_000, 1_000_000_000, 1_000_000_000),
+        ] {
+            let raw = json!({
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "prompt_tokens_details": {
+                    "cached_tokens": cached,
+                    "cache_write_tokens": cache_write,
+                },
+            });
+            let cached = if cache_write > 0 {
+                cached.saturating_sub(cache_write)
+            } else {
+                cached
+            };
+            let input = prompt.saturating_sub(cached).saturating_sub(cache_write);
+            let expected = input + completion + cached + cache_write;
+            let usage = parse_chunk_usage(&raw, &model, None);
+            assert_eq!(usage.total_tokens, expected, "fixture: {raw}");
+        }
     }
 }

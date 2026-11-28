@@ -57,16 +57,35 @@ impl BundledAssets {
     }
 }
 
+/// Deprecated compatibility entry point: resolves the endpoint from the
+/// environment on every call. Prefer
+/// [`load_bundled_models_with_base_url`] with the single endpoint resolved once
+/// by `ModelCatalog::with_urls` (canonical resolver:
+/// `phoenix_inference::phoenix_inference_base_url`).
 #[must_use]
 pub fn load_bundled_models(asset: &str, templates: &PinnedTemplates) -> Option<Vec<Model>> {
+    load_bundled_models_with_base_url(
+        asset,
+        templates,
+        &crate::model_catalog::phoenix_inference::phoenix_inference_base_url(),
+    )
+}
+
+/// Loads pinned bundled models, joining only the public Phoenix-inference
+/// entries whose `baseUrl` matches the caller-supplied resolver result.
+#[must_use]
+pub fn load_bundled_models_with_base_url(
+    asset: &str,
+    templates: &PinnedTemplates,
+    phoenix_base_url: &str,
+) -> Option<Vec<Model>> {
     let payload: serde_json::Value = serde_json::from_str(asset).ok()?;
     let catalog = parse_model_catalog(&payload, InvalidEntries::Reject).ok()?;
     let mut models = pin_catalog_models(catalog.models.clone(), templates).ok()?;
     for model in catalog.models {
         if model.provider != "phoenix-inference"
             || model.api != "openai-completions"
-            || model.base_url.as_str()
-                != crate::model_catalog::phoenix_inference::phoenix_inference_base_url().as_str()
+            || model.base_url.as_str() != phoenix_base_url
             || is_private_phoenix_inference_model_id(&model.id)
         {
             continue;
@@ -167,6 +186,42 @@ mod tests {
         assert!(load_bundled_models(&damaged, &PinnedTemplates::from_compiled()).is_none());
     }
 
+    fn phoenix_entry(id: &str, base_url: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "name": id,
+            "api": "openai-completions",
+            "provider": "phoenix-inference",
+            "baseUrl": base_url,
+            "reasoning": false,
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 128_000,
+            "maxTokens": 4_096,
+        })
+    }
+
+    #[test]
+    fn loader_joins_only_entries_matching_the_resolved_base_url() {
+        const RESOLVED: &str = "http://catalog.test/api/v1";
+        let asset = asset(vec![
+            entry("bundled-anchor", "anthropic"),
+            phoenix_entry("pi-resolved", RESOLVED),
+            phoenix_entry(
+                "pi-fallback",
+                crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL_FALLBACK,
+            ),
+        ]);
+        let models =
+            load_bundled_models_with_base_url(&asset, &PinnedTemplates::from_compiled(), RESOLVED)
+                .expect("loaded");
+        assert!(models.iter().any(|model| model.id == "pi-resolved"));
+        assert!(
+            !models.iter().any(|model| model.id == "pi-fallback"),
+            "the other endpoint must not be joined"
+        );
+    }
+
     #[test]
     fn from_dir_reads_assets() {
         let dir = tempfile::tempdir().unwrap();
@@ -175,5 +230,40 @@ mod tests {
         assert!(assets.read_mcp_services().is_some());
         assert!(assets.read_models().is_none());
         assert_eq!(assets.dir(), dir.path());
+    }
+
+    #[test]
+    fn phoenix_entries_use_the_env_derived_endpoint_resolver() {
+        let configured = "https://gateway.example/api/v1";
+        let _guard = env_lock::lock_env([(
+            crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL_ENV,
+            Some(configured),
+        )]);
+        let template = transports::phoenix_inference_offline_entries()
+            .into_iter()
+            .next()
+            .expect("compiled phoenix-inference template");
+        let asset = asset(vec![
+            entry("bundled-anchor", "anthropic"),
+            json!({
+                "id": "vendor/env-model",
+                "name": "vendor/env-model",
+                "api": template.api,
+                "provider": "phoenix-inference",
+                "baseUrl": configured,
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 128_000,
+                "maxTokens": 4_096,
+            }),
+        ]);
+        let models = load_bundled_models(&asset, &PinnedTemplates::from_compiled()).unwrap();
+        assert!(
+            models
+                .iter()
+                .any(|model| model.id == "vendor/env-model" && model.base_url == configured),
+            "bundled filtering resolves the endpoint from the environment"
+        );
     }
 }

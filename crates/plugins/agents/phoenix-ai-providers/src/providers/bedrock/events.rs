@@ -1,3 +1,10 @@
+//! Legacy A-stack Bedrock event handler.
+//!
+//! DEPRECATED (W3, master plan §8.3): usage presence/total decisions go through
+//! `crate::providers::usage_guard`, a thin adapter over the canonical
+//! `phoenix_provider_contracts::usage_marker` helpers. The previously absent
+//! guard is now the same field-presence check used by the other parsers.
+
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -5,11 +12,21 @@ use serde_json::{Map, Value};
 use crate::event_stream::{AssistantMessageEvent, AssistantMessageEventWriter};
 use crate::models::calculate_cost;
 use crate::providers::bedrock::{bedrock_exception_message, map_stop_reason};
+use crate::providers::usage_guard;
 use crate::types::{
     AssistantContent, AssistantMessage, Model, StopReason, TextContent, ThinkingContent, ToolCall,
 };
 use crate::utils_inner::json_parse::{parse_streaming_json, StreamingJsonAccumulator};
 use crate::utils_inner::stream_failure::ProviderError;
+
+/// Provider-specific field list for the shared presence guard.
+const USAGE_FIELDS: &[&str] = &[
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "cacheWriteInputTokens",
+    "totalTokens",
+];
 
 pub(crate) struct BedrockStreamState {
     slots: HashMap<u64, BlockSlot>,
@@ -390,28 +407,39 @@ fn handle_metadata(
     request_id: Option<&String>,
 ) {
     let _ = request_id;
-    if let Some(usage) = event.get("usage") {
-        output.usage.input = usage
-            .get("inputTokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        output.usage.output = usage
-            .get("outputTokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        output.usage.cache_read = usage
+    if let Some(usage) = event
+        .get("usage")
+        .filter(|usage| usage_guard::usage_has_any_field(usage, USAGE_FIELDS))
+    {
+        let input = usage.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let output_tokens = usage.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let cache_read = usage
             .get("cacheReadInputTokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        output.usage.cache_write = usage
+        let cache_write = usage
             .get("cacheWriteInputTokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        output.usage.total_tokens = usage
+        // Bedrock's fallback sums input+output only; cache counters are not
+        // folded into the total. Explicit zero stays a component sum.
+        let reported = usage
             .get("totalTokens")
             .and_then(Value::as_u64)
-            .filter(|total| *total > 0)
-            .unwrap_or(output.usage.input.saturating_add(output.usage.output));
+            .filter(|total| *total > 0);
+        let total_tokens = usage_guard::reported_total_or_sum(
+            reported,
+            Some(input),
+            Some(output_tokens),
+            None,
+            None,
+        )
+        .unwrap_or(0);
+        output.usage.input = input;
+        output.usage.output = output_tokens;
+        output.usage.cache_read = cache_read;
+        output.usage.cache_write = cache_write;
+        output.usage.total_tokens = total_tokens;
         output.usage.usage_reported = true;
         calculate_cost(model, &mut output.usage, None);
     }
@@ -481,6 +509,65 @@ mod tests {
             request_id.as_ref(),
         );
         assert_eq!(output.usage.total_tokens, 15);
+    }
+
+    #[test]
+    fn an_empty_usage_object_is_no_longer_a_reported_observation() {
+        let model = wire_model();
+        let mut output = crate::event_stream::initial_assistant_message(
+            crate::providers::bedrock::API_BEDROCK_CONVERSE_STREAM,
+            "bedrock",
+            &model.id,
+        );
+        handle_metadata(&json!({"usage": {}}), &model, &mut output, None);
+        assert!(!output.usage.was_reported(), "no known usage field was present");
+
+        handle_metadata(
+            &json!({"usage": {"cacheReadInputTokens": 7}}),
+            &model,
+            &mut output,
+            None,
+        );
+        assert!(output.usage.was_reported());
+        assert_eq!(output.usage.cache_read, 7);
+        assert_eq!(output.usage.total_tokens, 0);
+    }
+
+    #[test]
+    fn shared_guard_and_total_match_the_legacy_bedrock_rules() {
+        for raw in [
+            json!({}),
+            json!({"unrecognized": 7}),
+            json!({"totalTokens": 0}),
+            json!({"inputTokens": 10, "outputTokens": 5, "totalTokens": 0}),
+            json!({"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 4}),
+        ] {
+            let legacy_guard =
+                raw.is_object() && USAGE_FIELDS.iter().any(|field| raw.get(*field).is_some());
+            assert_eq!(
+                usage_guard::usage_has_any_field(&raw, USAGE_FIELDS),
+                legacy_guard,
+                "fixture: {raw}"
+            );
+            let get = |field: &str| raw.get(field).and_then(Value::as_u64).unwrap_or(0);
+            let input = get("inputTokens");
+            let output = get("outputTokens");
+            let reported = get("totalTokens");
+            let legacy_total = if reported > 0 {
+                reported
+            } else {
+                input.saturating_add(output)
+            };
+            let shared_total = usage_guard::reported_total_or_sum(
+                (reported > 0).then_some(reported),
+                Some(input),
+                Some(output),
+                None,
+                None,
+            )
+            .unwrap_or(0);
+            assert_eq!(shared_total, legacy_total, "fixture: {raw}");
+        }
     }
 
     fn wire_model() -> Model {

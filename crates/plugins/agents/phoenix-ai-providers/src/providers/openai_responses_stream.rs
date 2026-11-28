@@ -1,3 +1,10 @@
+//! Legacy A-stack OpenAI-Responses stream processor.
+//!
+//! DEPRECATED (W3, master plan §8.3): usage presence/total decisions go through
+//! `crate::providers::usage_guard`, a thin adapter over the canonical
+//! `phoenix_provider_contracts::usage_marker` helpers. Canonical event/usage
+//! types live in `phoenix_provider_contracts::{events, usage_marker}`.
+
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
@@ -8,6 +15,7 @@ pub use crate::providers::openai_responses_hooks::{
     apply_service_tier_pricing, ResponsesStreamHooks,
 };
 use crate::providers::openai_responses_shared::encode_text_signature_v1;
+use crate::providers::usage_guard;
 use crate::types::{
     AssistantContent, AssistantMessage, Model, StopReason, TextContent, TextSignaturePhase,
     ThinkingContent, ToolCall, Usage, UsageCost,
@@ -22,6 +30,20 @@ struct Slot {
     item: Value,
     partial_json: StreamingJsonAccumulator,
     content_index: usize,
+}
+
+/// Total-token decision isolated so its equivalence with the legacy
+/// `reported.unwrap_or(input + output + cached)` expression is testable.
+fn responses_total(usage: &Value, input: u64, output: u64, cached: u64) -> u64 {
+    let reported = usage.get("total_tokens").and_then(serde_json::Value::as_u64);
+    usage_guard::reported_total_or_sum(
+        reported,
+        Some(input),
+        Some(output),
+        Some(cached),
+        Some(0),
+    )
+    .unwrap_or(0)
 }
 
 pub struct ResponsesStreamProcessor<'a> {
@@ -755,10 +777,10 @@ impl<'a> ResponsesStreamProcessor<'a> {
                     self.output.response_id = Some(id.to_string());
                 }
                 if let Some(usage) = response.get("usage").filter(|usage| {
-                    usage.is_object()
-                        && ["input_tokens", "output_tokens", "total_tokens"]
-                            .iter()
-                            .any(|field| usage.get(*field).is_some())
+                    usage_guard::usage_has_any_field(
+                        usage,
+                        &["input_tokens", "output_tokens", "total_tokens"],
+                    )
                 }) {
                     let cached_tokens = usage
                         .get("input_tokens_details")
@@ -774,16 +796,9 @@ impl<'a> ResponsesStreamProcessor<'a> {
                         .get("output_tokens")
                         .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0);
-                    // A usage object that omits total_tokens must not turn a
-                    // billed response into a measured zero-token response.
-                    let total_tokens = usage
-                        .get("total_tokens")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or_else(|| {
-                            input
-                                .saturating_add(output)
-                                .saturating_add(cached_tokens)
-                        });
+                    // Explicit zero is honoured here (unlike the other
+                    // parsers); the canonical helper preserves it as `Some(0)`.
+                    let total_tokens = responses_total(usage, input, output, cached_tokens);
                     self.output.usage = Usage {
                         input,
                         output,
@@ -932,5 +947,33 @@ fn map_responses_stop_reason(status: Option<&str>) -> StopReason {
         None | Some("completed" | "in_progress" | "queued") => StopReason::Stop,
         Some("incomplete") => StopReason::Length,
         Some(_) => StopReason::Error,
+    }
+}
+
+#[cfg(test)]
+mod usage_equivalence_tests {
+    use super::*;
+
+    #[test]
+    fn shared_total_matches_the_legacy_reported_or_sum_expression() {
+        for usage in [
+            json!({"input_tokens": 10, "output_tokens": 5}),
+            json!({"input_tokens": 10, "output_tokens": 5, "total_tokens": 0}),
+            json!({"input_tokens": 10, "output_tokens": 5, "total_tokens": 99}),
+            json!({}),
+        ] {
+            let cached = 2_u64;
+            let input = usage
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .saturating_sub(cached);
+            let output = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+            let legacy = usage
+                .get("total_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| input.saturating_add(output).saturating_add(cached));
+            assert_eq!(responses_total(&usage, input, output, cached), legacy, "{usage}");
+        }
     }
 }

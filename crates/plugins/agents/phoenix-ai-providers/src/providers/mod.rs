@@ -16,3 +16,6 @@ pub mod openai_responses_stream;
 mod opencode_headers;
 pub mod simple_options;
 pub mod transform_messages;
+// Deprecated legacy bridge: canonical home is
+// `phoenix_provider_contracts::usage_marker` (W3, master plan §8.3).
+pub mod usage_guard;

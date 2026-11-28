@@ -1,3 +1,11 @@
+//! Legacy A-stack OpenAI-completions stream parser.
+//!
+//! DEPRECATED (W3, master plan §8.3): usage presence/total decisions now go
+//! through `crate::providers::usage_guard`, a thin adapter over the canonical
+//! `phoenix_provider_contracts::usage_marker` helpers. Event and usage types
+//! migrate to `phoenix_provider_contracts::{events, usage_marker}`; this module
+//! stays as the compatibility facade until the deletion gate passes.
+
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
@@ -18,6 +26,7 @@ use crate::providers::openai_completions::{
 };
 use crate::providers::openai_responses_hooks::apply_service_tier_pricing;
 use crate::providers::transform_messages::repair_unnamed_tool_calls;
+use crate::providers::usage_guard;
 use crate::types::{
     done_reason, error_reason, AssistantContent, AssistantMessage, CacheRetention, Context, Model,
     StopReason, TextContent, ThinkingContent, ToolCall, Usage,
@@ -33,11 +42,14 @@ use crate::utils_inner::stream_failure::{
 
 /// A usage object with none of the known counters is an absent observation.
 /// Treating it as `Usage::default()` would claim a measured zero-token call.
+///
+/// The presence decision is shared with every other legacy provider parser via
+/// the canonical `usage_has_any_field`; the field list stays provider-specific.
 fn usage_has_token_fields(usage: &Value) -> bool {
-    usage.is_object()
-        && ["prompt_tokens", "completion_tokens", "total_tokens"]
-            .iter()
-            .any(|field| usage.get(*field).is_some())
+    usage_guard::usage_has_any_field(
+        usage,
+        &["prompt_tokens", "completion_tokens", "total_tokens"],
+    )
 }
 
 struct StreamingState {
@@ -744,6 +756,22 @@ mod tests {
         assert!(!usage_has_token_fields(&Value::Null));
         assert!(usage_has_token_fields(&json!({"total_tokens": 12})));
         assert!(usage_has_token_fields(&json!({"prompt_tokens": 3, "completion_tokens": 4})));
+    }
+
+    #[test]
+    fn shared_guard_is_equivalent_to_the_pre_consolidation_fields_check() {
+        let fields = ["prompt_tokens", "completion_tokens", "total_tokens"];
+        for raw in [
+            json!({}),
+            json!({"unrecognized": 7}),
+            json!({"total_tokens": 0}),
+            json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}),
+            json!({"prompt_tokens": 3, "completion_tokens": 4}),
+            json!({"completion_tokens": 4, "total_tokens": 7}),
+        ] {
+            let legacy = raw.is_object() && fields.iter().any(|field| raw.get(*field).is_some());
+            assert_eq!(usage_has_token_fields(&raw), legacy, "fixture: {raw}");
+        }
     }
 
     #[path = "stream_pins.rs"]

@@ -1,3 +1,10 @@
+//! Legacy A-stack Google stream parser.
+//!
+//! DEPRECATED (W3, master plan §8.3): usage presence/total decisions go through
+//! `crate::providers::usage_guard`, a thin adapter over the canonical
+//! `phoenix_provider_contracts::usage_marker` helpers; canonical event/usage
+//! types live in `phoenix_provider_contracts::{events, usage_marker}`.
+
 use serde_json::{Map, Value};
 
 use crate::event_stream::{AssistantMessageEvent, AssistantMessageEventWriter};
@@ -5,6 +12,7 @@ use crate::models::calculate_cost;
 use crate::providers::google_shared::{
     is_thinking_part, map_google_stop_reason, retain_thought_signature,
 };
+use crate::providers::usage_guard;
 use crate::types::{
     AssistantContent, AssistantMessage, Model, StopReason, TextContent, ThinkingContent, ToolCall,
     Usage, UsageCost,
@@ -243,15 +251,15 @@ impl GoogleStreamState {
         }
 
         if let Some(usage_metadata) = chunk.get("usageMetadata").filter(|usage| {
-            usage.is_object()
-                && [
+            usage_guard::usage_has_any_field(
+                usage,
+                &[
                     "promptTokenCount",
                     "candidatesTokenCount",
                     "thoughtsTokenCount",
                     "totalTokenCount",
-                ]
-                .iter()
-                .any(|field| usage.get(*field).is_some())
+                ],
+            )
         }) {
             let get = |field: &str| {
                 usage_metadata
@@ -263,16 +271,18 @@ impl GoogleStreamState {
             let cached_tokens = get("cachedContentTokenCount");
             let input = prompt_tokens.saturating_sub(cached_tokens);
             let output_tokens = get("candidatesTokenCount").saturating_add(get("thoughtsTokenCount"));
-            // A usage object that omits totalTokenCount must not turn a billed
-            // response into a measured zero-token response.
+            // A usage object that omits totalTokenCount (or reports an explicit
+            // zero) must not turn a billed response into a measured zero-token
+            // response; the canonical helper sums the fully observed parts.
             let reported_total = get("totalTokenCount");
-            let total_tokens = if reported_total > 0 {
-                reported_total
-            } else {
-                input
-                    .saturating_add(output_tokens)
-                    .saturating_add(cached_tokens)
-            };
+            let total_tokens = usage_guard::reported_total_or_sum(
+                (reported_total > 0).then_some(reported_total),
+                Some(input),
+                Some(output_tokens),
+                Some(cached_tokens),
+                Some(0),
+            )
+            .unwrap_or(0);
             output.usage = Usage {
                 input,
                 output: output_tokens,
@@ -296,5 +306,55 @@ impl GoogleStreamState {
 impl Default for GoogleStreamState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod usage_equivalence_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shared_total_matches_the_legacy_reported_or_sum_expression() {
+        for raw in [
+            json!({"promptTokenCount": 10, "candidatesTokenCount": 5}),
+            json!({"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 0}),
+            json!({"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 99}),
+            json!({"totalTokenCount": 0}),
+        ] {
+            let get = |field: &str| raw.get(field).and_then(Value::as_u64).unwrap_or(0);
+            let cached = get("cachedContentTokenCount");
+            let input = get("promptTokenCount").saturating_sub(cached);
+            let output = get("candidatesTokenCount").saturating_add(get("thoughtsTokenCount"));
+            let reported = get("totalTokenCount");
+            let legacy = if reported > 0 {
+                reported
+            } else {
+                input.saturating_add(output).saturating_add(cached)
+            };
+            let shared = usage_guard::reported_total_or_sum(
+                (reported > 0).then_some(reported),
+                Some(input),
+                Some(output),
+                Some(cached),
+                Some(0),
+            )
+            .unwrap_or(0);
+            assert_eq!(shared, legacy, "fixture: {raw}");
+        }
+    }
+
+    #[test]
+    fn shared_guard_keeps_the_google_field_list() {
+        let fields = [
+            "promptTokenCount",
+            "candidatesTokenCount",
+            "thoughtsTokenCount",
+            "totalTokenCount",
+        ];
+        for raw in [json!({}), json!({"unexpected": 1}), json!({"totalTokenCount": 0})] {
+            let legacy = raw.is_object() && fields.iter().any(|field| raw.get(*field).is_some());
+            assert_eq!(usage_guard::usage_has_any_field(&raw, &fields), legacy, "{raw}");
+        }
     }
 }

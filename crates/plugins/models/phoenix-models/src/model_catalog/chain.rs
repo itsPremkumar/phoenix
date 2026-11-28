@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::model_catalog::bundled::{load_bundled_models, BundledAssets};
+use crate::model_catalog::bundled::{load_bundled_models_with_base_url, BundledAssets};
 use crate::model_catalog::cache::{CatalogCache, RefreshOptions, PUBLIC_SCOPE};
 use crate::model_catalog::fetch::{CatalogFetcher, MODEL_CATALOG_URL};
 use crate::model_catalog::pinning::{parse_provider_model_catalog, PinnedTemplates};
@@ -133,11 +133,16 @@ impl ModelCatalog {
                 }
                 models
             }
-            None => match self
-                .bundled
-                .read_models()
-                .and_then(|asset| load_bundled_models(&asset, &self.templates))
-            {
+            // Use the endpoint resolved once at construction time so a later
+            // env change cannot make the bundled loader disagree with the
+            // catalog's own Phoenix-inference client.
+            None => match self.bundled.read_models().and_then(|asset| {
+                load_bundled_models_with_base_url(
+                    &asset,
+                    &self.templates,
+                    self.phoenix_base_url.as_ref(),
+                )
+            }) {
                 Some(bundled) => bundled,
                 None => self.compiled.as_ref().clone(),
             },
@@ -300,6 +305,56 @@ mod tests {
             "1 pinned bundled entry + 110 offline phoenix-inference entries"
         );
         assert!(models.iter().any(|m| m.id == "bundled-a"));
+    }
+
+    #[test]
+    fn bundled_models_follow_the_catalog_resolved_base_url() {
+        const RESOLVED: &str = "http://catalog.test/api/v1";
+        let dir = tempfile::tempdir().unwrap();
+        let pi_model = |id: &str, base_url: &str| {
+            json!({
+                "id": id,
+                "name": id,
+                "api": "openai-completions",
+                "provider": "phoenix-inference",
+                "baseUrl": base_url,
+                "reasoning": false,
+                "input": ["text"],
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                "contextWindow": 128_000,
+                "maxTokens": 4_096,
+            })
+        };
+        let mut bundled: Vec<serde_json::Value> =
+            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"]))
+                .unwrap()["models"]
+                .as_array()
+                .unwrap()
+                .clone();
+        bundled.push(pi_model("pi-resolved", RESOLVED));
+        bundled.push(pi_model(
+            "pi-fallback",
+            crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL_FALLBACK,
+        ));
+        std::fs::write(
+            dir.path()
+                .join(crate::model_catalog::bundled::PACKAGED_MODEL_CATALOG_FILE),
+            serde_json::to_string(&json!({"schemaVersion": 1, "models": bundled})).unwrap(),
+        )
+        .unwrap();
+        let catalog = ModelCatalog::with_urls(
+            None,
+            Some(dir.path().into()),
+            MODEL_CATALOG_URL,
+            RESOLVED,
+        );
+        assert_eq!(catalog.phoenix_inference_base_url(), RESOLVED);
+        let models = catalog.resolve(None);
+        assert!(models.iter().any(|model| model.id == "pi-resolved"));
+        assert!(
+            !models.iter().any(|model| model.id == "pi-fallback"),
+            "the catalog resolver is the single source of truth"
+        );
     }
 
     #[test]
@@ -470,5 +525,51 @@ mod tests {
         let account_a = account("sk-a", "team-a");
         assert!(catalog.credentials_changed(Some(&account_a)));
         assert!(!catalog.credentials_changed(Some(&account_a)));
+    }
+
+    #[test]
+    fn chain_and_bundled_share_the_env_derived_phoenix_inference_endpoint() {
+        let configured = "https://gateway.example/api/v1";
+        let _guard = env_lock::lock_env([(
+            crate::model_catalog::phoenix_inference::PHOENIX_INFERENCE_BASE_URL_ENV,
+            Some(configured),
+        )]);
+        let template = transports::phoenix_inference_offline_entries()
+            .into_iter()
+            .next()
+            .expect("compiled phoenix-inference template");
+        let dir = tempfile::tempdir().unwrap();
+        let mut models: Vec<serde_json::Value> =
+            serde_json::from_str::<serde_json::Value>(&models_json(&["bundled-anchor"]))
+                .unwrap()["models"]
+                .as_array()
+                .unwrap()
+                .clone();
+        models.push(json!({
+            "id": "vendor/env-model",
+            "name": "vendor/env-model",
+            "api": template.api,
+            "provider": "phoenix-inference",
+            "baseUrl": configured,
+            "reasoning": false,
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 128_000,
+            "maxTokens": 4_096,
+        }));
+        let asset = json!({"schemaVersion": 1, "models": models});
+        std::fs::write(
+            dir.path().join(crate::model_catalog::bundled::PACKAGED_MODEL_CATALOG_FILE),
+            asset.to_string(),
+        )
+        .unwrap();
+
+        let catalog = ModelCatalog::with_bundled_dir(None, Some(dir.path().into()));
+        assert_eq!(catalog.phoenix_inference_base_url(), configured);
+        let resolved = catalog.resolve(None);
+        assert!(
+            resolved.iter().any(|model| model.id == "vendor/env-model"),
+            "bundled filtering uses the same env-derived resolver as the chain"
+        );
     }
 }

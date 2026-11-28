@@ -1,3 +1,10 @@
+//! Legacy A-stack Mistral stream parser.
+//!
+//! DEPRECATED (W3, master plan §8.3): usage presence/total decisions go through
+//! `crate::providers::usage_guard`, a thin adapter over the canonical
+//! `phoenix_provider_contracts::usage_marker` helpers. The field list now also
+//! includes `total_tokens`, matching every other legacy parser.
+
 use std::fmt::Write as _;
 
 use std::collections::HashMap;
@@ -17,6 +24,7 @@ use crate::providers::mistral::{build_request_headers, MistralOptions, API_MISTR
 use crate::providers::transform_messages::{
     repair_unnamed_tool_calls, transform_messages_with_normalizer,
 };
+use crate::providers::usage_guard;
 use crate::types::{
     done_reason, error_reason, AssistantContent, AssistantMessage, Context, Model, StopReason,
     TextContent, ThinkingContent, ToolCall, Usage,
@@ -476,11 +484,13 @@ impl MistralStreamState {
         }
 
         // An empty/unrecognized usage object is an absent observation, not a
-        // measured zero-token response (AL-05).
+        // measured zero-token response (AL-05). `total_tokens` is now part of
+        // the guard too, as in every other legacy parser.
         if let Some(usage) = chunk.get("usage").filter(|usage| {
-            usage.is_object()
-                && (usage.get("prompt_tokens").is_some()
-                    || usage.get("completion_tokens").is_some())
+            usage_guard::usage_has_any_field(
+                usage,
+                &["prompt_tokens", "completion_tokens", "total_tokens"],
+            )
         }) {
             let input = usage
                 .get("prompt_tokens")
@@ -494,11 +504,20 @@ impl MistralStreamState {
             output.usage.output = completion;
             output.usage.cache_read = 0;
             output.usage.cache_write = 0;
-            output.usage.total_tokens = usage
+            // An explicit zero is not a measurement here; the canonical helper
+            // falls back to the component sum in that case.
+            let reported = usage
                 .get("total_tokens")
                 .and_then(Value::as_u64)
-                .filter(|total| *total > 0)
-                .unwrap_or(input.saturating_add(completion));
+                .filter(|total| *total > 0);
+            output.usage.total_tokens = usage_guard::reported_total_or_sum(
+                reported,
+                Some(input),
+                Some(completion),
+                Some(0),
+                Some(0),
+            )
+            .unwrap_or(0);
             output.usage.usage_reported = true;
             calculate_cost(model, &mut output.usage, None);
         }
@@ -872,5 +891,31 @@ mod tests {
             &writer,
         );
         assert_eq!(output.usage.total_tokens, 15);
+    }
+
+    #[test]
+    fn total_tokens_alone_now_counts_as_a_reported_usage_object() {
+        use serde_json::json;
+
+        let fields = ["prompt_tokens", "completion_tokens", "total_tokens"];
+        for raw in [
+            json!({}),
+            json!({"unrecognized": 7}),
+            json!({"total_tokens": 0}),
+            json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 0}),
+        ] {
+            let legacy = raw.is_object() && fields.iter().any(|field| raw.get(*field).is_some());
+            assert_eq!(
+                usage_guard::usage_has_any_field(&raw, &fields),
+                legacy,
+                "fixture: {raw}"
+            );
+        }
+        // Previously a total-only object was silently treated as absent; the
+        // shared guard now marks it reported with an explicit-zero total.
+        assert!(usage_guard::usage_has_any_field(
+            &json!({"total_tokens": 12}),
+            &fields
+        ));
     }
 }

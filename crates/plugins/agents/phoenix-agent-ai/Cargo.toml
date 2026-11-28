@@ -8,6 +8,9 @@ description = "Provider APIs, model registry, and streaming for Phoenix Agent. T
 [dependencies]
 phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
 phoenix-provider-types = { path = "../../../contracts/phoenix-provider-types" }
+# W3 additive bridge: canonical events/usage/cost types used by
+# `src/canonical_bridge.rs`. The legacy facade stays the default.
+phoenix-provider-contracts = { path = "../../../contracts/phoenix-provider-contracts" }
 phoenix-ai-types = { path = "../phoenix-ai-types" }
 phoenix-ai-utils = { path = "../phoenix-ai-utils" }
 phoenix-ai-oauth = { path = "../phoenix-ai-oauth" }

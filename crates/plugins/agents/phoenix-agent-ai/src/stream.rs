@@ -1,5 +1,15 @@
+//! Legacy A-stack streaming facade.
+//!
+//! DEPRECATED (W3, master plan §8.3): the default `stream` / `complete` entry
+//! points keep their legacy 12-kind `AssistantMessageEvent` and u64 `Usage`
+//! shapes. Canonical consumers should use `stream_canonical` /
+//! `complete_canonical`, which delegate here and lift the result through
+//! `crate::canonical_bridge`. Canonical paths:
+//! `phoenix_provider_contracts::events` and `::usage_marker`.
+
 use std::sync::Arc;
 
+use crate::canonical_bridge;
 use crate::event_stream::AssistantMessageEventStream;
 use crate::providers::simple_options::default_request_max_tokens;
 use crate::registry::{ensure_builtins, get_api_provider};
@@ -126,6 +136,25 @@ pub async fn complete_simple(
 ) -> Result<AssistantMessage, ProviderError> {
     let stream = stream_simple(model, context, options)?;
     Ok(stream.result().await)
+}
+
+/// Canonical-version of [`stream`]: the legacy producer is unchanged and the
+/// event stream is lifted through the thin adapter.
+pub fn stream_canonical(
+    model: &Model,
+    context: &Context,
+    options: Option<StreamOptions>,
+) -> Result<crate::canonical_events::AssistantMessageEventStream, ProviderError> {
+    Ok(canonical_bridge::upgrade_stream(stream(model, context, options)?))
+}
+
+/// Canonical-version of [`complete`].
+pub async fn complete_canonical(
+    model: &Model,
+    context: &Context,
+    options: Option<StreamOptions>,
+) -> Result<crate::canonical_events::AssistantMessage, ProviderError> {
+    Ok(stream_canonical(model, context, options)?.result().await)
 }
 
 #[cfg(test)]
