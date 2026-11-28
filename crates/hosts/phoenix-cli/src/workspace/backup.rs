@@ -7,6 +7,24 @@ fn surreal_config(config: &Config) -> Result<SurrealConfig> {
     SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)
 }
 
+/// Human-readable schema revision for the backup announcement.
+///
+/// The compile-time `SCHEMA_REVISION` deliberately stays on the base migration
+/// set: staged consolidation files are not part of the unconditional boot set.
+/// When the explicit opt-in is on this process has applied them, so the CLI
+/// says so without changing the revision recorded in the manifest.
+fn revision_label(consolidation_enabled: bool) -> String {
+    use phoenix_storage_surrealdb::schema::{migrations, SCHEMA_REVISION};
+    if !consolidation_enabled {
+        return SCHEMA_REVISION.to_string();
+    }
+    let staged = migrations::consolidation_migrations(migrations::OwnerConfig::defaults())
+        .last()
+        .map(|migration| migration.version)
+        .unwrap_or(SCHEMA_REVISION);
+    format!("{SCHEMA_REVISION} (staged consolidation through {staged} active)")
+}
+
 pub async fn run_backup(path: String) -> Result<()> {
     let config = load_config()?;
     backup_with_config(&config, Path::new(&path)).await
@@ -29,7 +47,9 @@ async fn backup_surreal(config: &Config, target: &Path) -> Result<()> {
         "backed up SurrealDB `{}` ({} bytes, schema revision {}) to `{}`",
         surreal.endpoint.as_url(),
         backup.bytes,
-        phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
+        revision_label(
+            phoenix_storage_surrealdb::schema::migrations::consolidation_boot_enabled()
+        ),
         backup.snapshot.display()
     );
     println!("manifest: {}", backup.manifest.display());
@@ -142,11 +162,41 @@ mod tests {
     use phoenix_storage_surrealdb::{SurrealCoreStore, ThreadRecord};
     use surrealdb::types::{Datetime, RecordId};
 
+    /// The CLI prints `SCHEMA_REVISION` in the backup summary. Staged
+    /// consolidation files (0026-0029) must not advance that revision just by
+    /// being present in `config/migrations`: they only apply behind the
+    /// explicit `PHOENIX_STORAGE_CONSOLIDATION=1` boot opt-in.
+    #[test]
+    fn backup_revision_excludes_staged_consolidation_files() {
+        assert!(
+            phoenix_storage_surrealdb::schema::SCHEMA_REVISION < 26,
+            "a staged consolidation migration leaked into SCHEMA_REVISION"
+        );
+    }
+
     fn config_for_surreal_path(path: PathBuf) -> Config {
         let mut config = Config::default();
         config.database.engine = DatabaseEngine::Surreal;
         config.database.surreal.path = Some(path.display().to_string());
         config
+    }
+
+    #[test]
+    fn backup_label_keeps_the_base_revision_and_announces_staged_opt_in() {
+        use phoenix_storage_surrealdb::schema::{migrations, SCHEMA_REVISION};
+
+        assert_eq!(revision_label(false), SCHEMA_REVISION.to_string());
+        let enabled = revision_label(true);
+        assert!(enabled.starts_with(&SCHEMA_REVISION.to_string()));
+        assert!(enabled.contains("staged consolidation"));
+        assert!(enabled.contains(
+            &migrations::consolidation_migrations(migrations::OwnerConfig::defaults())
+                .last()
+                .expect("staged migrations are embedded")
+                .version
+                .to_string()
+        ));
+        assert_eq!(SCHEMA_REVISION, 25, "staged files must not bump the manifest revision");
     }
 
     #[tokio::test]

@@ -66,6 +66,16 @@
 //! opt-ins and a captured attestation. `consolidation_migrations` embeds them
 //! with the same checksum/substitution rules so their pins stay verifiable by
 //! read-only tests.
+//!
+//! ## W3 boot wiring
+//!
+//! The engine applies the staged files only when `PHOENIX_STORAGE_CONSOLIDATION`
+//! is exactly `1`, after the normal migrations and their checksum verification.
+//! [`all_embedded_migrations`] lets that verification recognise recorded
+//! staged versions even while the opt-in is off, so a staged row is never
+//! reported as an unknown version or silently ignored. [`CONSOLIDATION_ATTESTATION_TARGETS`]
+//! enumerates the (version, table) pairs the boot path asserts through
+//! `fn::phoenix::assert_migration_attestation` before it applies any data DDL.
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -104,6 +114,23 @@ pub const CONSOLIDATION_ALLOW_UNSCOPED_ENV: &str = "PHOENIX_CONSOLIDATION_ALLOW_
 /// the `storage.admin.unscoped` capability, so a loose value cannot open a
 /// cross-tenant path.
 pub const CONSOLIDATION_ALLOW_UNSCOPED_DISABLED_VALUE: &str = "0";
+
+/// Explicit boot opt-in for the staged 0026-0029 consolidation files. Only the
+/// exact value `1` enables them; unset or any other value leaves them staged.
+/// Unlike the re-baseline opt-in this one is *repeatable*: the staged files are
+/// idempotent and every boot still verifies their recorded checksums.
+pub const CONSOLIDATION_BOOT_ENV: &str = "PHOENIX_STORAGE_CONSOLIDATION";
+
+/// Pure form of the boot opt-in, so tests can pin the exact-value semantics
+/// without touching process-global environment state.
+pub fn consolidation_enabled(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Whether this process explicitly enabled the staged consolidation boot.
+pub fn consolidation_boot_enabled() -> bool {
+    consolidation_enabled(std::env::var(CONSOLIDATION_BOOT_ENV).ok().as_deref())
+}
 
 /// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
 /// was rewritten. Version 21 was additionally changed to add `owner_id` to
@@ -490,6 +517,56 @@ pub fn consolidation_migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
         .collect()
 }
 
+/// (migration version, tables) pairs whose rows the staged files touch. The
+/// boot path calls `fn::phoenix::assert_migration_attestation(version, table,
+/// owner)` for every pair and both configured owners before applying any data
+/// DDL; a missing or ambiguous capture aborts startup. `migration_attestation`
+/// itself is deliberately absent: version 26 creates that ledger, so no row
+/// for it can predate the migration.
+pub const CONSOLIDATION_ATTESTATION_TARGETS: &[(u32, &[&str])] = &[
+    (
+        26,
+        &[
+            "phoenix_project",
+            "phoenix_project_decision",
+            "phoenix_project_lock",
+            "phoenix_project_lock_request",
+            "phoenix_project_handoff",
+            "phoenix_project_conflict",
+            "phoenix_project_checkpoint",
+            "phoenix_project_claim",
+            "phoenix_project_evidence",
+            "phoenix_project_approval",
+            "phoenix_project_crew",
+            "phoenix_project_presence",
+            "phoenix_project_event",
+            "phoenix_project_goal",
+            "phoenix_project_trajectory",
+        ],
+    ),
+    (27, &["audit_event", "audit_source_cursor"]),
+    (
+        28,
+        &[
+            "proactive_signal_inbox",
+            "proactive_source_cursor",
+            "proactive_owner_cursor",
+        ],
+    ),
+    (29, &["phoenix_project"]),
+];
+
+/// Every embedded migration, including the staged consolidation files, for
+/// *read-only* drift verification. This is intentionally separate from
+/// [`migrations`], which is the boot/apply set: a recorded staged row must be
+/// recognised (and checksum-verified) whether or not the boot opt-in is set.
+pub fn all_embedded_migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
+    let mut all = migrations(owners);
+    all.extend(consolidation_migrations(owners));
+    all.sort_by_key(|migration| migration.version);
+    all
+}
+
 /// A row read from the store's `schema_version` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedMigration {
@@ -808,15 +885,28 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 213 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 216 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`) plus
-    /// one server-permissions group. Pinning the counts catches accidental
-    /// file deletions or duplicate separators.
+    /// one server-permissions group. The generated re-baseline adds eight narrow
+    /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
+    /// The staged 0026-0029 files add eight groups in their own list and are
+    /// deliberately absent from the boot count. Pinning all four counts catches
+    /// accidental file deletions, duplicate separators or a staged file leaking
+    /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
         assert_eq!(migration_statements().len(), 216);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
+        let staged: usize = CONSOLIDATION_MIGRATION_FILES
+            .iter()
+            .map(|file| split_statements(file.content).count())
+            .sum();
+        assert_eq!(staged, 8);
+        assert_eq!(
+            migrations(OwnerConfig::defaults()).len(),
+            MIGRATION_FILES.len() + 2
+        );
     }
 
     #[test]
@@ -1465,5 +1555,152 @@ mod tests {
             verify_applied_migrations_with_policy(&unknown, &embedded, true),
             Err(MigrationDrift::UnknownVersion(30))
         ));
+    }
+
+    #[test]
+    fn consolidation_boot_opt_in_requires_the_exact_value() {
+        assert!(consolidation_enabled(Some("1")));
+        for value in [None, Some("0"), Some("true"), Some("1 "), Some("")] {
+            assert!(!consolidation_enabled(value), "value {value:?} must stay staged");
+        }
+    }
+
+    #[test]
+    fn consolidation_boot_env_reads_the_exact_opt_in() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let previous = std::env::var_os(CONSOLIDATION_BOOT_ENV);
+        std::env::set_var(CONSOLIDATION_BOOT_ENV, "1");
+        assert!(consolidation_boot_enabled());
+        for value in ["true", "1 ", "0", ""] {
+            std::env::set_var(CONSOLIDATION_BOOT_ENV, value);
+            assert!(!consolidation_boot_enabled(), "value {value:?} must stay staged");
+        }
+        match previous {
+            Some(value) => std::env::set_var(CONSOLIDATION_BOOT_ENV, value),
+            None => std::env::remove_var(CONSOLIDATION_BOOT_ENV),
+        }
+    }
+
+    #[test]
+    fn consolidation_files_stay_out_of_the_boot_set_but_are_verified() {
+        let defaults = OwnerConfig::defaults();
+        let boot = migrations(defaults);
+        let staged = consolidation_migrations(defaults);
+        let verification = all_embedded_migrations(defaults);
+
+        let boot_versions: Vec<u32> = boot.iter().map(|migration| migration.version).collect();
+        assert!(!boot_versions.iter().any(|version| (26..=29).contains(version)));
+        let staged_versions: Vec<u32> = staged.iter().map(|migration| migration.version).collect();
+        assert_eq!(staged_versions, vec![26, 27, 28, 29]);
+
+        let applied: Vec<AppliedMigration> = verification
+            .iter()
+            .map(|migration| AppliedMigration {
+                version: migration.version,
+                name: migration.name.to_string(),
+                checksum: migration.checksum.clone(),
+            })
+            .collect();
+        // A recorded staged row is recognised even with the opt-in off: it is
+        // checksum-verified, never silently ignored or called unknown.
+        assert!(verify_applied_migrations_with_policy(&applied, &verification, false).is_ok());
+        assert!(verify_applied_migrations_with_policy(&applied, &boot, false).is_err());
+        let mut tampered = applied.clone();
+        let staged_row = tampered
+            .iter_mut()
+            .find(|row| row.version == staged[0].version)
+            .expect("staged version is recorded");
+        staged_row.checksum = "deadbeef".into();
+        assert_eq!(
+            verify_applied_migrations_with_policy(&tampered, &verification, true),
+            Err(MigrationDrift::ChecksumChanged {
+                version: staged[0].version,
+                name: staged[0].name.to_string(),
+                expected: staged[0].checksum.clone(),
+                recorded: "deadbeef".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn attestation_targets_cover_every_table_touched_by_staged_files() {
+        for (version, tables) in CONSOLIDATION_ATTESTATION_TARGETS {
+            let file = CONSOLIDATION_MIGRATION_FILES
+                .iter()
+                .find(|file| file.version == *version)
+                .expect("target version has a staged file");
+            for table in *tables {
+                assert!(
+                    file.content.contains(*table),
+                    "version {version} attests an untouched table {table}"
+                );
+            }
+            assert!(!tables.contains(&"migration_attestation"));
+        }
+        assert_eq!(
+            CONSOLIDATION_ATTESTATION_TARGETS
+                .iter()
+                .map(|(version, _)| *version)
+                .collect::<Vec<_>>(),
+            vec![26, 27, 28, 29]
+        );
+        assert!(CONSOLIDATION_ATTESTATION_TARGETS
+            .iter()
+            .all(|(_, tables)| !tables.is_empty()));
+    }
+
+    /// The cross-tenant fix in 0026 must cover the whole canonical project
+    /// family. This reads the embedded `.surql` sources instead of duplicating
+    /// a list of table names, so a newly defined `phoenix_project*` table fails
+    /// the gate until its owner-scoped grants are added.
+    #[test]
+    fn consolidation_permissions_cover_every_phoenix_project_table() {
+        let mut defined = BTreeSet::new();
+        for file in MIGRATION_FILES.iter().chain(CONSOLIDATION_MIGRATION_FILES.iter()) {
+            for line in file.content.lines() {
+                let Some(rest) = line.trim().strip_prefix("DEFINE TABLE ") else {
+                    continue;
+                };
+                let rest = rest
+                    .strip_prefix("IF NOT EXISTS ")
+                    .or_else(|| rest.strip_prefix("OVERWRITE "))
+                    .unwrap_or(rest);
+                let name = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(';');
+                if name.starts_with("phoenix_project") {
+                    defined.insert(name.to_string());
+                }
+            }
+        }
+        assert!(!defined.is_empty());
+
+        let projects = CONSOLIDATION_MIGRATION_FILES[0].content;
+        const SCOPED_GRANT: &str =
+            "PERMISSIONS FOR select, create, update, delete WHERE owner_id = $auth.owner";
+        for table in &defined {
+            let marker = format!("DEFINE TABLE OVERWRITE {table} ");
+            let start = projects
+                .find(&marker)
+                .unwrap_or_else(|| panic!("0026 is missing the grant for {table}"));
+            let statement = &projects[start..];
+            let statement = statement
+                .split("\n-- @phoenix-statement")
+                .next()
+                .expect("statement boundary");
+            assert!(
+                statement.contains(SCOPED_GRANT),
+                "0026 grants on {table} are not owner scoped"
+            );
+            assert!(
+                !statement.contains("PERMISSIONS FULL") && !statement.contains("WHERE true"),
+                "0026 grants on {table} allow unscoped access"
+            );
+        }
+        assert_eq!(projects.matches(SCOPED_GRANT).count(), defined.len());
+        assert!(projects.contains("fn::phoenix::assert_migration_attestation"));
     }
 }

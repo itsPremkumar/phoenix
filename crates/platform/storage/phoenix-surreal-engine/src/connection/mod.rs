@@ -447,6 +447,13 @@ impl SurrealEngine {
     }
 
     pub async fn apply_schema(&self) -> SurrealResult<()> {
+        if migrations::consolidation_boot_enabled() && legacy_schema_init_enabled() {
+            return Err(SurrealError::Query(format!(
+                "{} requires the versioned migration runner (checksum verification and the \
+                 attestation ledger); disable {} before enabling staged consolidation",
+                migrations::CONSOLIDATION_BOOT_ENV, LEGACY_SCHEMA_INIT_ENV
+            )));
+        }
         self.migrate_memory_fact_schemafull().await?;
 
         if legacy_schema_init_enabled() {
@@ -532,6 +539,16 @@ impl SurrealEngine {
     /// group in the migration files is idempotent (`IF NOT EXISTS` /
     /// `OVERWRITE` definitions only).
     async fn apply_versioned_migrations(&self) -> SurrealResult<()> {
+        self.apply_versioned_migrations_with_policy(migrations::consolidation_boot_enabled())
+            .await
+    }
+
+    /// Versioned boot with the consolidation opt-in supplied as a parameter so
+    /// both paths are testable without process-global environment state.
+    async fn apply_versioned_migrations_with_policy(
+        &self,
+        consolidation_enabled: bool,
+    ) -> SurrealResult<()> {
         for statement in SCHEMA_VERSION_DDL {
             self.execute_schema_statement(statement).await?;
         }
@@ -559,9 +576,12 @@ impl SurrealEngine {
         let owners = resolve_owner_values();
         let all = migrations::migrations(owners.as_config());
 
-        // Verify against *all* embedded files, including the server-scoped
-        // one, so a recorded version is never reported as unknown.
-        if let Err(drift) = migrations::verify_applied_migrations(&applied, &all) {
+        // Verify against *all* embedded files, including the server-scoped and
+        // staged ones, so a recorded version is never reported as unknown and
+        // a changed staged file is still fail-closed drift. Verification is
+        // read-only; applying the staged files requires the explicit opt-in.
+        let verification_set = migrations::all_embedded_migrations(owners.as_config());
+        if let Err(drift) = migrations::verify_applied_migrations(&applied, &verification_set) {
             return Err(SurrealError::Query(format!(
                 "schema migration drift detected: {drift}. Phoenix refuses to start: \
                  migration files are append-only. Restore the original file from version \
@@ -579,36 +599,146 @@ impl SurrealEngine {
         let pending = migrations::pending_migrations(&applied, &applicable);
 
         for migration in pending {
-            tracing::info!(
-                version = migration.version,
-                name = migration.name,
-                "applying schema migration"
-            );
-            for statement in &migration.statements {
-                self.execute_schema_statement(statement).await?;
-            }
-            // Record only after every group succeeded. A crash mid-migration
-            // leaves the version unrecorded; re-applying the idempotent DDL on
-            // the next boot is safe.
-            let row = SchemaVersionRow {
-                version: i64::from(migration.version),
-                name: migration.name.to_string(),
-                checksum: migration.checksum.clone(),
-                applied_at: epoch_millis_string(),
-            };
-            let _: Option<SchemaVersionRow> = self
-                .db
-                .upsert(record_id("schema_version", migration.version.to_string()))
-                .content(row)
-                .await
-                .map_err(|error| {
-                    SurrealError::Query(format!(
-                        "cannot record schema migration {}: {error}",
-                        migration.name
-                    ))
-                })?;
+            self.apply_migration(migration).await?;
+        }
+
+        // The staged files are never part of the unconditional boot set. They
+        // run only after the opt-in, after normal migrations and checksum
+        // verification, and only with a captured attestation for every touched
+        // owner/table.
+        if consolidation_enabled {
+            self.apply_consolidation_migrations(&applied, &owners).await?;
         }
         Ok(())
+    }
+
+    /// Execute every DDL group of one migration, then record its version and
+    /// checksum only after all groups succeeded. A crash mid-migration leaves
+    /// the version unrecorded; re-applying idempotent DDL on the next boot is
+    /// safe.
+    async fn apply_migration(&self, migration: &migrations::Migration) -> SurrealResult<()> {
+        tracing::info!(
+            version = migration.version,
+            name = migration.name,
+            "applying schema migration"
+        );
+        for statement in &migration.statements {
+            self.execute_schema_statement(statement).await?;
+        }
+        let row = SchemaVersionRow {
+            version: i64::from(migration.version),
+            name: migration.name.to_string(),
+            checksum: migration.checksum.clone(),
+            applied_at: epoch_millis_string(),
+        };
+        let _: Option<SchemaVersionRow> = self
+            .db
+            .upsert(record_id("schema_version", migration.version.to_string()))
+            .content(row)
+            .await
+            .map_err(|error| {
+                SurrealError::Query(format!(
+                    "cannot record schema migration {}: {error}",
+                    migration.name
+                ))
+            })?;
+        Ok(())
+    }
+
+    /// Apply the staged 0026-0029 files behind the explicit boot opt-in.
+    ///
+    /// 0026 creates the `migration_attestation` ledger and the assertion
+    /// function. Its first DDL group is preflighted (without recording a
+    /// version) when needed, so every (version, table, owner) pair in
+    /// `CONSOLIDATION_ATTESTATION_TARGETS` can be asserted *before* any staged
+    /// migration is applied. A missing or ambiguous capture aborts with a
+    /// structured error; nothing is skipped or recorded on that path.
+    async fn apply_consolidation_migrations(
+        &self,
+        applied: &[migrations::AppliedMigration],
+        owners: &ResolvedOwners,
+    ) -> SurrealResult<()> {
+        let embedded = migrations::consolidation_migrations(owners.as_config());
+        // Only staged rows belong in this set; the server-permissions row (99)
+        // and base rows are verified against the full set by the caller.
+        let staged_applied: Vec<migrations::AppliedMigration> = applied
+            .iter()
+            .filter(|row| (26..=29).contains(&row.version))
+            .cloned()
+            .collect();
+        if let Err(drift) = migrations::verify_applied_migrations(&staged_applied, &embedded) {
+            return Err(SurrealError::Query(format!(
+                "staged consolidation migration drift detected: {drift}. \
+                 Phoenix refuses to start: consolidation files are append-only and checksums \
+                 are never skipped."
+            )));
+        }
+
+        let pending = migrations::pending_migrations(&staged_applied, &embedded);
+        if pending.is_empty() {
+            return Ok(());
+        }
+
+        // The precondition function lives in 0026's first group. Preflight
+        // only that idempotent DDL (never record the version here) when the
+        // ledger is still missing, so assertions can run before any staged
+        // migration is applied.
+        if let Some(bootstrap) = pending.iter().find(|migration| migration.version == 26) {
+            for statement in bootstrap.statements.iter().take(1) {
+                self.execute_schema_statement(statement).await?;
+            }
+        }
+
+        for (version, tables) in migrations::CONSOLIDATION_ATTESTATION_TARGETS {
+            for table in *tables {
+                for owner in [&owners.local_owner_scope, &owners.legacy_owner] {
+                    self.assert_migration_attestation(*version, table, owner)
+                        .await?;
+                }
+            }
+        }
+
+        for migration in pending {
+            self.apply_migration(migration).await?;
+        }
+        Ok(())
+    }
+
+    /// Precondition for a staged data migration. The typed THROW from the
+    /// SurrealDB function is wrapped in a structured error that names the
+    /// version, table and owner, so an unattested capture can never look like
+    /// a successful no-op.
+    async fn assert_migration_attestation(
+        &self,
+        version: u32,
+        table: &str,
+        owner: &str,
+    ) -> SurrealResult<()> {
+        const STATEMENT: &str =
+            "RETURN fn::phoenix::assert_migration_attestation($version, $table, $owner);";
+        self.execute_with(
+            STATEMENT,
+            vec![
+                ("version", value(i64::from(version))),
+                ("table", value(table.to_string())),
+                ("owner", value(owner.to_string())),
+            ],
+        )
+        .await
+        .map_err(|error| {
+            let reason = error.to_string();
+            let code = if reason.contains("CONSOLIDATION_ATTESTATION_AMBIGUOUS") {
+                "CONSOLIDATION_ATTESTATION_AMBIGUOUS"
+            } else {
+                "CONSOLIDATION_ATTESTATION_MISSING"
+            };
+            SurrealError::Query(format!(
+                "consolidation attestation precondition failed: code={code} \
+                 version={version} table={table} owner={owner} error={reason}. \
+                 Phoenix refuses to apply the staged consolidation migration: capture a full \
+                 (rows_before, checksum_before) attestation for every touched table and owner first."
+            ))
+        })
     }
 
     async fn repair_memory_defaults(&self) -> SurrealResult<()> {
@@ -1547,5 +1677,173 @@ mod tests {
             1,
             "a deterministic validation error must never be retried"
         );
+    }
+
+    fn memory_config() -> SurrealConfig {
+        SurrealConfig {
+            endpoint: crate::config::SurrealEndpoint::Memory,
+            ..SurrealConfig::default()
+        }
+    }
+
+    #[derive(Debug, surrealdb::types::SurrealValue)]
+    struct VersionRow {
+        version: i64,
+    }
+
+    async fn staged_versions(engine: &SurrealEngine) -> Vec<i64> {
+        engine
+            .query::<VersionRow>("SELECT version FROM schema_version WHERE version >= 26 ORDER BY version;")
+            .await
+            .expect("schema_version is readable")
+            .into_iter()
+            .map(|row| row.version)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn staged_consolidation_migrations_are_not_applied_by_default() {
+        let engine = SurrealEngine::open_uninitialized(&memory_config())
+            .await
+            .expect("engine opens without applying a schema");
+        engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect("normal migrations apply with the consolidation opt-in off");
+
+        let tables = engine.table_names().await.expect("schema is readable");
+        assert!(
+            !tables.iter().any(|table| table == "migration_attestation"),
+            "the staged attestation ledger must not exist without the opt-in"
+        );
+        assert!(staged_versions(&engine).await.is_empty());
+
+        // A recorded staged row with a changed checksum is drift even when the
+        // opt-in is off: verification recognises the version and fails closed.
+        let staged = migrations::consolidation_migrations(OwnerConfig::defaults());
+        let _: Option<SchemaVersionRow> = engine
+            .db()
+            .upsert(record_id("schema_version", staged[0].version.to_string()))
+            .content(SchemaVersionRow {
+                version: i64::from(staged[0].version),
+                name: staged[0].name.to_string(),
+                checksum: "deadbeef".into(),
+                applied_at: epoch_millis_string(),
+            })
+            .await
+            .expect("a staged row can be recorded");
+        let error = engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect_err("changed staged checksums are never skipped");
+        assert!(
+            error.to_string().contains("drift detected"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn staged_consolidation_migrations_abort_without_attestations() {
+        let engine = SurrealEngine::open_uninitialized(&memory_config())
+            .await
+            .expect("engine opens without applying a schema");
+        engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect("normal migrations apply");
+
+        let error = engine
+            .apply_versioned_migrations_with_policy(true)
+            .await
+            .expect_err("the staged files require a captured attestation");
+        let message = error.to_string();
+        assert!(
+            message.contains("code=CONSOLIDATION_ATTESTATION_MISSING"),
+            "unexpected error: {message}"
+        );
+        assert!(message.contains("version=26") && message.contains("table=phoenix_project"));
+        assert!(message.contains("owner="));
+        // The 0026 ledger DDL is preflighted, but no staged version may be
+        // recorded before every precondition succeeds.
+        assert!(
+            staged_versions(&engine).await.is_empty(),
+            "a staged migration was recorded without attestation"
+        );
+    }
+
+    #[tokio::test]
+    async fn staged_consolidation_migrations_apply_after_attestation() {
+        let engine = SurrealEngine::open_uninitialized(&memory_config())
+            .await
+            .expect("engine opens without applying a schema");
+        engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect("normal migrations apply");
+
+        let owners = resolve_owner_values();
+        let staged = migrations::consolidation_migrations(OwnerConfig::defaults());
+        // Create the ledger with the exact DDL group embedded from 0026 so the
+        // capture below follows the same schema the real migration defines.
+        engine
+            .execute(&staged[0].statements[0])
+            .await
+            .expect("the attestation ledger DDL is idempotent");
+        let checksum = "a".repeat(64);
+        for (version, tables) in migrations::CONSOLIDATION_ATTESTATION_TARGETS {
+            for table in *tables {
+                for owner in [&owners.local_owner_scope, &owners.legacy_owner] {
+                    engine
+                        .execute_with(
+                            "CREATE migration_attestation SET version = $version, \
+                             table_name = $table, owner_id = $owner, rows_before = 0, \
+                             checksum_before = $checksum;",
+                            vec![
+                                ("version", value(i64::from(*version))),
+                                ("table", value((*table).to_string())),
+                                ("owner", value(owner.to_string())),
+                                ("checksum", value(checksum.clone())),
+                            ],
+                        )
+                        .await
+                        .expect("attestation capture is written");
+                }
+            }
+        }
+
+        engine
+            .apply_versioned_migrations_with_policy(true)
+            .await
+            .expect("staged migrations apply after every attestation is captured");
+
+        let rows: Vec<SchemaVersionRow> = engine
+            .query("SELECT version, name, checksum, applied_at FROM schema_version WHERE version >= 26 ORDER BY version;")
+            .await
+            .expect("schema_version is readable");
+        assert_eq!(rows.len(), staged.len());
+        for (row, migration) in rows.iter().zip(staged.iter()) {
+            assert_eq!(row.version, i64::from(migration.version));
+            assert_eq!(row.name, migration.name);
+            assert_eq!(row.checksum, migration.checksum);
+        }
+        engine
+            .execute_with(
+                "RETURN fn::phoenix::assert_migration_attestation($version, $table, $owner);",
+                vec![
+                    ("version", value(26i64)),
+                    ("table", value("phoenix_project".to_string())),
+                    ("owner", value(owners.local_owner_scope.clone())),
+                ],
+            )
+            .await
+            .expect("the 0026 precondition function exists and finds the capture");
+
+        // Turning the opt-in back off verifies the recorded staged rows but
+        // never silently skips or rewrites them.
+        engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect("staged rows verify with the opt-in off");
+        assert_eq!(staged_versions(&engine).await.len(), staged.len());
     }
 }
