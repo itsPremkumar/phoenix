@@ -52,14 +52,22 @@ pub use repositories::capability_repository::SurrealCapabilityRepository;
 pub use repositories::company_os::SurrealCompanyOsRepository;
 pub use repositories::context_windows::SurrealContextWindowRepository;
 pub use repositories::conversation::SurrealConversationRepository;
-pub use repositories::core::{
-    ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
-    ProjectCheckpointRecord, ProjectConflictRecord, ProjectCrewRecord, ProjectDecisionRecord,
-    ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
-    ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
-    RunEventRecord, RunRecord, SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord,
-    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolEffectReconciliationRecord,
-    ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
+pub use repositories::core::{
+
+    ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
+
+    ProjectCheckpointRecord, ProjectConflictRecord, ProjectCrewRecord, ProjectDecisionRecord,
+
+    ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
+
+    ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
+
+    RunEventRecord, RunRecord, SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord,
+
+    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolEffectReconciliationRecord,
+
+    ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
+
 };
 pub use repositories::cron_repository::SurrealCronRepository;
 pub use repositories::cross_session::SurrealCrossSessionRepository;
@@ -70,10 +78,14 @@ pub use repositories::expert_repository::SurrealExpertRepository;
 pub use repositories::file_intents::SurrealFileIntentRepository;
 pub use repositories::goal_contract_repository::SurrealGoalContractRepository;
 pub use repositories::goal_repository::SurrealGoalRepository;
-pub use repositories::graph_repository::{
-    FusedGraphRow, GraphChunkRow, GraphClaimRow, GraphCommunityRow, GraphDocumentRow,
-    GraphEntityRow, GraphRelationRow, GraphScope, GraphStats, MentionHitRow,
-    SurrealGraphRepository,
+pub use repositories::graph_repository::{
+
+    FusedGraphRow, GraphChunkRow, GraphClaimRow, GraphCommunityRow, GraphDocumentRow,
+
+    GraphEntityRow, GraphRelationRow, GraphScope, GraphStats, MentionHitRow,
+
+    SurrealGraphRepository,
+
 };
 pub use repositories::group_graph_repository::SurrealGroupGraphRepository;
 // Root re-export so callers can import the capability-gated surface as
@@ -85,8 +97,10 @@ pub use repositories::job_repository::SurrealJobRepository;
 pub use repositories::learning_repository::SurrealLearningRepository;
 pub use repositories::managed_subagent_repository::SurrealManagedSubagentRepository;
 pub use repositories::mcp_task_repository::SurrealMcpTaskRepository;
-pub use repositories::memory::{
-    MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
+pub use repositories::memory::{
+
+    MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
+
 };
 pub use repositories::mod_repository::SurrealModRepository;
 pub use repositories::notification_repository::SurrealNotificationRepository;
@@ -114,14 +128,21 @@ pub use repositories::usage_repository::SurrealUsageRepository;
 pub use repositories::war_room_repository::SurrealWarRoomRepository;
 pub use repositories::workflow_repository::SurrealWorkflowRepository;
 pub use repositories::worktree::SurrealWorktreeRepository;
-pub use repositories::{
-    automation, autopilot_repository, batch_repository, conversation, core, effects_repository,
-    file_intents, graph_repository, job_repository, memory, proactive_repository,
-    scheduled_repository, session_search, swarm_repository, unification, war_room_repository,
+pub use repositories::{
+
+    automation, autopilot_repository, batch_repository, conversation, core, effects_repository,
+
+    file_intents, graph_repository, job_repository, memory, proactive_repository,
+
+    scheduled_repository, session_search, swarm_repository, unification, war_room_repository,
+
 };
-pub use repositories::unification::{
-    OperatorPrefRecord, PluginStateRecord, PromptHistoryRecord, ReadCursorRecord, SkillDocRecord,
-    SoulDocRecord, SurrealUnificationRepository,
+pub use repositories::unification::{
+
+    OperatorPrefRecord, PluginStateRecord, PromptHistoryRecord, ReadCursorRecord, SkillDocRecord,
+
+    SoulDocRecord, SurrealUnificationRepository,
+
 };
 
 pub use phoenix_storage_swarm_repos::delegation_repository;
