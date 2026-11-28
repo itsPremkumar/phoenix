@@ -1,0 +1,189 @@
+{
+  "generated_utc": "2026-11-28T06:57:20.7749225Z",
+  "scope": "Final verification of the non-Rust layers. Verify-only: no cargo run, no source edits, no commits. Only this report file was authored by the verifier.",
+  "working_directory": "C:\\Users\\PREM KUMAR\\Videos\\phoenix",
+  "results": {
+    "frontend_tsc": {
+      "command": "pnpm -C frontend exec tsc --noEmit",
+      "exit": 0,
+      "output": "(no output)",
+      "status": "green"
+    },
+    "frontend_tests": {
+      "command": "pnpm -C frontend test",
+      "exit": 0,
+      "counts": {
+        "tests": 3192,
+        "suites": 0,
+        "pass": 3192,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "duration_ms": 243648.4272,
+      "status": "green"
+    },
+    "qa_gates": [
+      {
+        "name": "qa-delete-gate --check-all",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa-delete-gate.ps1 --check-all",
+        "exit": 0,
+        "summary": "DELETE GATE check-all: 0 candidate(s), 0 failed. No evidence packets are registered; nothing may be deleted.",
+        "status": "green"
+      },
+      {
+        "name": "qa-plugin-format",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa-plugin-format.ps1",
+        "exit": 0,
+        "summary": "Plugin format: 85 plugin(s), 160 surface item(s), 0 removed item(s), 0 failure(s). Ledger: config/qa/plugin-format-ledger.json",
+        "status": "green"
+      },
+      {
+        "name": "check-endpoint-drift",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1",
+        "exit": 0,
+        "summary": "Endpoint drift check: clean",
+        "status": "green"
+      },
+      {
+        "name": "check-parity-drift",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-parity-drift.ps1",
+        "exit": 0,
+        "summary": "Parity drift check (split crates): 30 re-export(s), 0 unresolved",
+        "status": "green"
+      },
+      {
+        "name": "gate_self_test",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/qa-gates/gate_self_test.ps1",
+        "exit": 0,
+        "summary": "SELF-TEST PASSED: every gate demonstrably fails on a broken state. (All inline cases PASS; parity rejects stub exit 1 / accepts real exit 0; crud smoke rejects dead server; delete gate rejects UNCOVERED row with KEEP; plugin format rejects unmigrated removed ID exit 1 / accepts migrated exit 0; mirror manifest rejects unwired test exit 1 / accepts wired exit 0; governance rejects hand-edited STATUS.md exit 1 / accepts generated banner exit 0.)",
+        "status": "green"
+      },
+      {
+        "name": "config-schema-check",
+        "command": "node scripts/config-schema-check.mjs",
+        "exit": 0,
+        "summary": "Config validation: 60 passed, 0 failed",
+        "status": "green"
+      }
+    ],
+    "plugin_reachability": {
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa-plugin-reachability.ps1",
+      "exit": 1,
+      "expected_exit": 1,
+      "expected_reason": "Gate is expected to fail while unreachable/unresolved plugins remain open; explicitly not a verdict blocker per task definition.",
+      "summary": "Plugin reachability: 18 registered, 13 reachable, 12 unreachable, 12 unresolved registration site(s)",
+      "counts": {
+        "registered_plugins": 18,
+        "reachable_plugins": 13,
+        "unreachable_plugins": 12,
+        "unresolved_registration_sites": 12
+      },
+      "governance_triage": {
+        "reachable": 13,
+        "family_template": 3,
+        "library_only": 57,
+        "unconsumed": 12,
+        "waivers_active": 12,
+        "waivers_expired": 0,
+        "waivers_invalid": 0
+      },
+      "unreachable_ids": [
+        "phoenix.observability.audit (AuditRecorderPlugin)",
+        "phoenix.bots.mode_registry (BotFocusModeRegistryPlugin)",
+        "phoenix.decisions (DecisionsPlugin)",
+        "phoenix.subagents.provider_registry (DelegationRegistryPlugin)",
+        "phoenix.tools.filesystem (FilesystemPlugin)",
+        "phoenix.goals.core (GoalsPlugin)",
+        "phoenix.memory.stateful_agent (LettaPlugin)",
+        "phoenix.link (PhoenixLinkPlugin)",
+        "phoenix.session.format (SessionFormatPlugin)",
+        "phoenix.subagents.extension_registry (SubagentExtensionRegistryPlugin)",
+        "phoenix.subagents.storage.surreal (SurrealSubagentStorePlugin)",
+        "phoenix.tools.filesystem (ToolBundlePlugin)"
+      ],
+      "unresolved_sites": [
+        "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:757",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:981",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1030",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1034",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1037",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1059",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1094",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1111",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1203",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1614",
+        "crates/hosts/phoenix-host-composition/src/lib.rs:1631"
+      ],
+      "report": "config/qa/plugin-reachability.json",
+      "status": "expected-open"
+    },
+    "git": {
+      "diff_check": {
+        "command": "git diff --check",
+        "exit": 0,
+        "output": "(no output)",
+        "whitespace_errors": false,
+        "status": "green"
+      },
+      "status_short": {
+        "command": "git status --short",
+        "exit": 0,
+        "at_verification_start": {
+          "output": "?? hermes-agent/",
+          "clean_excluding_hermes_agent": true
+        },
+        "at_final_check": {
+          "output": [
+            " M config/qa/delete-gate-check-all.json",
+            " M config/qa/plugin-format-ledger.json",
+            " M config/qa/plugin-reachability.json",
+            " M config/qa/registration-waivers.json",
+            " M crates/hosts/phoenix-host-composition/src/lib.rs",
+            " M docs/PLUGIN_MIGRATIONS.md",
+            "?? config/qa/delete-gate/phoenix.session.format.json",
+            "?? crates/hosts/phoenix-host-composition/src/plugin_surface.rs",
+            "?? hermes-agent/"
+          ],
+          "clean_excluding_hermes_agent": false
+        },
+        "note": "Tree was clean at verification start (only the excluded hermes-agent/ untracked). It became dirty during the run. config/qa/*.json changes are the gate scripts' own regenerated reports (expected side effect of running the requested gates); the remaining source/doc changes and new files appeared concurrently and were NOT made by this verifier (verify-only).",
+        "status": "clean-at-start-dirty-at-end"
+      }
+    },
+    "status_artifacts": {
+      "docs/STATUS.md": {
+        "exists": true,
+        "generated_banner_present": true,
+        "banner": "<!-- GENERATED by scripts/production-inventory.mjs — DO NOT HAND-EDIT -->"
+      },
+      "config/qa/status.json": {
+        "exists": true,
+        "schema_version": 1,
+        "generated_utc": "2026-11-28T00:00:00.000Z",
+        "production_ready": false,
+        "note": "PARTIAL fallback generated without cargo metadata; several checked-in QA reports were UTF-8-BOM prefixed at generation time and are recorded with parse_error (zero summaries there do not mean clean). This verifier did not regenerate it."
+      }
+    }
+  },
+  "verdict": "PASS",
+  "verdict_basis": "frontend tsc exit 0; frontend tests 3192/3192 pass (0 fail, 0 skipped) exit 0; all six non-reachability gates exit 0/green; git diff --check clean and git status --short clean at verification start (excluding hermes-agent untracked). Reachability exit 1 is expected while open items remain and is excluded from the verdict by task definition.",
+  "red_items": [
+    {
+      "item": "plugin reachability",
+      "classification": "expected-open",
+      "detail": "exit 1 with 12 unreachable plugins and 12 unresolved registration sites; waivers active=12/expired=0/invalid=0. Expected and not a verdict blocker."
+    },
+    {
+      "item": "git tree at final check",
+      "classification": "caveat-concurrent-work",
+      "detail": "Not clean at final check: gate report regeneration plus concurrent edits by other agents (lib.rs, PLUGIN_MIGRATIONS.md, registration-waivers.json, new plugin_surface.rs and delete-gate/phoenix.session.format.json). Tree was clean at verification start and no source was edited by this verifier."
+    }
+  ],
+  "warnings": [
+    "The QA gate scripts regenerate config/qa/delete-gate-check-all.json, config/qa/plugin-format-ledger.json and config/qa/plugin-reachability.json on every run, so tracked report files were modified as an expected side effect of this verification.",
+    "Re-running reachability after the concurrent source changes may produce different counts from those recorded here; this report captures the run performed at the stated generated_utc."
+  ]
+}
