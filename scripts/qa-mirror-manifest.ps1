@@ -60,7 +60,8 @@ $pathAttributes = @()
 foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch '\\tests(\\|$)' })) {
     $text = Get-Content -LiteralPath $file.FullName -Raw
-    foreach ($match in [regex]::Matches($text, '#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')) {
+    if ($null -eq $text) { $text = '' }
+    foreach ($match in [regex]::Matches([string]$text, '#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')) {
         $resolved = Normalize-Relative (Join-Path (Split-Path -Parent $file.FullName) $match.Groups[1].Value)
         $pathAttributes += $resolved
     }
@@ -75,6 +76,7 @@ $testPattern = '#\s*\[(?:(?:[A-Za-z_]\w*)::)*test(?:\([^\]]*\))?\s*\]'
 if (Test-Directory $mirrorRoot) {
     foreach ($file in (Get-ChildItem -LiteralPath $mirrorRoot -Recurse -File -Filter '*.rs' | Sort-Object FullName)) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
+        if ($null -eq $text) { $text = '' }
         $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         $mirrorRel = Get-RelativePath $file.FullName
 
