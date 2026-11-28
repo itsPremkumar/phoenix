@@ -562,12 +562,15 @@ pub fn validate_providers(config: &ProvidersConfig) -> Vec<ConfigIssue> {
         }
 
         let base_url = provider.base_url.trim();
-        if base_url.is_empty() {
+        // A disabled provider may intentionally carry no endpoint yet (the
+        // NEEDS_ENDPOINT records added for uncovered canonical prefixes).
+        // Keep the invariant strict for every enabled provider.
+        if base_url.is_empty() && provider.enabled {
             issue(
                 &mut issues,
                 "E_PROVIDER_URL_MISSING",
                 format!("{path}.base_url"),
-                "provider must declare exactly one base URL",
+                "enabled provider must declare exactly one base URL",
             );
         }
         if base_url

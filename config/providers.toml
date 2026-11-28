@@ -2279,16 +2279,324 @@ auth_type = "api_key"
 aliases = []
 enabled = true
 
+# --- 27 canonical prefixes added to close the provider coverage gap ---
+# Endpoint facts come only from read-only sources: the phoenix-config legacy
+# preset table, the phoenix-cli onboard wizard, git 05a529f2^ provider JSONs
+# and profiles.toml, phoenix-ai-types offline tables/env map, and the
+# phoenix-ai-providers adapter defaults. No URL is invented: a prefix with no
+# recoverable endpoint gets `base_url = ""`, `enabled = false` and a
+# `NEEDS_ENDPOINT` marker. Templated URLs reuse env NAMES found in those same
+# sources; no new field is introduced (Rust ProviderEntry uses deny_unknown_fields).
+
+[[providers]]
+id = "aihubmix"
+display_name = "AiHubMix"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "amazon-bedrock"
+display_name = "Amazon Bedrock"
+api = "bedrock-converse-stream"
+wire_protocol = "bedrock"
+base_url = "https://bedrock-runtime.us-east-1.amazonaws.com"
+api_key_env = "AWS_ACCESS_KEY_ID"
+auth_type = "aws_sdk"
+aliases = ["bedrock"]
+enabled = true
+
+[[providers]]
+id = "anthropic"
+display_name = "Anthropic"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "azure"
+display_name = "Azure OpenAI"
+api = "azure-openai-responses"
+wire_protocol = "responses"
+base_url = "https://${AZURE_OPENAI_RESOURCE_NAME}.openai.azure.com/openai/v1"
+api_key_env = "AZURE_OPENAI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "azure-cognitive-services"
+display_name = "Azure AI Services"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: adapter recognises *.cognitiveservices.azure.com but has no fixed endpoint.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "cerebras"
+display_name = "Cerebras"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.cerebras.ai/v1"
+api_key_env = "CEREBRAS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cloudflare-ai-gateway"
+display_name = "Cloudflare AI Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_ID}/openai"
+api_key_env = "CLOUDFLARE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cohere"
+display_name = "Cohere"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "deepinfra"
+display_name = "DeepInfra"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.deepinfra.com/v1/openai"
+api_key_env = "DEEPINFRA_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "gitlab"
+display_name = "GitLab"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no LLM endpoint in the read-only sources (only a search API).
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "google"
+display_name = "Google Gemini"
+api = "google-generative-ai"
+wire_protocol = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key_env = "GEMINI_API_KEY"
+auth_type = "api_key"
+aliases = ["gemini"]
+enabled = true
+
+[[providers]]
+id = "google-vertex"
+display_name = "Google Vertex AI"
+api = "google-vertex"
+wire_protocol = "vertex"
+base_url = "https://${GOOGLE_CLOUD_LOCATION}-aiplatform.googleapis.com"
+api_key_env = "GOOGLE_CLOUD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "google-vertex-anthropic"
+display_name = "Google Vertex Anthropic"
+api = "anthropic"
+wire_protocol = "anthropic"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "groq"
+display_name = "Groq"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "merge-gateway"
+display_name = "Merge Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "mistralai"
+display_name = "Mistral AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "MISTRAL_API_KEY"
+auth_type = "api_key"
+aliases = ["mistral"]
+enabled = true
+
+[[providers]]
+id = "openai"
+display_name = "OpenAI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "openrouter"
+display_name = "OpenRouter"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "perplexity"
+display_name = "Perplexity"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.perplexity.ai"
+api_key_env = "PERPLEXITY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "qvac"
+display_name = "QVAC"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "salad-cloud"
+display_name = "SaladCloud AI Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai.salad.cloud/v1"
+api_key_env = "SALAD_CLOUD_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sap-ai-core"
+display_name = "SAP AI Core"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "togetherai"
+display_name = "Together AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.together.xyz/v1"
+api_key_env = "TOGETHER_API_KEY"
+auth_type = "api_key"
+aliases = ["together"]
+enabled = true
+
+[[providers]]
+id = "venice"
+display_name = "Venice.ai"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.venice.ai/api/v1"
+api_key_env = "VENICE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "vercel"
+display_name = "Vercel AI Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai-gateway.vercel.sh/v1"
+api_key_env = "AI_GATEWAY_API_KEY"
+auth_type = "api_key"
+aliases = ["vercel-ai-gateway"]
+enabled = true
+
+[[providers]]
+id = "watsonx"
+display_name = "IBM watsonx.ai"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = ""
+# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
+auth_type = "none"
+aliases = []
+enabled = false
+
+[[providers]]
+id = "x-ai"
+display_name = "xAI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.x.ai/v1"
+api_key_env = "XAI_API_KEY"
+auth_type = "api_key"
+aliases = ["xai"]
+enabled = true
+
 # Intentional shared credentials must be declared with the exact provider set.
 [shared_env]
 ALIBABA_CODING_PLAN_API_KEY = ["alibaba-coding-plan", "alibaba-coding-plan-cn"]
 ALIBABA_TOKEN_PLAN_API_KEY = ["alibaba-token-plan", "alibaba-token-plan-cn"]
+CLOUDFLARE_API_KEY = ["cloudflare-ai-gateway", "cloudflare-workers-ai"]
 DASHSCOPE_API_KEY = ["alibaba", "alibaba-cn"]
 KIMI_API_KEY = ["kimi-code-plan-cn", "kimi-code-plan-global"]
 LLMGATEWAY_API_KEY = ["llmgateway", "llmgateway-providers"]
 MINIMAX_API_KEY = ["minimax", "minimax-cn", "minimax-cn-coding-plan", "minimax-coding-plan"]
 MOONSHOT_API_KEY = ["moonshotai", "moonshotai-cn"]
 OPENCODE_API_KEY = ["opencode", "opencode-go"]
+PERPLEXITY_API_KEY = ["perplexity", "perplexity-agent"]
 STEPFUN_API_KEY = ["stepfun", "stepfun-ai", "stepfun-ai-step-plan", "stepfun-step-plan"]
 XIAOMI_API_KEY = ["xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp"]
 ZHIPU_API_KEY = ["zai", "zai-coding-plan", "zhipuai", "zhipuai-coding-plan"]

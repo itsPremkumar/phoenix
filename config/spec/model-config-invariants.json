@@ -14,7 +14,7 @@
   },
   "counts": {
     "models": 8874,
-    "providers": 205
+    "providers": 232
   },
   "patterns": {
     "env_name": "^[A-Z0-9][A-Z0-9_]*$",

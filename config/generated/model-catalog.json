@@ -261642,6 +261642,16 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "AiHubMix",
+      "enabled": false,
+      "id": "aihubmix",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "AIMLAPI_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.aimlapi.com/v1",
@@ -261750,6 +261760,19 @@
       "wire_protocol": "openai_compatible"
     },
     {
+      "aliases": [
+        "bedrock"
+      ],
+      "api": "bedrock-converse-stream",
+      "api_key_env": "AWS_ACCESS_KEY_ID",
+      "auth_type": "aws_sdk",
+      "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "display_name": "Amazon Bedrock",
+      "enabled": true,
+      "id": "amazon-bedrock",
+      "wire_protocol": "bedrock"
+    },
+    {
       "aliases": [],
       "api": "openai-compatible",
       "api_key_env": "AMBIENT_API_KEY",
@@ -261770,6 +261793,17 @@
       "enabled": true,
       "id": "amd",
       "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.anthropic.com",
+      "display_name": "Anthropic",
+      "enabled": true,
+      "id": "anthropic",
+      "wire_protocol": "anthropic"
     },
     {
       "aliases": [],
@@ -261813,6 +261847,27 @@
       "display_name": "Auriko",
       "enabled": true,
       "id": "auriko",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "azure-openai-responses",
+      "api_key_env": "AZURE_OPENAI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://${AZURE_OPENAI_RESOURCE_NAME}.openai.azure.com/openai/v1",
+      "display_name": "Azure OpenAI",
+      "enabled": true,
+      "id": "azure",
+      "wire_protocol": "responses"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "Azure AI Services",
+      "enabled": false,
+      "id": "azure-cognitive-services",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -261895,6 +261950,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "CEREBRAS_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.cerebras.ai/v1",
+      "display_name": "Cerebras",
+      "enabled": true,
+      "id": "cerebras",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "CHUTES_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://llm.chutes.ai/v1",
@@ -261952,6 +262018,17 @@
       "api": "openai-compatible",
       "api_key_env": "CLOUDFLARE_API_KEY",
       "auth_type": "api_key",
+      "base_url": "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_ID}/openai",
+      "display_name": "Cloudflare AI Gateway",
+      "enabled": true,
+      "id": "cloudflare-ai-gateway",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "CLOUDFLARE_API_KEY",
+      "auth_type": "api_key",
       "base_url": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
       "display_name": "Cloudflare Workers AI",
       "enabled": true,
@@ -261959,6 +262036,16 @@
         "CLOUDFLARE_ACCOUNT_ID"
       ],
       "id": "cloudflare-workers-ai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "Cohere",
+      "enabled": false,
+      "id": "cohere",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -262050,6 +262137,17 @@
         "DATABRICKS_HOST"
       ],
       "id": "databricks",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "DEEPINFRA_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.deepinfra.com/v1/openai",
+      "display_name": "DeepInfra",
+      "enabled": true,
+      "id": "deepinfra",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -262231,6 +262329,16 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "GitLab",
+      "enabled": false,
+      "id": "gitlab",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "GMICLOUD_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.gmi-serving.com/v1",
@@ -262238,6 +262346,40 @@
       "enabled": true,
       "id": "gmicloud",
       "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "gemini"
+      ],
+      "api": "google-generative-ai",
+      "api_key_env": "GEMINI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "display_name": "Google Gemini",
+      "enabled": true,
+      "id": "google",
+      "wire_protocol": "gemini"
+    },
+    {
+      "aliases": [],
+      "api": "google-vertex",
+      "api_key_env": "GOOGLE_CLOUD_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://${GOOGLE_CLOUD_LOCATION}-aiplatform.googleapis.com",
+      "display_name": "Google Vertex AI",
+      "enabled": true,
+      "id": "google-vertex",
+      "wire_protocol": "vertex"
+    },
+    {
+      "aliases": [],
+      "api": "anthropic",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "Google Vertex Anthropic",
+      "enabled": false,
+      "id": "google-vertex-anthropic",
+      "wire_protocol": "anthropic"
     },
     {
       "aliases": [],
@@ -262248,6 +262390,17 @@
       "display_name": "GreenPT",
       "enabled": true,
       "id": "greenpt",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "GROQ_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.groq.com/openai/v1",
+      "display_name": "Groq",
+      "enabled": true,
+      "id": "groq",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -262662,6 +262815,16 @@
     },
     {
       "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "Merge Gateway",
+      "enabled": false,
+      "id": "merge-gateway",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
       "api": "openai",
       "api_key_env": "META_MODEL_API_KEY",
       "auth_type": "api_key",
@@ -262725,6 +262888,19 @@
       "enabled": true,
       "id": "minimax-coding-plan",
       "wire_protocol": "anthropic"
+    },
+    {
+      "aliases": [
+        "mistral"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "MISTRAL_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.mistral.ai/v1",
+      "display_name": "Mistral AI",
+      "enabled": true,
+      "id": "mistralai",
+      "wire_protocol": "openai_compatible"
     },
     {
       "aliases": [],
@@ -262976,6 +263152,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "OPENAI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.openai.com/v1",
+      "display_name": "OpenAI",
+      "enabled": true,
+      "id": "openai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "OPENCODE_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://opencode.ai/inference/openai/v1",
@@ -263004,6 +263191,17 @@
       "display_name": "OpenReason",
       "enabled": true,
       "id": "openreason",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://openrouter.ai/api/v1",
+      "display_name": "OpenRouter",
+      "enabled": true,
+      "id": "openrouter",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -263059,6 +263257,17 @@
       "display_name": "Pendra",
       "enabled": true,
       "id": "pendra",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "PERPLEXITY_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.perplexity.ai",
+      "display_name": "Perplexity",
+      "enabled": true,
+      "id": "perplexity",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -263155,6 +263364,16 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "QVAC",
+      "enabled": false,
+      "id": "qvac",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "REFLECTION_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.reflection.ai/openai/v1",
@@ -263221,12 +263440,33 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "SALAD_CLOUD_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://ai.salad.cloud/v1",
+      "display_name": "SaladCloud AI Gateway",
+      "enabled": true,
+      "id": "salad-cloud",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "SAMBANOVA_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.sambanova.ai/v1",
       "display_name": "SambaNova",
       "enabled": true,
       "id": "sambanova",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "SAP AI Core",
+      "enabled": false,
+      "id": "sap-ai-core",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -263508,6 +263748,19 @@
       "wire_protocol": "openai_compatible"
     },
     {
+      "aliases": [
+        "together"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "TOGETHER_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.together.xyz/v1",
+      "display_name": "Together AI",
+      "enabled": true,
+      "id": "togetherai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
       "aliases": [],
       "api": "openai-compatible",
       "api_key_env": "TOKENGO_API_KEY",
@@ -263598,6 +263851,30 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "VENICE_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.venice.ai/api/v1",
+      "display_name": "Venice.ai",
+      "enabled": true,
+      "id": "venice",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "vercel-ai-gateway"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "AI_GATEWAY_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://ai-gateway.vercel.sh/v1",
+      "display_name": "Vercel AI Gateway",
+      "enabled": true,
+      "id": "vercel",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "VISPARK_LAB_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.lab.vispark.in/v1",
@@ -263681,6 +263958,29 @@
       "display_name": "CoreWeave",
       "enabled": true,
       "id": "wandb",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "",
+      "display_name": "IBM watsonx.ai",
+      "enabled": false,
+      "id": "watsonx",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [
+        "xai"
+      ],
+      "api": "openai-compatible",
+      "api_key_env": "XAI_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.x.ai/v1",
+      "display_name": "xAI",
+      "enabled": true,
+      "id": "x-ai",
       "wire_protocol": "openai_compatible"
     },
     {

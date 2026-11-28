@@ -3,10 +3,10 @@
   "outputs": {
     "config/generated/model-catalog.json": {
       "alias_count": 9,
-      "bytes": 6466525,
+      "bytes": 6474728,
       "model_count": 8874,
-      "provider_count": 205,
-      "sha256": "0feb0f38b5d84c033f9c52043d39f66410b4a57bae3355ce069262614bdc6d81"
+      "provider_count": 232,
+      "sha256": "0bd0d5c408561a6a0e73fc7e6bdd7c970129df7fa41bd67ba0458d88f7677cc4"
     },
     "config/generated/model-pricing.json": {
       "bytes": 1104079,
@@ -21,8 +21,8 @@
       "sha256": "a6c9819899bcc055bfb36c9e4c9d31e115a5ecfd189bcb56893eb6fdc51da15d"
     },
     "config/providers.toml": {
-      "bytes": 53568,
-      "sha256": "c803d5c5adefefaef6d381931d7030ddc0a994cd33733b1bffc26eeea1f8cd0c"
+      "bytes": 61368,
+      "sha256": "78daff0015f374b5340d4e9f9caa8d831f241d39ca8b078fb00416a40849630c"
     }
   }
 }
