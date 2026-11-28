@@ -198,6 +198,22 @@ fn attestation_from_counts(counts: &BackupRowCounts) -> RowCountAttestation {
     }
 }
 
+/// Classify a captured pre-migration attestation tuple from the W2
+/// `migration_attestation` ledger (`rows_before` / `checksum_before`).
+///
+/// This is deliberately pure and fail-closed: `Verified` is never returned
+/// here because a pre-image capture alone proves no post-migration comparison.
+/// Only `verify_row_counts` can upgrade a capture to `Verified`. A missing or
+/// malformed checksum (including the `u64::MAX` unknown-count sentinel) stays
+/// `Unattested` so a consolidation cannot be reported as checked by default.
+pub fn attestation_for(rows_before: u64, checksum_before: &str) -> RowCountAttestation {
+    if checksum_before.trim().is_empty() || rows_before == u64::MAX {
+        RowCountAttestation::Unattested
+    } else {
+        RowCountAttestation::Counted
+    }
+}
+
 /// A restore that imports an empty (or different) datastore must not be
 /// reported healthy just because the checksum and engine marker are present.
 /// Returns the resulting attestation state so callers can tell a verified

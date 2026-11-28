@@ -42,6 +42,30 @@
 //! by both the old checksum and the migration name: no data row is touched,
 //! so table row counts are unchanged by construction. Any other checksum,
 //! rename or unknown version still fails closed.
+//!
+//! ## W2 consolidation files (phase 0/1, staged)
+//!
+//! - `0026_project_unification` - `migration_attestation` ledger plus
+//!   owner-scoped grants on every canonical `phoenix_project*` table. The typed
+//!   legacy-row copy stays in code behind the explicit consolidation flags.
+//! - `0027_audit_unification` - owner/source `audit_source_cursor` backfill
+//!   from `MAX(source_sequence)` with a typed collision guard; the global
+//!   `audit_cursor:global` row is not touched.
+//! - `0028_proactive_cursor_unification` - per-owner cursor seeding from the
+//!   global proactive cursor; read-only against the global table.
+//! - `0029_canonical_dto_fields` - owner/state index on `phoenix_project`. The
+//!   serde-defaulted DTO columns already exist in `0001_base`, so no column is
+//!   rewritten and no data is lost.
+//! - `0031_project_permissions` - intentionally absent: the grants live in
+//!   0026, so the cross-tenant fix lands with the first file and is never
+//!   double-defined.
+//! - `0030` destructive drop is deliberately absent until cutover phase 6.
+//!
+//! These files are staged in `CONSOLIDATION_MIGRATION_FILES`, not yet in the
+//! boot set: applying data migrations requires the explicit `CONSOLIDATION_*`
+//! opt-ins and a captured attestation. `consolidation_migrations` embeds them
+//! with the same checksum/substitution rules so their pins stay verifiable by
+//! read-only tests.
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -67,6 +91,19 @@ pub const REBASELINE_ENV: &str = "PHOENIX_MIGRATION_REBASELINE";
 /// the new checksums cannot be transcribed incorrectly.
 pub const REBASELINE_MIGRATION_VERSION: u32 = 25;
 pub const REBASELINE_MIGRATION_NAME: &str = "0025_checksum_rebaseline";
+
+/// Explicit opt-ins for the W2 consolidation/dual-write window. The two legacy
+/// flags require the exact value `1`; anything else (including unset) leaves
+/// the canonical-only path in force.
+pub const CONSOLIDATION_WRITE_LEGACY_ENV: &str = "PHOENIX_CONSOLIDATION_WRITE_LEGACY";
+pub const CONSOLIDATION_READ_LEGACY_ENV: &str = "PHOENIX_CONSOLIDATION_READ_LEGACY";
+pub const CONSOLIDATION_ALLOW_UNSCOPED_ENV: &str = "PHOENIX_CONSOLIDATION_ALLOW_UNSCOPED";
+
+/// The safe default for `PHOENIX_CONSOLIDATION_ALLOW_UNSCOPED`: unscoped access
+/// is off. An env var alone never grants it; unscoped reads/writes also require
+/// the `storage.admin.unscoped` capability, so a loose value cannot open a
+/// cross-tenant path.
+pub const CONSOLIDATION_ALLOW_UNSCOPED_DISABLED_VALUE: &str = "0";
 
 /// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
 /// was rewritten. Version 21 was additionally changed to add `owner_id` to
@@ -417,6 +454,40 @@ pub fn migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
     all.push(migration_for_file(&SERVER_PERMISSIONS_FILE, owners));
     all.sort_by_key(|migration| migration.version);
     all
+}
+
+/// Staged W2 migration files. Deliberately *not* in `MIGRATION_FILES`: these
+/// migrations move data, so they must run from the opt-in code path only after
+/// an `migration_attestation` capture, not as unconditional boot DDL. Keeping
+/// them embedded here still makes their raw bytes compile-time visible and
+/// their checksums pin-able.
+const CONSOLIDATION_MIGRATION_FILES: &[MigrationFile] = &[
+    MigrationFile { version: 26, name: "0026_project_unification", content: include_str!("../../../../../config/migrations/0026_project_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 27, name: "0027_audit_unification", content: include_str!("../../../../../config/migrations/0027_audit_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 28, name: "0028_proactive_cursor_unification", content: include_str!("../../../../../config/migrations/0028_proactive_cursor_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 29, name: "0029_canonical_dto_fields", content: include_str!("../../../../../config/migrations/0029_canonical_dto_fields.surql"), kind: MigrationKind::Base },
+];
+
+/// SHA-256 pins of the staged files as reviewed in W2 phase 0/1. Boot drift
+/// checking keeps computing checksums from the embedded bytes; these pins let
+/// review and read-only tests notice an edit to a staged file immediately.
+#[cfg(test)]
+const CONSOLIDATION_CHECKSUM_PINS: &[(u32, &str)] = &[
+    (26, "ebb7b515362be9f222729faf7fca36f675d80b5ba0b4d4a39bfc35cad4ecfc49"),
+    (27, "d843c2f39c23829a3e76369bbb9ce10501b6ea0611de3fd642771e12907bf814"),
+    (28, "4fc1e02915a9658fa8539249103389c16228ad81ea08c9f3d29debda260f9bbe"),
+    (29, "773ab791ecd14acd1083986aacc443e8a6289fee76b18807fb96dcbcf91e70de"),
+];
+
+/// Build the staged migrations with the same checksum and owner-substitution
+/// rules as the boot set. Pure and DB-free: reads no flags and applies nothing.
+/// There is intentionally no version 30 (destructive) or 31 (duplicate grants):
+/// see the module docs above.
+pub fn consolidation_migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
+    CONSOLIDATION_MIGRATION_FILES
+        .iter()
+        .map(|file| migration_for_file(file, owners))
+        .collect()
 }
 
 /// A row read from the store's `schema_version` table.
@@ -1211,5 +1282,184 @@ mod tests {
             Some(value) => std::env::set_var(REBASELINE_ENV, value),
             None => std::env::remove_var(REBASELINE_ENV),
         }
+    }
+
+    #[test]
+    fn consolidation_files_are_pinned_and_ordered() {
+        let files = CONSOLIDATION_MIGRATION_FILES;
+        let versions: Vec<u32> = files.iter().map(|file| file.version).collect();
+        // No destructive 0030 and no duplicate-grant 0031 in this phase.
+        assert_eq!(versions, vec![26, 27, 28, 29]);
+        assert_eq!(CONSOLIDATION_CHECKSUM_PINS.len(), files.len());
+        for file in files {
+            let checksum = sha256_hex(file.content.as_bytes());
+            let (_, pin) = CONSOLIDATION_CHECKSUM_PINS
+                .iter()
+                .find(|(version, _)| *version == file.version)
+                .expect("staged file has a checksum pin");
+            assert_eq!(checksum, *pin, "version {} drifted", file.version);
+            assert_eq!(checksum.len(), 64);
+            assert!(checksum
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+            assert!(file.content.contains(STATEMENT_SEPARATOR));
+        }
+        let defaults = consolidation_migrations(OwnerConfig::defaults());
+        let customized = consolidation_migrations(OwnerConfig {
+            local_owner_scope: "team-a",
+            legacy_owner: "old-team",
+        });
+        assert_eq!(defaults.len(), files.len());
+        for (left, right) in defaults.iter().zip(customized.iter()) {
+            assert_eq!(left.checksum, right.checksum);
+            assert_eq!(left.legacy_checksum, None);
+            assert!(!left.statements.is_empty());
+        }
+    }
+
+    #[test]
+    fn consolidation_files_fail_closed_without_silent_skips() {
+        let files = CONSOLIDATION_MIGRATION_FILES;
+        let projects = files[0].content;
+        assert!(projects.contains("DEFINE TABLE IF NOT EXISTS migration_attestation"));
+        for field in [
+            "version",
+            "table_name",
+            "owner_id",
+            "rows_before",
+            "checksum_before",
+            "captured_at",
+        ] {
+            assert!(
+                projects.contains(&format!("DEFINE FIELD IF NOT EXISTS {field} ")),
+                "missing attestation field {field}"
+            );
+        }
+        for table in [
+            "phoenix_project",
+            "phoenix_project_decision",
+            "phoenix_project_lock",
+            "phoenix_project_lock_request",
+            "phoenix_project_handoff",
+            "phoenix_project_conflict",
+            "phoenix_project_checkpoint",
+            "phoenix_project_claim",
+            "phoenix_project_evidence",
+            "phoenix_project_approval",
+            "phoenix_project_crew",
+            "phoenix_project_presence",
+            "phoenix_project_event",
+            "phoenix_project_goal",
+            "phoenix_project_trajectory",
+        ] {
+            assert!(
+                projects.contains(&format!("DEFINE TABLE OVERWRITE {table} ")),
+                "missing owner-scoped grant for {table}"
+            );
+        }
+        assert!(projects.contains(
+            "PERMISSIONS FOR select, create, update, delete WHERE owner_id = $auth.owner"
+        ));
+        assert!(projects.contains("CONSOLIDATION_ATTESTATION_MISSING"));
+
+        let audit = files[1].content;
+        for forbidden in [
+            "UPDATE audit_cursor",
+            "UPSERT audit_cursor",
+            "CREATE audit_cursor",
+            "DELETE audit_cursor",
+            "REMOVE audit_cursor",
+        ] {
+            assert!(
+                !audit.contains(forbidden),
+                "global audit cursor was written: {forbidden}"
+            );
+        }
+        assert!(audit.contains("CONSOLIDATION_COLLISION"));
+        assert!(audit.contains("math::max(source_sequence)"));
+        assert!(audit.contains("UPSERT type::record('audit_source_cursor', $key)"));
+
+        let proactive = files[2].content;
+        for forbidden in [
+            "UPDATE proactive_source_cursor",
+            "UPSERT proactive_source_cursor",
+            "CREATE proactive_source_cursor",
+            "DELETE proactive_source_cursor",
+            "REMOVE proactive_source_cursor",
+        ] {
+            assert!(
+                !proactive.contains(forbidden),
+                "global proactive cursor was written: {forbidden}"
+            );
+        }
+        assert!(proactive.contains("CONSOLIDATION_COLLISION"));
+        assert!(proactive.contains("UPSERT type::record('proactive_owner_cursor', $key)"));
+
+        let dto = files[3].content;
+        assert!(dto.contains("DEFINE INDEX IF NOT EXISTS phoenix_project_owner_state"));
+        for forbidden in ["UPDATE ", "CREATE ", "UPSERT ", "DELETE ", "REMOVE ", "DROP "] {
+            assert!(
+                !dto.to_ascii_uppercase().contains(forbidden),
+                "0029 must not write data: {forbidden}"
+            );
+        }
+
+        for file in files {
+            let upper = file.content.to_ascii_uppercase();
+            for escape in ["IGNORE ", "SKIP ", "RETURN NONE"] {
+                assert!(
+                    !upper.contains(escape),
+                    "version {} has a silent-skip path: {escape}",
+                    file.version
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn consolidation_checksum_drift_is_never_skipped() {
+        let embedded = consolidation_migrations(OwnerConfig::defaults());
+        let applied: Vec<AppliedMigration> = embedded
+            .iter()
+            .map(|migration| AppliedMigration {
+                version: migration.version,
+                name: migration.name.to_string(),
+                checksum: migration.checksum.clone(),
+            })
+            .collect();
+        assert!(verify_applied_migrations_with_policy(&applied, &embedded, true).is_ok());
+        assert!(pending_migrations(&applied, &embedded).is_empty());
+        assert_eq!(pending_migrations(&[], &embedded).len(), embedded.len());
+
+        for index in 0..embedded.len() {
+            let mut changed = applied.clone();
+            changed[index].checksum = "deadbeef".into();
+            assert_eq!(
+                verify_applied_migrations_with_policy(&changed, &embedded, true),
+                Err(MigrationDrift::ChecksumChanged {
+                    version: embedded[index].version,
+                    name: embedded[index].name.to_string(),
+                    expected: embedded[index].checksum.clone(),
+                    recorded: "deadbeef".into(),
+                })
+            );
+            let mut renamed = applied.clone();
+            renamed[index].name = "renamed".into();
+            assert!(matches!(
+                verify_applied_migrations_with_policy(&renamed, &embedded, true),
+                Err(MigrationDrift::NameChanged { version, .. })
+                    if version == embedded[index].version
+            ));
+        }
+        let mut unknown = applied.clone();
+        unknown.push(AppliedMigration {
+            version: 30,
+            name: "0030_destructive".into(),
+            checksum: "0".into(),
+        });
+        assert!(matches!(
+            verify_applied_migrations_with_policy(&unknown, &embedded, true),
+            Err(MigrationDrift::UnknownVersion(30))
+        ));
     }
 }
