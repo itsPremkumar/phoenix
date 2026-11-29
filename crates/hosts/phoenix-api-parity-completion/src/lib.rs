@@ -13,18 +13,20 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::capability_ledger::{
+    CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
+};
 
-// Byte-identical helpers live canonically in phoenix-api-kernel::Extras;
+// Byte-identical helpers live canonically in phoenix-api-kernel::parity_helpers;
 // the free fns below keep every call site unchanged while delegating.
 pub fn require_state(
     record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     allowed: &[&str],
 ) -> Result<(), axum::response::Response> {
-    phoenix_api_kernel::Extras::require_state(record, allowed)
+    phoenix_api_kernel::parity_helpers::require_state(record, allowed)
 }
 
 pub fn required_str(body: &serde_json::Value, field: &str) -> Result<String, axum::response::Response> {
-    phoenix_api_kernel::Extras::required_str(body, field)
+    phoenix_api_kernel::parity_helpers::required_str(body, field)
 }
 
 pub async fn mutate_with_state<F>(
@@ -37,10 +39,8 @@ pub async fn mutate_with_state<F>(
 where
     F: FnMut(&mut serde_json::Value) -> Result<(), axum::response::Response>,
 {
-    phoenix_api_kernel::Extras::mutate_with_state(ledger, collection, id, next_state, apply).await
+    phoenix_api_kernel::parity_helpers::mutate_with_state(ledger, collection, id, next_state, apply).await
 }
-    CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
-};
 use serde_json::{json, Value};
 use std::sync::Arc;
 

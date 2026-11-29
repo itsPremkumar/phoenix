@@ -55,8 +55,6 @@ impl RecallWeights {
     };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallQuery {
     #[serde(default)]
@@ -115,30 +113,6 @@ impl RecallQuery {
             valid_from: None,
             valid_until: None,
             order: RecallOrder::Relevance,
-        }
-    }
-}
-
-impl From<RecallOrder> for SubstrateRecallOrder {
-    fn from(order: RecallOrder) -> Self {
-        match order {
-            RecallOrder::Relevance => SubstrateRecallOrder::Relevance,
-            RecallOrder::Recency => SubstrateRecallOrder::Recency,
-            RecallOrder::Salience => SubstrateRecallOrder::Salience,
-            RecallOrder::SuccessRatio => SubstrateRecallOrder::SuccessRatio,
-            RecallOrder::Coverage => SubstrateRecallOrder::Coverage,
-        }
-    }
-}
-
-impl From<SubstrateRecallOrder> for RecallOrder {
-    fn from(order: SubstrateRecallOrder) -> Self {
-        match order {
-            SubstrateRecallOrder::Relevance => RecallOrder::Relevance,
-            SubstrateRecallOrder::Recency => RecallOrder::Recency,
-            SubstrateRecallOrder::Salience => RecallOrder::Salience,
-            SubstrateRecallOrder::SuccessRatio => RecallOrder::SuccessRatio,
-            SubstrateRecallOrder::Coverage => RecallOrder::Coverage,
         }
     }
 }
@@ -280,7 +254,6 @@ pub struct RecallHit {
     pub graph_context: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
 pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let primary = match order {

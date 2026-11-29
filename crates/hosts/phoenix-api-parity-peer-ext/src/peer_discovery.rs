@@ -1,7 +1,7 @@
 // Byte-identical helper lives canonically in
-// phoenix-api-parity-peer::peer::peer_discovery_support; imported so call
+// phoenix-api-parity-peer::peer_discovery_support; imported so call
 // sites are unchanged.
-pub(crate) use phoenix_api_parity_peer::peer::peer_discovery_support::bounded_skills;
+pub(crate) use phoenix_api_parity_peer::peer_discovery_support::bounded_skills;
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
