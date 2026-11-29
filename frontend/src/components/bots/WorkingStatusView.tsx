@@ -60,7 +60,7 @@ export function WorkingStatusBadge({
   const Icon = iconFor(status);
   return (
     <span
-      className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}
+      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}
       title={status.detail}
       data-working-key={status.key}
     >

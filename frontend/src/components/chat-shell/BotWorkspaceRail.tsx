@@ -302,7 +302,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                 : "No agents reported"}
             </span>
           </span>
-          <span className="shrink-0 text-[10px] font-medium">
+          <span className="shrink-0 text-[11px] font-medium">
             All profiles →
           </span>
         </button>
@@ -341,7 +341,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                 </span>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <PresenceDot view={presence} />
-                  <span className="text-[10px] text-muted-foreground truncate">
+                  <span className="text-[11px] text-muted-foreground truncate">
                     {activeBot ? activeBot.role : "Autonomous Supervisor"}
                   </span>
                 </div>
@@ -382,7 +382,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             <MessageSquare className="size-3.5 text-primary" />
             <span>Standalone</span>
             {standalone.length > 0 && (
-              <span className="text-[10px] text-muted-foreground font-normal">
+              <span className="text-[11px] text-muted-foreground font-normal">
                 ({standalone.length})
               </span>
             )}
@@ -445,7 +445,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   <button
                     type="button"
                     onClick={() => setShowAllStandalone(true)}
-                    className="w-full text-left text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
+                    className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
                   >
                     Show {hiddenStandalone} more chats...
                   </button>
@@ -454,7 +454,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   <button
                     type="button"
                     onClick={() => setShowAllStandalone(false)}
-                    className="w-full text-left text-[10px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
+                    className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
                   >
                     Show fewer
                   </button>
@@ -481,7 +481,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             <Folder className="size-3.5 text-primary" />
             <span>Projects</span>
             {displayedProjectRows.length > 0 && (
-              <span className="text-[10px] text-muted-foreground font-normal">
+              <span className="text-[11px] text-muted-foreground font-normal">
                 ({displayedProjectRows.length})
               </span>
             )}
@@ -517,7 +517,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             <button
               type="button"
               onClick={() => onOpenView("projects")}
-              className="min-h-6 inline-flex items-center text-[10px] text-muted-foreground hover:text-primary font-medium pl-1 cursor-pointer"
+              className="min-h-6 inline-flex items-center text-[11px] text-muted-foreground hover:text-primary font-medium pl-1 cursor-pointer"
               title="Manage all projects"
             >
               Manage
@@ -534,7 +534,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
               <button
                 type="button"
                 onClick={() => setProjectScope("bot")}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                   projectScope === "bot"
                     ? "bg-primary/20 text-primary font-semibold"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -545,7 +545,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
               <button
                 type="button"
                 onClick={() => setProjectScope("all")}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                   projectScope === "all"
                     ? "bg-primary/20 text-primary font-semibold"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -557,7 +557,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
           )}
 
         {rowsError && (
-          <p className="px-1 text-[10px] text-destructive" role="alert">
+          <p className="px-1 text-[11px] text-destructive" role="alert">
             Refresh failed: {rowsError}
           </p>
         )}
@@ -627,7 +627,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           onClick={() => {
                             toggleProjectExpand(row.projectId);
                           }}
-                          className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                          className="flex items-center gap-1.5 min-w-0 flex-1 min-h-6 text-left cursor-pointer"
                           title={`Project: ${project?.name || row.projectId}`}
                         >
                           {isExpanded ? (
@@ -647,7 +647,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                         <div className="flex items-center gap-1 shrink-0">
                           {/* Measured count badge */}
                           <span
-                            className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                            className={`text-[11px] px-1.5 py-0.2 rounded-full tabular-nums ${
                               isSelected
                                 ? "bg-primary/20 text-primary font-bold"
                                 : "bg-muted text-muted-foreground"
@@ -672,7 +672,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           <button
                             type="button"
                             onClick={() => onNewConversation(row.projectId)}
-                            className="p-1 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+                            className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer"
                             title={`Start a new conversation in ${project?.name || row.projectId}`}
                             aria-label={`New conversation in ${project?.name || row.projectId}`}
                           >
@@ -709,7 +709,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             onOpenSettings={() => onOpenProjectDetails?.(row.projectId)}
                             hideFiles
                             onOpenView={onOpenView}
-                            triggerClassName="p-1 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 opacity-60 group-hover:opacity-100 transition-opacity"
+                            triggerClassName="p-1.5 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 opacity-60 group-hover:opacity-100 transition-opacity"
                           >
                             {/* The trigger is an icon, not text, so the
                                 accessible name has to be supplied here. The
@@ -757,7 +757,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             files read — so it is withheld rather than served by
                             relocating the chat.
                           */}
-                          <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                             {onOpenProjectBoard && (
                               <button
                                 type="button"
@@ -783,13 +783,13 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                               rendering that as an empty crew would claim the
                               server measured zero. `[]` is a real zero. */}
                           <div className="px-2 py-1">
-                            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                               <Users className="size-2.5 shrink-0 opacity-70" />
                               <span className="font-medium">Agents</span>
                             </div>
                             {row.members === null ? (
                               <span
-                                className="block mt-0.5 text-[10px] italic text-muted-foreground/80"
+                                className="block mt-0.5 text-[11px] italic text-muted-foreground/80"
                                 title={row.crewError ?? undefined}
                               >
                                 {row.crewError
@@ -797,7 +797,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                   : "Crew not reported."}
                               </span>
                             ) : row.members.length === 0 ? (
-                              <span className="block mt-0.5 text-[10px] italic text-muted-foreground/80">
+                              <span className="block mt-0.5 text-[11px] italic text-muted-foreground/80">
                                 No agents attached to this project.
                               </span>
                             ) : (
@@ -809,7 +809,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                     rather than sitting as text beside a project
                                     that already links to it.
                                   */
-                                  <li key={member} className="text-[10px] text-muted-foreground">
+                                  <li key={member} className="text-[11px] text-muted-foreground">
                                     <Link
                                       href={`/bots/${encodeURIComponent(member)}`}
                                       className="flex items-center gap-1.5 hover:text-primary transition-colors truncate"
@@ -825,7 +825,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           </div>
 
                           {projThreads.length === 0 ? (
-                            <span className="block px-2 py-1 text-[10px] text-muted-foreground italic">
+                            <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
                               {row.conversationCount === null ? (
                                 // The count read did not answer, so nothing is
                                 // known about this project - not even whether the
@@ -889,7 +889,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   <button
                     type="button"
                     onClick={() => setShowAllProjects(true)}
-                    className="w-full text-left text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
+                    className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
                   >
                     Show {hiddenProjects} more projects...
                   </button>
@@ -898,7 +898,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   <button
                     type="button"
                     onClick={() => setShowAllProjects(false)}
-                    className="w-full text-left text-[10px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
+                    className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
                   >
                     Show fewer
                   </button>

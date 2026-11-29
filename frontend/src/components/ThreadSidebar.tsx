@@ -780,7 +780,7 @@ export function ThreadSidebar({
             className="p-3 border-t border-border/60 space-y-2"
           >
             <p
-              className={`text-[10px] ${storageError ? "text-destructive" : "text-muted-foreground"}`}
+              className={`text-[11px] ${storageError ? "text-destructive" : "text-muted-foreground"}`}
               title={
                 storageError
                   ? `Local history storage error: ${storageError}`

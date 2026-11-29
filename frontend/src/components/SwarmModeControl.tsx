@@ -83,7 +83,7 @@ export function SwarmModeControl({
 
   return (
     <div
-      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[10px] transition-colors ${
+      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-colors ${
         enabled
           ? "border-emerald-500/40 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
           : "border-border/70 bg-muted/60 text-muted-foreground"
@@ -94,7 +94,7 @@ export function SwarmModeControl({
         type="button"
         disabled={disabled}
         onClick={() => onEnabledChange(!enabled)}
-        className="flex items-center gap-1 font-medium"
+        className="inline-flex items-center min-h-6 gap-1 font-medium"
         title={enabled ? "The next prompt is dispatched as a coordinator swarm" : "Send the next prompt as a coordinator swarm"}
         aria-pressed={enabled}
       >

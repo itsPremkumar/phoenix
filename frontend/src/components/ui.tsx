@@ -219,7 +219,7 @@ export function Badge(props: {
   return (
     <span
       title={props.title}
-      className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full ${tone}`}
+      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${tone}`}
     >
       {props.children}
     </span>

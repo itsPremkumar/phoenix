@@ -770,7 +770,7 @@ export function BotGallery({
                                   : [...prev, bot.name],
                               )
                             }
-                            className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                            className="min-h-6 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                             title={hidden ? "Show this bot in the roster" : "Hide this bot from the roster"}
                           >
                             👁 {hidden ? "hidden" : "hide"}
@@ -786,7 +786,7 @@ export function BotGallery({
                               })
                             }
                             aria-label={`Section for ${bot.name}`}
-                            className="text-[10px] rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
+                            className="min-h-6 text-[11px] rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
                           >
                             <option value="">No section</option>
                             {sectionNames.map((section) => (
@@ -800,7 +800,7 @@ export function BotGallery({
                           </select>
                           {preview && (
                             <span
-                              className="ml-auto text-[10px] text-muted-foreground truncate max-w-40"
+                              className="ml-auto text-[11px] text-muted-foreground truncate max-w-40"
                               title={preview.snippet}
                             >
                               💬 {preview.from}: {preview.snippet}

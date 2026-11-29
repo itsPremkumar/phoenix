@@ -98,8 +98,8 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
           <Search className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
           <span className="truncate text-[11px] font-normal">Search agents, projects, conversations...</span>
         </div>
-        <kbd className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/80 bg-background/80 text-[10px] font-mono text-muted-foreground">
-          <span className="text-[9px]">Ctrl</span>+<span>K</span>
+        <kbd className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/80 bg-background/80 text-[11px] font-mono text-muted-foreground">
+          <span className="text-[11px]">Ctrl</span>+<span>K</span>
         </kbd>
       </button>
 
@@ -107,7 +107,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
       <div className="flex items-center gap-2 shrink-0">
         {/* Connection status dot */}
         <div
-          className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-medium bg-muted/40 border border-border/60"
+          className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium bg-muted/40 border border-border/60"
           title={gatewayOk === false ? "Gateway is offline" : gatewayOk ? "Gateway connected" : "Connecting to Gateway..."}
         >
           <span

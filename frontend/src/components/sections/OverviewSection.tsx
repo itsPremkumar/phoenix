@@ -161,7 +161,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         <div className="flex items-center gap-2 flex-wrap">
           <Compass className="size-4 text-primary" />
           <p className="text-xs font-semibold flex-1 min-w-40">Workspace at a glance</p>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {loading ? "reading live state…" : snapshot ? `read ${new Date(snapshot.fetchedAt).toLocaleTimeString()}` : "not read yet"}
           </span>
         </div>
@@ -190,12 +190,12 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
             className="flex-1 bg-card border border-border/70 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground"
           />
           {query && (
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {filtered.length}/{CARDS.length} shown
             </span>
           )}
         </div>
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Legend: <strong>—</strong> = server did not report (not zero) · <strong>0</strong> = server measured zero ·{" "}
           <strong>amber card</strong> = that subsystem did not answer, reason shown.
         </p>
@@ -217,7 +217,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
             <div key={group} className="space-y-2">
               <div className="flex items-center gap-2 pt-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{group}</h3>
-                <span className="text-[10px] text-muted-foreground">· {cards.length}</span>
+                <span className="text-xs text-muted-foreground">· {cards.length}</span>
                 <div className="flex-1 h-px bg-border/60" />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
@@ -274,8 +274,8 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
                         </>
                       )}
                       <div className="rounded-xl bg-muted/40 px-2.5 py-2 space-y-1">
-                        <p className="text-[10px]"><span className="font-semibold">You see: </span><span className="text-muted-foreground">{card.youSee}</span></p>
-                        <p className="text-[10px]"><span className="font-semibold">How to: </span><span className="text-muted-foreground">{card.howTo}</span></p>
+                        <p className="text-xs"><span className="font-semibold">You see: </span><span className="text-muted-foreground">{card.youSee}</span></p>
+                        <p className="text-xs"><span className="font-semibold">How to: </span><span className="text-muted-foreground">{card.howTo}</span></p>
                       </div>
                       <Btn variant="ghost" onClick={() => props.onOpenView(card.view)} className="w-full" title={`Open ${card.title}`}>
                         Open {card.title} →

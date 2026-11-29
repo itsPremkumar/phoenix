@@ -62,27 +62,27 @@ interface BotProfileCardProps {
 function statusBadge(status: string | null) {
   if (status === "active")
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600">
         <CheckCircle2 className="size-3" /> Active
       </span>
     );
   if (status === "paused")
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">
         <PauseCircle className="size-3" /> Paused
       </span>
     );
   if (status === null)
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground"
+        className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground"
         title="The server did not report a status for this bot, so liveness is unknown — not active."
       >
         <XCircle className="size-3" /> status not reported
       </span>
     );
   return (
-    <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
       <XCircle className="size-3" /> {status}
     </span>
   );
@@ -166,13 +166,13 @@ export function BotProfileCard({
               }
             />
             {isActive && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary text-primary-foreground font-semibold">
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-primary text-primary-foreground font-semibold">
                 IN CHAT
               </span>
             )}
             {unread > 0 && (
               <span
-                className="ml-auto text-[10px] min-w-4 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold text-center"
+                className="ml-auto text-[11px] min-w-4 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold text-center"
                 title={`${unread} unread message${unread === 1 ? "" : "s"}`}
               >
                 {unread}
@@ -185,11 +185,11 @@ export function BotProfileCard({
           <div className="flex items-center gap-2 mt-1.5">
             {statusBadge(bot.status)}
             <WorkingStatusBadge status={working} />
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
               {bot.department}
             </span>
             <span
-              className="text-[10px] text-muted-foreground truncate"
+              className="text-[11px] text-muted-foreground truncate"
               title={
                 lastSeenFull ??
                 "The Gateway has recorded no activity for this bot yet"
@@ -232,13 +232,13 @@ export function BotProfileCard({
           {bot.capabilities.slice(0, 4).map((c) => (
             <span
               key={c}
-              className="text-[10px] px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono"
+              className="text-[11px] px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono"
             >
               {c}
             </span>
           ))}
           {bot.capabilities.length > 4 && (
-            <span className="text-[10px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
+            <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
               +{bot.capabilities.length - 4}
             </span>
           )}

@@ -256,7 +256,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
         <span className="text-border/70">|</span>
         <button
           type="button"
-          className="underline decoration-border/60 underline-offset-2 hover:text-foreground"
+          className="inline-flex items-center min-h-6 underline decoration-border/60 underline-offset-2 hover:text-foreground"
           onClick={onOpenTeamOps}
         >
           controls & history in Team Ops

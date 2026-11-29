@@ -222,7 +222,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           <span className="flex items-center gap-1.5 min-w-0">
             <LeadGlyph />
             <span className="text-[11px] font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
-            <span className="text-[10px] text-muted-foreground truncate min-w-0">
+            <span className="text-[11px] text-muted-foreground truncate min-w-0">
               auto-routes, sees every conversation
             </span>
           </span>

@@ -75,7 +75,7 @@ function CodeBlock({ children }: PreProps) {
       data-code-block
     >
       <div className="flex items-center gap-2 border-b border-border/50 bg-muted/60 px-3 py-1">
-        <span className="rounded bg-primary/10 px-1.5 py-px font-mono text-[9px] font-semibold uppercase tracking-wider text-primary">
+        <span className="rounded bg-primary/10 px-1.5 py-px font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
           {language}
         </span>
         <span className="flex-1" />
@@ -84,7 +84,7 @@ function CodeBlock({ children }: PreProps) {
           onClick={copy}
           title={copied ? "Copied" : "Copy code"}
           aria-label="Copy code"
-          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-muted/70 ${
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 min-h-6 text-[11px] font-medium transition-colors hover:bg-muted/70 ${
             copied ? "text-emerald-500" : "text-muted-foreground"
           }`}
         >

@@ -1064,7 +1064,7 @@ export function Composer({
           <div className="max-h-64 overflow-y-auto p-1">
             {mentionSections.map((section) => (
               <div key={section.id} className="mb-1 last:mb-0">
-                <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
                   {section.icon}
                   <span>{section.label}</span>
                 </div>
@@ -1087,7 +1087,7 @@ export function Composer({
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="size-6 shrink-0 rounded-full bg-muted/70 text-[10px] font-semibold flex items-center justify-center">
+                        <span className="size-6 shrink-0 rounded-full bg-muted/70 text-[11px] font-semibold flex items-center justify-center">
                           {(row.avatar || row.title || "?").trim().slice(0, 1).toUpperCase() || "?"}
                         </span>
                         <div className="min-w-0">
@@ -1105,7 +1105,7 @@ export function Composer({
                         </div>
                       </div>
                       <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                        className={`text-[11px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
                           row.mode === "switch" ? "bg-primary/15 text-primary" : "bg-muted/80 text-muted-foreground"
                         }`}
                       >
@@ -1182,12 +1182,12 @@ export function Composer({
                   <span className="font-mono text-xs font-semibold text-primary">
                     {cmd.command}
                   </span>
-                  <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted/80 text-muted-foreground font-semibold">
+                  <span className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted/80 text-muted-foreground font-semibold">
                     {cmd.category}
                   </span>
                   {cmd.hasHandler === false && (
                     <span
-                      className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-semibold shrink-0"
+                      className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-semibold shrink-0"
                       title="The registry reports no bound handler, so this row answers 'unimplemented' instead of running"
                     >
                       no handler
@@ -1392,7 +1392,7 @@ export function Composer({
                 }}
                 aria-label="Subagent mode"
                 title={delegationTitle}
-                className={`max-w-56 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[10px] text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${delegationMode !== "off" ? "border-primary/40 text-primary" : "text-muted-foreground"}`}
+                className={`max-w-56 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${delegationMode !== "off" ? "border-primary/40 text-primary" : "text-muted-foreground"}`}
               >
                 {/*
                   Grouped, not flat. The three kinds of choice were previously
@@ -1440,7 +1440,7 @@ export function Composer({
             {delegationMode !== "off" && onSubagentConcurrencyChange && onSubagentTotalChange && (
               <div className="flex items-center gap-1" aria-label="Subagent capacity controls">
                 <label className="sr-only" htmlFor="composer-subagent-concurrency">Concurrent subagents</label>
-                <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[10px] text-foreground disabled:opacity-50">
+                <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
                   {concurrencyOptionsForTotal(subagentTotal).map((count) => <option key={count} value={count}>{count} at once</option>)}
                 </select>
                 <label className="sr-only" htmlFor="composer-subagent-total">Total subagents</label>
@@ -1448,7 +1448,7 @@ export function Composer({
                   const total = Number(event.target.value);
                   onSubagentConcurrencyChange(concurrencyForTotal(subagentConcurrency, total));
                   onSubagentTotalChange(total);
-                }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[10px] text-foreground disabled:opacity-50">
+                }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
                   {[3, 6, 10, 15, 20, 30, 50].map((count) => <option key={count} value={count}>{count} total</option>)}
                 </select>
               </div>
@@ -1536,19 +1536,19 @@ export function Composer({
       </div>
       <div className="text-[11px] text-center text-muted-foreground mt-2">
         {branding.name} • Type{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[10px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
           /
         </kbd>{" "}
         for commands •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[10px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
           @
         </kbd>{" "}
         to tag an agent •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[10px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
           Enter
         </kbd>{" "}
         to send •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[10px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
           Shift + Enter
         </kbd>{" "}
         for new line
