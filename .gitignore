@@ -53,6 +53,13 @@ backups/
 !.env.example
 !.env.*.example
 
+# Live operator config (created by setup from the tracked examples; the
+# tracked *.example templates are the only versions in git)
+phoenix.toml
+llm.yaml
+.endpoints.env
+.phoenix-agent-run.toml
+
 # Logs, OS files, and editor noise
 *.log
 .DS_Store
