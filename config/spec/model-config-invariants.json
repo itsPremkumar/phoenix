@@ -42,11 +42,13 @@
   },
   "codes": [
     { "code": "E_MODEL_DUP_ID", "invariant": "I1", "engines": ["js", "rust"], "severity": "error", "message": "duplicate canonical model id" },
+    { "code": "E_ALIAS_COLLISION", "invariant": "I1", "engines": ["js", "rust"], "severity": "error", "message": "alias collides with a canonical id or provider id" },
     { "code": "E_COUNT_MISMATCH", "invariant": "I1", "engines": ["js"], "severity": "error", "message": "model/provider count mismatch" },
     { "code": "E_PROVIDER_MULTI_URL", "invariant": "I2", "engines": ["js", "rust"], "severity": "error", "message": "provider has more than one base URL or a /chat/completions suffix" },
     { "code": "E_ENV_KEY_SHAPE", "invariant": "I3", "engines": ["js", "rust"], "severity": "error", "message": "invalid env variable name" },
     { "code": "E_DEFAULT_UNRESOLVED", "invariant": "I4", "engines": ["js", "rust"], "severity": "error", "message": "default model does not resolve" },
     { "code": "E_ENV_VALUE", "invariant": "I5", "engines": ["js", "rust"], "severity": "error", "message": "secret-looking value in tracked config" },
+    { "code": "E_ENV_TEMPLATE_PARITY", "invariant": "I5", "engines": ["js"], "severity": "error", "message": "active env keys differ between .env.example and config/secrets.example.env" },
     { "code": "E_HASH_MISMATCH", "invariant": "I6", "engines": ["js"], "severity": "error", "message": "generated artifact hash mismatch" },
     { "code": "E_EMBEDDED_CONFIG", "invariant": "I7", "engines": ["js"], "severity": "error", "message": "editable config embedded at compile time" },
     { "code": "E_CAP_OVER_CAP", "invariant": "I8", "engines": ["js", "rust"], "severity": "error", "message": "operator cap exceeds canonical cap" },

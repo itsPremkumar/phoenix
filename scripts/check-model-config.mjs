@@ -513,6 +513,16 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
             `profile ${name}.${localId} cap ${operatorModel.max_output_tokens_cap} exceeds canonical ${canonical.max_output_tokens}`,
           );
         }
+        if (
+          typeof operatorModel.context_window_cap === "number" &&
+          operatorModel.context_window_cap > canonical.context_window
+        ) {
+          add(
+            "E_CAP_OVER_CAP",
+            PATHS.operator,
+            `profile ${name}.${localId} context cap ${operatorModel.context_window_cap} exceeds canonical ${canonical.context_window}`,
+          );
+        }
         for (const forbidden of ["context_window", "max_output_tokens"]) {
           if (Object.prototype.hasOwnProperty.call(operatorModel, forbidden)) {
             add("E_CAP_OVER_CAP", PATHS.operator, `profile ${name}.${localId} must not define authoritative ${forbidden}`);
@@ -546,7 +556,11 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
   const checkI10 = () => {
     const ledgerText = read(PATHS.ledger);
     if (ledgerText === null) {
-      log(`  [SKIP] ${PATHS.ledger} - ledger not present in this tree`);
+      add(
+        "E_PLUGIN_FORMAT",
+        PATHS.ledger,
+        "plugin-format ledger is missing; regenerate it with scripts/qa-plugin-format.ps1",
+      );
       return;
     }
     let ledger;

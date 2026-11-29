@@ -207,6 +207,20 @@ test("I8 negative control: cap over canonical and alias/id collision", (t) => {
   assert.ok(hasCode(gate(aliasRoot), "E_ALIAS_COLLISION"));
 });
 
+test("I8 negative control: context_window_cap over canonical context_window", (t) => {
+  const root = fixture(t);
+  replaceIn(
+    root,
+    PATHS.operator,
+    "max_output_tokens_cap = 512",
+    "max_output_tokens_cap = 512\ncontext_window_cap = 999999",
+  );
+  assert.ok(
+    hasCode(gate(root), "E_CAP_OVER_CAP"),
+    "an operator context_window_cap above the canonical context_window must fail I8",
+  );
+});
+
 test("I9 negative control: prices in operator config and families in generated pricing", (t) => {
   const root = fixture(t);
   replaceIn(root, PATHS.operator, "[defaults.budget]", "input_per_million = 0.15\n\n[defaults.budget]");
@@ -226,6 +240,16 @@ test("I10 negative control: unexplained removal in the plugin-format ledger", (t
   ledger.summary.removed_items = ledger.removed.length;
   fs.writeFileSync(file, stableStringify(ledger));
   assert.ok(hasCode(gate(root), "E_PLUGIN_FORMAT"));
+});
+
+test("I10 negative control: missing plugin-format ledger fails instead of skipping", (t) => {
+  const root = fixture(t);
+  fs.rmSync(path.join(root, PATHS.ledger));
+  const result = gate(root);
+  assert.ok(
+    hasCode(result, "E_PLUGIN_FORMAT"),
+    "a missing plugin-format ledger must be an error, not a skipped check",
+  );
 });
 
 test("the gate CLI exits 1 with an error code on a failing tree", (t) => {
@@ -250,7 +274,9 @@ test("the strict TOML parser rejects duplicate keys and reads arrays/tables", ()
 
 test("the spec registry is complete: every code declares at least one engine", () => {
   assert.equal(SPEC.schema_version, 1);
-  assert.equal(SPEC.codes.length, 30);
+  // The original 30 codes are retained; E_ALIAS_COLLISION and
+  // E_ENV_TEMPLATE_PARITY were emitted but unregistered and are now governed.
+  assert.equal(SPEC.codes.length, 32);
   const byCode = new Map();
   for (const rule of SPEC.codes) {
     assert.ok(typeof rule.code === "string" && rule.code, "registry code must be a non-empty string");
@@ -276,6 +302,47 @@ test("the spec registry is complete: every code declares at least one engine", (
     assert.ok(SPEC.patterns[token], `registry is missing patterns.${token}`);
   }
   assert.ok(byCode.has("E_PRICE_KEY_COLLISION"));
+});
+
+test("the spec registry covers every emitted code with matching engine ownership", () => {
+  const jsSource = fs.readFileSync(path.join(REPO_ROOT, "scripts/check-model-config.mjs"), "utf8");
+  const rustSource = fs.readFileSync(
+    path.join(REPO_ROOT, "crates/contracts/phoenix-model-config/src/validate.rs"),
+    "utf8",
+  );
+  // Read emitters from the source of each engine: `add()`/`code:` call sites in
+  // the JS gate, string literals in the Rust validator's production section
+  // (including codes passed to check_reference). Test-only code is excluded.
+  const emitted = {
+    js: new Set([
+      ...[...jsSource.matchAll(/add\(\s*"(E_[A-Z_]+)"/g)].map((match) => match[1]),
+      ...[...jsSource.matchAll(/code:\s*"(E_[A-Z_]+)"/g)].map((match) => match[1]),
+    ]),
+    rust: new Set(
+      [...rustSource.split("#[cfg(test)]")[0].matchAll(/"(E_[A-Z_]+)"/g)].map((match) => match[1]),
+    ),
+  };
+  for (const [engine, codes] of Object.entries(emitted)) {
+    for (const code of codes) {
+      const rule = SPEC.codes.find((entry) => entry.code === code);
+      assert.ok(rule, `${engine} emits ${code}, which is absent from the spec registry`);
+      assert.ok(
+        rule.engines.includes(engine),
+        `${code} is emitted by ${engine} but declares only [${rule.engines.join(", ")}]`,
+      );
+    }
+  }
+  for (const rule of SPEC.codes) {
+    const actual = Object.entries(emitted)
+      .filter(([, codes]) => codes.has(rule.code))
+      .map(([engine]) => engine)
+      .sort();
+    assert.deepEqual(
+      actual,
+      [...rule.engines].sort(),
+      `${rule.code} engine coverage drifted from the spec registry`,
+    );
+  }
 });
 
 test("the spec accepts a leading-digit env name: 302AI_API_KEY", (t) => {

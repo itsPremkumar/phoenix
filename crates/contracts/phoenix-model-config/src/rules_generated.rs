@@ -1,6 +1,6 @@
 //! GENERATED FILE - DO NOT EDIT.
 //! Produced by scripts/generate-model-rules.mjs from
-//! config/spec/model-config-invariants.json (SHA-256: c95cabc968e2dbfb20f4ade6de1703792dea7d65f49f9d71eb07c04a3ccaa5e8).
+//! config/spec/model-config-invariants.json (SHA-256: 7364cc18a4f71a6910fcbd178e0fce735a205f74aaee72631006f610b8c2c257).
 //! Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
 pub const ENV_NAME_PATTERN: &str = "^[A-Z0-9][A-Z0-9_]*$";
@@ -87,6 +87,13 @@ pub static CODES: &[RuleCode] = &[
         message: "duplicate canonical model id",
     },
     RuleCode {
+        code: "E_ALIAS_COLLISION",
+        invariant: "I1",
+        engines: &["js", "rust"],
+        severity: "error",
+        message: "alias collides with a canonical id or provider id",
+    },
+    RuleCode {
         code: "E_COUNT_MISMATCH",
         invariant: "I1",
         engines: &["js"],
@@ -120,6 +127,13 @@ pub static CODES: &[RuleCode] = &[
         engines: &["js", "rust"],
         severity: "error",
         message: "secret-looking value in tracked config",
+    },
+    RuleCode {
+        code: "E_ENV_TEMPLATE_PARITY",
+        invariant: "I5",
+        engines: &["js"],
+        severity: "error",
+        message: "active env keys differ between .env.example and config/secrets.example.env",
     },
     RuleCode {
         code: "E_HASH_MISMATCH",
