@@ -97,7 +97,7 @@ jobs:
           node scripts/generate-model-rules.mjs --check
           node --test tests/qa-gates/model-config.test.mjs
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # pinned from mutable @v4 on 2026-03-11; update deliberately
         with:
           # Pinned from config/versions.json; the assertion above proves
           # package.json agrees. No install here.

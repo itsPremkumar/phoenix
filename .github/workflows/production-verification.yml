@@ -48,7 +48,7 @@ jobs:
         # are pending proof of identical coverage before either is consolidated;
         # do not remove this check in the meantime.
         run: node scripts/generate-model-config.mjs --check
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # pinned from mutable @v4 on 2026-03-11; update deliberately
         with:
           version: ${{ steps.versions.outputs.pnpm }}
           package_json_file: frontend/package.json
@@ -152,7 +152,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.versions.outputs.node }}
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # pinned from mutable @v4 on 2026-03-11; update deliberately
         with:
           version: ${{ steps.versions.outputs.pnpm }}
           package_json_file: frontend/package.json

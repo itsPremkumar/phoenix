@@ -225,8 +225,10 @@ fn extract_zip(bytes: &[u8], target_dir: &Path) -> Result<PathBuf, SetupError> {
         let mut entry = archive
             .by_index(index)
             .map_err(|error| SetupError::ArchiveLayout(error.to_string()))?;
-        let name = entry.name().to_owned();
-        let file_name = name.rsplit('/').next().unwrap_or(&name);
+        let name = entry
+            .name()
+            .map_err(|error| SetupError::ArchiveLayout(error.to_string()))?;
+        let file_name = name.rsplit('/').next().unwrap_or(name.as_ref());
         let is_binary = file_name == "obscura.exe" || file_name == "obscura";
         if !entry.is_file() || !is_binary {
             continue;
@@ -586,8 +588,10 @@ fn extract_named_zip(bytes: &[u8], target_dir: &Path, stem: &str) -> Result<Path
         let mut entry = archive
             .by_index(index)
             .map_err(|error| SetupError::ArchiveLayout(error.to_string()))?;
-        let name = entry.name().to_owned();
-        let file_name = name.rsplit('/').next().unwrap_or(&name).to_owned();
+        let name = entry
+            .name()
+            .map_err(|error| SetupError::ArchiveLayout(error.to_string()))?;
+        let file_name = name.rsplit('/').next().unwrap_or(name.as_ref()).to_owned();
         if !entry.is_file() || !wanted.contains(&file_name) {
             continue;
         }

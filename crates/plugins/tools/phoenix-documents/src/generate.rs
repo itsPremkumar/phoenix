@@ -200,8 +200,8 @@ fn write_docx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
 
     let file = std::fs::File::create(path).map_err(|error| GenerateError::Io(error.to_string()))?;
     let mut archive = zip::ZipWriter::new(file);
-    let options: zip::write::FileOptions<()> =
-        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
 
     let mut write = |name: &str, body: &str| -> Result<(), GenerateError> {
         archive

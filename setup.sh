@@ -28,7 +28,7 @@ require_tool() {
 }
 
 step "Checking prerequisites"
-require_tool cargo "Install Rust: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+require_tool cargo "Install Rust: download rustup-init from https://rustup.rs, verify its SHA-256 against the checksum shown there, then run it - or use your platform package manager"
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
   require_tool node "Install Node.js 24+ from https://nodejs.org/"
   if ! command -v pnpm >/dev/null 2>&1; then

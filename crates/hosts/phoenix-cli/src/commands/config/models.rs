@@ -1674,6 +1674,26 @@ mod tests {
     }
 
     #[test]
+    fn validate_json_reports_secret_in_provider_display_name() {
+        // The Node projection does not drop fields before the Rust validator
+        // sees them. A credential-shaped provider display_name must be caught
+        // by the same E_ENV_VALUE rule the direct Rust path applies.
+        let catalog: Catalog = serde_json::from_str(&FIXTURE.replace(
+            "\"wire_protocol\": \"openai_compatible\"",
+            "\"wire_protocol\": \"openai_compatible\", \
+             \"display_name\": \"sk-EXAMPLE-DO-NOT-USE-0123456789abcdef\"",
+        ))
+        .expect("fixture with provider display_name must deserialize");
+        let (models, providers, operator) =
+            authority_configs(&catalog).expect("fixture must retype into the typed contracts");
+        let issues = validate_all(&models, &providers, &operator);
+        assert!(
+            issues.iter().any(|issue| issue.code == "E_ENV_VALUE"),
+            "the Rust validator must see every projected field; got {issues:?}"
+        );
+    }
+
+    #[test]
     fn validate_json_rows_have_code_severity_message_path_and_line() {
         let mut catalog = fixture();
         catalog.models[0].provider = "nowhere".into();

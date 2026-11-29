@@ -108,6 +108,102 @@
             });
         }
 
+        // Mermaid builds its SVG from user-supplied diagram source, so the
+        // returned markup is untrusted. Clean it locally before inserting it:
+        // no external sanitizer is available in this offline app. Active
+        // elements, event handlers and javascript: URLs are stripped while
+        // ordinary shapes, text, markers and styles are left untouched.
+        function sanitizeSvg(svgMarkup) {
+            var doc = new DOMParser().parseFromString(svgMarkup, "image/svg+xml");
+            if (!doc || !doc.documentElement || doc.getElementsByTagName("parsererror").length) {
+                return null;
+            }
+
+            var root = doc.documentElement;
+            var blockedTags = {
+                script: true,
+                foreignobject: true,
+                iframe: true,
+                object: true,
+                embed: true,
+            };
+
+            function tagOf(el) {
+                return (el.localName || el.nodeName || "").toLowerCase();
+            }
+
+            function dangerousStyle(el) {
+                return tagOf(el) === "style" && /@import/i.test(el.textContent || "");
+            }
+
+            function cleanAttributes(el) {
+                // NamedNodeMap is live: snapshot names before removing any.
+                var names = [];
+                if (el.attributes) {
+                    for (var n = 0; n < el.attributes.length; n++) {
+                        names.push(el.attributes[n].name);
+                    }
+                }
+                for (var i = 0; i < names.length; i++) {
+                    var name = names[i];
+                    var lower = name.toLowerCase();
+                    var remove = /^on[a-z]/i.test(name);
+                    if (lower === "href" || lower === "xlink:href") {
+                        var url = (el.getAttribute(name) || "").replace(/\s+/g, "").toLowerCase();
+                        if (url.indexOf("javascript:") === 0) remove = true;
+                    }
+                    if (remove) el.removeAttribute(name);
+                }
+            }
+
+            if (blockedTags[tagOf(root)] || dangerousStyle(root)) return null;
+            cleanAttributes(root);
+
+            // Snapshot descendants too: getElementsByTagName is live and
+            // removing an ancestor also detaches its children.
+            var found = root.getElementsByTagName("*");
+            var elements = [];
+            for (var f = 0; f < found.length; f++) elements.push(found[f]);
+
+            for (var e = 0; e < elements.length; e++) {
+                var el = elements[e];
+                if (!el.parentNode) continue;
+                if (blockedTags[tagOf(el)] || dangerousStyle(el)) {
+                    el.parentNode.removeChild(el);
+                    continue;
+                }
+                cleanAttributes(el);
+            }
+
+            return root;
+        }
+
+        function insertSanitizedSvg(output, svgMarkup) {
+            var sanitized = sanitizeSvg(svgMarkup);
+            if (sanitized) {
+                try {
+                    output.replaceChildren(sanitized);
+                    return;
+                } catch (e) {
+                    // Fallback for engines that cannot adopt a foreign-document node:
+                    // reparse and import the sanitized markup as a DOM node, never
+                    // route it back through innerHTML.
+                    try {
+                        var parsed = new DOMParser().parseFromString(
+                            new XMLSerializer().serializeToString(sanitized), "image/svg+xml");
+                        output.replaceChildren(document.importNode(parsed.documentElement, true));
+                    } catch (fallbackError) {
+                        output.textContent = "Unable to safely render the diagram.";
+                    }
+                    return;
+                }
+            }
+            var errorEl = document.createElement("div");
+            errorEl.className = "mermaid-error";
+            errorEl.textContent = "Unable to safely render the diagram.";
+            output.replaceChildren(errorEl);
+        }
+
         function renderMermaid(mermaidCode) {
             document.getElementById("loadingIndicator").classList.add("hidden");
             var output = document.getElementById("mermaidOutput");
@@ -130,7 +226,7 @@
             output.innerHTML = "";
 
             mermaid.render(uid, code).then(function (result) {
-                output.innerHTML = result.svg;
+                insertSanitizedSvg(output, result.svg);
                 setTimeout(McpAppBridge.reportSize, 80);
             }).catch(function (err) {
                 // Remove any error artefacts mermaid injected (bomb-icon SVGs, etc.)
