@@ -391,6 +391,23 @@ fn check_schema_version(version: u32, path: &str, issues: &mut Vec<ConfigIssue>)
     }
 }
 
+/// Provider references in operator config may name a provider either by its
+/// exact id or by one of the aliases that provider declares in providers.toml.
+/// The JS bridge already resolves declared aliases; the Rust FK check must use
+/// the same lookup so a valid alias does not produce `E_FK_PROVIDER_MISSING`.
+/// Alias validity itself is checked separately by `validate_providers`, so this
+/// set only widens resolution to values the authority actually declares.
+fn provider_reference_keys(providers: &ProvidersConfig) -> BTreeSet<&str> {
+    let mut refs = BTreeSet::new();
+    for provider in &providers.providers {
+        refs.insert(provider.id.as_str());
+        for alias in &provider.aliases {
+            refs.insert(alias.as_str());
+        }
+    }
+    refs
+}
+
 fn check_reference(
     value: &str,
     profile_local: &BTreeSet<&str>,
@@ -713,6 +730,10 @@ pub fn validate_all(
         .iter()
         .map(|provider| provider.id.as_str())
         .collect();
+    // Operator-side provider FKs accept a declared provider alias as well as
+    // an exact id. Keep `provider_ids` exact for the model FK and alias
+    // collision checks, which must not be widened by this change.
+    let provider_refs = provider_reference_keys(providers);
     let canonical_ids: BTreeSet<&str> = models
         .models
         .iter()
@@ -865,7 +886,7 @@ pub fn validate_all(
                 ),
             }
             if let Some(provider) = cap.provider.as_deref() {
-                if !provider_ids.contains(provider) {
+                if !provider_refs.contains(provider) {
                     issue(
                         &mut issues,
                         "E_FK_PROVIDER_MISSING",
@@ -877,7 +898,7 @@ pub fn validate_all(
         }
     }
 
-    if !provider_ids.contains(operator.defaults.default_provider.as_str())
+    if !provider_refs.contains(operator.defaults.default_provider.as_str())
         && !operator.defaults.default_provider.trim().is_empty()
     {
         issue(
@@ -1256,6 +1277,67 @@ mod tests {
         assert!(
             !codes(&issues).contains(&"E_FK_MODEL_MISSING"),
             "alias-backed cap must resolve: {issues:?}"
+        );
+    }
+
+    /// Audit 01 regression: an operator cap may address a provider through a
+    /// declared provider alias (the JS bridge already accepts these). The Rust
+    /// FK check must consult provider aliases, not only exact provider ids, or
+    /// it emits `E_FK_PROVIDER_MISSING` for a valid config such as the tracked
+    /// `provider = "ollama"` cap (alias of provider `ollama-cloud`).
+    #[test]
+    fn accepts_provider_alias_in_operator_cap() {
+        let mut providers = minimal_providers();
+        // `openrouter` declares `ollama` as an alias, mirroring the tracked
+        // `ollama-cloud` / `ollama` relationship in config/providers.toml.
+        providers.providers[0].aliases.push("ollama".into());
+
+        let mut operator = minimal_operator();
+        operator.profiles.get_mut("default").unwrap().models.insert(
+            "local".into(),
+            serde_json::from_value(json!({
+                "canonical_id": "openai/gpt-4o-mini",
+                "provider": "ollama"
+            }))
+            .unwrap(),
+        );
+
+        let issues = validate_all(&minimal_models(), &providers, &operator);
+        assert!(
+            !codes(&issues).contains(&"E_FK_PROVIDER_MISSING"),
+            "declared provider alias must resolve in operator caps: {issues:?}"
+        );
+    }
+
+    /// Guard: alias-awareness must only widen resolution to aliases actually
+    /// declared by a provider, never to arbitrary provider strings.
+    #[test]
+    fn rejects_undeclared_provider_in_operator_cap() {
+        let mut operator = minimal_operator();
+        operator.profiles.get_mut("default").unwrap().models.insert(
+            "local".into(),
+            serde_json::from_value(json!({
+                "canonical_id": "openai/gpt-4o-mini",
+                "provider": "nowhere"
+            }))
+            .unwrap(),
+        );
+        let issues = validate_all(&minimal_models(), &minimal_providers(), &operator);
+        assert!(codes(&issues).contains(&"E_FK_PROVIDER_MISSING"));
+    }
+
+    /// A declared provider alias also resolves for the operator's
+    /// `default_provider`, which uses the same operator-side provider FK path.
+    #[test]
+    fn accepts_provider_alias_as_default_provider() {
+        let mut providers = minimal_providers();
+        providers.providers[0].aliases.push("ollama".into());
+        let mut operator = minimal_operator();
+        operator.defaults.default_provider = "ollama".into();
+        let issues = validate_all(&minimal_models(), &providers, &operator);
+        assert!(
+            !codes(&issues).contains(&"E_FK_PROVIDER_MISSING"),
+            "declared provider alias must resolve as default_provider: {issues:?}"
         );
     }
 
