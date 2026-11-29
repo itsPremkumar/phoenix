@@ -14,8 +14,12 @@ use thiserror::Error;
 
 use super::locator::{unix_millis, LocatorError, SourceSet, SourceStamp};
 
-/// Hard cap on each individual config file.
-pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+/// Hard cap on each individual config file. 16 MiB is an explicit value with
+/// >2x headroom over the tracked authorities named in audit 01
+/// (`config/models.toml` ~4.35 MB and `config/generated/model-catalog.json`
+/// ~6.5 MB). Reads at or below the cap are admitted; larger files remain
+/// fail-closed via `LoadError::TooLarge`. The watcher shares this constant.
+pub const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum LoadError {
@@ -33,7 +37,7 @@ pub enum LoadError {
         #[source]
         source: std::str::Utf8Error,
     },
-    #[error("{path} exceeds the 1 MiB config size cap")]
+    #[error("{path} exceeds the config size cap of {} bytes", MAX_CONFIG_BYTES)]
     TooLarge { path: PathBuf },
     #[error("cannot parse {path} as TOML: {source}")]
     Parse {
@@ -283,6 +287,64 @@ mod tests {
             read_source(&path),
             Err(LoadError::TooLarge { .. })
         ));
+    }
+
+    /// Audit 01 regression: the tracked authority is ~4.35 MB, which the old
+    /// 1 MiB bounded read rejected before any parsing could happen. The
+    /// loader's read path must admit the real file.
+    #[test]
+    fn tracked_models_authority_is_admitted_by_bounded_read() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/models.toml");
+        let on_disk_len = std::fs::metadata(&path)
+            .unwrap_or_else(|error| panic!("cannot stat {}: {error}", path.display()))
+            .len();
+        assert!(
+            on_disk_len > 1024 * 1024,
+            "precondition: authority must exceed the old 1 MiB cap"
+        );
+
+        let loaded = read_source(&path)
+            .unwrap_or_else(|error| panic!("bounded read rejected {}: {error}", path.display()));
+        assert_eq!(loaded.bytes.len() as u64, on_disk_len);
+        assert_eq!(loaded.stamp.len, on_disk_len);
+        assert_eq!(loaded.stamp.sha256, sha256_hex(&loaded.bytes));
+    }
+
+    /// The cap must leave documented headroom over both on-disk authorities
+    /// named in audit 01, not merely equal the larger one.
+    #[test]
+    fn size_cap_has_headroom_over_tracked_authorities() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (relative, label) in [
+            ("../../../config/models.toml", "models.toml"),
+            (
+                "../../../config/generated/model-catalog.json",
+                "model-catalog.json",
+            ),
+        ] {
+            let path = root.join(relative);
+            let len = std::fs::metadata(&path)
+                .unwrap_or_else(|error| panic!("cannot stat {}: {error}", path.display()))
+                .len();
+            assert!(
+                MAX_CONFIG_BYTES >= len.saturating_mul(2),
+                "cap {} must leave >=2x headroom over {label} ({} bytes)",
+                MAX_CONFIG_BYTES,
+                len
+            );
+        }
+    }
+
+    /// Boundary invariant: exactly at the cap is admitted; one byte above is
+    /// still rejected by `over_cap_read_is_rejected_without_loading_the_file`.
+    #[test]
+    fn payload_exactly_at_cap_is_admitted() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let path = temp.path().join("at-cap.toml");
+        let file = File::create(&path).expect("create file");
+        file.set_len(MAX_CONFIG_BYTES).expect("extend file");
+        let loaded = read_source(&path).expect("payload at the cap must be admitted");
+        assert_eq!(loaded.stamp.len, MAX_CONFIG_BYTES);
     }
 
     /// Audit 01 regression (real TOML path): a minimal authority-shaped
