@@ -119,6 +119,35 @@ This report was produced by a **read-only** comparison of live operator config a
 
 > Delete the inline live block (provider facts belong to config/providers.toml, not operator files). If openrouter must remain available, the config owner must add exactly one authoritative [[providers]] block; proposed below.
 
+## Advisory A — pricing case-collision groups (I6, 2 group(s), non-blocking)
+
+These model ids differ only by letter case but carry the generated pricing keys shown below. The gate reports them as an advisory (`E_PRICE_KEY_COLLISION`) and stays green until the operator signs off; enforcement can be turned on explicitly with `node scripts/check-model-config.mjs --enforce-price-collision`.
+
+| Colliding key | id | input | output | cache_read | cache_write |
+|---|---|---|---|---|---|
+| `moark/deepseek-v4-flash` | `moark/deepseek-v4-flash` | 0.15 | 0.3 | 0 | 0 |
+| `moark/deepseek-v4-flash` | `moark/DeepSeek-V4-Flash` | 0.5 | 0.5 | 0 | 0 |
+| `nano-gpt/moonshotai/kimi-k2-instruct` | `nano-gpt/moonshotai/kimi-k2-instruct` | 0.4 | 1.8 | 0.2 | 0 |
+| `nano-gpt/moonshotai/kimi-k2-instruct` | `nano-gpt/moonshotai/Kimi-K2-Instruct` | 0.4 | 1.8 | 0.2 | 0 |
+
+Deciding which casing (and which rates) is canonical is an operator decision over the upstream providers' own price pages; this generator deliberately does not choose.
+
+## Advisory B — NEEDS_ENDPOINT disabled providers (9 provider(s))
+
+These provider entries ship with `base_url = ""`, `enabled = false` and a `NEEDS_ENDPOINT` marker: the read-only sources behind the authority contain no authoritative base URL or env NAME for them. They are fail-closed — they cannot activate until an operator supplies the real endpoint in `config/providers.toml`. The repo never invents a URL.
+
+| provider id | enabled | reason from the authority |
+|---|---|---|
+| `aihubmix` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `azure-cognitive-services` | false | adapter recognises *.cognitiveservices.azure.com but has no fixed endpoint. |
+| `cohere` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `gitlab` | false | no LLM endpoint in the read-only sources (only a search API). |
+| `google-vertex-anthropic` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `merge-gateway` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `qvac` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `sap-ai-core` | false | no authoritative base_url or env NAME in the read-only sources. |
+| `watsonx` | false | no authoritative base_url or env NAME in the read-only sources. |
+
 ## Notes
 
 - Endpoint env check: all 9 names in .endpoints.env match config/endpoints.json (values compared but not printed).

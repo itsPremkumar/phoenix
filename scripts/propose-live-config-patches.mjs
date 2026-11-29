@@ -159,7 +159,7 @@ function deleteLinesDiff(text, indices, file) {
 }
 
 /* ------------------------------------------------------------------ report */
-function main() {
+async function main() {
   const runText = read(LIVE_RUN);
   const envText = read(LIVE_ENV);
   const modelsText = read(MODELS);
@@ -402,6 +402,35 @@ function main() {
     }
   }
 
+  /* Advisory A — I6 pricing case-collision groups (T9: operator decision,
+     never auto-resolved: choosing a rate is an operator sign-off, not a patch). */
+  const pricingArtifact = read('config/generated/model-pricing.json');
+  let caseCollisions = [];
+  if (pricingArtifact) {
+    try {
+      const authority = await import('./generate-model-config.mjs');
+      const artifacts = authority.computeArtifacts(ROOT, { reportWarnings: false });
+      caseCollisions = artifacts.caseCollisions ?? [];
+    } catch (error) {
+      notes.push(`Advisory A skipped: cannot recompute case collisions (${error.message}).`);
+    }
+  }
+
+  /* Advisory B — NEEDS_ENDPOINT disabled providers (T9: fail-closed by
+     design; the operator must supply the authoritative endpoint, the repo
+     never invents one). */
+  const providersLines = lines(providersText);
+  const needsEndpoint = [];
+  for (const b of providersDoc.array('providers')) {
+    const id = b.kv.get('id')?.value;
+    if (!id) continue;
+    const blockText = providersLines.slice(b.start, b.end).join('\n');
+    const marker = blockText.match(/^#\s*NEEDS_ENDPOINT:\s*(.+)$/m);
+    if (marker) {
+      needsEndpoint.push({ id, reason: marker[1].trim(), enabled: b.kv.get('enabled')?.value });
+    }
+  }
+
   /* ------------------------------------------------------------ write report */
   const liveProof = [LIVE_RUN, LIVE_ENV].map(rel => {
     const t = read(rel);
@@ -447,6 +476,38 @@ function main() {
     out.push(`> ${c.note}`);
     out.push('');
   });
+  out.push(`## Advisory A — pricing case-collision groups (I6, ${caseCollisions.length} group(s), non-blocking)`);
+  out.push('');
+  out.push('These model ids differ only by letter case but carry the generated pricing keys shown below. The gate reports them as an advisory (`E_PRICE_KEY_COLLISION`) and stays green until the operator signs off; enforcement can be turned on explicitly with `node scripts/check-model-config.mjs --enforce-price-collision`.');
+  out.push('');
+  if (!caseCollisions.length) {
+    out.push('No case-collision groups in the current authority.');
+  } else {
+    out.push('| Colliding key | id | input | output | cache_read | cache_write |');
+    out.push('|---|---|---|---|---|---|');
+    for (const group of caseCollisions) {
+      for (const entry of group.entries) {
+        out.push(`| \`${group.key}\` | \`${entry.id}\` | ${entry.rate?.input ?? '?'} | ${entry.rate?.output ?? '?'} | ${entry.rate?.cache_read ?? '?'} | ${entry.rate?.cache_write ?? '?'} |`);
+      }
+    }
+  }
+  out.push('');
+  out.push('Deciding which casing (and which rates) is canonical is an operator decision over the upstream providers\' own price pages; this generator deliberately does not choose.');
+  out.push('');
+  out.push(`## Advisory B — NEEDS_ENDPOINT disabled providers (${needsEndpoint.length} provider(s))`);
+  out.push('');
+  out.push('These provider entries ship with `base_url = ""`, `enabled = false` and a `NEEDS_ENDPOINT` marker: the read-only sources behind the authority contain no authoritative base URL or env NAME for them. They are fail-closed — they cannot activate until an operator supplies the real endpoint in `config/providers.toml`. The repo never invents a URL.');
+  out.push('');
+  if (!needsEndpoint.length) {
+    out.push('No NEEDS_ENDPOINT providers in the current authority.');
+  } else {
+    out.push('| provider id | enabled | reason from the authority |');
+    out.push('|---|---|---|');
+    for (const p of needsEndpoint) {
+      out.push(`| \`${p.id}\` | ${p.enabled} | ${p.reason} |`);
+    }
+  }
+  out.push('');
   out.push('## Notes');
   out.push('');
   for (const n of notes) out.push(`- ${n}`);
@@ -467,4 +528,7 @@ function main() {
   for (const c of conflicts) console.log(`  - ${c.title}`);
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
