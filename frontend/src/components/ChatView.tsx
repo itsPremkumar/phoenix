@@ -1374,6 +1374,13 @@ export default function ChatView({
 
   useEffect(() => {
     probeGateway();
+    // While the state is still unknown the UI renders "Connecting to
+    // Gateway…" in three surfaces (top bar, bell, vitals). A transient first
+    // failure (dev server or gateway still warming up) used to leave that
+    // unknown state up for a full 30 s interval; re-probe quickly until the
+    // first answer arrives.
+    const earlyId = window.setTimeout(probeGateway, 2_500);
+    const settleId = window.setTimeout(probeGateway, 8_000);
     const id = window.setInterval(probeGateway, 30_000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") probeGateway();
@@ -1382,6 +1389,8 @@ export default function ChatView({
     window.addEventListener("offline", probeGateway);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      window.clearTimeout(earlyId);
+      window.clearTimeout(settleId);
       window.clearInterval(id);
       window.removeEventListener("online", probeGateway);
       window.removeEventListener("offline", probeGateway);

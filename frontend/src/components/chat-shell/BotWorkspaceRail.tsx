@@ -608,7 +608,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                         <button
                           type="button"
                           onClick={(e) => toggleProjectExpand(row.projectId, e)}
-                          className="p-0.5 rounded text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
+                          className="inline-flex size-6 -m-2 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
                           title={
                             isExpanded
                               ? "Collapse project conversations"

@@ -295,7 +295,9 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
                 <span className="block truncate text-[11px] font-medium">{row.objective}</span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
                   <span className="font-mono">{row.id}</span>
-                  <span className={row.paused ? "text-amber-500" : "text-sky-500"}>{row.paused ? "paused" : row.status}</span>
+                  {/* status text is 10px — the -400 steps keep WCAG AA (4.5:1) on
+                      the dark board; the -500 originals measured 2.65:1 for sky */}
+                  <span className={row.paused ? "text-amber-400" : "text-sky-400"}>{row.paused ? "paused" : row.status}</span>
                   {row.topology && <span>{row.topology}</span>}
                   <span>{row.requestedConcurrency}</span>
                 </span>
