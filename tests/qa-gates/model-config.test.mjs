@@ -25,7 +25,8 @@ function fixture(t) {
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, "phoenix-model-config-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const rel of [PATHS.models, PATHS.providers, PATHS.operator, PATHS.ledger]) {
+  for (const rel of [PATHS.models, PATHS.providers, PATHS.operator, PATHS.ledger,
+    ".env.example", "config/secrets.example.env"]) {
     const target = path.join(root, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(REPO_ROOT, rel), target);
@@ -157,6 +158,17 @@ test("I5 negative control: literal secret in config and non-blank .env template"
   const envRoot = fixture(t);
   fs.writeFileSync(path.join(envRoot, ".env.example"), "OPENROUTER_API_KEY=sk-live-abc123def456\n");
   assert.ok(hasCode(gate(envRoot), "E_ENV_VALUE"));
+});
+
+test("I5 negative control: env template active-key parity (F-04)", (t) => {
+  const canonicalOnly = fixture(t);
+  appendTo(canonicalOnly, ".env.example", "NEWPROVIDER_API_KEY=\n");
+  const result = gate(canonicalOnly);
+  assert.ok(hasCode(result, "E_ENV_TEMPLATE_PARITY"), "a key only in .env.example must fail parity");
+
+  const mirrorOnly = fixture(t);
+  appendTo(mirrorOnly, "config/secrets.example.env", "LEGACY_API_KEY=\n");
+  assert.ok(hasCode(gate(mirrorOnly), "E_ENV_TEMPLATE_PARITY"), "a key only in the legacy template must fail parity");
 });
 
 test("I6 negative control: drifted generated artifact fails gate and --check CLI", (t) => {

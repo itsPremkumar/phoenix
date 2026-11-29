@@ -1,14 +1,14 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-format.ps1",
-    "generated_utc":  "2026-11-28T06:51:22.0521704Z",
+    "generated_utc":  "2026-11-29T03:10:07.2053288Z",
     "method":  "Source snapshot of PhoenixPlugin IDs, register_required_route/register_tool/register_service, health endpoints and ToolSpec names; cfg(test) code excluded; removals compared to the previous ledger and required to have a docs/PLUGIN_MIGRATIONS.md entry",
     "baseline":  "config/qa/plugin-format-ledger.json",
     "summary":  {
-                    "rust_files_scanned":  2213,
-                    "plugin_definitions":  85,
-                    "snapshot_items":  160,
-                    "baseline_items":  160,
+                    "rust_files_scanned":  2225,
+                    "plugin_definitions":  86,
+                    "snapshot_items":  162,
+                    "baseline_items":  162,
                     "removed_items":  0,
                     "failures":  0
                 },
@@ -186,6 +186,12 @@
                       "value":  "phoenix.concurrency.core",
                       "plugin":  "phoenix.concurrency.core",
                       "source":  "crates/platform/runtime/phoenix-utils/src/concurrency/plugin.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.config.models",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
                   },
                   {
                       "kind":  "plugin_id",
@@ -408,6 +414,12 @@
                       "value":  "phoenix.messages.service",
                       "plugin":  "phoenix.messages.core",
                       "source":  "crates/plugins/work/phoenix-messages/src/lib.rs"
+                  },
+                  {
+                      "kind":  "plugin_id",
+                      "value":  "phoenix.model-config",
+                      "plugin":  "phoenix.config.models",
+                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
                   },
                   {
                       "kind":  "plugin_id",
@@ -978,36 +990,6 @@
                       "value":  "workforce_roster_query",
                       "plugin":  "phoenix.workforce.core",
                       "source":  "crates/plugins/delegation/phoenix-workforce/src/lib.rs"
-                  },
-                  {
-                      "kind":  "plugin_id",
-                      "value":  "phoenix.config.models",
-                      "plugin":  "phoenix.config.models",
-                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
-                  },
-                  {
-                      "kind":  "service",
-                      "value":  "phoenix.model-config",
-                      "plugin":  "phoenix.config.models",
-                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
-                  },
-                  {
-                      "kind":  "route",
-                      "value":  "/api/config/models",
-                      "plugin":  "phoenix.config.models",
-                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
-                  },
-                  {
-                      "kind":  "route",
-                      "value":  "/api/config/models/reload",
-                      "plugin":  "phoenix.config.models",
-                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
-                  },
-                  {
-                      "kind":  "route",
-                      "value":  "/api/plugins/phoenix.config.models/v1",
-                      "plugin":  "phoenix.config.models",
-                      "source":  "crates/hosts/phoenix-host-composition/src/model_config_plugin.rs"
                   }
               ]
 }

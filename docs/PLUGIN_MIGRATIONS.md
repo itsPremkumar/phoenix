@@ -52,6 +52,26 @@ in `config/models.toml`; provider id, single base URL, single `api_key_env` name
 wire protocol stay in `config/providers.toml`. This note is additive: no live operator
 config is modified and no plugin surface is deleted.
 
+## Wave-2 model-config representation change (2026-11-29)
+
+The Wave-2 rewiring of `phoenix.config.models` (real axum router contribution,
+typed service key, host-mounted canonical aliases) moved the plugin's surface
+out of the ledger scanner's string-form patterns. No wire surface changed: the
+canonical GET/POST paths are still mounted by the CLI host, the namespace is
+still contributed at activation, and the service is still registered under the
+same name. The rows below document that representation change; equivalence is
+pinned by the contract tests in `crates/hosts/phoenix-host-composition/src/model_config_plugin.rs`
+(`routes_service_and_health_contract_do_not_drift`,
+`activate_registers_the_service_once_with_a_real_router`,
+`canonical_router_aliases_the_operator_paths`).
+
+| Removed item | Kind | Replacement / alias | Stage | Evidence |
+|---|---|---|---|---|
+| /api/config/models | route | still live: host-mounted canonical alias via `canonical_router` (phoenix-cli serve.rs) | S2 | contract test `canonical_router_aliases_the_operator_paths`; serve.rs merge site |
+| /api/config/models/reload | route | still live: host-mounted canonical alias via `canonical_router` (phoenix-cli serve.rs) | S2 | contract test `canonical_router_aliases_the_operator_paths`; serve.rs merge site |
+| /api/plugins/phoenix.config.models/v1 | route | still live: `register_route(ROUTE_NAMESPACE, router(...))` axum Router contribution at activation | S2 | contract test `activate_registers_the_service_once_with_a_real_router` asserts namespace + downcastable router |
+| phoenix.model-config | service | still live: `register_service_key(&MODEL_CONFIG_SERVICE, ...)` typed key, same name and handle type | S2 | contract test `activate_registers_the_service_once_with_a_real_router` asserts the key registered exactly once; `routes_service_and_health_contract_do_not_drift` pins the name |
+
 ## Mirror retirement notes (W3 / M1-M5)
 
 A mirror under `tests/cfg` is retired only through the M1-M5 triage emitted by
@@ -117,12 +137,14 @@ Two dispositions remain report-only by design in
 
 * **Unresolved registration sites** are recorded in
   `config/qa/registration-waivers.json` with dynamic-factory evidence, a
-  runtime smoke command and an expiry. The checker explicitly refuses to let a
-  waiver suppress the failure, so the unresolved count does not fall. The sites
-  are loops over caller-supplied `Arc<dyn PhoenixPlugin>` values, registry
-  packages, dynamic family bundles and two generic registration helpers; none
-  has a concrete type for a static scan to attribute. The `phoenix-cli` site
-  is outside the host-composition change scope.
+  runtime smoke command and an expiry. A complete, unexpired waiver is an
+  accepted governance decision (`83fd297d`): the site stays visible in the
+  report — the unresolved count does not fall — and stops blocking the gate;
+  expired, malformed or absent waivers keep blocking. The sites are loops over
+  caller-supplied `Arc<dyn PhoenixPlugin>` values, registry packages, dynamic
+  family bundles and two generic registration helpers; none has a concrete
+  type for a static scan to attribute. The `phoenix-cli` site is outside the
+  host-composition change scope.
 
 * **`phoenix.session.format`** was unwired and dormant (see
   `docs/SAFE_TO_REMOVE_ANALYSIS.md`, Tier 1). A triage packet exists at

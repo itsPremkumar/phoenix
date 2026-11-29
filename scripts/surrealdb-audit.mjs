@@ -89,7 +89,11 @@ const read = (path) => readFileSync(path, "utf8");
 const portable = (path) => relative(ROOT, path).replaceAll("\\", "/");
 
 export function inventory({ reference = false } = {}) {
-  const facadePath = "crates/platform/storage/phoenix-storage-surrealdb/src/compat/store.rs";
+  // The storage layer was split into a crate family: the Store facade lives in
+  // phoenix-storage-facade, the Surreal repositories in the *-repos members,
+  // the DDL in phoenix-storage-schema and the memory contract in
+  // phoenix-storage-contracts. All paths below address the current family.
+  const facadePath = "crates/platform/storage/phoenix-storage-facade/src/compat/store/mod.rs";
   const facade = rustFunctions(read(join(ROOT, facadePath)));
   const names = new Set(facade.map((row) => row.operation));
   const callers = new Map();
@@ -98,12 +102,12 @@ export function inventory({ reference = false } = {}) {
   for (const path of files(join(ROOT, "crates"), ".rs")) {
     const location = portable(path);
     const text = read(path);
-    if (!/^crates\/phoenix-storage-surrealdb\/src\/(contracts|records|compat)\//.test(location)) {
+    if (!/^crates\/platform\/storage\/phoenix-storage-facade\/src\/(contracts|records|compat)\//.test(location)) {
       for (const call of maskRust(text).matchAll(/\.\s*(\w+)\s*(?:::\s*<[^;{}]*?>\s*)?\(/g)) {
         if (names.has(call[1])) add(callers, call[1], `${location}:${text.slice(0, call.index).split("\n").length}`);
       }
     }
-    if (location.startsWith("crates/platform/storage/phoenix-storage-surrealdb/src/repositories/")) {
+    if (/^crates\/platform\/storage\/phoenix-storage-[^/]+\/src\/repositories\//.test(location)) {
       for (const row of rustFunctions(text)) add(native, row.operation, `${location}:${row.line}`);
     }
   }
@@ -116,11 +120,11 @@ export function inventory({ reference = false } = {}) {
     candidate_native_methods: native.get(row.operation) ?? [],
   }));
   const tables = new Map();
-  const schema = files(join(ROOT, "crates/platform/storage/phoenix-storage-surrealdb/src/schema"), ".rs").map(read).join("\n");
+  const schema = files(join(ROOT, "crates/platform/storage/phoenix-storage-schema/src/schema"), ".rs").map(read).join("\n");
   for (const match of schema.matchAll(/DEFINE\s+TABLE\s+(?:(?:IF\s+NOT\s+EXISTS|OVERWRITE)\s+)?(\w+)/g)) {
     tables.set(match[1], (tables.get(match[1]) ?? 0) + 1);
   }
-  const contract = read(join(ROOT, "crates/platform/storage/phoenix-storage-surrealdb/src/contracts/memory_repository.rs"));
+  const contract = read(join(ROOT, "crates/platform/storage/phoenix-storage-contracts/src/contracts/memory_repository.rs"));
   const macro = contract.split("memory_contract! {")[1] ?? "";
   const memoryNames = new Set([...macro.matchAll(/^\s*(\w+)\(&self/gm)].map((match) => match[1]));
   for (const row of rustFunctions(contract)) if (row.operation !== "scoped_to") memoryNames.add(row.operation);

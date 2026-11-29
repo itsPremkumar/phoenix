@@ -356,6 +356,35 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
         }
       }
     }
+    // Active (uncommented) key names must match across the canonical template
+    // and the legacy mirror (audit F-04): a name added to only one silently
+    // breaks tooling or operators that read the other.
+    const activeKeys = (rel) => {
+      const text = read(rel);
+      if (text === null) return null;
+      const names = new Set();
+      for (const physical of text.split(/\r?\n/)) {
+        const line = physical.trim();
+        if (!line || line.startsWith("#")) continue;
+        const assignment = line.match(/^([A-Z0-9_]+)=/);
+        if (assignment && ENV_NAME.test(assignment[1])) names.add(assignment[1]);
+      }
+      return names;
+    };
+    const canonicalKeys = activeKeys(".env.example");
+    const mirrorKeys = activeKeys("config/secrets.example.env");
+    if (canonicalKeys && mirrorKeys) {
+      for (const name of canonicalKeys) {
+        if (!mirrorKeys.has(name)) {
+          add("E_ENV_TEMPLATE_PARITY", "config/secrets.example.env", `legacy template is missing active key ${name} declared in .env.example`);
+        }
+      }
+      for (const name of mirrorKeys) {
+        if (!canonicalKeys.has(name)) {
+          add("E_ENV_TEMPLATE_PARITY", ".env.example", `canonical template is missing active key ${name} declared in config/secrets.example.env`);
+        }
+      }
+    }
   };
 
   /** I6 — manifest source hashes and byte-identical regeneration. */

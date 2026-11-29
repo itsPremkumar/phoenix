@@ -41,64 +41,16 @@ $implPattern     = '(?m)^impl[^\r\n]*\bPhoenixPlugin\s+for\s+(\w+)[^\r\n]*\{'
 $activatePattern = '(?m)async\s+fn\s+activate\s*\([^)]*\)[^{]*\{'
 $toolImplPattern = '(?ms)impl[^\r\n]*\bPhoenixTool\s+for\s+(\w+)[^\r\n]*\{(?<body>.*?)^\}'
 $stringPattern   = '"([^"]+)"'
-$testCodePattern = '(?ms)^#\s*\[cfg\(test\)\][^\r\n]*\r?\n(?:(?:pub\s+)?(?:async\s+)?(?:mod|impl|fn)\s+[^\r\n]*\{\r?\n)(?:(?!^\}).)*?^\}'
-$testCodeRegex   = [regex]::new($testCodePattern, [System.Text.RegularExpressions.RegexOptions]::Compiled)
+
+# Shared "production text" + balanced-block helpers: one definition for both
+# QA gates (see scripts/lib/qa-source-scan.ps1).
+. (Join-Path $PSScriptRoot 'lib/qa-source-scan.ps1')
 
 function Get-RelativePath([string]$full) {
     if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
         return $full.Substring($Root.Length + 1).Replace('\', '/')
     }
     return $full.Replace('\', '/')
-}
-
-function Get-ProductionText([string]$full) {
-    $raw = Get-Content -LiteralPath $full -Raw
-    if (-not $raw) { return '' }
-    return $testCodeRegex.Replace($raw, '')
-}
-
-function Get-BracedBlock([string]$text, [int]$openIndex) {
-    $depth = 0
-    for ($i = $openIndex; $i -lt $text.Length; $i++) {
-        $c = $text[$i]
-        if ($c -eq '"') {
-            $i++
-            while ($i -lt $text.Length) {
-                if ($text[$i] -eq '\') { $i += 2; continue }
-                if ($text[$i] -eq '"') { break }
-                $i++
-            }
-            continue
-        }
-        if ($c -eq '{') { $depth++ }
-        elseif ($c -eq '}') {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
-        }
-    }
-    return ''
-}
-
-function Get-ParenBlock([string]$text, [int]$openIndex) {
-    $depth = 0
-    for ($i = $openIndex; $i -lt $text.Length; $i++) {
-        $c = $text[$i]
-        if ($c -eq '"') {
-            $i++
-            while ($i -lt $text.Length) {
-                if ($text[$i] -eq '\') { $i += 2; continue }
-                if ($text[$i] -eq '"') { break }
-                $i++
-            }
-            continue
-        }
-        if ($c -eq '(') { $depth++ }
-        elseif ($c -eq ')') {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
-        }
-    }
-    return ''
 }
 
 function Resolve-Artifact([string]$expression, [hashtable]$constants) {
@@ -263,7 +215,9 @@ if (Test-Path -LiteralPath $Migrations) {
     foreach ($line in (Get-Content -LiteralPath $Migrations)) {
         if ($line -notmatch '^\s*\|') { continue }
         foreach ($cell in ($line -split '\|')) {
-            $cellValue = $cell.Trim()
+            # Markdown code spans in a cell are formatting, not part of the
+            # value: strip leading/trailing backticks before comparing.
+            $cellValue = $cell.Trim().Trim([char]0x60)
             if ($cellValue -and $cellValue -notmatch '^[-:]+$' -and $cellValue -ne 'Kind') {
                 $migrationCells += $cellValue
             }
@@ -276,7 +230,7 @@ if ($baselineProblem) { $failures += $baselineProblem }
 foreach ($item in $removed) {
     $found = @($migrationCells | Where-Object {
         $_ -ieq $item.value -or $_ -ieq "$($item.kind):$($item.value)" -or $_ -ieq $item.plugin -or
-        ($_ -split '\s*->\s*')[0] -ieq $item.value
+        (($_ -split '\s*->\s*')[0].Trim([char]0x60)) -ieq $item.value
     }).Count -gt 0
     if (-not $found) {
         $failures += "removed $($item.kind) '$($item.value)' has no migration entry in $(Get-RelativePath $Migrations)"

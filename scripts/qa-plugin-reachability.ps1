@@ -47,42 +47,9 @@ function Get-RelativePath([string]$full) {
     return $full.Substring($Root.Length + 1).Replace('\', '/')
 }
 
-# Remove `#[cfg(test)]`-gated modules/impls/functions. A plain file exclusion
-# is not enough: many plugin crates keep their only consumer in a unit test,
-# which must not count as production reachability. One compiled regex per file
-# (instead of a per-line PowerShell loop) keeps the whole scan CI-friendly.
-$testCodePattern = '(?ms)^#\s*\[cfg\(test\)\][^\r\n]*\r?\n(?:(?:pub\s+)?(?:async\s+)?(?:mod|impl|fn)\s+[^\r\n]*\{\r?\n)(?:(?!^\}).)*?^\}'
-$testCodeRegex = [regex]::new($testCodePattern, [System.Text.RegularExpressions.RegexOptions]::Compiled)
-
-function Get-ProductionText([string]$full) {
-    $raw = Get-Content -LiteralPath $full -Raw
-    if (-not $raw) { return '' }
-    return $testCodeRegex.Replace($raw, '')
-}
-
-# Return the text from an opening brace to its matching closing brace,
-# skipping over quoted strings so braces in format strings do not unbalance it.
-function Get-BracedBlock([string]$text, [int]$openIndex) {
-    $depth = 0
-    for ($i = $openIndex; $i -lt $text.Length; $i++) {
-        $c = $text[$i]
-        if ($c -eq '"') {
-            $i++
-            while ($i -lt $text.Length) {
-                if ($text[$i] -eq '\') { $i += 2; continue }
-                if ($text[$i] -eq '"') { break }
-                $i++
-            }
-            continue
-        }
-        if ($c -eq '{') { $depth++ }
-        elseif ($c -eq '}') {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
-        }
-    }
-    return ''
-}
+# Shared "production text" + balanced-block helpers: one definition for both
+# QA gates (see scripts/lib/qa-source-scan.ps1).
+. (Join-Path $PSScriptRoot 'lib/qa-source-scan.ps1')
 
 function Resolve-Artifact([string]$expression, [hashtable]$constants) {
     $value = $expression.Trim()
@@ -93,31 +60,6 @@ function Resolve-Artifact([string]$expression, [hashtable]$constants) {
         return $constants[$ident.Groups[1].Value]
     }
     return $null
-}
-
-# Return the text from an opening parenthesis to its matching close, so a
-# registration is resolved from its own arguments, not from unrelated code
-# that happens to sit nearby.
-function Get-ParenBlock([string]$text, [int]$openIndex) {
-    $depth = 0
-    for ($i = $openIndex; $i -lt $text.Length; $i++) {
-        $c = $text[$i]
-        if ($c -eq '"') {
-            $i++
-            while ($i -lt $text.Length) {
-                if ($text[$i] -eq '\') { $i += 2; continue }
-                if ($text[$i] -eq '"') { break }
-                $i++
-            }
-            continue
-        }
-        if ($c -eq '(') { $depth++ }
-        elseif ($c -eq ')') {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($openIndex, $i - $openIndex + 1) }
-        }
-    }
-    return ''
 }
 
 function Get-CratePrefix([string]$relativePath) {

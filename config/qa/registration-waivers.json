@@ -1,8 +1,8 @@
-﻿{
+{
   "schema_version": 1,
   "consumer": "scripts/qa-plugin-reachability.ps1",
-  "purpose": "Time-boxed, evidence-backed acceptance of unresolved plugin registration sites that the static reachability checker cannot resolve. All 12 sites reported by the PA-14 audit are accepted here with dynamic-factory evidence, a runtime smoke command and an expiry. A waiver is report-only: it records the accepted blind spot but never makes the gate pass.",
-  "policy": "Report-only triage. A waiver does not suppress a failing condition: unconsumed plugins and unresolved registration sites still fail scripts/qa-plugin-reachability.ps1 until they are wired to a consumer or removed through the DELETE GATE. An expired or malformed waiver is reported as expired/invalid and is never treated as active.",
+  "purpose": "Time-boxed, evidence-backed acceptance of unresolved plugin registration sites that the static reachability checker cannot resolve. All 12 sites reported by the PA-14 audit are accepted here with dynamic-factory evidence, a runtime smoke command and an expiry. Per the governance behavior introduced in 83fd297d, a complete and unexpired waiver is an accepted governance decision: the site stays visible in the report but stops blocking the gate. Expired, malformed or absent waivers keep blocking. Sites are pinned to path:line; they are renumbered whenever the host source shifts the same registration statements.",
+  "policy": "Report-only visibility, governance-decision blocking. An accepted waiver never removes the unresolved count from the report and never wires the site; it only records that a human accepted the static blind spot with evidence and an expiry. Unconsumed plugins still fail the gate regardless of waivers, and any unresolved site without a complete unexpired waiver still fails scripts/qa-plugin-reachability.ps1 until it is wired to a consumer or removed through the DELETE GATE.",
   "required_fields": [
     "site",
     "reason",
@@ -49,79 +49,79 @@
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:763",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:825",
       "reason": "The loop registers Arc<dyn PhoenixPlugin> values returned by a builtin family factory; the loop variable has no concrete type name in the call arguments, so the checker cannot resolve which family member is mounted.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:751-763: phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(middleware_registry.clone())? yields a Vec of boxed plugins, each registered through linked_plugins.register(plugin).",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:813-825: phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(middleware_registry.clone())? yields a Vec of boxed plugins, each registered through linked_plugins.register(plugin).",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0, server becomes healthy and /api/plugins lists the mounted middleware family.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1001",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1063",
       "reason": "The registered value is a DeclarativePlugin whose manifest is loaded from the on-disk registry package; both the manifest and its id are runtime data, not a statically named plugin type.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:995-1003: for (id, manifest, activation) in load_registry_packages() registers Arc::new(phoenix_plugins::DeclarativePlugin::new(manifest)).",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1057-1065: for (id, manifest, activation) in load_registry_packages() registers Arc::new(phoenix_plugins::DeclarativePlugin::new(manifest)).",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with registry packages present in PHOENIX_HOME and visible in the /api/plugins response.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1050",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1112",
       "reason": "The plugin is injected by the caller as a boxed trait object through build_tooling_with(extra_plugins); its concrete type is only known at the call site, so the registration loop cannot be resolved statically.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:512-516 and 985-1030: extra_plugins: Vec<Arc<dyn PhoenixPlugin>> is iterated and registered by id in the service-registry branch.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:519/546/570 declare extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> parameters; the service-registry branch chain at lib.rs:1104-1193 iterates and registers the caller-supplied values by id.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the service-type branch plugins present in /api/plugins.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1054",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1116",
       "reason": "Memory-family plugins are injected dynamically as boxed trait objects; the id prefix check at runtime cannot be re-expressed as a concrete type in the checker's argument window.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1005-1054: the else-if id.starts_with(\"phoenix.memory.\") branch registers the caller-supplied Arc<dyn PhoenixPlugin>.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1113-1118: the else-if id.starts_with(\"phoenix.memory.\") branch registers the caller-supplied Arc<dyn PhoenixPlugin>.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with phoenix.memory.* plugin statuses active in /api/plugins.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1057",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1119",
       "reason": "Focus-mode plugins are created in a loop from configured mode ids, so the registered boxed plugin has no concrete type name at this call site.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1055-1057: the id.starts_with(\"phoenix.bots.modes.\") branch registers the caller-supplied Arc<dyn PhoenixPlugin> from the dynamic bot-mode family.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1117-1121: the id.starts_with(\"phoenix.bots.modes.\") branch registers the caller-supplied Arc<dyn PhoenixPlugin> from the dynamic bot-mode family.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/verify-botmode-kanban.ps1 ; expected exit 0 and a kanban card created through the bound bot's focus mode.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1079",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1141",
       "reason": "Subagent extension plugins (preset/role/strategy/planner/executor/verifier/recovery/collector) are injected as boxed trait objects; the concrete extension type is chosen by the caller's id, not by the registration call.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1062-1079: the id-kind match branch adds SubagentExtensionRegistry::SERVICE to accessible_services and registers the caller-supplied Arc<dyn PhoenixPlugin>.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1136-1143: the id-kind match branch adds SubagentExtensionRegistry::SERVICE to accessible_services and registers the caller-supplied Arc<dyn PhoenixPlugin>.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the subagent extension registries resolvable at startup.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1114",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1176",
       "reason": "A plugin whose manifest requests routes.register is registered from a boxed trait object supplied by the caller; the route namespace is runtime data, so the checker cannot name the plugin type.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1107-1114: the requested_permissions.contains(\"routes.register\") branch registers the caller-supplied Arc<dyn PhoenixPlugin>.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1172-1178: the requested_permissions.contains(\"routes.register\") branch registers the caller-supplied Arc<dyn PhoenixPlugin>.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with the plugin route present in /api/plugins and responding without 404.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1193",
       "reason": "The declarative fallback registers a caller-supplied boxed plugin whose manifest is the only source of truth; there is no concrete type to attribute in the static scan.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1115-1131: the fallback branch extends grants from plugin.manifest().requested_permissions and registers the Arc<dyn PhoenixPlugin> from extra_plugins.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1179-1193: the fallback branch extends grants from plugin.manifest().requested_permissions and registers the Arc<dyn PhoenixPlugin> from extra_plugins.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0; an ungranted fallback surface fails composition with a visible mount error rather than being silently skipped.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1223",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1285",
       "reason": "Shared tool-family bundles are built from the configured tool families and the live ToolRegistry; the bundle type is a local host type with a runtime id, so add_shared_family_plugin cannot be attributed to one statically named plugin.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1145-1223 drives twelve (id, category, subcategory, family) tuples through shared_bundle_plugin(id, ..., &shared_tool_registry) and registers each returned bundle.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1200-1290 drives the (id, category, subcategory, family) tuples through shared_bundle_plugin(id, ..., &shared_tool_registry) and registers each returned bundle (call site at lib.rs:1285).",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with the configured tool families listed in /api/toolsets.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1635",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1697",
       "reason": "add_shared_family_plugin is a generic registration helper; the value is a host-local SharedToolBundlePlugin whose id and capabilities come from the runtime ToolRegistry, so there is no concrete definition id for the checker to resolve.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1627-1635: fn add_shared_family_plugin(..., plugin: SharedToolBundlePlugin) obtains manifest.id at runtime and calls plugins.register(Arc::new(plugin)).",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1689-1698: fn add_shared_family_plugin(..., plugin: SharedToolBundlePlugin) obtains manifest.id at runtime and calls plugins.register(Arc::new(plugin)).",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and non-empty tool family bundles in /api/toolsets.",
       "expires": "2027-06-30T00:00:00Z"
     },
     {
-      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1652",
+      "site": "crates/hosts/phoenix-host-composition/src/lib.rs:1714",
       "reason": "add_builtin_plugin is a generic helper over P: PhoenixPlugin; every caller passes a different concrete type, so the single register(Arc::new(plugin)) site has no statically attributable plugin id.",
-      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1638-1652: fn add_builtin_plugin<P> builds activation from P's runtime manifest and calls plugins.register(Arc::new(plugin)); callers at lines 654-938 pass many distinct plugin types.",
+      "dynamic_factory_evidence": "crates/hosts/phoenix-host-composition/src/lib.rs:1700-1716: fn add_builtin_plugin<P> builds activation from P's runtime manifest and calls plugins.register(Arc::new(plugin)); callers across build_tooling_with pass many distinct plugin types.",
       "runtime_smoke": "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and all builtin plugins listed as active in /api/plugins.",
       "expires": "2027-06-30T00:00:00Z"
     }
