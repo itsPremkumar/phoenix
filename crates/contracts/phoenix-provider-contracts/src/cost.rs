@@ -91,6 +91,19 @@ impl CostInput {
 pub struct CostMath;
 
 impl CostMath {
+    /// Single validity gate for untrusted cost values (audit R-03): finite
+    /// and non-negative. `phoenix_core::price_usage` applies the same rule;
+    /// the reported-cost wrappers delegate here so the two gates cannot
+    /// drift apart again.
+    #[must_use]
+    pub fn sanitize(value: f64) -> Option<f64> {
+        if value.is_finite() && value >= 0.0 {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
     /// One per-million rate applied to a token count.
     #[must_use]
     pub fn per_million(rate: f64, tokens: u64) -> f64 {
@@ -277,20 +290,40 @@ pub fn get_anthropic_cache_write_cost(
 /// (`cost`) is added on top of the upstream inference cost.
 #[must_use]
 pub fn reported_cost(raw_usage: &Value) -> Option<f64> {
+    // Untrusted provider JSON (audit R-03): a positive-only filter admits
+    // +inf, so every candidate passes the shared finite/non-negative gate.
     let credits = raw_usage
         .get("cost")
         .and_then(Value::as_f64)
+        .and_then(CostMath::sanitize)
         .filter(|cost| *cost > 0.0);
     if raw_usage.get("is_byok").and_then(Value::as_bool) == Some(true) {
         let upstream = raw_usage
             .get("cost_details")
             .and_then(|details| details.get("upstream_inference_cost"))
-            .and_then(Value::as_f64);
+            .and_then(Value::as_f64)
+            .and_then(CostMath::sanitize)
+            .filter(|upstream| *upstream > 0.0);
         return upstream
-            .filter(|upstream| *upstream > 0.0)
-            .map(|upstream| upstream + credits.unwrap_or(0.0));
+            .map(|upstream| upstream + credits.unwrap_or(0.0))
+            .and_then(CostMath::sanitize);
     }
     credits
+}
+
+/// A breakdown whose every component is a finite value; `serde_json` refuses
+/// to serialize NaN/Inf, so a non-finite component turns billing into a
+/// request failure (audit R-03).
+fn breakdown_is_finite(breakdown: &CostBreakdown) -> bool {
+    [
+        breakdown.input.as_f64(),
+        breakdown.output.as_f64(),
+        breakdown.cache_read.as_f64(),
+        breakdown.cache_write.as_f64(),
+        breakdown.total.as_f64(),
+    ]
+    .into_iter()
+    .all(f64::is_finite)
 }
 
 /// Scales an estimated breakdown to a reported total (or apportions it by
@@ -301,27 +334,45 @@ pub fn scale_to_reported_cost(
     tokens: &TokenCounts,
     reported: f64,
 ) -> CostBreakdown {
+    // A non-finite report must never poison the breakdown (audit R-03);
+    // keep the estimate unchanged instead of writing Inf/NaN components.
+    if CostMath::sanitize(reported).is_none() {
+        return breakdown;
+    }
     let estimated_total = breakdown.total.as_f64();
     if estimated_total > 0.0 {
         let scale = reported / estimated_total;
-        CostBreakdown {
+        if !scale.is_finite() {
+            return breakdown;
+        }
+        let scaled = CostBreakdown {
             input: (breakdown.input.as_f64() * scale).into(),
             output: (breakdown.output.as_f64() * scale).into(),
             cache_read: (breakdown.cache_read.as_f64() * scale).into(),
             cache_write: (breakdown.cache_write.as_f64() * scale).into(),
             total: reported.into(),
+        };
+        if breakdown_is_finite(&scaled) {
+            scaled
+        } else {
+            breakdown
         }
     } else {
         let total_tokens = tokens.total();
         #[allow(clippy::cast_precision_loss)]
         let total_tokens_f64 = total_tokens as f64;
         if total_tokens > 0 {
-            CostBreakdown {
+            let apportioned = CostBreakdown {
                 input: (reported * tokens.input as f64 / total_tokens_f64).into(),
                 output: (reported * tokens.output as f64 / total_tokens_f64).into(),
                 cache_read: (reported * tokens.cache_read as f64 / total_tokens_f64).into(),
                 cache_write: (reported * tokens.cache_write as f64 / total_tokens_f64).into(),
                 total: reported.into(),
+            };
+            if breakdown_is_finite(&apportioned) {
+                apportioned
+            } else {
+                breakdown
             }
         } else {
             CostBreakdown {
@@ -336,6 +387,50 @@ pub fn scale_to_reported_cost(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Audit R-03: non-finite reported costs must be rejected, never billed.
+    #[test]
+    fn reported_cost_rejects_non_finite_values() {
+        assert_eq!(reported_cost(&json!({ "cost": f64::INFINITY })), None);
+        assert_eq!(reported_cost(&json!({ "cost": -5.0 })), None);
+        assert_eq!(reported_cost(&json!({ "cost": 1.5 })), Some(1.5));
+        assert_eq!(
+            reported_cost(&json!({
+                "is_byok": true,
+                "cost": 0.5,
+                "cost_details": { "upstream_inference_cost": f64::INFINITY },
+            })),
+            None,
+            "a non-finite upstream cost must not bill"
+        );
+    }
+
+    /// Audit R-03: a scale that overflows (huge report against a tiny
+    /// estimate) must keep the estimate, not write Inf/NaN components that
+    /// serde_json refuses to serialize.
+    #[test]
+    fn scale_to_reported_cost_keeps_the_estimate_when_the_scale_is_not_finite() {
+        let breakdown = calculate_cost_values(
+            CostRates {
+                input: 1e-300,
+                output: 0.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            },
+            TokenCounts {
+                input: 1,
+                output: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            None,
+        );
+        let kept = scale_to_reported_cost(breakdown.clone(), &TokenCounts::default(), f64::MAX);
+        assert_eq!(kept, breakdown, "a non-finite scale keeps the estimate");
+
+        let kept = scale_to_reported_cost(breakdown.clone(), &TokenCounts::default(), f64::NAN);
+        assert_eq!(kept, breakdown, "a NaN report keeps the estimate");
+    }
 
     #[test]
     fn computes_per_million_cost() {

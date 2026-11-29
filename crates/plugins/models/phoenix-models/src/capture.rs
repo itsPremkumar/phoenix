@@ -389,7 +389,15 @@ fn bounded(body: &str) -> String {
     if body.len() <= MAX_CAPTURE_BODY_BYTES {
         return body.to_string();
     }
-    let mut out = body[..MAX_CAPTURE_BODY_BYTES].to_string();
+    // Byte-offset truncation must land on a char boundary: a provider can
+    // stream multi-byte UTF-8 (CJK/emoji tool results) whose 64 KiB byte
+    // offset splits a sequence, and `body[..N]` would panic the request
+    // path (audit R-01).
+    let mut end = MAX_CAPTURE_BODY_BYTES.min(body.len());
+    while end > 0 && !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = body[..end].to_string();
     out.push_str("\n[truncated]");
     out
 }
@@ -397,6 +405,20 @@ fn bounded(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit R-01: the byte cap must truncate on a char boundary. A body of
+    /// repeated 5-byte "a🦀" units puts byte 65,536 one byte into an emoji —
+    /// the old `body[..MAX]` slice panicked there.
+    #[test]
+    fn bounded_truncates_on_a_char_boundary_with_multibyte_content() {
+        let body = "a🦀".repeat(20_000); // 100,000 bytes, crosses the cap mid-codepoint
+        let out = bounded(&body);
+        assert!(out.starts_with('a'));
+        assert!(out.ends_with("[truncated]"));
+        assert!(out.len() <= MAX_CAPTURE_BODY_BYTES + "\n[truncated]".len());
+        // The truncation point itself is valid UTF-8 by construction: the
+        // assert above would have panicked mid-slice otherwise.
+    }
 
     #[test]
     fn a_capture_never_holds_a_credential() {

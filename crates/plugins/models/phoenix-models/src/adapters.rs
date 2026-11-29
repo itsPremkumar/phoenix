@@ -275,19 +275,12 @@ impl ProviderAdapter {
         if path.starts_with("/v1/") && base.ends_with("/v1") {
             base = base.trim_end_matches("/v1");
         }
-        match self.inner.kind {
-            ProviderKind::Gemini
-                if !self.inner.api_key.is_empty()
-                    && !self
-                        .inner
-                        .headers
-                        .keys()
-                        .any(|name| name.eq_ignore_ascii_case("x-goog-api-key")) =>
-            {
-                format!("{}{}?key={}", base, path, self.inner.api_key.expose())
-            }
-            _ => format!("{}{}", base, path),
-        }
+        // Credentials never go in URLs (audit Z-01): query strings leak into
+        // proxy logs, error messages and captured events. The Gemini key
+        // rides in the `x-goog-api-key` header instead — see `request_builder`
+        // and `get_builder`, which also cover callers that pass a pre-set
+        // header so an operator-configured key always wins.
+        format!("{}{}", base, path)
     }
 
     fn completion_path(&self) -> &str {
@@ -330,7 +323,17 @@ impl ProviderAdapter {
                     );
                 }
             }
-            ProviderKind::Gemini => {  }
+            ProviderKind::Gemini => {
+                if !self.inner.api_key.is_empty()
+                    && !self
+                        .inner
+                        .headers
+                        .keys()
+                        .any(|name| name.eq_ignore_ascii_case("x-goog-api-key"))
+                {
+                    rb = rb.header("x-goog-api-key", self.inner.api_key.expose());
+                }
+            }
         }
         for (k, v) in &self.inner.headers {
             rb = rb.header(k, v);
@@ -341,6 +344,18 @@ impl ProviderAdapter {
     fn get_builder(&self, path: &str) -> reqwest::RequestBuilder {
         let url = self.endpoint(path);
         let mut rb = self.inner.client.request(reqwest::Method::GET, &url);
+        // Same credential rule as `request_builder`: Gemini auth rides in the
+        // header, never in the URL query (audit Z-01).
+        if self.inner.kind == ProviderKind::Gemini
+            && !self.inner.api_key.is_empty()
+            && !self
+                .inner
+                .headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("x-goog-api-key"))
+        {
+            rb = rb.header("x-goog-api-key", self.inner.api_key.expose());
+        }
         for (k, v) in &self.inner.headers {
             rb = rb.header(k, v);
         }

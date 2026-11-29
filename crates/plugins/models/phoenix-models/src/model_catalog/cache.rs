@@ -109,7 +109,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     pub fn get(&self, scope: &str) -> Option<T> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.scope.as_deref() == Some(scope) {
             return state
                 .snapshot
@@ -140,7 +140,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     pub fn clear(&self, scope: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.scope.as_deref() != Some(scope) {
             return;
         }
@@ -161,7 +161,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
             return cached;
         }
         let gate = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let coalesced = state
                 .pending
                 .clone()
@@ -197,7 +197,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         };
         let result = self.drive_refresh(scope, &opts, previous, generation).await;
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state
                 .pending
                 .as_ref()
@@ -214,7 +214,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
     }
 
     fn is_current(&self, scope: &str, generation: u64, opts: &RefreshOptions) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.scope.as_deref() == Some(scope)
             && state.generation == generation
             && opts.is_current.as_ref().is_none_or(|check| check())
@@ -281,7 +281,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         if !self.is_current(scope, generation, opts) {
             return None;
         }
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state
             .snapshot
             .as_ref()
@@ -290,7 +290,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
 
     fn store_snapshot(&self, scope: &str, snapshot: &Snapshot<T>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.scope.as_deref() != Some(scope) {
                 return;
             }
@@ -348,7 +348,7 @@ impl<T: Clone + Send + Sync + 'static> Drop for SettleOnDrop<'_, T> {
             return;
         }
         {
-            let mut state = self.cache.state.lock().unwrap();
+            let mut state = self.cache.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state
                 .pending
                 .as_ref()

@@ -299,6 +299,14 @@ pub enum VoiceError {
     ChainFailed(String),
     #[error("the text is longer than the {MAX_SPEECH_CHARS}-character limit")]
     TextTooLong,
+    /// Fail closed (production-ready plan T7): an empty model must never be
+    /// sent upstream — the catalog was unavailable and no operator override
+    /// applies, so the request is refused instead of letting the server pick
+    /// an unknown default.
+    #[error("the {engine} engine has no model configured (voice catalog unavailable and no operator override); the request is refused rather than sent upstream with an empty model")]
+    MissingModel { engine: String },
+    #[error("the {engine} engine has no voice configured (voice catalog unavailable and no operator override); the request is refused rather than sent upstream with an empty voice")]
+    MissingVoice { engine: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +420,13 @@ impl Transcriber for OpenAiTranscriber {
             .and_then(|value| value.to_str())
             .unwrap_or("audio")
             .to_string();
+
+        // Fail closed: an empty model must never reach the upstream API.
+        if config.model.trim().is_empty() {
+            return Err(VoiceError::MissingModel {
+                engine: config.engine.as_str().into(),
+            });
+        }
 
         let part = reqwest::multipart::Part::bytes(bytes)
             .file_name(file_name)
@@ -606,6 +621,17 @@ impl Synthesizer for OpenAiSynthesizer {
         if text.chars().count() > MAX_SPEECH_CHARS {
             return Err(VoiceError::TextTooLong);
         }
+        // Fail closed: empty model/voice must never be sent upstream (T7).
+        if config.model.trim().is_empty() {
+            return Err(VoiceError::MissingModel {
+                engine: config.engine.as_str().into(),
+            });
+        }
+        if config.voice.trim().is_empty() {
+            return Err(VoiceError::MissingVoice {
+                engine: config.engine.as_str().into(),
+            });
+        }
         let mut body = serde_json::json!({
             "model": config.model,
             "input": text,
@@ -669,6 +695,13 @@ impl Transcriber for LocalWhisperTranscriber {
     }
 
     async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
+        // Fail closed: an empty model must never be passed as a bare default
+        // to the local binary either.
+        if config.model.trim().is_empty() {
+            return Err(VoiceError::MissingModel {
+                engine: config.engine.as_str().into(),
+            });
+        }
         let mut command = tokio::process::Command::new(&self.program);
         command.arg(audio);
         if !config.model.is_empty() {
@@ -910,6 +943,77 @@ mod tests {
             .await
             .expect_err("an unconfigured voicebox must not guess a host");
         assert!(matches!(error, VoiceError::NotConfigured));
+    }
+
+    /// T7 fail-closed boundary: an empty STT model is refused before any
+    /// upstream call (no model-less multipart request, no spawned whisper).
+    #[tokio::test]
+    async fn an_empty_stt_model_is_refused_before_any_upstream_call() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let audio = dir.path().join("audio.wav");
+        std::fs::write(&audio, b"x").expect("write fixture");
+
+        let openai = OpenAiTranscriber::new();
+        let config = SttConfig {
+            engine: SttEngine::OpenAiCompatible,
+            // Loopback-only URL: even if the guard were missing, nothing
+            // leaves the machine.
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: String::new(),
+            ..SttConfig::default()
+        };
+        let error = openai
+            .transcribe(&audio, &config)
+            .await
+            .expect_err("an empty model must fail closed");
+        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+
+        let local = LocalWhisperTranscriber::new();
+        let config = SttConfig {
+            engine: SttEngine::LocalWhisper,
+            base_url: String::new(),
+            model: "   ".into(),
+            ..SttConfig::default()
+        };
+        let error = local
+            .transcribe(&audio, &config)
+            .await
+            .expect_err("a blank model must fail closed");
+        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+    }
+
+    /// T7 fail-closed boundary: an empty TTS model or voice is refused before
+    /// any upstream call instead of serialising empty strings into the body.
+    #[tokio::test]
+    async fn an_empty_tts_model_or_voice_is_refused_before_any_upstream_call() {
+        let synthesizer = OpenAiSynthesizer::new();
+        let output = std::env::temp_dir().join("phoenix-voice-t7-guard-test.mp3");
+
+        let config = TtsConfig {
+            engine: TtsEngine::OpenAiCompatible,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: String::new(),
+            voice: "alloy".into(),
+            ..TtsConfig::default()
+        };
+        let error = synthesizer
+            .synthesize("hello", &output, &config)
+            .await
+            .expect_err("an empty model must fail closed");
+        assert!(matches!(error, VoiceError::MissingModel { .. }), "{error:?}");
+
+        let config = TtsConfig {
+            engine: TtsEngine::OpenAiCompatible,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "tts-1".into(),
+            voice: String::new(),
+            ..TtsConfig::default()
+        };
+        let error = synthesizer
+            .synthesize("hello", &output, &config)
+            .await
+            .expect_err("an empty voice must fail closed");
+        assert!(matches!(error, VoiceError::MissingVoice { .. }), "{error:?}");
     }
 
     #[tokio::test]
