@@ -31,8 +31,17 @@ Two things are **yours to do**; neither installer can guess them:
 1. **Provider credentials** — copy `.env.example` to `.env` and fill in the key
    for the provider you use. OpenRouter is the default (`OPENROUTER_API_KEY`).
    Every name and its canonical provider live in `config/providers.toml`.
-2. **Operator model choices** — `config/models.toml` is the runtime model
-   authority; `config/operator/models.example.toml` shows the operator overrides.
+2. **Model choices** — one file: `%APPDATA%\phoenix\operator.toml`
+   (installed by setup from `config/operator/models.example.toml`). Set your
+   `default_model` there by alias (`chat`) or canonical id
+   (`openrouter/nvidia/nemotron-3.5-lightning:free`); the running service
+   picks up edits in ~1s. Inspect what it resolved with
+   `phoenix config models explain <id-or-alias>` and `phoenix config models status`.
+
+`config/models.toml` + `config/providers.toml` are the shipped, machine-scale
+authorities (8,874 models / 232 providers); you never need to edit them for
+normal use — the operator file points into them, and secret values stay in
+`.env`. See `docs/ARCHITECTURE.md` §2–§3 for the full authority map.
 
 ## Prerequisites
 

@@ -17,6 +17,11 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+// `Check` and `record` are inherited from the parent module
+// (`commands::config`); the former copies were identical mirrors and
+// importing them keeps the reporter style in exactly one place.
+use super::{Check, record};
+
 use anyhow::{Context, Result};
 use phoenix_model_config::rules_generated::CODES;
 use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, PriceTier, ProvidersConfig};
@@ -47,28 +52,8 @@ const MODELS_FILE: &str = "config/models.toml";
 const PROVIDERS_FILE: &str = "config/providers.toml";
 const OPERATOR_FILE: &str = "config/operator/models.example.toml";
 
-enum Check {
-    Pass(String),
-    Fail(String),
-    Skip(String),
-}
-
 /// Mirrors `commands::config::record` so output stays in the existing reporter
 /// style without importing private helpers across modules.
-fn record(label: &str, result: Check, counts: &mut (usize, usize, usize)) {
-    let (tag, detail) = match &result {
-        Check::Pass(detail) => ("PASS", detail),
-        Check::Fail(detail) => ("FAIL", detail),
-        Check::Skip(detail) => ("SKIP", detail),
-    };
-    println!("  [{tag}] {label} — {detail}");
-    match result {
-        Check::Pass(_) => counts.0 += 1,
-        Check::Fail(_) => counts.1 += 1,
-        Check::Skip(_) => counts.2 += 1,
-    }
-}
-
 pub fn run(args: ConfigModelsArgs) -> Result<i32> {
     match args.command {
         ConfigModelsSubcommand::List(args) => list(args),

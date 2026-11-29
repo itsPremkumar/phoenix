@@ -2,7 +2,9 @@
 
 **Goal:** finish the agent dreaming loop so a dream's proposals can actually change the agent's memory, and make every advertised control real.
 
-**Approach chosen:** approval gate (operator decides when a proposal is applied). Applied writes go through `BlockStore::edit` with `Actor::Operator`, which already snapshots the previous value as a revision — giving rollback for free. Auto-apply was rejected: a plausible-sounding wrong lesson would silently become trusted memory.
+**Approach chosen:** approval gate (operator decides when a proposal is applied). Applied writes go through `BlockStore::edit` with `Actor::Operator`, which already snapshots the previous value as a revision — giving rollback for free.
+
+**Amendment (same day, user request):** the loop is now fully automated by default. `DreamSettings.auto_apply` makes accepted proposals apply immediately, while still going through `BlockStore::edit` (revision snapshot, limits and read-only checks). `PHOENIX_DREAM_AUTO_APPLY=0` restores the approval gate. The grounded review pass still filters proposals before they are applied.
 
 **Scope:** all gaps found in the prior audit.
 

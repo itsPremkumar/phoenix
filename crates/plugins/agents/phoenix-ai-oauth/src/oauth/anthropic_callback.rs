@@ -1,5 +1,6 @@
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
+use super::http_util::CallbackShared;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -17,22 +18,6 @@ pub struct CallbackCode {
 
 #[allow(clippy::option_option)]
 #[derive(Default, Debug)]
-struct CallbackShared {
-    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if slot.is_none() {
-            *slot = Some(result);
-            drop(slot);
-            self.notify.notify_one();
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct AnthropicCallbackServer {
     shared: Arc<CallbackShared>,

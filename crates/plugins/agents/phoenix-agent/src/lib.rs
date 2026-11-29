@@ -3654,8 +3654,10 @@ impl AgentRunner {
 
         let max = settings.max_proposals.max(1);
         let mut recorded = 0usize;
+        let mut applied = 0usize;
+        let mut apply_failure: Option<String> = None;
         for (draft, evidence) in accepted.iter().take(max) {
-            service
+            let proposal = service
                 .dreaming()
                 .propose_with_evidence(
                     owner,
@@ -3670,17 +3672,54 @@ impl AgentRunner {
                 )
                 .await?;
             recorded += 1;
+            if settings.auto_apply {
+                match service
+                    .dreaming()
+                    .decide(
+                        owner,
+                        scope,
+                        &proposal.proposal_id,
+                        phoenix_memory::letta::ProposalState::Applied,
+                    )
+                    .await
+                {
+                    Ok(()) => applied += 1,
+                    Err(error) => {
+                        tracing::warn!(%error, label = %draft.label, "could not apply a dream proposal");
+                        apply_failure = Some(format!("{}: {error}", draft.label));
+                        break;
+                    }
+                }
+            }
         }
 
-        let state = if recorded == 0 {
-            phoenix_memory::letta::DreamState::Nothing
+        let (state, summary) = if settings.auto_apply {
+            if let Some(reason) = apply_failure {
+                (
+                    phoenix_memory::letta::DreamState::Failed,
+                    format!("{applied} of {recorded} proposals applied; {reason}"),
+                )
+            } else if recorded == 0 {
+                (
+                    phoenix_memory::letta::DreamState::Nothing,
+                    "nothing worth keeping".to_string(),
+                )
+            } else {
+                (
+                    phoenix_memory::letta::DreamState::Applied,
+                    format!("{applied} proposals applied"),
+                )
+            }
+        } else if recorded == 0 {
+            (
+                phoenix_memory::letta::DreamState::Nothing,
+                "nothing worth keeping".to_string(),
+            )
         } else {
-            phoenix_memory::letta::DreamState::Proposed
-        };
-        let summary = if recorded == 0 {
-            "nothing worth keeping".to_string()
-        } else {
-            format!("{recorded} proposals")
+            (
+                phoenix_memory::letta::DreamState::Proposed,
+                format!("{recorded} proposals"),
+            )
         };
         service
             .dreaming()

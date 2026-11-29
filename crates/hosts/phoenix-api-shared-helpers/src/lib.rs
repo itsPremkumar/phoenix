@@ -3,6 +3,9 @@
 
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 
+// resolve_owner is intentionally NOT defined here: the glob re-export
+// of phoenix-api-kernel below carries the canonical implementation
+// (which itself delegates to phoenix-agent::runs_surface).
 pub use phoenix_api_kernel::*;
 
 pub mod parity_helpers;
@@ -48,18 +51,7 @@ pub fn parse_goal_task_ids(raw_goal_id: &str, raw_task_id: &str) -> Result<(Goal
     Ok((goal_id, task_id))
 }
 
-pub async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String> {
-    if principal.can_own_resources() {
-        return Some(principal.id.to_string());
-    }
-    match state.auth.identity().list_users().await {
-        Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
-        Ok(users) if users.is_empty() && !state.auth.is_enabled() => {
-            Some(memory_owner_for_principal(principal))
-        }
-        _ => None,
-    }
-}
+
 
 #[cfg(test)]
 mod parity_reexport_contract_tests {

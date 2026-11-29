@@ -4,6 +4,10 @@
 pub(crate) use phoenix_storage_surrealdb::memory_substrate::within_window;
 
 use serde::{Deserialize, Serialize};
+// Canonical types live in phoenix-storage-contracts::memory_substrate
+// (re-exported by phoenix-storage-surrealdb); the former copies were
+// identical and are re-exported so call sites are unchanged.
+pub(crate) use phoenix_storage_surrealdb::memory_substrate::{RecallOrder, SortKey};
 
 use crate::storage_backend::memory_substrate::{
     RecallHit as EngineRecallHit, RecallOrder as SubstrateRecallOrder,
@@ -53,15 +57,6 @@ impl RecallWeights {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum RecallOrder {
-    #[default]
-    Relevance,
-    Recency,
-    Salience,
-    SuccessRatio,
-    Coverage,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallQuery {
     #[serde(default)]
@@ -286,14 +281,6 @@ pub struct RecallHit {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct SortKey {
-    pub at: Option<String>,
-    pub salience: f32,
-    pub success_ratio: f32,
-    pub score: f32,
-    pub covers_to: Option<String>,
-}
-
 pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let primary = match order {

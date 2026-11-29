@@ -244,3 +244,21 @@ pub(crate) mod http_test_util {
 
     use tokio::io::AsyncWriteExt as _;
 }
+
+// Shared settle-once state for the OAuth callback servers (codex and
+// anthropic used byte-identical copies; both now hold this type).
+pub(crate) struct CallbackShared {
+    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
+    notify: tokio::sync::Notify,
+}
+
+impl CallbackShared {
+    pub(crate) async fn settle(&self, result: Option<CallbackCode>) {
+        let mut slot = self.result.lock().await;
+        if slot.is_none() {
+            *slot = Some(result);
+            drop(slot);
+            self.notify.notify_one();
+        }
+    }
+}

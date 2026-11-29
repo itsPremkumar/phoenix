@@ -246,6 +246,7 @@ The previously identified gaps were closed in a follow-up change:
 |---|---|
 | `decide` did not write to memory | ✅ `DreamStore::apply_proposal` merges the lesson via `BlockStore::edit` as `Actor::Operator`, keeping a revision snapshot; rejected proposals cannot be applied |
 | `/dreams/start` only wrote a `running` row | ✅ spawns a real background dream; accepts optional transcript lines |
+| Manual approval gate | ✅ now fully automated by default: accepted proposals are applied immediately (`auto_apply`), with revision snapshots for rollback; `PHOENIX_DREAM_AUTO_APPLY=0` restores the gate |
 | Compaction trigger not wired | ✅ compaction point calls `maybe_dream(..., Compaction)` |
 | `review_before_apply` was dead config | ✅ second LLM pass accepts only grounded proposals with a verbatim transcript quote |
 | No evidence/citations | ✅ `DreamProposal.evidence` and `reviewed`, persisted with `#[serde(default)]` |

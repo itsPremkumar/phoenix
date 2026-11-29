@@ -13,6 +13,32 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::capability_ledger::{
+
+// Byte-identical helpers live canonically in phoenix-api-kernel::Extras;
+// the free fns below keep every call site unchanged while delegating.
+pub fn require_state(
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    allowed: &[&str],
+) -> Result<(), axum::response::Response> {
+    phoenix_api_kernel::Extras::require_state(record, allowed)
+}
+
+pub fn required_str(body: &serde_json::Value, field: &str) -> Result<String, axum::response::Response> {
+    phoenix_api_kernel::Extras::required_str(body, field)
+}
+
+pub async fn mutate_with_state<F>(
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::capability_ledger::CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    next_state: Option<&str>,
+    apply: F,
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, axum::response::Response>
+where
+    F: FnMut(&mut serde_json::Value) -> Result<(), axum::response::Response>,
+{
+    phoenix_api_kernel::Extras::mutate_with_state(ledger, collection, id, next_state, apply).await
+}
     CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
 };
 use serde_json::{json, Value};
@@ -92,52 +118,6 @@ pub async fn load(
         .ok_or_else(|| not_found(format!("{collection} `{id}`")))
 }
 
-pub fn require_state(record: &LedgerRecord, allowed: &[&str]) -> Result<(), Response> {
-    if allowed.iter().any(|state| *state == record.state) {
-        Ok(())
-    } else {
-        Err(conflict(format!(
-            "`{}` is in state `{}`; this operation requires one of: {}",
-            record.record_id,
-            record.state,
-            allowed.join(", ")
-        )))
-    }
-}
-
-pub async fn mutate_with_state<F>(
-    ledger: &Arc<dyn CapabilityLedger>,
-    collection: &str,
-    id: &str,
-    next_state: Option<&str>,
-    mut apply: F,
-) -> Result<LedgerRecord, Response>
-where
-    F: FnMut(&mut Value) -> Result<(), Response>,
-{
-    for attempt in 0..2 {
-        let record = load(ledger, collection, id).await?;
-        let mut body = record.body.clone();
-        apply(&mut body)?;
-        let state = next_state.unwrap_or(&record.state).to_owned();
-        match ledger
-            .put(collection, id, &state, body, Some(record.version))
-            .await
-        {
-            Ok(updated) => return Ok(updated),
-            Err(PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 =>
-            {
-                continue;
-            }
-            Err(error) => return Err(map_error(error)),
-        }
-    }
-    Err(conflict(format!(
-        "`{id}` changed while it was being updated; retry the request"
-    )))
-}
-
 pub async fn mutate<F>(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -189,15 +169,6 @@ pub async fn journal(
         .record_event(collection, id, kind, body)
         .await
         .map_err(map_error)
-}
-
-pub fn required_str(body: &Value, field: &str) -> Result<String, Response> {
-    match body.get(field).and_then(Value::as_str) {
-        Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
-        _ => Err(bad(format!(
-            "`{field}` is required and must be a non-empty string"
-        ))),
-    }
 }
 
 // ---------------------------------------------------------------------------

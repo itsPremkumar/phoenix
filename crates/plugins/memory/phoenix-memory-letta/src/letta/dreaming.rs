@@ -48,6 +48,28 @@ pub struct DreamSettings {
     /// live agent model. Set with PHOENIX_DREAM_MODEL.
     #[serde(default)]
     pub dream_model: Option<String>,
+    /// Apply accepted proposals to memory blocks immediately, without an
+    /// operator decision. Set PHOENIX_DREAM_AUTO_APPLY=0 to restore the
+    /// approval gate.
+    #[serde(default = "default_auto_apply")]
+    pub auto_apply: bool,
+}
+
+/// Parse the auto-apply override. Anything other than an explicit false-like
+/// value keeps the fully automated default.
+pub fn auto_apply_from_env(value: Option<&str>) -> bool {
+    value
+        .map(|value| {
+            !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
+        .unwrap_or(true)
+}
+
+fn default_auto_apply() -> bool {
+    auto_apply_from_env(std::env::var("PHOENIX_DREAM_AUTO_APPLY").ok().as_deref())
 }
 
 impl Default for DreamSettings {
@@ -64,6 +86,7 @@ impl Default for DreamSettings {
                 .ok()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty()),
+            auto_apply: default_auto_apply(),
         }
     }
 }
@@ -632,5 +655,15 @@ mod tests {
     fn a_counter_round_trips_through_its_value() {
         let counter = DreamCounter::from_steps(7);
         assert_eq!(counter.steps(), 7);
+    }
+
+    #[test]
+    fn auto_apply_is_on_unless_explicitly_disabled() {
+        assert!(auto_apply_from_env(None));
+        assert!(auto_apply_from_env(Some("1")));
+        assert!(!auto_apply_from_env(Some("false")));
+        assert!(!auto_apply_from_env(Some(" OFF ")));
+        assert!(!auto_apply_from_env(Some("no")));
+        assert!(!auto_apply_from_env(Some("0")));
     }
 }
