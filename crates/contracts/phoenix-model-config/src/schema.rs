@@ -164,6 +164,12 @@ pub struct ProviderEntry {
     pub auth_type: AuthType,
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// Additional environment variable NAMES (never values) referenced by a
+    /// templated `base_url`, e.g. `CLOUDFLARE_ACCOUNT_ID` in
+    /// `https://.../${CLOUDFLARE_ACCOUNT_ID}/...`. Mirrors `extra_env` in the
+    /// tracked `config/providers.toml` authority.
+    #[serde(default)]
+    pub extra_env: Vec<String>,
     #[serde(default)]
     pub models_url: Option<String>,
     #[serde(default)]
@@ -178,6 +184,12 @@ pub struct ProvidersConfig {
     pub schema_version: u32,
     #[serde(default)]
     pub providers: Vec<ProviderEntry>,
+    /// Environment variable NAMES intentionally shared by more than one
+    /// provider; each value is the exact list of provider ids that use the
+    /// name (invariant I3). Mirrors the top-level `[shared_env]` table in the
+    /// tracked `config/providers.toml` authority.
+    #[serde(default)]
+    pub shared_env: BTreeMap<String, Vec<String>>,
 }
 
 /// Spending/latency limits. These are operator policy, not model facts.
@@ -424,5 +436,48 @@ mod tests {
             "cost_per_million": { "input": 1.0 }
         }));
         assert!(result.is_err(), "operator config must never carry prices");
+    }
+
+    /// Audit 01 regression: the tracked authority `config/providers.toml`
+    /// legitimately declares per-provider `extra_env` lists and a top-level
+    /// `[shared_env]` map. `deny_unknown_fields` must not reject those keys.
+    /// Serde is format-agnostic, so this exercises the same typed parse path
+    /// the TOML loader uses (the serde_json fixture mirrors the TOML shape).
+    #[test]
+    fn providers_config_parses_authority_extra_env_and_shared_env() {
+        let parsed = serde_json::from_value::<ProvidersConfig>(json!({
+            "schema_version": 1,
+            "providers": [{
+                "id": "cloudflare-workers-ai",
+                "display_name": "Cloudflare Workers AI",
+                "api": "openai-compatible",
+                "wire_protocol": "openai_compatible",
+                "base_url": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+                "api_key_env": "CLOUDFLARE_API_KEY",
+                "auth_type": "api_key",
+                "aliases": [],
+                "extra_env": ["CLOUDFLARE_ACCOUNT_ID"],
+                "enabled": true
+            }],
+            "shared_env": {
+                "CLOUDFLARE_API_KEY": ["cloudflare-ai-gateway", "cloudflare-workers-ai"]
+            }
+        }));
+
+        let providers = parsed.expect("the tracked authority shape must parse through the typed schema");
+        assert_eq!(
+            providers.providers[0].extra_env,
+            vec!["CLOUDFLARE_ACCOUNT_ID"]
+        );
+        assert_eq!(
+            providers.shared_env["CLOUDFLARE_API_KEY"],
+            vec!["cloudflare-ai-gateway", "cloudflare-workers-ai"]
+        );
+        let value = serde_json::to_value(&providers).unwrap();
+        assert_eq!(value["providers"][0]["extra_env"][0], "CLOUDFLARE_ACCOUNT_ID");
+        assert_eq!(
+            value["shared_env"]["CLOUDFLARE_API_KEY"][1],
+            "cloudflare-workers-ai"
+        );
     }
 }

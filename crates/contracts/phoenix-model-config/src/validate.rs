@@ -1141,6 +1141,26 @@ mod tests {
         assert!(codes(&validate_operator(&operator)).contains(&"E_PROFILE_UNDEFINED"));
     }
 
+    /// The typed authority env fields must survive validation without being
+    /// misread as substring-pricing rules or secret values.
+    #[test]
+    fn authority_extra_env_and_shared_env_validate_without_false_positives() {
+        let mut providers = minimal_providers();
+        providers.providers[0].extra_env = vec!["CLOUDFLARE_ACCOUNT_ID".into()];
+        providers.shared_env.insert(
+            "CLOUDFLARE_API_KEY".into(),
+            vec!["cloudflare-ai-gateway".into(), "openrouter".into()],
+        );
+
+        let issues = validate_providers(&providers);
+        assert!(
+            issues.is_empty(),
+            "typed authority env fields must not create issues: {issues:?}"
+        );
+        assert!(!is_pricing_rule_key("extra_env"));
+        assert!(!is_pricing_rule_key("shared_env"));
+    }
+
     #[test]
     fn env_name_regex_helper_matches_generated_pattern() {
         // Exercised directly because config holds names, never values. The

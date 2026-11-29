@@ -284,4 +284,67 @@ mod tests {
             Err(LoadError::TooLarge { .. })
         ));
     }
+
+    /// Audit 01 regression (real TOML path): a minimal authority-shaped
+    /// fixture with `extra_env` and `[shared_env]` must parse through the
+    /// typed `ProvidersConfig` parser used by `load_from`.
+    const AUTHORITY_SHAPED_TOML: &str = r#"
+schema_version = 1
+
+[[providers]]
+id = "cloudflare-workers-ai"
+display_name = "Cloudflare Workers AI"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1"
+api_key_env = "CLOUDFLARE_API_KEY"
+auth_type = "api_key"
+aliases = []
+extra_env = ["CLOUDFLARE_ACCOUNT_ID"]
+enabled = true
+
+[shared_env]
+CLOUDFLARE_API_KEY = ["cloudflare-ai-gateway", "cloudflare-workers-ai"]
+"#;
+
+    #[test]
+    fn typed_providers_config_parses_authority_extra_env_and_shared_env() {
+        let providers: ProvidersConfig = toml::from_str(AUTHORITY_SHAPED_TOML)
+            .expect("authority-shaped TOML must parse through the typed parser");
+        assert_eq!(
+            providers.providers[0].extra_env,
+            vec!["CLOUDFLARE_ACCOUNT_ID"]
+        );
+        assert_eq!(
+            providers.shared_env["CLOUDFLARE_API_KEY"],
+            vec!["cloudflare-ai-gateway", "cloudflare-workers-ai"]
+        );
+        let value = serde_json::to_value(&providers).unwrap();
+        assert_eq!(value["providers"][0]["extra_env"][0], "CLOUDFLARE_ACCOUNT_ID");
+        assert_eq!(
+            value["shared_env"]["CLOUDFLARE_API_KEY"][1],
+            "cloudflare-workers-ai"
+        );
+    }
+
+    /// End-to-end proof of the audit 01 claim: the real tracked authority must
+    /// be accepted by the same typed `ProvidersConfig` parser `load_from` uses.
+    #[test]
+    fn typed_parser_accepts_the_tracked_provider_authority() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/providers.toml");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let providers: ProvidersConfig = toml::from_str(&text)
+            .unwrap_or_else(|error| panic!("typed parser rejected {}: {error}", path.display()));
+
+        assert_eq!(providers.schema_version, 1);
+        assert!(providers.providers.iter().any(|provider| {
+            provider.id == "cloudflare-workers-ai"
+                && provider.extra_env == ["CLOUDFLARE_ACCOUNT_ID"]
+        }));
+        assert_eq!(
+            providers.shared_env["CLOUDFLARE_API_KEY"],
+            ["cloudflare-ai-gateway", "cloudflare-workers-ai"]
+        );
+    }
 }
