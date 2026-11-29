@@ -14,12 +14,12 @@
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use phoenix_model_config::rules_generated::CODES;
-use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, ProvidersConfig};
+use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, PriceTier, ProvidersConfig};
 use phoenix_model_config::validate::{validate_all, ConfigIssue};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -167,7 +167,7 @@ fn validate(args: ConfigModelsValidateArgs) -> Result<i32> {
     // Additive surface: `--json` switches to the pure Rust validator; all
     // legacy flags and output shapes are unchanged.
     if args.json {
-        return validate_with_rust();
+        return validate_with_rust(args.file.as_deref());
     }
     println!("Phoenix model configuration validation");
     let mut counts = (0usize, 0usize, 0usize);
@@ -225,6 +225,7 @@ struct Cost {
     output: f64,
     cache_read: f64,
     cache_write: f64,
+    tiers: Vec<PriceTier>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -239,21 +240,27 @@ struct ModelFact {
     max_output_tokens: u64,
     enabled: bool,
     cost_per_million: Cost,
-    #[allow(dead_code)]
+    /// Every `[[models.capabilities]]` block, in authority order. All of them
+    /// are merged into the typed Capabilities object (not just the first).
     capabilities: Vec<BTreeMap<String, String>>,
-    #[allow(dead_code)]
     tags: Vec<String>,
+    tiers: Vec<PriceTier>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 struct ProviderFact {
     id: String,
+    display_name: String,
+    api: String,
     base_url: String,
     api_key_env: Option<String>,
+    auth_type: Option<String>,
     aliases: Vec<String>,
-    #[allow(dead_code)]
     wire_protocol: Option<String>,
+    models_url: Option<String>,
+    timeout_ms: Option<u64>,
+    enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -262,6 +269,8 @@ struct LocalModel {
     canonical_id: String,
     provider: Option<String>,
     max_output_tokens_cap: Option<u64>,
+    context_window_cap: Option<u64>,
+    tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -277,8 +286,11 @@ struct OperatorProfile {
 #[serde(default)]
 struct OperatorDefaultsFact {
     default_provider: String,
+    timeout_ms: Option<u64>,
+    max_retries: Option<u32>,
     retry_base_delay_ms: Option<u64>,
     retry_max_delay_ms: Option<u64>,
+    budget: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -297,9 +309,37 @@ struct ProviderLines {
     api_key_env: Option<usize>,
 }
 
+fn default_schema_version() -> u32 {
+    1
+}
+
+/// Real `schema_version` of each authority, carried from the projection so the
+/// validator can enforce it instead of seeing a hardcoded `1`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default)]
+struct SchemaVersions {
+    #[serde(default = "default_schema_version")]
+    models: u32,
+    #[serde(default = "default_schema_version")]
+    providers: u32,
+    #[serde(default = "default_schema_version")]
+    operator: u32,
+}
+
+impl Default for SchemaVersions {
+    fn default() -> Self {
+        Self {
+            models: 1,
+            providers: 1,
+            operator: 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 struct Catalog {
+    schema_versions: SchemaVersions,
     models: Vec<ModelFact>,
     aliases: BTreeMap<String, String>,
     providers: Vec<ProviderFact>,
@@ -330,9 +370,26 @@ const full = (rel) => path.join(root, rel);
 const read = (rel) => fs.readFileSync(full(rel), "utf8");
 const exists = (rel) => fs.existsSync(full(rel));
 
-const modelsText = read(PATHS.models);
-const providersText = read(PATHS.providers);
-const operatorText = exists(PATHS.operator) ? read(PATHS.operator) : "";
+// An explicit `--file` replaces the authority whose SHAPE it has, regardless
+// of filename: `[[providers]]`, `[defaults]`/`[profiles.*]` (operator), or
+// `[[models]]`/`[aliases]`. The remaining authorities come from discovery so
+// cross-file checks keep their context. An unrecognised shape fails closed.
+const override = process.argv[4] ? path.resolve(process.cwd(), process.argv[4]) : null;
+const overrideText = override ? fs.readFileSync(override, "utf8") : null;
+const candidate = overrideText ? parseToml(overrideText, "candidate") : null;
+const candidateKind = !candidate ? null
+  : Array.isArray(candidate.providers) ? "providers"
+  : (candidate.defaults && typeof candidate.defaults === "object") ||
+    (candidate.profiles && typeof candidate.profiles === "object") ? "operator"
+  : Array.isArray(candidate.models) || candidate.aliases ? "models"
+  : "unknown";
+if (override && candidateKind === "unknown") {
+  throw new Error("--file candidate has no models, providers or operator shape");
+}
+const modelsText = candidateKind === "models" ? overrideText : read(PATHS.models);
+const providersText = candidateKind === "providers" ? overrideText : read(PATHS.providers);
+const operatorText = candidateKind === "operator"
+  ? overrideText : (exists(PATHS.operator) ? read(PATHS.operator) : "");
 // `list`/`show` only need the authorities; `status`/`doctor` also need the
 // generated-cache and manifest checks, which are the expensive part.
 const light = process.argv[3] === "light";
@@ -392,6 +449,10 @@ for (const [name, profile] of Object.entries(operator.profiles ?? {})) {
       provider: typeof model.provider === "string" ? model.provider : null,
       max_output_tokens_cap: typeof model.max_output_tokens_cap === "number"
         ? model.max_output_tokens_cap : null,
+      context_window_cap: typeof model.context_window_cap === "number"
+        ? model.context_window_cap : null,
+      tags: Array.isArray(model.tags)
+        ? model.tags.filter((tag) => typeof tag === "string") : [],
     };
   }
   profiles[name] = {
@@ -457,6 +518,11 @@ if (!light && exists(PATHS.manifest)) {
 }
 
 process.stdout.write(JSON.stringify({
+  schema_versions: {
+    models: typeof models.schema_version === "number" ? models.schema_version : 1,
+    providers: typeof providers.schema_version === "number" ? providers.schema_version : 1,
+    operator: typeof operator.schema_version === "number" ? operator.schema_version : 1,
+  },
   models: models.models ?? [],
   aliases: models.aliases ?? {},
   providers: providers.providers ?? [],
@@ -465,10 +531,16 @@ process.stdout.write(JSON.stringify({
   defaults: {
     default_provider: typeof operator.defaults?.default_provider === "string"
       ? operator.defaults.default_provider : "",
+    timeout_ms: typeof operator.defaults?.timeout_ms === "number"
+      ? operator.defaults.timeout_ms : null,
+    max_retries: typeof operator.defaults?.max_retries === "number"
+      ? operator.defaults.max_retries : null,
     retry_base_delay_ms: typeof operator.defaults?.retry_base_delay_ms === "number"
       ? operator.defaults.retry_base_delay_ms : null,
     retry_max_delay_ms: typeof operator.defaults?.retry_max_delay_ms === "number"
       ? operator.defaults.retry_max_delay_ms : null,
+    budget: operator.defaults?.budget && typeof operator.defaults.budget === "object"
+      ? operator.defaults.budget : null,
   },
   env_names: envNames,
   template_env_names: [...templateNames].sort(),
@@ -483,17 +555,28 @@ process.stdout.write(JSON.stringify({
 
 /// `light` skips generated-artifact hashing for read-only commands.
 fn load_catalog(light: bool) -> Result<Catalog> {
+    load_catalog_with_file(light, None)
+}
+
+/// Same projection as `load_catalog`, with an optional explicit authority file
+/// supplied by `--file`. No second TOML parser and no new config file reads.
+fn load_catalog_with_file(light: bool, file: Option<&Path>) -> Result<Catalog> {
     let generator = script_path(GENERATOR).context(
         "scripts/generate-model-config.mjs was not found; run this command from the repository",
     )?;
     let mode = if light { "light" } else { "full" };
-    let output = std::process::Command::new("node")
+    let mut command = std::process::Command::new("node");
+    command
         .arg("--input-type=module")
         .arg("-e")
         .arg(PROJECT_SCRIPT)
         .arg(authority_root())
         .arg(&generator)
-        .arg(mode)
+        .arg(mode);
+    if let Some(file) = file {
+        command.arg(file);
+    }
+    let output = command
         .output()
         .context("node is unavailable; the model configuration projection requires node")?;
     if !output.status.success() {
@@ -519,14 +602,14 @@ fn authority_configs(
         .models
         .iter()
         .map(|model| {
-            let capabilities: Map<String, Value> = model
-                .capabilities
-                .first()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, state)| (key, Value::String(state)))
-                .collect();
+            // Merge every `[[models.capabilities]]` block; the first-only
+            // projection silently discarded the rest.
+            let mut capabilities = Map::new();
+            for block in &model.capabilities {
+                for (key, state) in block {
+                    capabilities.insert(key.clone(), Value::String(state.clone()));
+                }
+            }
             json!({
                 "canonical_id": model.canonical_id,
                 "provider": model.provider,
@@ -537,12 +620,13 @@ fn authority_configs(
                 "cost_per_million": model.cost_per_million,
                 "capabilities": Value::Object(capabilities),
                 "tags": model.tags,
+                "tiers": model.tiers,
                 "enabled": model.enabled,
             })
         })
         .collect();
     let models: ModelsConfig = serde_json::from_value(json!({
-        "schema_version": 1,
+        "schema_version": catalog.schema_versions.models,
         "models": model_rows,
         "aliases": &catalog.aliases,
     }))
@@ -554,6 +638,8 @@ fn authority_configs(
         .map(|provider| {
             let mut row = json!({
                 "id": provider.id,
+                "display_name": provider.display_name,
+                "api": provider.api,
                 "base_url": provider.base_url,
                 "api_key_env": provider.api_key_env,
                 "aliases": provider.aliases,
@@ -561,11 +647,23 @@ fn authority_configs(
             if let Some(protocol) = provider.wire_protocol.as_deref() {
                 row["wire_protocol"] = json!(protocol);
             }
+            if let Some(auth) = provider.auth_type.as_deref() {
+                row["auth_type"] = json!(auth);
+            }
+            if let Some(url) = provider.models_url.as_deref() {
+                row["models_url"] = json!(url);
+            }
+            if let Some(timeout) = provider.timeout_ms {
+                row["timeout_ms"] = json!(timeout);
+            }
+            if let Some(enabled) = provider.enabled {
+                row["enabled"] = json!(enabled);
+            }
             row
         })
         .collect();
     let providers: ProvidersConfig = serde_json::from_value(json!({
-        "schema_version": 1,
+        "schema_version": catalog.schema_versions.providers,
         "providers": provider_rows,
     }))
     .context("providers authority does not fit the typed provider schema")?;
@@ -585,6 +683,10 @@ fn authority_configs(
                     if let Some(limit) = cap.max_output_tokens_cap {
                         row["max_output_tokens_cap"] = json!(limit);
                     }
+                    if let Some(limit) = cap.context_window_cap {
+                        row["context_window_cap"] = json!(limit);
+                    }
+                    row["tags"] = json!(cap.tags);
                     (local_id.clone(), row)
                 })
                 .collect();
@@ -601,14 +703,24 @@ fn authority_configs(
             (name.clone(), row)
         })
         .collect();
+    let mut defaults = json!({
+        "default_provider": catalog.defaults.default_provider,
+        "retry_base_delay_ms": catalog.defaults.retry_base_delay_ms,
+        "retry_max_delay_ms": catalog.defaults.retry_max_delay_ms,
+    });
+    if let Some(timeout) = catalog.defaults.timeout_ms {
+        defaults["timeout_ms"] = json!(timeout);
+    }
+    if let Some(retries) = catalog.defaults.max_retries {
+        defaults["max_retries"] = json!(retries);
+    }
+    if let Some(budget) = catalog.defaults.budget.as_ref() {
+        defaults["budget"] = budget.clone();
+    }
     let operator: OperatorConfig = serde_json::from_value(json!({
-        "schema_version": 1,
+        "schema_version": catalog.schema_versions.operator,
         "profile": catalog.default_profile,
-        "defaults": {
-            "default_provider": catalog.defaults.default_provider,
-            "retry_base_delay_ms": catalog.defaults.retry_base_delay_ms,
-            "retry_max_delay_ms": catalog.defaults.retry_max_delay_ms,
-        },
+        "defaults": defaults,
         "profiles": Value::Object(profiles),
     }))
     .context("operator authority does not fit the typed operator schema")?;
@@ -698,8 +810,8 @@ fn validation_json(issues: &[ConfigIssue], catalog: &Catalog, models: &ModelsCon
 
 /// `validate --json`: parse via the existing projection, validate with the
 /// shared pure crate, and emit one machine-readable row per issue.
-fn validate_with_rust() -> Result<i32> {
-    let catalog = load_catalog(true)?;
+fn validate_with_rust(file: Option<&Path>) -> Result<i32> {
+    let catalog = load_catalog_with_file(true, file)?;
     let (models, providers, operator) = authority_configs(&catalog)?;
     let issues = validate_all(&models, &providers, &operator);
     println!("{}", validation_json(&issues, &catalog, &models));
@@ -1690,6 +1802,195 @@ mod tests {
         assert!(
             issues.iter().any(|issue| issue.code == "E_ENV_VALUE"),
             "the Rust validator must see every projected field; got {issues:?}"
+        );
+    }
+
+    #[test]
+    fn validate_json_carries_the_real_schema_version() {
+        // schema_version must come from the projection, not a hardcoded `1`.
+        let catalog: Catalog = serde_json::from_str(&FIXTURE.replace(
+            "\"models\": [{",
+            "\"schema_versions\": {\"models\": 2, \"providers\": 1, \"operator\": 1}, \"models\": [{",
+        ))
+        .expect("fixture with schema_version override must deserialize");
+        let (models, providers, operator) =
+            authority_configs(&catalog).expect("fixture must retype into the typed contracts");
+        let issues = validate_all(&models, &providers, &operator);
+        assert!(
+            issues.iter().any(|issue| issue.code == "E_SCHEMA_VERSION"),
+            "the real schema_version must reach the validator; got {issues:?}"
+        );
+    }
+
+    #[test]
+    fn validate_json_preserves_operator_cap_fields() {
+        // context_window_cap and tags are typed Cap fields. Dropping them
+        // hides both the cap-over-cap check and the secret scan on tags.
+        let catalog: Catalog = serde_json::from_str(&FIXTURE.replace(
+            "\"max_output_tokens_cap\": 512",
+            "\"max_output_tokens_cap\": 512, \"context_window_cap\": 999999999, \
+             \"tags\": [\"sk-EXAMPLE-CAP-0123456789abcdef\"]",
+        ))
+        .expect("fixture with operator cap fields must deserialize");
+        let (models, providers, operator) =
+            authority_configs(&catalog).expect("fixture must retype into the typed contracts");
+        let issues = validate_all(&models, &providers, &operator);
+        assert!(
+            issues.iter().any(|issue| issue.code == "E_CAP_OVER_CAP"),
+            "context_window_cap must be checked; got {issues:?}"
+        );
+        assert!(
+            issues.iter().any(|issue| issue.code == "E_ENV_VALUE"),
+            "cap tags must be scanned; got {issues:?}"
+        );
+    }
+
+    const CLEAN_MODELS: &str = r#"
+schema_version = 1
+[[models]]
+canonical_id = "openai/gpt-4o-mini"
+provider = "openrouter"
+upstream_name = "openai/gpt-4o-mini"
+display_name = "GPT-4o mini"
+context_window = 128000
+max_output_tokens = 16384
+enabled = true
+[models.cost_per_million]
+input = 0.15
+output = 0.6
+cache_read = 0.075
+cache_write = 0.0
+[[models.capabilities]]
+text_input = "supported"
+[aliases]
+chat = "openai/gpt-4o-mini"
+"#;
+    const CLEAN_PROVIDERS: &str = r#"
+schema_version = 1
+[[providers]]
+id = "openrouter"
+display_name = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+aliases = ["or"]
+wire_protocol = "openai_compatible"
+"#;
+    const CLEAN_OPERATOR: &str = r#"
+schema_version = 1
+profile = "default"
+[defaults]
+default_provider = "openrouter"
+[profiles.default]
+default_model = "chat"
+"#;
+
+    fn write_clean_authority(root: &Path) {
+        let config = root.join("config");
+        std::fs::create_dir_all(config.join("operator")).expect("operator directory");
+        std::fs::write(config.join("models.toml"), CLEAN_MODELS).expect("models authority");
+        std::fs::write(config.join("providers.toml"), CLEAN_PROVIDERS).expect("providers authority");
+        std::fs::write(config.join("operator").join("models.example.toml"), CLEAN_OPERATOR)
+            .expect("operator authority");
+    }
+
+    fn flagged_providers() -> String {
+        CLEAN_PROVIDERS.replace(
+            "display_name = \"OpenRouter\"",
+            "display_name = \"sk-EXAMPLE-FILE-0123456789abcdef\"",
+        )
+    }
+
+    /// The exact issue rows produced for an optional `--file` candidate, so a
+    /// test can assert on the validator code rather than only the exit status.
+    fn validation_rows_for_file(file: Option<&Path>) -> Vec<Value> {
+        let catalog = load_catalog_with_file(true, file).expect("projection must succeed");
+        let (models, providers, operator) =
+            authority_configs(&catalog).expect("candidate must retype into typed contracts");
+        let issues = validate_all(&models, &providers, &operator);
+        let rendered = validation_json(&issues, &catalog, &models);
+        serde_json::from_str(&rendered).expect("validate JSON must parse")
+    }
+
+    // `PHOENIX_MODEL_CONFIG_ROOT` is process-global; serialize the two tests
+    // that override it so parallel runs cannot read each other's temp root.
+    static ENV_ROOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct EnvRootGuard(Option<std::ffi::OsString>);
+
+    impl EnvRootGuard {
+        fn set(path: &std::path::Path) -> Self {
+            let previous = std::env::var_os("PHOENIX_MODEL_CONFIG_ROOT");
+            std::env::set_var("PHOENIX_MODEL_CONFIG_ROOT", path);
+            Self(previous)
+        }
+    }
+
+    impl Drop for EnvRootGuard {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("PHOENIX_MODEL_CONFIG_ROOT", value),
+                None => std::env::remove_var("PHOENIX_MODEL_CONFIG_ROOT"),
+            }
+        }
+    }
+
+    #[test]
+    fn validate_json_honors_the_file_override() {
+        let _lock = ENV_ROOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let root = tempfile::tempdir().expect("temporary authority root");
+        write_clean_authority(root.path());
+        let _guard = EnvRootGuard::set(root.path());
+
+        let clean = ConfigModelsValidateArgs {
+            json: true,
+            file: None,
+            strict: false,
+            check_env: false,
+        };
+        assert_eq!(
+            validate(clean).expect("clean authority must validate"),
+            0,
+            "the fixture authority itself must be clean"
+        );
+
+        let candidate_dir = root.path().join("candidate");
+        std::fs::create_dir_all(&candidate_dir).expect("candidate directory");
+        let candidate = candidate_dir.join("providers.toml");
+        std::fs::write(&candidate, flagged_providers()).expect("candidate providers authority");
+        let flagged = ConfigModelsValidateArgs {
+            json: true,
+            file: Some(candidate),
+            strict: false,
+            check_env: false,
+        };
+        assert_eq!(
+            validate(flagged).expect("candidate must validate"),
+            1,
+            "--file must validate the candidate, not the discovered authority"
+        );
+    }
+
+    #[test]
+    fn validate_json_detects_file_override_by_parsed_shape_not_filename() {
+        let _lock = ENV_ROOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A provider candidate may be named anything; its [[providers]] shape,
+        // not the basename, decides which authority it replaces.
+        let root = tempfile::tempdir().expect("temporary authority root");
+        write_clean_authority(root.path());
+        let _guard = EnvRootGuard::set(root.path());
+
+        let candidate_dir = root.path().join("candidate");
+        std::fs::create_dir_all(&candidate_dir).expect("candidate directory");
+        let candidate = candidate_dir.join("providers.staging.toml");
+        std::fs::write(&candidate, flagged_providers()).expect("candidate providers authority");
+
+        let rows = validation_rows_for_file(Some(&candidate));
+        assert!(
+            rows.iter().any(|row| {
+                row["code"] == "E_ENV_VALUE"
+                    && row["path"] == "providers[0].display_name"
+            }),
+            "the candidate's provider shape must be honored; got {rows:?}"
         );
     }
 
