@@ -24,6 +24,7 @@ pub mod auth;
 pub mod background_jobs;
 pub mod http_security;
 pub mod ownership;
+pub mod model_support;
 pub mod workflow_executor;
 
 use axum::extract::{FromRequestParts, Path, State};

@@ -8245,6 +8245,7 @@ dependencies = [
  "phoenix-memory",
  "phoenix-messages",
  "phoenix-model-config",
+ "phoenix-model-providers",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
@@ -9843,6 +9844,7 @@ dependencies = [
 name = "phoenix-security"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "argon2",
  "async-trait",
  "axum",

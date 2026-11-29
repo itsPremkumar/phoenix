@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::letta::error::LettaResult;
-use crate::letta::schema::{DREAM_PROPOSAL_TABLE, DREAM_RUN_TABLE};
+use crate::letta::blocks::Actor;
+use crate::letta::error::{LettaError, LettaResult};
+use crate::letta::schema::{DREAM_PROPOSAL_TABLE, DREAM_RUN_TABLE, DREAM_STATE_TABLE};
 use crate::letta::store::LettaStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +44,10 @@ pub struct DreamSettings {
     pub review_before_apply: bool,
     pub max_proposals: usize,
     pub scope: String,
+    /// Optional dedicated model for the background dream. Falls back to the
+    /// live agent model. Set with PHOENIX_DREAM_MODEL.
+    #[serde(default)]
+    pub dream_model: Option<String>,
 }
 
 impl Default for DreamSettings {
@@ -55,6 +60,10 @@ impl Default for DreamSettings {
             review_before_apply: true,
             max_proposals: 16,
             scope: "workspace".to_string(),
+            dream_model: std::env::var("PHOENIX_DREAM_MODEL")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
         }
     }
 }
@@ -134,6 +143,15 @@ pub struct DreamProposal {
     pub scope: String,
     pub created_at: String,
     pub updated_at: String,
+    /// A verbatim transcript line that supports this proposal, when the
+    /// second-pass review is enabled.
+    #[serde(default)]
+    pub evidence: String,
+    #[serde(default)]
+    pub reviewed: bool,
+    /// The block value that was written when the proposal was applied.
+    #[serde(default)]
+    pub applied_value: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -142,6 +160,10 @@ pub struct DreamCounter {
 }
 
 impl DreamCounter {
+    pub fn from_steps(steps: u32) -> Self {
+        Self { steps }
+    }
+
     pub fn steps(&self) -> u32 {
         self.steps
     }
@@ -166,6 +188,31 @@ impl DreamCounter {
         }
         false
     }
+}
+
+/// Append a lesson to a memory block without duplicating an existing line.
+pub fn merge_lesson(existing: &str, lesson: &str) -> String {
+    let lesson = lesson.trim();
+    if lesson.is_empty() {
+        return existing.to_owned();
+    }
+    if existing.trim().is_empty() {
+        return lesson.to_owned();
+    }
+    let duplicate = existing.lines().any(|line| {
+        line.trim()
+            .trim_start_matches("- ")
+            .trim()
+            .eq_ignore_ascii_case(lesson)
+    });
+    if duplicate {
+        return existing.to_owned();
+    }
+    let mut merged = existing.trim_end().to_owned();
+    merged.push('\n');
+    merged.push_str("- ");
+    merged.push_str(lesson);
+    merged
 }
 
 #[derive(Clone)]
@@ -274,7 +321,24 @@ impl DreamStore {
         value: &str,
         reason: &str,
     ) -> LettaResult<DreamProposal> {
+        self.propose_with_evidence(owner_id, scope, run_id, kind, label, value, reason, "", false)
+            .await
+    }
+
+    pub async fn propose_with_evidence(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        run_id: &str,
+        kind: &str,
+        label: &str,
+        value: &str,
+        reason: &str,
+        evidence: &str,
+        reviewed: bool,
+    ) -> LettaResult<DreamProposal> {
         let proposal_id = uuid::Uuid::new_v4().to_string();
+        let now = crate::letta::time::now();
         let proposal = DreamProposal {
             proposal_id: proposal_id.clone(),
             run_id: run_id.to_string(),
@@ -285,8 +349,11 @@ impl DreamStore {
             state: ProposalState::Proposed.as_str().to_string(),
             owner_id: owner_id.to_string(),
             scope: scope.to_string(),
-            created_at: crate::letta::time::now(),
-            updated_at: crate::letta::time::now(),
+            created_at: now.clone(),
+            updated_at: now,
+            evidence: evidence.to_string(),
+            reviewed,
+            applied_value: None,
         };
         let key = crate::letta::blocks::block_key(owner_id, scope, &proposal_id);
         let body = serde_json::json!({
@@ -301,6 +368,9 @@ impl DreamStore {
             "scope": proposal.scope,
             "created_at": proposal.created_at,
             "updated_at": proposal.updated_at,
+            "evidence": proposal.evidence,
+            "reviewed": proposal.reviewed,
+            "applied_value": proposal.applied_value,
         });
         self.store
             .engine()
@@ -333,6 +403,91 @@ impl DreamStore {
             .await
     }
 
+    /// Apply a proposal by writing its lesson into the target memory block.
+    /// The block store records the previous value as a revision, so the write
+    /// is reversible. Returns the resulting block value.
+    pub async fn apply_proposal(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        proposal_id: &str,
+    ) -> LettaResult<String> {
+        let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
+        let Some(row) = self.store.engine().select_one(DREAM_PROPOSAL_TABLE, &key).await? else {
+            return Err(LettaError::not_found("dream proposal", proposal_id));
+        };
+        let proposal: DreamProposal = serde_json::from_value(row)
+            .map_err(|error| LettaError::Storage(format!("cannot read the dream proposal: {error}")))?;
+        if proposal.state == ProposalState::Rejected.as_str() {
+            return Err(LettaError::Invalid(format!(
+                "proposal {proposal_id} was rejected and cannot be applied"
+            )));
+        }
+        if proposal.state == ProposalState::Applied.as_str() {
+            return proposal.applied_value.ok_or_else(|| {
+                LettaError::Invalid(format!("proposal {proposal_id} is already applied"))
+            });
+        }
+        let Some(block) = self.store.blocks().get(owner_id, scope, &proposal.label).await? else {
+            return Err(LettaError::not_found("memory block", proposal.label.clone()));
+        };
+        let merged = merge_lesson(&block.value, &proposal.value);
+        let reason = format!(
+            "dream proposal {proposal_id}: {}",
+            if proposal.reason.is_empty() { "no reason given" } else { &proposal.reason }
+        );
+        let edit = self
+            .store
+            .blocks()
+            .edit(
+                owner_id,
+                scope,
+                &proposal.label,
+                &merged,
+                Actor::Operator,
+                Some(&reason),
+                Some(block.version),
+            )
+            .await?;
+        self.store
+            .engine()
+            .upsert(
+                DREAM_PROPOSAL_TABLE,
+                &key,
+                serde_json::json!({ "applied_value": edit.block.value }),
+            )
+            .await?;
+        Ok(edit.block.value)
+    }
+
+    /// Replace the proposed lesson with a reviewed value.
+    pub async fn revise(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        proposal_id: &str,
+        value: &str,
+    ) -> LettaResult<()> {
+        let value = value.trim();
+        if value.is_empty() {
+            return Err(LettaError::Invalid("a revised value is required".to_string()));
+        }
+        let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
+        self.store
+            .engine()
+            .upsert(
+                DREAM_PROPOSAL_TABLE,
+                &key,
+                serde_json::json!({
+                    "value": value,
+                    "state": ProposalState::Revised.as_str(),
+                    "reviewed": true,
+                    "updated_at": crate::letta::time::now(),
+                }),
+            )
+            .await
+    }
+
     pub async fn decide(
         &self,
         owner_id: &str,
@@ -340,6 +495,9 @@ impl DreamStore {
         proposal_id: &str,
         state: ProposalState,
     ) -> LettaResult<()> {
+        if state == ProposalState::Applied {
+            self.apply_proposal(owner_id, scope, proposal_id).await?;
+        }
         let key = crate::letta::blocks::block_key(owner_id, scope, proposal_id);
         let body = serde_json::json!({
             "state": state.as_str(),
@@ -349,6 +507,46 @@ impl DreamStore {
             .engine()
             .upsert(DREAM_PROPOSAL_TABLE, &key, body)
             .await
+    }
+
+    async fn write_counter(&self, owner_id: &str, scope: &str, steps: u32) -> LettaResult<()> {
+        let key = crate::letta::blocks::block_key(owner_id, scope, "counter");
+        self.store
+            .engine()
+            .upsert(
+                DREAM_STATE_TABLE,
+                &key,
+                serde_json::json!({
+                    "owner_id": owner_id,
+                    "scope": scope,
+                    "steps": steps as i64,
+                }),
+            )
+            .await
+    }
+
+    pub async fn counter(&self, owner_id: &str, scope: &str) -> LettaResult<DreamCounter> {
+        let key = crate::letta::blocks::block_key(owner_id, scope, "counter");
+        let Some(row) = self.store.engine().select_one(DREAM_STATE_TABLE, &key).await? else {
+            return Ok(DreamCounter::default());
+        };
+        let steps = row
+            .get("steps")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0)
+            .clamp(0, u32::MAX as i64) as u32;
+        Ok(DreamCounter::from_steps(steps))
+    }
+
+    pub async fn record_step(&self, owner_id: &str, scope: &str) -> LettaResult<DreamCounter> {
+        let mut counter = self.counter(owner_id, scope).await?;
+        counter.record_step();
+        self.write_counter(owner_id, scope, counter.steps()).await?;
+        Ok(counter)
+    }
+
+    pub async fn reset_counter(&self, owner_id: &str, scope: &str) -> LettaResult<()> {
+        self.write_counter(owner_id, scope, 0).await
     }
 }
 
@@ -412,5 +610,27 @@ mod tests {
             assert_eq!(DreamTrigger::parse(trigger.as_str()), Some(trigger));
         }
         assert_eq!(DreamTrigger::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn merging_a_lesson_appends_once() {
+        let merged = merge_lesson("existing rule", "new rule");
+        assert_eq!(merged, "existing rule\n- new rule");
+        let merged_again = merge_lesson(&merged, "new rule");
+        assert_eq!(merged_again, merged);
+        let merged_case = merge_lesson(&merged, "NEW RULE");
+        assert_eq!(merged_case, merged);
+    }
+
+    #[test]
+    fn merging_an_empty_lesson_changes_nothing() {
+        assert_eq!(merge_lesson("existing rule", "  "), "existing rule");
+        assert_eq!(merge_lesson("", "new rule"), "new rule");
+    }
+
+    #[test]
+    fn a_counter_round_trips_through_its_value() {
+        let counter = DreamCounter::from_steps(7);
+        assert_eq!(counter.steps(), 7);
     }
 }

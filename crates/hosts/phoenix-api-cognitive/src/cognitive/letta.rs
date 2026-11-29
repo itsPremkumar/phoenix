@@ -157,6 +157,10 @@ pub struct DreamRequest {
     pub trigger: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// Optional transcript lines to ground the dream. When omitted the dream
+    /// reviews the existing memory blocks only.
+    #[serde(default)]
+    pub transcript: Vec<String>,
 }
 
 fn default_trigger() -> String {
@@ -169,6 +173,9 @@ pub struct DecideRequest {
     pub decision: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// Replacement text, required for a `revised` decision.
+    #[serde(default)]
+    pub revised_value: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -704,9 +711,9 @@ async fn start_dream(
     principal: phoenix_api_kernel::Principal,
     Json(body): Json<DreamRequest>,
 ) -> Response {
-    let Some(service) = state.letta.as_ref() else {
+    if state.letta.is_none() {
         return unavailable();
-    };
+    }
     let scope = body
         .scope
         .clone()
@@ -714,14 +721,21 @@ async fn start_dream(
     let Some(trigger) = DreamTrigger::parse(&body.trigger) else {
         return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, "unknown dream trigger");
     };
-    match service
-        .dreaming()
-        .start(&owner_of(&principal), &scope, trigger)
-        .await
-    {
-        Ok(run) => (StatusCode::CREATED, Json(json!({"data": run.run_id}))).into_response(),
-        Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    let owner = owner_of(&principal);
+    let transcript = body
+        .transcript
+        .into_iter()
+        .map(phoenix_core::Message::user)
+        .collect::<Vec<_>>();
+    let agent = state.agent.clone();
+    tokio::spawn(async move {
+        agent.run_manual_dream(&owner, &scope, trigger, transcript).await;
+    });
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"data": {"queued": true, "trigger": trigger.as_str()}})),
+    )
+        .into_response()
 }
 
 async fn list_proposals(
@@ -788,11 +802,24 @@ async fn decide_proposal(
             );
         }
     };
-    match service
-        .dreaming()
-        .decide(&owner_of(&principal), &scope, &proposal_id, decision)
-        .await
-    {
+    let outcome = if decision == ProposalState::Revised {
+        let Some(value) = body.revised_value.as_deref() else {
+            return phoenix_api_kernel::api_error(
+                StatusCode::BAD_REQUEST,
+                "a revised decision needs a revised_value",
+            );
+        };
+        service
+            .dreaming()
+            .revise(&owner_of(&principal), &scope, &proposal_id, value)
+            .await
+    } else {
+        service
+            .dreaming()
+            .decide(&owner_of(&principal), &scope, &proposal_id, decision)
+            .await
+    };
+    match outcome {
         Ok(()) => Json(json!({"data": {"proposal_id": proposal_id, "state": decision.as_str()}}))
             .into_response(),
         Err(error) => phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

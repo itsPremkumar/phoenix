@@ -1,3 +1,9 @@
+use phoenix_tui_render::support::color::{hue_scaled, nearest_cube_index, rgb_to_xterm256};
+// The pure 256-color quantization helpers are delegated to the canonical
+// implementation in phoenix-tui-render. The capability-detection trio below
+// intentionally keeps this module's own CAPABILITY static: the workspace
+// detector has extra terminal-specific overrides and must stay a
+// self-contained unit.
 use ratatui::style::Color;
 use std::sync::OnceLock;
 
@@ -112,23 +118,6 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     }
 }
 
-fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
-    let gray_avg = (r as u16 + g as u16 + b as u16) / 3;
-
-    let cube_idx = nearest_cube_index(r, g, b);
-    let cube_color = cube_index_to_rgb(cube_idx);
-    let cube_dist = color_distance(r, g, b, cube_color.0, cube_color.1, cube_color.2);
-
-    let gray_idx = nearest_gray_index(gray_avg as u8);
-    let gray_val = gray_index_to_value(gray_idx);
-    let gray_dist = color_distance(r, g, b, gray_val, gray_val, gray_val);
-
-    if gray_dist < cube_dist {
-        return 232 + gray_idx;
-    }
-
-    cube_idx as u8 + 16
-}
 
 const CUBE_VALUES: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
@@ -151,58 +140,12 @@ fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
     }
 }
 
-fn hue_scaled(r: u8, g: u8, b: u8) -> i32 {
-    let (r, g, b) = (r as i32, g as i32, b as i32);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let chroma = max - min;
-    if chroma == 0 {
-        return 0;
-    }
-    let h = if max == r {
-        ((g - b) * 255 / chroma).rem_euclid(1530)
-    } else if max == g {
-        (b - r) * 255 / chroma + 510
-    } else {
-        (r - g) * 255 / chroma + 1020
-    };
-    h.rem_euclid(1530)
-}
 
 fn hue_distance(target_hue: i32, r: u8, g: u8, b: u8) -> i32 {
     let d = (target_hue - hue_scaled(r, g, b)).abs();
     d.min(1530 - d)
 }
 
-fn nearest_cube_index(r: u8, g: u8, b: u8) -> u16 {
-    let (rs, rn) = nearest_cube_components(r);
-    let (gs, gn) = nearest_cube_components(g);
-    let (bs, bn) = nearest_cube_components(b);
-
-    if rn == 1 && gn == 1 && bn == 1 {
-        return rs[0] as u16 * 36 + gs[0] as u16 * 6 + bs[0] as u16;
-    }
-
-    let target_hue = hue_scaled(r, g, b);
-    let mut best_idx = 0u16;
-    let mut best_key = (i32::MAX, i32::MIN);
-    for &ri in &rs[..rn] {
-        for &gi in &gs[..gn] {
-            for &bi in &bs[..bn] {
-                let cr = CUBE_VALUES[ri as usize];
-                let cg = CUBE_VALUES[gi as usize];
-                let cb = CUBE_VALUES[bi as usize];
-                let chroma = cr.max(cg).max(cb) as i32 - cr.min(cg).min(cb) as i32;
-                let key = (hue_distance(target_hue, cr, cg, cb), -chroma);
-                if key < best_key {
-                    best_key = key;
-                    best_idx = ri as u16 * 36 + gi as u16 * 6 + bi as u16;
-                }
-            }
-        }
-    }
-    best_idx
-}
 
 fn cube_index_to_rgb(idx: u16) -> (u8, u8, u8) {
     let bi = (idx % 6) as usize;

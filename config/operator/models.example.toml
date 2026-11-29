@@ -1,26 +1,61 @@
 #:schema ../schema/operator.schema.json
-# OPERATOR SELECTIONS template (architecture doc §3/§4.3) — copy to
-# $PHOENIX_HOME/operator.toml or .phoenix/operator.toml and edit there.
-# This file may POINT at models/providers and set caps/budgets/retries ONLY.
-# It deliberately contains NO prices, upstream wire names as identity,
-# authoritative context_window/max_output_tokens, base URLs or secret values.
-#   identity/cost/limits/capabilities -> config/models.toml
-#   one base url / env NAME           -> config/providers.toml
-#   secret VALUES                    -> .env (gitignored)
-# `eval_model`/`judge_model` must resolve to an alias in models.toml, a canonical
-# id, or a model declared inside the SAME profile (never a dangling pointer).
+# =============================================================================
+# PHOENIX OPERATOR MODEL CONFIGURATION — the one file you edit.
+#
+# Copy this file to one of:
+#   - $PHOENIX_HOME/operator.toml   (%APPDATA%\phoenix\operator.toml on Windows)
+#   - .phoenix/operator.toml        (project-local, wins over the home copy)
+# and keep only what you change. Values in `<>` below are placeholders.
+#
+# HOW THE LAYERS WORK (docs/ARCHITECTURE.md §2/§3 — one source per fact):
+#   config/models.toml     -> what every model IS: canonical id, context
+#                             window, max output, cost, capabilities. Shipped,
+#                             machine-scale (8,874 models) — do not hand-edit.
+#   config/providers.toml  -> what every provider IS: one base_url, one
+#                             api_key_env NAME, wire protocol. Shipped.
+#   THIS FILE              -> what YOU chose: provider, default/eval/judge
+#                             models, budgets, retries, per-model caps.
+#   .env                   -> secret VALUES (gitignored). Config stores NAMES.
+#
+# Precedence: built-in defaults < shipped authority < this file < PHOENIX_*
+# env vars < CLI flags. The running service watches this file and applies
+# edits in ~1s; an invalid edit keeps the last-good config (never fatal).
+# Check what the service sees: `phoenix config models status`, then
+# `phoenix config models explain <id-or-alias>`.
+#
+# CUSTOM PROVIDER (not in the shipped catalog): create `.phoenix/providers.toml`
+# (project) or point PHOENIX_PROVIDERS_CONFIG_FILE at a full providers file.
+# That file REPLACES the shipped one (no merging) — copy it first:
+#   cp config/providers.toml .phoenix/providers.toml
+# then edit your provider's `[[providers]]` block and set api_key_env to a
+# NAME you define in .env. Same replace-not-merge rule applies to
+# PHOENIX_MODELS_CONFIG_FILE for models.
+#
+# MODEL NAMES: use an alias (chat, chat-fast, reasoning, vision, premium) or a
+# full canonical id (provider/upstream, e.g. `openai/gpt-4o-mini`). Aliases
+# live in config/models.toml [aliases]. `default-chat` is NOT an alias and
+# never resolves.
+# =============================================================================
 
 schema_version = 1
+# The active profile. Switch profiles by editing this value (or point
+# PHOENIX_OPERATOR_CONFIG_FILE at a whole different operator file — note that
+# file-level overrides REPLACE the file, they do not merge).
 profile = "default"
 
 [defaults]
+# The provider your models come from unless a model names another one.
+# Must be an id from config/providers.toml (or your custom providers file).
 default_provider = "openrouter"
+# Request timeout and retry behaviour for every model call.
 timeout_ms = 120000
 max_retries = 2
 retry_base_delay_ms = 500
 retry_max_delay_ms = 8000
 
 [defaults.budget]
+# Safety rails for a single run. The agent stops (and reports) when a rail
+# trips; nothing is silently exceeded.
 max_total_tokens = 200000
 max_cost_usd = 1.00
 max_steps = 40
@@ -28,15 +63,24 @@ max_tool_calls = 80
 max_wall_clock_secs = 600
 
 [profiles.default]
+# THE default model — used by every surface (server, `phoenix exec`, UI).
+# Alias `chat` currently resolves to openai/gpt-4o-mini in the shipped
+# catalog. Point it at whatever you actually pay for.
 default_model = "chat"
+# The model that grades agent runs (evals). Inherits default_model when unset.
 eval_model = "chat"
-judge_model = "chat"
+# The model that judges contested decisions. Inherits eval_model when unset.
+# judge_model = "chat"
 
+# Operator-scoped named slots. A slot is a POINTER (canonical_id or alias)
+# plus optional caps — identity/price/limits stay in the shipped catalog.
+# `phoenix exec -m fast` and any UI model picker resolve through these.
 [profiles.default.models.fast]
 canonical_id = "openai/gpt-4o-mini"
 max_output_tokens_cap = 512
 tags = ["chat", "cheap"]
 
+# A second profile: fully local, keyless (Ollama must be running).
 [profiles.local]
 default_model = "local-chat"
 
@@ -45,3 +89,12 @@ canonical_id = "qwen/qwen3.8-27b"
 provider = "ollama"
 max_output_tokens_cap = 4096
 tags = ["chat", "local"]
+
+# =============================================================================
+# CREDENTIALS — never put values here. Every provider's `api_key_env` NAME is
+# already declared in config/providers.toml; set the VALUE in `.env`:
+#   OPENROUTER_API_KEY=sk-or-...     (default provider)
+#   ANTHROPIC_API_KEY=sk-ant-...
+#   GEMINI_API_KEY=...
+# `phoenix config models doctor` reports missing env names before you run.
+# =============================================================================

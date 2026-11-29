@@ -7,6 +7,10 @@
 //! `crate::canonical_bridge`. Canonical paths:
 //! `phoenix_provider_contracts::events` and `::usage_marker`.
 
+// Byte-identical helpers live canonically in phoenix-ai-providers::stream;
+// imported here so call sites are unchanged.
+pub(crate) use phoenix_ai_providers::stream::{clamp_output_budget, estimated_input_tokens};
+
 use std::sync::Arc;
 
 use crate::canonical_bridge;
@@ -22,46 +26,6 @@ fn resolve_provider(api: &str) -> Result<Arc<dyn crate::registry::Provider>, Pro
         .ok_or_else(|| ProviderError::Message(format!("No API provider registered for api: {api}")))
 }
 
-fn estimated_input_tokens(context: &Context) -> u64 {
-    const TOOL_ENVELOPE_CHARS: u64 = 48;
-    let mut chars = context
-        .system_prompt
-        .as_deref()
-        .map_or(0, |text| text.chars().count()) as u64;
-    for tool in context.tools.iter().flatten() {
-        chars = chars.saturating_add(
-            serde_json::to_string(tool)
-                .map_or(0, |json| TOOL_ENVELOPE_CHARS + json.chars().count() as u64),
-        );
-    }
-    for message in &context.messages {
-        chars = chars.saturating_add(match message {
-            crate::types::Message::User(user) => match &user.content {
-                crate::types::UserMessageContent::Text(text) => text.chars().count() as u64,
-                crate::types::UserMessageContent::Blocks(blocks) => {
-                    user_content_block_chars(blocks)
-                }
-            },
-            crate::types::Message::Assistant(assistant) => assistant
-                .content
-                .iter()
-                .map(|block| match block {
-                    crate::types::AssistantContent::Text(text) => text.text.chars().count() as u64,
-                    crate::types::AssistantContent::Thinking(thinking) => {
-                        thinking.thinking.chars().count() as u64
-                    }
-                    crate::types::AssistantContent::ToolCall(call) => {
-                        call.name.chars().count() as u64
-                            + serde_json::to_string(&call.arguments)
-                                .map_or(0, |json| json.chars().count() as u64)
-                    }
-                })
-                .sum(),
-            crate::types::Message::ToolResult(result) => user_content_block_chars(&result.content),
-        });
-    }
-    chars.div_ceil(4)
-}
 
 fn user_content_block_chars(blocks: &[crate::types::UserOrToolContent]) -> u64 {
     blocks
@@ -76,26 +40,6 @@ fn user_content_block_chars(blocks: &[crate::types::UserOrToolContent]) -> u64 {
         .sum()
 }
 
-fn clamp_output_budget(model: &Model, context: &Context, options: Option<&mut StreamOptions>) {
-    let Some(options) = options else {
-        return;
-    };
-    if model.context_window == 0 {
-        return;
-    }
-    let requested = options
-        .max_tokens
-        .or_else(|| default_request_max_tokens(model));
-    let Some(requested) = requested else {
-        return;
-    };
-    let available = model
-        .context_window
-        .saturating_sub(estimated_input_tokens(context));
-    if requested > available && available > 0 {
-        options.max_tokens = Some(available);
-    }
-}
 
 pub fn stream(
     model: &Model,

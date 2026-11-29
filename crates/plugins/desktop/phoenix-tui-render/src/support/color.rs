@@ -118,7 +118,7 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     }
 }
 
-pub(crate) fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
+pub fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
     let gray_avg = (r as u16 + g as u16 + b as u16) / 3;
 
     let cube_idx = nearest_cube_index(r, g, b);
@@ -157,7 +157,7 @@ fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
     }
 }
 
-fn hue_scaled(r: u8, g: u8, b: u8) -> i32 {
+pub fn hue_scaled(r: u8, g: u8, b: u8) -> i32 {
     let (r, g, b) = (r as i32, g as i32, b as i32);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -180,7 +180,7 @@ fn hue_distance(target_hue: i32, r: u8, g: u8, b: u8) -> i32 {
     d.min(1530 - d)
 }
 
-fn nearest_cube_index(r: u8, g: u8, b: u8) -> u16 {
+pub fn nearest_cube_index(r: u8, g: u8, b: u8) -> u16 {
     let (rs, rn) = nearest_cube_components(r);
     let (gs, gn) = nearest_cube_components(g);
     let (bs, bn) = nearest_cube_components(b);

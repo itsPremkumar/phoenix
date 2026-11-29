@@ -214,6 +214,7 @@ Rules:
 about the person, `project` for a durable fact about the work, and `persona` for \
 something about your own way of working.
 - `value` is the lesson itself, in one or two sentences. It must still be true next week.
+- You are shown each block's current value. Do not propose something already recorded there; update the wording only when the old one is wrong or stale.
 - `reason` is one line saying why it is worth keeping.
 - If nothing is worth keeping, return {\"proposals\": []}. An empty answer is a good answer.
 - Never include a secret, a credential or a one-off detail.
@@ -272,11 +273,18 @@ pub fn build_dream_prompt(
         blocks
             .iter()
             .map(|block| {
-                if block.description.is_empty() {
-                    format!("- `{}`", block.label)
+                let description = if block.description.is_empty() {
+                    String::new()
                 } else {
-                    format!("- `{}` — {}", block.label, block.description)
-                }
+                    format!(" — {}", block.description)
+                };
+                let value: String = block.value.chars().take(400).collect();
+                format!(
+                    "- `{}`{}\n    current value: {}",
+                    block.label,
+                    description,
+                    value.replace(['\r', '\n'], " ")
+                )
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -335,6 +343,100 @@ pub fn parse_dream_proposals(text: &str) -> Vec<DreamProposalDraft> {
     proposals
 }
 
+/// A second-pass judgment about one proposed lesson.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewVerdict {
+    pub label: String,
+    pub accept: bool,
+    pub evidence: String,
+}
+
+pub const DREAM_REVIEW_SYSTEM_PROMPT: &str = "\
+You are the second pass of an agent's memory consolidation. You check proposed \
+lessons against the raw conversation transcript. Do not trust the proposal just \
+because it sounds reasonable.\n\nReturn one JSON object and nothing else, in this shape:\n\n\
+{\"reviews\":[{\"label\":\"human\",\"accept\":true,\"evidence\":\"a verbatim line from the transcript\"}]}\n\n\
+Rules:\n\
+- Accept only a lesson that is supported by something in the transcript.\n\
+- `evidence` must be a short verbatim quote from the transcript that supports the lesson. \
+If you cannot quote one, set `accept` to false and leave `evidence` empty.\n\
+- Reject guesses, one-off details, secrets and anything that merely restates what the \
+agent already knew.\n\
+- Return one review per proposed lesson, using the same label.";
+
+pub fn build_review_prompt(
+    history: &[phoenix_core::Message],
+    proposals: &[DreamProposalDraft],
+) -> String {
+    const MAX_TRANSCRIPT_CHARS: usize = 12_000;
+    let mut transcript = String::new();
+    for message in history.iter().rev() {
+        let text = message.text();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let line = format!("{}: {}\n", message.role.as_str(), text.trim());
+        if transcript.len() + line.len() > MAX_TRANSCRIPT_CHARS {
+            break;
+        }
+        transcript.insert_str(0, &line);
+    }
+    let proposed = proposals
+        .iter()
+        .map(|proposal| {
+            format!(
+                "- `{}`: {} (reason: {})",
+                proposal.label, proposal.value, proposal.reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Check each proposed lesson against the transcript.\n\nProposals:\n{proposed}\n\n---\n\nTranscript:\n{transcript}"
+    )
+}
+
+pub fn parse_review(text: &str) -> Vec<ReviewVerdict> {
+    let Some(start) = text.find('{') else {
+        return Vec::new();
+    };
+    let Some(end) = text.rfind('}') else {
+        return Vec::new();
+    };
+    if end <= start {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text[start..=end]) else {
+        return Vec::new();
+    };
+    let Some(entries) = value.get("reviews").and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut verdicts = Vec::new();
+    for entry in entries {
+        let Some(label) = entry.get("label").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let Some(accept) = entry.get("accept").and_then(|value| value.as_bool()) else {
+            continue;
+        };
+        if label.trim().is_empty() {
+            continue;
+        }
+        verdicts.push(ReviewVerdict {
+            label: label.trim().to_owned(),
+            accept,
+            evidence: entry
+                .get("evidence")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        });
+    }
+    verdicts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +475,27 @@ mod tests {
     fn an_entry_without_a_label_is_dropped() {
         let text = r#"{"proposals":[{"value":"orphan"}]}"#;
         assert!(parse_dream_proposals(text).is_empty());
+    }
+
+    #[test]
+    fn a_review_verdict_is_read() {
+        let text = r#"{"reviews":[{"label":"human","accept":true,"evidence":"always use pnpm here"}]}"#;
+        let verdicts = parse_review(text);
+        assert_eq!(verdicts.len(), 1);
+        assert!(verdicts[0].accept);
+        assert_eq!(verdicts[0].evidence, "always use pnpm here");
+    }
+
+    #[test]
+    fn a_review_without_evidence_is_rejected_by_the_caller() {
+        let verdicts = parse_review(r#"{"reviews":[{"label":"human","accept":true,"evidence":""}]}"#);
+        assert_eq!(verdicts.len(), 1);
+        assert!(verdicts[0].evidence.is_empty());
+    }
+
+    #[test]
+    fn malformed_reviews_produce_nothing() {
+        assert!(parse_review("no json here").is_empty());
+        assert!(parse_review(r#"{"reviews":[{"accept":true}]}"#).is_empty());
     }
 }

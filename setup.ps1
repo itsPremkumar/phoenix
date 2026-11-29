@@ -446,6 +446,21 @@ foreach ($c in $configs) {
     }
 }
 
+# The operator model configuration lives in Phoenix home: the one file
+# operators edit for provider/default-model/budget choices.
+$operatorHome = if ($env:PHOENIX_HOME) { $env:PHOENIX_HOME }
+    elseif ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' }
+    else { Join-Path $HOME '.config/phoenix' }
+New-Item -ItemType Directory -Force -Path $operatorHome | Out-Null
+$operatorTarget = Join-Path $operatorHome 'operator.toml'
+if (-not (Test-Path $operatorTarget)) {
+    Copy-Item 'config/operator/models.example.toml' $operatorTarget
+    Write-Ok "Created $operatorTarget from config/operator/models.example.toml"
+}
+else {
+    Write-Info "Keeping existing $operatorTarget"
+}
+
 # The security jail refuses to open a root that does not exist, and `phoenix
 # doctor` reports that as a hard failure. Create every configured root.
 $workspaceRoots = Get-TomlStringArray -Path 'phoenix.toml' -Section 'security' -Key 'workspace_roots'

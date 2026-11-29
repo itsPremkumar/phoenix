@@ -117,6 +117,17 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // logs a warning, so legacy configuration keeps serving and startup is
     // never aborted. The watcher applies fixes to the last-good snapshot.
     let model_config_handle = setup::model_config_plugin::load_handle();
+    // S2/S3 seam (architecture doc §7/§9): register the handle as the runtime
+    // provider-overlay source so provider construction reads the editable
+    // `config/providers.toml` through the service instead of the include_dir!
+    // embed. The embed stays the PHOENIX_MODEL_CONFIG_V2=off rollback path.
+    // First registration wins (process-wide OnceLock); a `false` return means
+    // another source is already installed — never a half-built swap.
+    if !phoenix_model_providers::providers::declarative::set_runtime_overlay_source(
+        model_config_handle.clone(),
+    ) {
+        tracing::debug!("runtime provider overlay source was already registered");
+    }
     let model_config_cancel = tokio_util::sync::CancellationToken::new();
     let _model_config_watcher = match phoenix_config::model_config::discover() {
         Ok(sources) => Some(phoenix_config::model_config::spawn_watcher(

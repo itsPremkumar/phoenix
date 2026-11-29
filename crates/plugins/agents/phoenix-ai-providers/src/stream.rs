@@ -12,7 +12,7 @@ fn resolve_provider(api: &str) -> Result<Arc<dyn crate::registry::Provider>, Pro
         .ok_or_else(|| ProviderError::Message(format!("No API provider registered for api: {api}")))
 }
 
-fn estimated_input_tokens(context: &Context) -> u64 {
+pub fn estimated_input_tokens(context: &Context) -> u64 {
     const TOOL_ENVELOPE_CHARS: u64 = 48;
     let mut chars = context
         .system_prompt
@@ -66,7 +66,7 @@ fn user_content_block_chars(blocks: &[crate::types::UserOrToolContent]) -> u64 {
         .sum()
 }
 
-fn clamp_output_budget(model: &Model, context: &Context, options: Option<&mut StreamOptions>) {
+pub fn clamp_output_budget(model: &Model, context: &Context, options: Option<&mut StreamOptions>) {
     let Some(options) = options else {
         return;
     };

@@ -52,6 +52,17 @@ for pair in ".env.example:.env" "phoenix.toml.example:phoenix.toml"; do
   fi
 done
 
+# The operator model configuration lives in Phoenix home (the one file
+# operators edit for provider/default-model/budget choices).
+OPERATOR_HOME="${PHOENIX_HOME:-${APPDATA:-$HOME/.config}/phoenix}"
+mkdir -p "$OPERATOR_HOME"
+if [ ! -f "$OPERATOR_HOME/operator.toml" ]; then
+  cp config/operator/models.example.toml "$OPERATOR_HOME/operator.toml"
+  printf 'Created %s/operator.toml from config/operator/models.example.toml\n' "$OPERATOR_HOME"
+else
+  printf 'Keeping existing %s/operator.toml\n' "$OPERATOR_HOME"
+fi
+
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
   step "Installing and building frontend (frontend/dist)"
   pnpm --dir frontend install --frozen-lockfile

@@ -248,6 +248,7 @@ pub fn settings_from_config(config: &phoenix_config::LettaDreamingConfig) -> Dre
         review_before_apply: config.review_before_apply,
         max_proposals: config.max_proposals,
         scope: "workspace".to_string(),
+        dream_model: DreamSettings::default().dream_model,
     }
 }
 

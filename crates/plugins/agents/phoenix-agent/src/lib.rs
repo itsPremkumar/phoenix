@@ -3415,27 +3415,42 @@ impl AgentRunner {
         }
     }
 
-    fn maybe_dream(&self, history: &[Message]) {
+    async fn maybe_dream(&self, history: &[Message], trigger: phoenix_memory::letta::DreamTrigger) {
         if self.host_scoped {
             return;
         }
         let Some(service) = self.letta.as_ref() else {
             return;
         };
-        if !service.settings().enabled {
+        let settings = service.settings().clone();
+        if !settings.enabled {
             return;
         }
-        let due = {
-            let mut counter = self
-                .dream_counter
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            counter.record_step();
-            let due = counter.is_due(service.settings(), false);
+        let scope = self.memory_scope();
+        let due = if trigger == phoenix_memory::letta::DreamTrigger::Steps {
+            if settings.trigger != phoenix_memory::letta::DreamTrigger::Steps {
+                return;
+            }
+            let counter = match service.dreaming().record_step(&self.letta_owner, &scope).await {
+                Ok(counter) => counter,
+                Err(error) => {
+                    tracing::warn!(%error, "could not record the dream step");
+                    return;
+                }
+            };
+            let due = counter.is_due(&settings, false);
             if due {
-                counter.reset();
+                if let Err(error) = service
+                    .dreaming()
+                    .reset_counter(&self.letta_owner, &scope)
+                    .await
+                {
+                    tracing::warn!(%error, "could not reset the dream counter");
+                }
             }
             due
+        } else {
+            settings.on_compaction
         };
         if !due {
             return;
@@ -3443,7 +3458,12 @@ impl AgentRunner {
         let runner = self.clone();
         let transcript = history.to_vec();
         tokio::spawn(async move {
-            if let Err(error) = runner.run_dream(&transcript).await {
+            let owner = runner.letta_owner.clone();
+            let scope = runner.memory_scope();
+            if let Err(error) = runner
+                .perform_dream(&owner, &scope, &transcript, trigger)
+                .await
+            {
                 tracing::warn!(%error, "the dreaming pass failed");
             }
             if let Some(cognition_dream) = runner.cognition_dream.as_ref() {
@@ -3465,23 +3485,64 @@ impl AgentRunner {
         });
     }
 
-    async fn run_dream(&self, history: &[Message]) -> Result<()> {
+    /// Run a dream on demand (API/CLI). The caller owns the owner and scope so
+    /// a manual dream can target a different principal than the live agent.
+    pub async fn run_manual_dream(
+        &self,
+        owner: &str,
+        scope: &str,
+        trigger: phoenix_memory::letta::DreamTrigger,
+        transcript: Vec<Message>,
+    ) {
+        if let Err(error) = self.perform_dream(owner, scope, &transcript, trigger).await {
+            tracing::warn!(%error, "the manual dreaming pass failed");
+        }
+    }
+
+    async fn perform_dream(
+        &self,
+        owner: &str,
+        scope: &str,
+        history: &[Message],
+        trigger: phoenix_memory::letta::DreamTrigger,
+    ) -> Result<()> {
         let Some(service) = self.letta.as_ref() else {
             return Ok(());
         };
-        let scope = self.memory_scope();
-        let owner = self.letta_owner.as_str();
-        let blocks = service.blocks().list(owner, scope).await?;
-        let run = service
-            .dreaming()
-            .start(owner, scope, phoenix_memory::letta::DreamTrigger::Steps)
-            .await?;
-
-        let Some(model) = self.config.default_model.as_deref().map(|value| {
-            self.config
-                .resolve_model_id(value)
-                .unwrap_or_else(|| value.to_owned())
-        }) else {
+        let settings = service.settings().clone();
+        let run = service.dreaming().start(owner, scope, trigger).await?;
+        let blocks = match service.blocks().list(owner, scope).await {
+            Ok(blocks) => blocks,
+            Err(error) => {
+                service
+                    .dreaming()
+                    .finish(
+                        owner,
+                        scope,
+                        &run.run_id,
+                        phoenix_memory::letta::DreamState::Failed,
+                        Some("could not read memory blocks"),
+                        None,
+                    )
+                    .await?;
+                return Err(error.into());
+            }
+        };
+        let model = settings
+            .dream_model
+            .clone()
+            .or_else(|| {
+                self.config
+                    .default_model
+                    .as_deref()
+                    .map(|value| value.to_owned())
+            })
+            .map(|value| {
+                self.config
+                    .resolve_model_id(&value)
+                    .unwrap_or_else(|| value.clone())
+            });
+        let Some(model) = model else {
             service
                 .dreaming()
                 .finish(
@@ -3546,12 +3607,57 @@ impl AgentRunner {
         };
 
         let drafts = letta::parse_dream_proposals(&answer);
-        let max = service.settings().max_proposals.max(1);
+        let mut accepted: Vec<(letta::DreamProposalDraft, String)> = Vec::new();
+        if settings.review_before_apply && !drafts.is_empty() {
+            let review_prompt = letta::build_review_prompt(history, &drafts);
+            let review_request = phoenix_models::ChatRequest::new(
+                model.clone(),
+                vec![
+                    Message::system(letta::DREAM_REVIEW_SYSTEM_PROMPT),
+                    Message::user(review_prompt),
+                ],
+            )
+            .with_max_tokens(1024);
+            let review_answer = match tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                self.models.complete_auxiliary(&review_request, Some(&model)),
+            )
+            .await
+            {
+                Ok(Ok(response)) => response.content,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "the review pass failed; no proposals were kept");
+                    String::new()
+                }
+                Err(_) => {
+                    tracing::warn!("the review pass timed out; no proposals were kept");
+                    String::new()
+                }
+            };
+            let verdicts = letta::parse_review(&review_answer);
+            for draft in drafts {
+                let supported = verdicts.iter().find(|verdict| {
+                    verdict.label == draft.label
+                        && verdict.accept
+                        && !verdict.evidence.is_empty()
+                        && history
+                            .iter()
+                            .any(|message| message.text().contains(&verdict.evidence))
+                });
+                if let Some(verdict) = supported {
+                    accepted.push((draft, verdict.evidence.clone()));
+                }
+            }
+        } else {
+            accepted = drafts.into_iter().map(|draft| (draft, String::new())).collect();
+        }
+
+        let max = settings.max_proposals.max(1);
         let mut recorded = 0usize;
-        for draft in drafts.iter().take(max) {
+        for (draft, evidence) in accepted.iter().take(max) {
             service
                 .dreaming()
-                .propose(
+                .propose_with_evidence(
                     owner,
                     scope,
                     &run.run_id,
@@ -3559,6 +3665,8 @@ impl AgentRunner {
                     &draft.label,
                     &draft.value,
                     &draft.reason,
+                    evidence,
+                    settings.review_before_apply,
                 )
                 .await?;
             recorded += 1;
@@ -6769,6 +6877,8 @@ impl AgentRunner {
                 let mut compacted = vec![head];
                 compacted.extend(plan.kept);
                 history = compacted;
+                self.maybe_dream(&history, phoenix_memory::letta::DreamTrigger::Compaction)
+                    .await;
             }
         }
         let memory_context = if self.config.memory.retrieval_enabled {
@@ -7716,7 +7826,7 @@ impl AgentRunner {
                 .insert_message(&message_row(thread_id, Some(run_id), &assistant_call)?)
                 .await?;
             history.push(assistant_call);
-            self.maybe_dream(&history);
+            self.maybe_dream(&history, phoenix_memory::letta::DreamTrigger::Steps).await;
             for (index, call) in calls.iter().enumerate() {
                 self.check_budget_hierarchy(&budget)?;
                 self.record_tool_call_hierarchy(&budget);

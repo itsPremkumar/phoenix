@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod credentials;
 pub mod consequence;
 pub mod execpolicy;
 pub mod fs_ops;

@@ -12,6 +12,7 @@ pub const MESSAGE_SEARCH_TABLE: &str = "message_search";
 pub const MESSAGE_SEARCH_VECTOR_TABLE: &str = "message_search_vector";
 pub const DREAM_RUN_TABLE: &str = "dream_run";
 pub const DREAM_PROPOSAL_TABLE: &str = "dream_proposal";
+pub const DREAM_STATE_TABLE: &str = "dream_state";
 pub const MOD_TABLE: &str = "mod_manifest";
 pub const MOD_EVENT_TABLE: &str = "mod_event";
 
@@ -211,10 +212,20 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS scope ON TABLE dream_proposal TYPE string;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE dream_proposal TYPE string;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE dream_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE dream_proposal TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS reviewed ON TABLE dream_proposal TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS applied_value ON TABLE dream_proposal TYPE option<string>;
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS dream_proposal_run ON TABLE dream_proposal FIELDS run_id, state;
     DEFINE INDEX IF NOT EXISTS dream_proposal_scope ON TABLE dream_proposal FIELDS owner_id, scope, state;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS dream_state SCHEMAFULL
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE dream_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE dream_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE dream_state TYPE int DEFAULT 0;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS mod_manifest SCHEMAFULL

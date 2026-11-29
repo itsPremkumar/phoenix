@@ -1,5 +1,12 @@
 //! Runtime loaders for the model and provider-profile catalogues.
 //!
+//! LEGACY (superseded by `config/models.toml` + `config/providers.toml` via
+//! `model_config`, and by the operator tier — see `model_authority.rs`): the
+//! `config/catalogs/models.yaml` / `profiles.toml` files named below were
+//! deleted in the Wave-3 migration, so tier 2 finds nothing on disk and the
+//! packaged blobs are the effective source. Kept only for the
+//! `PHOENIX_MODEL_CONFIG_V2=off` rollback path; removed at S5 stage C.
+//!
 //! Both catalogues are optional external files under `config/catalogs/`. The
 //! loaders prefer, in order:
 //!

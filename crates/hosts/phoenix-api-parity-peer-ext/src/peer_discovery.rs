@@ -1,3 +1,8 @@
+// Byte-identical helper lives canonically in
+// phoenix-api-parity-peer::peer::peer_discovery_support; imported so call
+// sites are unchanged.
+pub(crate) use phoenix_api_parity_peer::peer::peer_discovery_support::bounded_skills;
+
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -793,37 +798,6 @@ fn bounded_string_list(value: Option<&Value>, max_items: usize, max_length: usiz
         .collect()
 }
 
-fn bounded_skills(value: Option<&Value>) -> Vec<Value> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|skill| match skill {
-            Value::String(name)
-                if !name.trim().is_empty()
-                    && name.len() <= 128
-                    && !name.chars().any(char::is_control) =>
-            {
-                Some(json!(name.trim()))
-            }
-            Value::Object(skill) => {
-                let mut sanitized = serde_json::Map::new();
-                for key in ["id", "name", "skill", "description"] {
-                    if let Some(value) = skill.get(key).and_then(Value::as_str).filter(|value| {
-                        !value.trim().is_empty()
-                            && value.len() <= if key == "description" { 512 } else { 128 }
-                            && !value.chars().any(char::is_control)
-                    }) {
-                        sanitized.insert(key.to_owned(), json!(value.trim()));
-                    }
-                }
-                (!sanitized.is_empty()).then_some(Value::Object(sanitized))
-            }
-            _ => None,
-        })
-        .take(64)
-        .collect()
-}
 
 #[cfg(test)]
 mod tests {

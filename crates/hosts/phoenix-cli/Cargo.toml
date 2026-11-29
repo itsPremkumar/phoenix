@@ -44,6 +44,7 @@ phoenix-apply-patch.workspace = true
 
 phoenix-config.workspace = true
 phoenix-model-config.workspace = true
+phoenix-model-providers.workspace = true
 
 phoenix-channels.workspace = true
 phoenix-decisions.workspace = true

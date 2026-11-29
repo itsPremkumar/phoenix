@@ -1,3 +1,10 @@
+// Byte-identical copies of the canonical model helpers in
+// phoenix-provider-contracts::model_helpers; re-exported so call sites
+// and the public surface stay unchanged.
+pub use phoenix_provider_contracts::model_helpers::{
+    extract_reasoning_effort, is_xai_reasoning_model,
+};
+
 use crate::base::ThinkingPreservationFormat;
 use crate::conversation::message::{Message, MessageContentBlock, ProviderMetadata};
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
@@ -1721,24 +1728,6 @@ pub fn create_request_for_model_with_options(
     Ok(payload)
 }
 
-pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
-    if !is_openai_responses_model(model_name) {
-        return (model_name.to_string(), None);
-    }
-
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)^(?P<base>.+)-(?P<effort>none|low|medium|high|xhigh)$").unwrap()
-    });
-
-    if let Some(captures) = re.captures(model_name) {
-        let base = captures["base"].to_string();
-        let effort = captures["effort"].to_ascii_lowercase();
-        return (base, Some(effort));
-    }
-
-    (model_name.to_string(), None)
-}
 
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -1756,19 +1745,6 @@ pub fn supports_xai_reasoning_effort(model_name: &str) -> bool {
         || model_name.starts_with("grok-3-mini")
 }
 
-pub fn is_xai_reasoning_model(model_name: &str) -> bool {
-    let model_name = model_name.to_ascii_lowercase();
-
-    if model_name.contains("non-reasoning") || model_name.contains("non_reasoning") {
-        return false;
-    }
-
-    supports_xai_reasoning_effort(&model_name)
-        || model_name.starts_with("grok-4.20")
-        || model_name.starts_with("grok-4-0709")
-        || model_name.starts_with("grok-4-fast-reasoning")
-        || model_name.starts_with("grok-4-1-fast-reasoning")
-}
 
 pub fn xai_reasoning_effort_for_thinking(
     model_name: &str,

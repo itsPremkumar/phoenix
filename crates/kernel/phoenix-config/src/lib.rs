@@ -15,6 +15,7 @@ pub mod config_schema;
 pub mod defaults;
 pub mod discovery;
 pub mod model_config;
+pub(crate) mod model_authority;
 pub mod owner;
 pub mod ports;
 pub mod profile;
@@ -1546,6 +1547,9 @@ impl Config {
             // Env-only deployments (containers/systemd) have no TOML file;
             // the env overrides still have to be applied to the defaults.
             config.finalize_env_overrides(std::path::Path::new("."))?;
+            // The shipped model authority still applies: ignoring USER config
+            // must not mean ignoring the catalog that defines what a model is.
+            model_authority::apply_authority(&mut config);
             return Ok(config);
         }
         let path = match Self::discover_path() {
@@ -1555,6 +1559,7 @@ impl Config {
                 // environment (external SurrealDB endpoint, credentials, ...).
                 let mut config = Config::default();
                 config.finalize_env_overrides(std::path::Path::new("."))?;
+                model_authority::apply_authority(&mut config);
                 return Ok(config);
             }
             Err(error) => return Err(error),
@@ -1567,6 +1572,10 @@ impl Config {
             Self::reject_unknown_top_level_keys(&path, &contents)?;
         }
         let mut config = Self::from_toml_layers(&path, &contents, &options)?;
+        // S4 bridge (model_authority): the operator profile wins for default
+        // selection; authority providers/models fill gaps in the legacy
+        // tables. Runs before validation so bridged entries pass it.
+        model_authority::apply_authority(&mut config);
         config.providers.retain(|p| p.enabled);
         let errs = config.validate();
         if !errs.is_empty() {
@@ -4696,7 +4705,7 @@ impl Config {
         }
         let configured = self.configured_model_ids().join(", ");
         Err(format!(
-            "model `{id}` is not configured; add it to phoenix.toml or llm.yaml (configured: {configured})"
+            "model `{id}` is not configured; pick an alias or canonical id from config/models.toml (or set it in $PHOENIX_HOME/operator.toml) (configured: {configured})"
         ))
     }
 
@@ -6524,10 +6533,10 @@ fn default_verification_timeout_ms() -> u64 {
     crate::defaults::configured("defaults.verification_timeout_ms", 120_000)
 }
 
-fn default_timeout_ms() -> u64 {
+pub(crate) fn default_timeout_ms() -> u64 {
     crate::defaults::configured("defaults.timeout_ms", 120_000)
 }
-fn default_max_retries() -> u32 {
+pub(crate) fn default_max_retries() -> u32 {
     crate::defaults::configured("defaults.max_retries", 2)
 }
 fn default_tool_timeout_ms() -> u64 {
@@ -6591,13 +6600,13 @@ fn default_agent_request_timeout_seconds() -> u64 {
 fn default_max_consecutive_tool_errors() -> u64 {
     crate::defaults::configured("defaults.max_consecutive_tool_errors", 3)
 }
-fn default_retry_base_delay_ms() -> u64 {
+pub(crate) fn default_retry_base_delay_ms() -> u64 {
     crate::defaults::configured("defaults.retry_base_delay_ms", 250)
 }
-fn default_retry_max_delay_ms() -> u64 {
+pub(crate) fn default_retry_max_delay_ms() -> u64 {
     crate::defaults::configured("defaults.retry_max_delay_ms", 30_000)
 }
-fn default_cache_ttl_secs() -> u32 {
+pub(crate) fn default_cache_ttl_secs() -> u32 {
     crate::defaults::configured("defaults.cache_ttl_secs", 300)
 }
 fn default_interrupt_message() -> bool {

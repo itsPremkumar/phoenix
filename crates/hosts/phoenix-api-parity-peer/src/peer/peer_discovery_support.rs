@@ -23,7 +23,7 @@ fn bounded_string_list(value: Option<&Value>, max_items: usize, max_length: usiz
         .collect()
 }
 
-fn bounded_skills(value: Option<&Value>) -> Vec<Value> {
+pub fn bounded_skills(value: Option<&Value>) -> Vec<Value> {
     value
         .and_then(Value::as_array)
         .into_iter()

@@ -19,12 +19,12 @@ file = "llm.yaml"
 # profile = "default"
 # Refuse inline secrets; providers must use `api_key_env` and the value comes from `.env`.
 require_env_keys = true
-# Wave 1 TOML authority pointers (commented until the loader ships). Model identity,
-# limits, price and aliases come from `model_file`; provider id, one base_url and one
-# api_key_env come from `provider_file`; profile selections come from `operator_file`.
-# model_file = "config/models.toml"
-# provider_file = "config/providers.toml"
-# operator_file = "<phoenix-home>/operator.toml"
+# The typed model-config authority needs no pointers from this file: the
+# loader discovers `config/models.toml`, `config/providers.toml` and the
+# operator tier (`$PHOENIX_HOME/operator.toml` or `.phoenix/operator.toml`) by
+# convention — the one operator file is `config/operator/models.example.toml`.
+# See docs/ARCHITECTURE.md §3 for the discovery tiers. Setting
+# `[llm].enabled = true` restores the legacy llm.yaml import path.
 
 # Optional API auth. Set to "env:PHOENIX_API_TOKEN" for non-browser clients.
 # api_token = "env:PHOENIX_API_TOKEN"

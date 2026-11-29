@@ -211,7 +211,7 @@ Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_A
 | Provider quota/pricing claims in UI | `config/catalogs/quota-claims.json` via `GET /api/models/providers/quota-claims` |
 | A storage key, invite scheme or SSE payload key | `config/protocol.json`, then regenerate `frontend/src/lib/generated/protocol.ts`. Wire/storage contract â€” prefer adding a new key |
 | A schema for a config file | `config/schemas/user-theme.schema.json` (active schema) |
-| A provider/model catalog | `config/catalogs/models.yaml` + `config/catalogs/profiles.toml` (legacy until S5) |
+| A provider/model catalog | `config/providers.toml` + `config/models.toml` (tracked authorities; operator choices go in `$PHOENIX_HOME/operator.toml`) |
 | A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then operator profile; built-in Rust literals are last-resort fallbacks |
 | A database table definition | `config/migrations/*.surql` â€” single source of truth; runtime tracks checksums in `schema_version` |
 

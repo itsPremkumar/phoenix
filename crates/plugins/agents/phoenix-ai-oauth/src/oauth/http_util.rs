@@ -137,7 +137,7 @@ pub(crate) fn query_param(query: &str, name: &str) -> Option<String> {
     None
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     // Verbatim from the original callback modules; its behavior on invalid
     // escapes (kept as-is) is pinned by their unit tests.
     let bytes = value.as_bytes();

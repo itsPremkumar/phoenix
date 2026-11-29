@@ -299,12 +299,24 @@ async fn decide(service: &LettaService, args: LettaDecideArgs) -> Result<()> {
     let decision = match args.decision.as_str() {
         "applied" | "apply" => ProposalState::Applied,
         "rejected" | "reject" => ProposalState::Rejected,
-        other => bail!("`{other}` is not a decision; use `applied` or `rejected`"),
+        "revised" | "revise" => ProposalState::Revised,
+        other => bail!("`{other}` is not a decision; use `applied`, `rejected` or `revised`"),
     };
-    service
-        .dreaming()
-        .decide(LOCAL_OWNER, &scope, &args.id, decision)
-        .await?;
+    if decision == ProposalState::Revised {
+        let value = args
+            .value
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("a `revised` decision needs --value"))?;
+        service
+            .dreaming()
+            .revise(LOCAL_OWNER, &scope, &args.id, value)
+            .await?;
+    } else {
+        service
+            .dreaming()
+            .decide(LOCAL_OWNER, &scope, &args.id, decision)
+            .await?;
+    }
     println!("proposal {} is now {}", args.id, decision.as_str());
     Ok(())
 }

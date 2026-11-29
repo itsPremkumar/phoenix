@@ -1,3 +1,8 @@
+// Byte-identical helper lives canonically in
+// phoenix-storage-contracts::memory_substrate (re-exported by
+// phoenix-storage-surrealdb); imported so call sites are unchanged.
+pub(crate) use phoenix_storage_surrealdb::memory_substrate::within_window;
+
 use serde::{Deserialize, Serialize};
 
 use crate::storage_backend::memory_substrate::{
@@ -314,30 +319,6 @@ where
     items.sort_by(|a, b| compare_by(order, &key(a), &key(b)));
 }
 
-pub fn within_window(
-    at: &Option<String>,
-    valid_from: &Option<String>,
-    valid_until: &Option<String>,
-) -> bool {
-    let Some(at) = at else {
-        return true;
-    };
-    let at = match chrono::DateTime::parse_from_rfc3339(at) {
-        Ok(at) => at,
-        Err(_) => return true,
-    };
-    let from_ok = valid_from
-        .as_deref()
-        .and_then(|from| chrono::DateTime::parse_from_rfc3339(from).ok())
-        .map(|from| at >= from)
-        .unwrap_or(true);
-    let until_ok = valid_until
-        .as_deref()
-        .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
-        .map(|until| at <= until)
-        .unwrap_or(true);
-    from_ok && until_ok
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pillar {

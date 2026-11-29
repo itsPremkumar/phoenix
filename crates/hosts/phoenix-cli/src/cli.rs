@@ -832,6 +832,9 @@ pub struct LettaDecideArgs {
     pub decision: String,
     #[arg(long)]
     pub scope: Option<String>,
+    /// Replacement text, required for a `revised` decision.
+    #[arg(long)]
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Args)]
