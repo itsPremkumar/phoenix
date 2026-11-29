@@ -23,6 +23,17 @@ function fixture(t) {
   writeFileSync(join(root, "target", "release", "phoenix.exe"), "unit-fixture-binary");
   mkdirSync(join(root, "config"));
   writeFileSync(join(root, "config", "phoenix.production.toml"), '[auth]\nenabled = true\n');
+  // Wave-3 runtime-editable authorities that packaging stages into every package.
+  mkdirSync(join(root, "config", "generated"), { recursive: true });
+  mkdirSync(join(root, "config", "operator"), { recursive: true });
+  mkdirSync(join(root, "config", "catalogs"), { recursive: true });
+  writeFileSync(join(root, "config", "models.toml"), "[models]\n");
+  writeFileSync(join(root, "config", "providers.toml"), "[providers]\n");
+  writeFileSync(join(root, "config", "generated", "model-catalog.json"), "{}");
+  writeFileSync(join(root, "config", "generated", "model-pricing.json"), "{}");
+  writeFileSync(join(root, "config", "generated", "catalog-manifest.json"), "{}");
+  writeFileSync(join(root, "config", "operator", "models.example.toml"), "[models]\n");
+  writeFileSync(join(root, "config", "catalogs", "voice_models.json"), "{}");
   mkdirSync(join(root, "docs", "implementation"), { recursive: true });
   writeFileSync(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), "Fixture instructions.");
   const inspect = () => ({ verification_input_fingerprint: fingerprint, source_state: { head: "fixture-head", dirty_paths: [" M fixture-source"] } });

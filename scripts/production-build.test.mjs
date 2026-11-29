@@ -7,9 +7,10 @@ import { ROOT } from "./production-inventory.mjs";
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
 
-test("both root image entrypoints build the current workspace and actual CLI binary", () => {
-  const production = read("Dockerfile.production");
-  assert.equal(read("Dockerfile"), production, "default and production Dockerfiles must not drift");
+test("both image entrypoints build the current workspace and actual CLI binary", () => {
+  // The image entrypoints live under deploy/ (build context is still the repo root).
+  const production = read("deploy/Dockerfile.production");
+  assert.equal(read("deploy/Dockerfile"), production, "default and production Dockerfiles must not drift");
   assert.match(read("crates/hosts/phoenix-cli/Cargo.toml"), /\[\[bin\]\]\s+name = "phoenix"/);
   assert.match(production, /--release --locked -p phoenix-cli --bin phoenix -j 1/);
   assert.match(production, /target\/release\/phoenix \/usr\/local\/bin\/phoenix/);
@@ -26,8 +27,8 @@ test("package manager and container frontend build use the same frozen dependenc
   const pkg = JSON.parse(read("frontend/package.json"));
   assert.equal(pkg.packageManager, "pnpm@11.25.0");
   assert.ok(pkg.scripts.verify.includes("pnpm test:phoenix"), "the nested relay suite must not be omitted");
-  assert.match(read("Dockerfile.production"), /corepack prepare pnpm@11\.25\.0 --activate/);
-  assert.match(read("Dockerfile.production"), /pnpm install --frozen-lockfile/);
+  assert.match(read("deploy/Dockerfile.production"), /corepack prepare pnpm@11\.25\.0 --activate/);
+  assert.match(read("deploy/Dockerfile.production"), /pnpm install --frozen-lockfile/);
   const script = read("scripts/build-production.ps1");
   assert.match(script, /\$LASTEXITCODE -ne 0/);
   assert.match(script, /--frozen-lockfile/);
@@ -37,22 +38,25 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|npx pnpm install/);
   const assets = read("frontend/Dockerfile");
   assert.match(assets, /FROM scratch AS assets/);
-  assert.match(assets, /COPY --from=build \/src\/apps\/frontend\/dist \//);
-  assert.doesNotMatch(assets, /\.next\/|server\.js|NEXT_CONFIG|COPY frontend\//);
+  assert.match(assets, /COPY --from=build \/src\/frontend\/dist \//);
+  // Context is the repository root, so COPY frontend/ is the build INPUT; the
+  // dist must still be produced by the build stage, not shipped as raw source.
+  assert.match(assets, /RUN pnpm build\n\nFROM scratch AS assets/);
+  assert.doesNotMatch(assets, /\.next\/|server\.js|NEXT_CONFIG/);
 });
 
 test("container context excludes nested build output, credentials and retained datastores", () => {
-  const ignore = read(".dockerignore");
+  const ignore = read("deploy/.dockerignore");
   for (const pattern of ["**/node_modules/", "**/target/", "**/.verification/", ".env", ".env.*", "**/.env", "**/.env.*", "**/*.surrealdb*/", "llm.yaml", "state/", "*.bak*"]) {
     assert.ok(ignore.split(/\r?\n/).includes(pattern), `missing context exclusion: ${pattern}`);
   }
 });
 
 test("local compose preserves loopback without pretending bridge publishing can reach it", () => {
-  const compose = read("docker-compose.yml");
+  const compose = read("deploy/docker-compose.yml");
   assert.match(compose, /network_mode: host/);
   assert.doesNotMatch(compose, /^\s*ports:/m);
-  assert.match(compose, /dockerfile: Dockerfile\.production/);
+  assert.match(compose, /dockerfile: deploy\/Dockerfile\.production/);
   assert.match(compose, /PHOENIX_API_KEY=\$\{PHOENIX_API_KEY:\?/);
   assert.match(compose, /read_only: true/);
   assert.match(compose, /no-new-privileges:true/);
