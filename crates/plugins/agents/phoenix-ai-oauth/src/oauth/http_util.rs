@@ -137,7 +137,7 @@ pub(crate) fn query_param(query: &str, name: &str) -> Option<String> {
     None
 }
 
-pub(crate) fn percent_decode(value: &str) -> String {
+fn percent_decode(value: &str) -> String {
     // Verbatim from the original callback modules; its behavior on invalid
     // escapes (kept as-is) is pinned by their unit tests.
     let bytes = value.as_bytes();
@@ -243,22 +243,4 @@ pub(crate) mod http_test_util {
     }
 
     use tokio::io::AsyncWriteExt as _;
-}
-
-// Shared settle-once state for the OAuth callback servers (codex and
-// anthropic used byte-identical copies; both now hold this type).
-pub(crate) struct CallbackShared {
-    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    pub(crate) async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if slot.is_none() {
-            *slot = Some(result);
-            drop(slot);
-            self.notify.notify_one();
-        }
-    }
 }

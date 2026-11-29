@@ -98,7 +98,9 @@ impl ContextAssembler {
                     d.title, d.status, d.rationale
                 );
                 formatted.push_str(&entry);
-                total_tokens += entry.len() / 4;
+                // Char-based tokens (chars/4 ceiling) to match the workspace
+                // estimator — byte len() over-counted CJK ~3x.
+                total_tokens += entry.chars().count().div_ceil(4);
             }
             formatted.push('\n');
         }
@@ -110,7 +112,7 @@ impl ContextAssembler {
                     "- [{}] {} (Source: {}, Confidence: {:.2})\n",
                     f.predicate, f.object_value, f.source_uri, f.confidence
                 );
-                let est_tokens = entry.len() / 4;
+                let est_tokens = entry.chars().count().div_ceil(4);
                 if total_tokens + est_tokens > self.config.max_tokens {
                     excluded_count += 1;
                     continue;

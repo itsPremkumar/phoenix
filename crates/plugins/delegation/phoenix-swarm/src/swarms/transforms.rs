@@ -91,9 +91,22 @@ pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> 
             break;
         }
         let excess = current - budget;
-        let chars_to_remove = (excess * 4).min(middle[index].content.len() as u64) as usize;
+        // `estimate_tokens` counts CHARS (chars/4, ceiling), so `excess * 4`
+        // is a char count — slicing the string at it as a byte offset used to
+        // panic on any multi-byte content and always under-removed for CJK.
+        // Cut at the char boundary instead: drop exactly `chars_to_remove`
+        // characters so the budget is met in one pass.
+        let chars_to_remove = (excess * 4) as usize;
         if chars_to_remove > 0 {
-            middle[index].content = middle[index].content[chars_to_remove..].to_owned();
+            let content = &middle[index].content;
+            let char_count = content.chars().count();
+            let drop_chars = char_count.min(chars_to_remove);
+            let cut = content
+                .char_indices()
+                .nth(drop_chars)
+                .map(|(offset, _)| offset)
+                .unwrap_or(content.len());
+            middle[index].content = content[cut..].to_owned();
         }
     }
     let mut result = head;
@@ -111,6 +124,40 @@ pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (logic audit L1): the old slice used a char count as a byte
+    /// offset and panicked on any multi-byte content; it also under-removed
+    /// for CJK (3 bytes/char), leaving the window over budget.
+    #[test]
+    fn middle_out_truncates_on_char_boundaries_for_multibyte_content() {
+        let config = TransformConfig {
+            enabled: true,
+            method: "middle-out".to_owned(),
+            max_tokens: Some(20),
+            preserve_recent: 1,
+            preserve_system: true,
+        };
+        let cjk = "你好世界，测试中文字符串内容。".repeat(30);
+        let mut messages = vec![ChatTurn::system("system prompt")];
+        messages.push(ChatTurn::user(cjk));
+        messages.push(ChatTurn::assistant(
+            "assistant middle content padded out with many ascii tokens".repeat(20),
+        ));
+        messages.push(ChatTurn::user("tail"));
+
+        let result = transform_messages(messages, &config);
+
+        // The old code panicked here; assert the compression actually met the
+        // budget in one pass and every surviving message is valid UTF-8.
+        assert!(
+            result.transformed_tokens <= 20,
+            "transformed_tokens = {} must fit the budget after char-boundary truncation",
+            result.transformed_tokens
+        );
+        for message in &result.messages {
+            let _ = message.content.chars().count();
+        }
+    }
 
     #[test]
     fn middle_out_compresses_center_only() {

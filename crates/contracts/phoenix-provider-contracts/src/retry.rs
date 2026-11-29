@@ -76,7 +76,11 @@ impl RetryConfig {
         let jitter_delay_ms =
             (capped_delay_ms as f64 * jitter_factor_to_avoid_thundering_herd) as u64;
 
-        Duration::from_millis(jitter_delay_ms)
+        // Jitter BEFORE the cap: jittering the already-capped delay pushed the
+        // sleep up to max_interval_ms * 1.2, so the cap was not an upper bound.
+        let bounded_delay_ms = std::cmp::min(jitter_delay_ms, self.max_interval_ms);
+
+        Duration::from_millis(bounded_delay_ms)
     }
 }
 
@@ -256,6 +260,26 @@ impl<P: Provider> ProviderRetry for P {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression (logic audit L3): jitter applied AFTER the cap pushed the
+    /// sleep to max_interval_ms * 1.2 — the cap must be an upper bound.
+    #[test]
+    fn delay_for_attempt_never_exceeds_max_interval() {
+        let config = RetryConfig {
+            max_retries: 12,
+            initial_interval_ms: 30_000,
+            backoff_multiplier: 2.0,
+            max_interval_ms: 30_000,
+            transient_only: true,
+        };
+        for attempt in 1..=12 {
+            let delay = config.delay_for_attempt(attempt);
+            assert!(
+                delay <= Duration::from_millis(config.max_interval_ms),
+                "attempt {attempt} slept {delay:?}; the cap must bound every retry"
+            );
+        }
+    }
 
     #[test]
     fn default_config_retries_request_failed() {

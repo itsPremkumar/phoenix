@@ -977,7 +977,10 @@ fn record_body(
     body.insert("last_reinforced_at", Option::<Datetime>::None);
     body.insert("created_at", timestamp);
     body.insert("updated_at", timestamp);
-    body.insert("expires_at", Option::<Datetime>::None);
+    // Derive expires_at from the retention deadline: the consolidation expiry
+    // sweep reads only expires_at, so substrate-written records that kept the
+    // deadline solely in valid_until were never reclaimed (logic audit L4).
+    body.insert("expires_at", valid_until.clone());
     body.insert("content_hash", Option::<String>::None);
     body.insert("superseded_by", Option::<String>::None);
     body.insert("metadata", Option::<Object>::None);
@@ -3346,4 +3349,75 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
     });
     hits.truncate(limit);
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (logic audit L4): the consolidation expiry sweep reads only
+    /// `expires_at`; substrate records kept the retention deadline solely in
+    /// `valid_until`, so they were never reclaimed. The record body must carry
+    /// the deadline in both fields.
+    #[test]
+    fn record_body_derives_expires_at_from_valid_until() {
+        let req = RememberRequest {
+            content: "expires with the retention policy".to_string(),
+            owner: "owner".to_string(),
+            workspace: Some("workspace".to_string()),
+            valid_until: Some("2027-01-01T00:00:00Z".to_string()),
+            ..Default::default()
+        };
+        let body = record_body(
+            "memory:test",
+            &req,
+            "knowledge",
+            "experiential",
+            "active",
+            "semantic",
+            None,
+            None,
+            &[],
+        )
+        .expect("body builds");
+
+        assert_eq!(
+            body.get("expires_at"),
+            body.get("valid_until"),
+            "expires_at must carry the retention deadline, not stay null"
+        );
+        assert!(
+            body.get("expires_at").is_some_and(|value| !value.is_null()),
+            "a valid_until deadline must produce a real expires_at"
+        );
+    }
+
+    /// Without a deadline both fields stay null together (no invented expiry).
+    #[test]
+    fn record_body_without_deadline_keeps_both_null() {
+        let req = RememberRequest {
+            content: "no deadline".to_string(),
+            owner: "owner".to_string(),
+            workspace: Some("workspace".to_string()),
+            ..Default::default()
+        };
+        let body = record_body(
+            "memory:test",
+            &req,
+            "knowledge",
+            "experiential",
+            "active",
+            "semantic",
+            None,
+            None,
+            &[],
+        )
+        .expect("body builds");
+
+        assert_eq!(
+            body.get("expires_at"),
+            Some(&serde_json::Value::Null),
+            "no deadline means no invented expiry"
+        );
+    }
 }

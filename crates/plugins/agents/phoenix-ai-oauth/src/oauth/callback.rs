@@ -1,8 +1,6 @@
 use std::sync::Arc;
-use super::http_util::CallbackShared;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use super::http_util::percent_decode;
 use tokio::net::TcpListener;
 
 pub(crate) const CALLBACK_HOST_ENV: &str = "PI_OAUTH_CALLBACK_HOST";
@@ -17,6 +15,22 @@ pub struct CallbackCode {
 
 #[allow(clippy::option_option)]
 #[derive(Default)]
+struct CallbackShared {
+    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
+    notify: tokio::sync::Notify,
+}
+
+impl CallbackShared {
+    async fn settle(&self, result: Option<CallbackCode>) {
+        let mut slot = self.result.lock().await;
+        if slot.is_none() {
+            *slot = Some(result);
+            drop(slot);
+            self.notify.notify_one();
+        }
+    }
+}
+
 pub struct CodexCallbackServer {
     shared: Option<Arc<CallbackShared>>,
     port: Option<u16>,
@@ -172,6 +186,25 @@ fn query_param(query: &str, name: &str) -> Option<String> {
     super::http_util::query_param(query, name)
 }
 
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
 
 fn escape_html(value: &str) -> String {
     super::http_util::escape_html(value)

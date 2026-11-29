@@ -98,7 +98,9 @@ pub fn estimate_tokens_ceil(text: &str) -> u64 {
 
 #[must_use]
 pub fn estimate_tokens_from_chars(chars: usize) -> usize {
-    chars / CHARS_PER_TOKEN as usize
+    // Ceiling, matching estimate_tokens_ceil: floor division dropped the
+    // 1-3 char remainder per string (logic audit L5).
+    chars.div_ceil(CHARS_PER_TOKEN as usize)
 }
 
 #[cfg(test)]

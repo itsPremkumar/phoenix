@@ -165,11 +165,14 @@ impl Message {
     }
 
     pub fn estimated_tokens(&self) -> u64 {
+        // Char-based with ceiling division, matching the workspace estimator
+        // (phoenix-agent-types::usage::estimate_tokens_ceil): byte len()
+        // over-counted CJK ~3x and floor division dropped remainders.
         let text_chars: usize = self
             .parts
             .iter()
             .map(|p| match p {
-                ContentPart::Text { text } => text.len(),
+                ContentPart::Text { text } => text.chars().count(),
                 ContentPart::Image { .. } => 4_000,
                 ContentPart::File { .. } => 2_000,
             })
@@ -177,9 +180,9 @@ impl Message {
         let call_chars: usize = self
             .tool_calls
             .iter()
-            .map(|c| c.name.len() + c.arguments.to_string().len())
+            .map(|c| c.name.chars().count() + c.arguments.to_string().chars().count())
             .sum();
-        ((text_chars + call_chars) as u64 / 4).max(1)
+        (((text_chars + call_chars).div_ceil(4)) as u64).max(1)
     }
 }
 
