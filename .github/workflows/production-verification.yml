@@ -107,7 +107,7 @@ jobs:
         run: node scripts/production-inventory.mjs
 
       - name: Verification and packaging contracts
-        run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
+        run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs scripts/voice-catalog.test.mjs
       - name: Complete declared workspace check
         run: cargo check --workspace --locked -j 1
       - name: Complete declared workspace tests

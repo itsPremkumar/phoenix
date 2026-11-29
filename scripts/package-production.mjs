@@ -81,10 +81,16 @@ function packagingFingerprint(root) {
   // The source inventory intentionally has a narrower boundary than deployment
   // packaging. Bind configuration, launch/build definitions and instructions too.
   // Image entrypoints live under deploy/; the build context stays the repo root.
+  // The Wave-3 runtime-editable authorities that packageProduction stages into
+  // every package are packaging inputs: a silent change to any of them must
+  // invalidate the packaging fingerprint (T7).
   const paths = [...PRODUCTION_PROFILE_CANDIDATES, "docs/implementation/PRODUCTION_PACKAGING.md",
     "deploy/Dockerfile", "deploy/Dockerfile.production", "deploy/.dockerignore", "deploy/docker-compose.yml",
     "scripts/build-production.ps1",
-    "frontend/Dockerfile", ".github/workflows/production-verification.yml"];
+    "frontend/Dockerfile", ".github/workflows/production-verification.yml",
+    "config/models.toml", "config/providers.toml",
+    "config/generated/model-catalog.json", "config/generated/model-pricing.json", "config/generated/catalog-manifest.json",
+    "config/operator/models.example.toml", "config/catalogs/voice_models.json"];
   return createHash("sha256").update(paths.map((path) => {
     const file = join(root, path);
     refuseLinks(file);
