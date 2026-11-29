@@ -1709,8 +1709,10 @@ async fn export_session(
 
 async fn context_budget(state: &AppState, owner: &str, thread_raw: &str) -> Response {
     let tools_payload = phoenix_tools::router::visible_tools_json(&state.tools);
-    let tools_bytes = tools_payload.to_string().len();
-    let tools_tokens = tools_bytes / 4;
+    // Char-based tokens (chars/4) to match the workspace estimator — byte
+    // len() over-counted CJK tool payloads ~3x.
+    let tools_chars = tools_payload.to_string().chars().count();
+    let tools_tokens = tools_chars.div_ceil(4);
     let active_model = state
         .config
         .models
@@ -1726,11 +1728,15 @@ async fn context_budget(state: &AppState, owner: &str, thread_raw: &str) -> Resp
 
     let (history_messages, history_tokens) = if let Ok(thread_id) = std::str::FromStr::from_str(thread_raw.trim()) {
         let msgs = conv_repo(state, owner).list_messages(thread_id, 5000).await.unwrap_or_default();
-        let bytes: usize = msgs
+        let chars: usize = msgs
             .iter()
-            .map(|m| serde_json::to_string(&m.parts).map(|s| s.len()).unwrap_or(0))
+            .map(|m| {
+                serde_json::to_string(&m.parts)
+                    .map(|s| s.chars().count())
+                    .unwrap_or(0)
+            })
             .sum();
-        (msgs.len(), bytes / 4)
+        (msgs.len(), chars.div_ceil(4))
     } else {
         (0, 0)
     };
