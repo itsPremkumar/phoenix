@@ -1,0 +1,67 @@
+# Contributing to Phoenix
+
+## Setup
+
+```powershell
+git clone https://github.com/itsPremkumar/phoenix
+cd phoenix
+./setup.ps1 -NoLaunch     # everything except the always-on service
+```
+
+Prerequisites and versions: [`config/versions.json`](config/versions.json)
+(Rust 1.99.1 MSVC, Node 24, pnpm 11.25 via Corepack, SurrealDB 4.0.1).
+`bash setup.sh` covers Git Bash/Linux.
+
+## Ground rules
+
+1. **No gate is weakened.** CI gates (`.github/workflows/*`) and their local
+   scripts only gain checks; removals need signed delete-gate evidence via
+   `scripts/qa-delete-gate.ps1`.
+2. **No plugin surface is removed silently.** Any removed plugin ID, route,
+   tool, service key or health endpoint needs a row in
+   [`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md) naming the
+   replacement and evidence.
+3. **`docs/STATUS.md` is generated.** Regenerate with
+   `node scripts/production-inventory.mjs`; never hand-edit it.
+4. **Live operator config is read-only.** `phoenix.toml`, `.env`, `llm.yaml`,
+   `.endpoints.env` are never modified by tooling; proposed patches go to
+   `docs/PROPOSED_OPERATOR_PATCHES.md`.
+5. **Never commit secrets.** Tracked env templates keep blank values only.
+6. **Tests are never weakened to pass.** If a test premise is stale, update it
+   to the canonical behavior and say so in the commit message.
+7. TDD where a test can be written: watch it fail, fix minimally, watch it
+   pass. Screenshot-level claims need the real runtime path — compile or unit
+   tests alone are not runtime evidence.
+
+## Verification before you push
+
+```bash
+cd frontend && pnpm verify && cd ..
+node scripts/check-model-config.mjs
+node --test scripts/production-build.test.mjs scripts/package-production.test.mjs \
+  scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs \
+  scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs \
+  scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs \
+  scripts/scripted-provider.test.mjs
+powershell -File tests/qa-gates/gate_self_test.ps1
+cargo check --workspace --locked
+cargo test --workspace --locked -- --test-threads=1
+```
+
+CI runs the same gates on Linux and Windows plus the browser-to-database E2E,
+the Windows package build and the container build.
+
+## Commits
+
+Write real commit messages: what changed and why, in the imperative mood
+(`fix(qa): ...`, `feat(storage): ...`). The history contains junk-message
+commits ("hv", "kjjg") — do not add more; no history rewrite of shared main.
+
+## Where things live
+
+- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Generated status: [`docs/STATUS.md`](docs/STATUS.md)
+- Model-config invariants spec: `config/spec/model-config-invariants.json`
+- Ports/endpoints: [`config/endpoints.json`](config/endpoints.json)
+- Audit backlog: `docs/reviews/0*-audit-*.md`,
+  execution plan `docs/reviews/05-production-ready-plan.md`

@@ -79,7 +79,11 @@
                         mainBkg: "#5c98f9",
                         nodeBorder: "#4a82d9",
                     },
-                flowchart: { useMaxWidth: true, htmlLabels: true, curve: "basis" },
+                // htmlLabels: false — the offline SVG sanitizer below removes
+                // <foreignObject>, which Mermaid uses for HTML labels; with
+                // htmlLabels on, flowchart/sequence label text would vanish.
+                // SVG-native labels keep the sanitizer simple and lossless.
+                flowchart: { useMaxWidth: true, htmlLabels: false, curve: "basis" },
                 sequence: { useMaxWidth: true },
                 gantt: { useMaxWidth: true },
             });

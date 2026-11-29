@@ -181,4 +181,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the non-root runtime image; do not publish or deploy
-        run: docker build --pull -f Dockerfile.production -t phoenix:verification .
+        # The image entrypoints live under deploy/ (audit 04); the build
+        # context stays the repository root.
+        run: docker build --pull -f deploy/Dockerfile.production -t phoenix:verification .
