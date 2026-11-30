@@ -310,6 +310,7 @@ pub enum ProviderError {
     Http(ProviderHttpError),
     Connection(ProviderConnectionError),
     Transport(ProviderWsTransportError),
+    ContextLengthExceeded(String),
     Message(String),
     Aborted,
 }
@@ -321,6 +322,7 @@ impl std::fmt::Display for ProviderError {
             ProviderError::Http(e) => write!(f, "{}", e.message),
             ProviderError::Connection(e) => f.write_str(&e.message()),
             ProviderError::Transport(e) => f.write_str(&e.message),
+            ProviderError::ContextLengthExceeded(message) => f.write_str(message),
             ProviderError::Message(m) => f.write_str(m),
             ProviderError::Aborted => f.write_str("Request was aborted"),
         }
@@ -663,6 +665,11 @@ pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
             kind: classify_stream_failure(Some(message), None),
             ..StreamFailureInfo::unknown()
         },
+        ProviderError::ContextLengthExceeded(_) => StreamFailureInfo {
+            kind: StreamFailureKind::InvalidRequest,
+            provider_error_type: Some("ContextLengthExceeded".to_string()),
+            ..StreamFailureInfo::unknown()
+        },
         ProviderError::Aborted => StreamFailureInfo::unknown(),
     }
 }
@@ -674,6 +681,7 @@ pub fn format_stream_failure_message(error: &ProviderError) -> String {
         ProviderError::Aborted => "Request was aborted".to_string(),
         ProviderError::Connection(connection) => connection.message(),
         ProviderError::Transport(transport) => transport.message.clone(),
+        ProviderError::ContextLengthExceeded(message) => message.clone(),
         ProviderError::Http(http) => {
             let parts = extract_parts_from_http(http);
             if parts.info.kind == StreamFailureKind::Unknown {
@@ -711,6 +719,11 @@ pub fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInfo {
             }),
         ),
         ProviderError::Message(_) => (None, error.to_string(), None),
+        ProviderError::ContextLengthExceeded(_) => (
+            Some("ContextLengthExceededError".to_string()),
+            error.to_string(),
+            None,
+        ),
         ProviderError::Aborted => (
             Some("AbortError".to_string()),
             "Request was aborted".to_string(),

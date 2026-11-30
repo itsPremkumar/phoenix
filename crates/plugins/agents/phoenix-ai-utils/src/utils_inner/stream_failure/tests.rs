@@ -443,3 +443,26 @@ fn stream_drop_failures_disclose_the_class_and_block() {
         "Provider dropped the response stream (stream_drop): the stream ended before any response content or stop signal"
     );
 }
+
+#[test]
+fn context_length_overflow_remains_a_typed_invalid_request_error() {
+    let message = "no output budget remains after accounting for the prompt";
+    let error = ProviderError::ContextLengthExceeded(message.to_string());
+
+    assert_eq!(error.to_string(), message);
+    assert_eq!(
+        extract_stream_failure_info(&error).kind,
+        StreamFailureKind::InvalidRequest
+    );
+    assert_eq!(
+        extract_stream_failure_info(&error)
+            .provider_error_type
+            .as_deref(),
+        Some("ContextLengthExceeded")
+    );
+    assert_eq!(
+        diagnostic_error_info(&error).name.as_deref(),
+        Some("ContextLengthExceededError")
+    );
+    assert_eq!(format_stream_failure_message(&error), message);
+}
