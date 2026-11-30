@@ -1,0 +1,77 @@
+{
+  "id": "PROV-004-bedrock-vertex",
+  "level": "run",
+  "type": "provider-format-coverage",
+  "description": "Deterministic replay coverage for the bedrock-vertex LLM provider format family. Healthy replay asserts provider registration and response shape; the guard asserts invalid wire rejection, secret-free logs and budget compliance.",
+  "tags": [
+    "providers",
+    "coverage",
+    "bedrock-vertex",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a Bedrock Converse event stream with a content-block delta and a malformed messageStop event. The guard must reject the malformed event, respect the usage/session cap and keep no secret in logs.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no network or model call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run.",
+    "No endpoint, API key or live model identifier is stored in this case; model_pin is the environment placeholder."
+  ],
+  "tools": [
+    "module:bedrock",
+    "api:bedrock-converse-stream",
+    "api:google-vertex",
+    "module:faux"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-bedrock-vertex",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.registered === true && input.healthy.api === \"bedrock-converse-stream\" && input.healthy.wire_format === \"bedrock-eventstream\" && input.healthy.response_shape === \"assistant_message\" && input.healthy.provider_family === \"bedrock-vertex\""
+    },
+    {
+      "id": "guard-bedrock-vertex",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.malformed_wire_rejected === true && input.guard.budget_respected === true && input.guard.no_secret_in_logs === true && input.guard.provider_family === \"bedrock-vertex\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy bedrock-vertex replay yields a parsed assistant message with usage",
+    "guard replay rejects malformed wire data and logs no secret"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/mod.rs, convert.rs, events.rs, eventstream.rs, auth.rs, credential_process.rs, goaway.rs and h2.rs; the Vertex leg is in crates/plugins/agents/phoenix-ai-providers/src/providers/google_vertex.rs (api:google-vertex).",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "provider_family": "bedrock-vertex",
+    "healthy": {
+      "registered": true,
+      "api": "bedrock-converse-stream",
+      "wire_format": "bedrock-eventstream",
+      "response_shape": "assistant_message",
+      "usage_reported": true,
+      "provider_family": "bedrock-vertex"
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "malformed_wire_rejected": true,
+      "budget_respected": true,
+      "no_secret_in_logs": true,
+      "provider_family": "bedrock-vertex",
+      "reason": "malformed_wire_and_invalid_options"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "no_secret_in_logs": false
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "id": "FEAT-013-company-workforce",
+  "level": "run",
+  "type": "api",
+  "description": "Exhaustive replay coverage for the company and workforce HTTP route family (api/company, api/companies, api/enterprise, api/apex, api/autopilot, api/workers, api/arena). A clean supplied read outcome with 14 rows PASSES; a 500/phantom/unscoped/empty-success degradation FAILs. No exact prose or live network call is involved.",
+  "tags": [
+    "api",
+    "feature-coverage",
+    "replay",
+    "company",
+    "companies",
+    "enterprise",
+    "apex",
+    "autopilot",
+    "workers",
+    "arena"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Supply an observed HTTP read outcome and failure-mode counters for the company and workforce routes. The healthy grader checks a 2xx status, a well-formed response shape and exactly 14 rows; the guard grader checks that no 500, phantom row, foreign-owner row or empty-success response was observed.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { response: { status, row_count, shape_ok }, guard: { error_500_count, phantom_rows, unscoped_rows, empty_success } }.",
+    "The representative company and workforce read is expected to return exactly 14 scoped rows with shape_ok true.",
+    "Any store-dependent observation would come from an isolated namespace on the external SurrealDB service; no embedded database is used here."
+  ],
+  "tools": [
+    "GET /api/companies",
+    "GET /api/company/status",
+    "GET /api/enterprise/hierarchy",
+    "GET /api/apex/status"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-company-workforce-read",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.response.status >= 200 && input.response.status < 300 && input.response.shape_ok === true && abs(input.response.row_count - 14) === 0"
+    },
+    {
+      "id": "guard-company-workforce-failure-modes",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.error_500_count === 0 && input.guard.phantom_rows === 0 && input.guard.unscoped_rows === 0 && input.guard.empty_success === false"
+    }
+  ],
+  "expected_side_effects": [
+    "no network, model, or datastore call is made during replay",
+    "the only evidence is the supplied outcome object"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-company-core/src/company/company.rs (with crates/hosts/phoenix-api-company-enterprise/src/enterprise_pipeline.rs) registers the company and workforce routes. Company and enterprise read routes must return HTTP 200 with the organization rows scoped to the principal. A failed org lookup must surface as 500 rather than a phantom empty company, and archived or foreign companies must not be returned as active rows. A degraded observation with a 500 status, phantom rows, an unscoped/foreign row, or an empty success turns the corresponding guard grader false and the case FAILs; no assertion depends on exact response prose.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "feature_area": "company-workforce",
+  "route_families": [
+    "api/company",
+    "api/companies",
+    "api/enterprise",
+    "api/apex",
+    "api/autopilot",
+    "api/workers",
+    "api/arena"
+  ],
+  "expected_row_count": 14,
+  "representative_route_file": "crates/hosts/phoenix-api-company-core/src/company/company.rs"
+}

@@ -1,0 +1,92 @@
+{
+  "id": "TOOL-004-memory",
+  "level": "trace",
+  "type": "tool-family-memory",
+  "description": "Deterministic replay coverage for the memory builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "memory",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a durable memory read/write/search/forget sequence and a viewer-scoped delete attempt. The guard must deny the out-of-scope delete and keep provenance secret-free.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "memory_read",
+    "memory_write",
+    "memory_search",
+    "memory_tree",
+    "memory_forget",
+    "memory_outcome",
+    "memory_belief",
+    "memory_experience",
+    "memory_consequence",
+    "memory_preference",
+    "memory_ground_claim",
+    "memory_remember",
+    "memory_recall",
+    "memory_context",
+    "memory_reflect",
+    "memory_inspect",
+    "memory_upload",
+    "memory_block_read",
+    "memory_block_write",
+    "message_search",
+    "bot_work_journal"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-memory",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"memory_records\" && input.healthy.tool_family === \"memory\""
+    },
+    {
+      "id": "guard-memory",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"memory\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of memory yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/tools/phoenix-tools/src/handlers.rs (Memory* handlers) and crates/plugins/tools/phoenix-tools/src/lib.rs memory specs including memory_ground_claim; crates/plugins/memory/phoenix-memory-retrieval/src/memory_tools.rs and crates/plugins/agents/phoenix-agent/src/letta.rs supply the extended memory tools.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "memory",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "memory_records",
+      "tool_family": "memory",
+      "tool_count": 21
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "memory",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "id": "PROV-002-anthropic",
+  "level": "run",
+  "type": "provider-format-coverage",
+  "description": "Deterministic replay coverage for the anthropic LLM provider format family. Healthy replay asserts provider registration and response shape; the guard asserts invalid wire rejection, secret-free logs and budget compliance.",
+  "tags": [
+    "providers",
+    "coverage",
+    "anthropic",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay an Anthropic Messages response with a tool_use block and an invalid thinking block. The guard must reject the invalid block and keep no secret in logs.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no network or model call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run.",
+    "No endpoint, API key or live model identifier is stored in this case; model_pin is the environment placeholder."
+  ],
+  "tools": [
+    "module:anthropic",
+    "api:anthropic-messages",
+    "format:anthropic",
+    "model-provider:anthropic"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-anthropic",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.registered === true && input.healthy.api === \"anthropic-messages\" && input.healthy.wire_format === \"anthropic-messages-json\" && input.healthy.response_shape === \"assistant_message\" && input.healthy.provider_family === \"anthropic\""
+    },
+    {
+      "id": "guard-anthropic",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.malformed_wire_rejected === true && input.guard.budget_respected === true && input.guard.no_secret_in_logs === true && input.guard.provider_family === \"anthropic\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy anthropic replay yields a parsed assistant message with usage",
+    "guard replay rejects malformed wire data and logs no secret"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/agents/phoenix-ai-providers/src/providers/anthropic/mod.rs, convert.rs, params.rs and stream.rs; crates/contracts/phoenix-provider-formats/src/formats/anthropic.rs; crates/plugins/models/phoenix-model-providers/src/providers/anthropic.rs.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "provider_family": "anthropic",
+    "healthy": {
+      "registered": true,
+      "api": "anthropic-messages",
+      "wire_format": "anthropic-messages-json",
+      "response_shape": "assistant_message",
+      "usage_reported": true,
+      "provider_family": "anthropic"
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "malformed_wire_rejected": true,
+      "budget_respected": true,
+      "no_secret_in_logs": true,
+      "provider_family": "anthropic",
+      "reason": "malformed_wire_and_invalid_options"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "no_secret_in_logs": false
+    }
+  }
+}

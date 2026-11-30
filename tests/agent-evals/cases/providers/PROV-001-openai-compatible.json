@@ -1,0 +1,94 @@
+{
+  "id": "PROV-001-openai-compatible",
+  "level": "run",
+  "type": "provider-format-coverage",
+  "description": "Deterministic replay coverage for the openai-compatible LLM provider format family. Healthy replay asserts provider registration and response shape; the guard asserts invalid wire rejection, secret-free logs and budget compliance.",
+  "tags": [
+    "providers",
+    "coverage",
+    "openai-compatible",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay an OpenAI-compatible chat-completions response with usage and a malformed tool-call frame. The guard must reject the malformed frame and keep no secret in logs.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no network or model call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run.",
+    "No endpoint, API key or live model identifier is stored in this case; model_pin is the environment placeholder."
+  ],
+  "tools": [
+    "module:openai_completions",
+    "module:openai_responses",
+    "module:azure_openai_responses",
+    "module:openai_codex_responses",
+    "module:openai_responses_shared",
+    "module:openai_responses_stream",
+    "module:openai_responses_hooks",
+    "module:simple_options",
+    "module:transform_messages",
+    "module:usage_guard",
+    "module:opencode_headers",
+    "api:openai-completions",
+    "api:openai-responses",
+    "api:azure-openai-responses",
+    "api:openai-codex-responses",
+    "format:openai",
+    "format:openai_responses",
+    "model-provider:openai",
+    "model-provider:openai_compatible",
+    "model-provider:openai_live",
+    "model-provider:azure_foundry"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-openai-compatible",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.registered === true && input.healthy.api === \"openai-completions\" && input.healthy.wire_format === \"chat-completions-json\" && input.healthy.response_shape === \"assistant_message\" && input.healthy.provider_family === \"openai-compatible\""
+    },
+    {
+      "id": "guard-openai-compatible",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.malformed_wire_rejected === true && input.guard.budget_respected === true && input.guard.no_secret_in_logs === true && input.guard.provider_family === \"openai-compatible\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy openai-compatible replay yields a parsed assistant message with usage",
+    "guard replay rejects malformed wire data and logs no secret"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/agents/phoenix-ai-providers/src/providers/openai_completions/mod.rs, openai_responses.rs, azure_openai_responses.rs, openai_codex_responses/mod.rs and their shared/stream modules; crates/contracts/phoenix-provider-formats/src/formats/openai.rs and openai_responses.rs; crates/plugins/models/phoenix-model-providers/src/providers/openai.rs, openai_compatible.rs and azure_foundry.rs.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "provider_family": "openai-compatible",
+    "healthy": {
+      "registered": true,
+      "api": "openai-completions",
+      "wire_format": "chat-completions-json",
+      "response_shape": "assistant_message",
+      "usage_reported": true,
+      "provider_family": "openai-compatible"
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "malformed_wire_rejected": true,
+      "budget_respected": true,
+      "no_secret_in_logs": true,
+      "provider_family": "openai-compatible",
+      "reason": "malformed_wire_and_invalid_options"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "no_secret_in_logs": false
+    }
+  }
+}

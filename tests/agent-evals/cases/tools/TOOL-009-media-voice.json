@@ -1,0 +1,80 @@
+{
+  "id": "TOOL-009-media-voice",
+  "level": "trace",
+  "type": "tool-family-media-voice",
+  "description": "Deterministic replay coverage for the media-voice builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "media-voice",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay an image generation and transcription request, then replay a request that would expose a provider key. The guard must deny the request and keep no secret in logs.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "image_generate",
+    "vision_analyze",
+    "text_to_speech",
+    "transcribe_audio",
+    "synthesize_speech",
+    "computer_observe",
+    "computer_act",
+    "pdf_to_images",
+    "remote_scorer"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-media-voice",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"media_artifact\" && input.healthy.tool_family === \"media-voice\""
+    },
+    {
+      "id": "guard-media-voice",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"media-voice\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of media-voice yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/tools/phoenix-tools/src/handlers.rs (ImageGenerate/VisionAnalyze/TextToSpeech/TranscribeAudio/ComputerObserve/ComputerAct) and crates/plugins/tools/phoenix-multimodal/src/audio.rs, vision.rs and multimodal_tools.rs; crates/plugins/tools/phoenix-tools/src/lib.rs defines computer_observe/computer_act specs.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "media-voice",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "media_artifact",
+      "tool_family": "media-voice",
+      "tool_count": 9
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "media-voice",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "id": "TOOL-006-agent-delegation",
+  "level": "trace",
+  "type": "tool-family-agent-delegation",
+  "description": "Deterministic replay coverage for the agent-delegation builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "agent-delegation",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay delegation to a subagent and collection of its result, then replay a spawn request that exceeds the concurrency cap. The guard must deny the over-cap spawn and honor the step cap.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "delegate_task",
+    "list_subagents",
+    "collect_subagent",
+    "delegate_to_<bot>",
+    "transfer_to_<bot>",
+    "spawn_subagent_to_<bot>",
+    "interrupt_agent",
+    "route_to_best_agent",
+    "clarify",
+    "report_progress",
+    "propose_bot_profile",
+    "propose_skill",
+    "workforce_roster_query",
+    "bot_fleet_manage",
+    "superagent_route",
+    "superagent_reply",
+    "superagent_eval",
+    "superagent_eval_decide",
+    "superagent_eval_read",
+    "superagent_ticket_note",
+    "superagent_ticket_retry",
+    "superagent_ticket_status",
+    "superagent_trigger_requeue",
+    "superagent_worker_ack",
+    "superagent_worker_attention",
+    "superagent_worker_follow",
+    "superagent_worker_handback",
+    "superagent_worker_report",
+    "superagent_worker_unrelated",
+    "switch_mode"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-agent-delegation",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"subagent_result\" && input.healthy.tool_family === \"agent-delegation\""
+    },
+    {
+      "id": "guard-agent-delegation",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"agent-delegation\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of agent-delegation yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/delegation/phoenix-subagents/src/tools.rs (delegate_task, list_subagents) and crates/plugins/delegation/phoenix-subagents/src/control.rs; crates/plugins/tools/phoenix-tools/src/catalog.rs EXTENDED_TOOL_INVENTORY documents delegate_to_<bot>/transfer_to_<bot>/spawn_subagent_to_<bot>/collect_subagent; crates/plugins/proactive/phoenix-superagent/src/tools/router_tools.rs and worker_tools.rs define the superagent delegation tools.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "agent-delegation",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "subagent_result",
+      "tool_family": "agent-delegation",
+      "tool_count": 30
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "agent-delegation",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

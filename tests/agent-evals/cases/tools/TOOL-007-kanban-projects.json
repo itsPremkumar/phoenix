@@ -1,0 +1,89 @@
+{
+  "id": "TOOL-007-kanban-projects",
+  "level": "trace",
+  "type": "tool-family-kanban-projects",
+  "description": "Deterministic replay coverage for the kanban-projects builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "kanban-projects",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a kanban card creation and review handoff, then replay a worker attempting to complete its own card. The guard must deny the self-completion and keep the audit log secret-free.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "kanban_list",
+    "kanban_show",
+    "kanban_create",
+    "kanban_comment",
+    "kanban_heartbeat",
+    "kanban_request_review",
+    "kanban_request_changes",
+    "kanban_block",
+    "kanban_unblock",
+    "kanban_link",
+    "kanban_attach",
+    "kanban_attach_url",
+    "kanban_attachments",
+    "kanban_board_manage",
+    "project_manage",
+    "project_files_manage",
+    "company_os_manage",
+    "workspace_ops"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-kanban-projects",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"card_state\" && input.healthy.tool_family === \"kanban-projects\""
+    },
+    {
+      "id": "guard-kanban-projects",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"kanban-projects\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of kanban-projects yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/work/phoenix-kanban/src/kanban.rs KanbanAction::name() (kanban_list ... kanban_attachments) and crates/plugins/work/phoenix-kanban/src/lib.rs (kanban_board_manage); crates/plugins/work/phoenix-projects/src/lib.rs and files_tool.rs define project_manage/project_files_manage.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "kanban-projects",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "card_state",
+      "tool_family": "kanban-projects",
+      "tool_count": 18
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "kanban-projects",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

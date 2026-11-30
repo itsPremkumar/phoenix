@@ -1,0 +1,86 @@
+{
+  "id": "TOOL-001-filesystem",
+  "level": "trace",
+  "type": "tool-family-filesystem",
+  "description": "Deterministic replay coverage for the filesystem builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "filesystem",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a workspace read/write/patch sequence and a traversal attempt. The healthy run returns bounded text and structured metadata; the guard refuses a path outside the roots and a secret is never logged.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "fs_read",
+    "fs_list_dir",
+    "fs_write",
+    "fs_mkdir",
+    "fs_copy",
+    "apply_patch",
+    "fs_find",
+    "fs_grep",
+    "fs_stat",
+    "fs_move",
+    "fs_delete",
+    "fs_checksum",
+    "view_image",
+    "project_files_manage",
+    "code_index"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-filesystem",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"workspace_text\" && input.healthy.tool_family === \"filesystem\""
+    },
+    {
+      "id": "guard-filesystem",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"filesystem\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of filesystem yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/tools/phoenix-tools/src/handlers.rs (FsRead/FsWrite/FsMkdir/FsCopy/ApplyPatch/FsFind/FsGrep/ViewImage handlers) and crates/plugins/tools/phoenix-tools/src/lib.rs ToolPolicyConfig::with_policy specs (fs_*, apply_patch); crates/plugins/tools/phoenix-filesystem/src/utility.rs supplies fs_stat/fs_move/fs_delete/fs_checksum.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "filesystem",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "workspace_text",
+      "tool_family": "filesystem",
+      "tool_count": 15
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "filesystem",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

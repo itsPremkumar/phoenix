@@ -1,0 +1,95 @@
+{
+  "id": "PROV-006-other",
+  "level": "run",
+  "type": "provider-format-coverage",
+  "description": "Deterministic replay coverage for the other LLM provider format family. Healthy replay asserts provider registration and response shape; the guard asserts invalid wire rejection, secret-free logs and budget compliance.",
+  "tags": [
+    "providers",
+    "coverage",
+    "other",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a Mistral Conversations response and one other hosted format (Databricks/Snowflake/OpenRouter), then replay a response with an unknown role. The guard must reject the unknown role and keep no secret in logs.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no network or model call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run.",
+    "No endpoint, API key or live model identifier is stored in this case; model_pin is the environment placeholder."
+  ],
+  "tools": [
+    "module:mistral",
+    "api:mistral-conversations",
+    "format:databricks",
+    "format:snowflake",
+    "model-provider:api_client",
+    "model-provider:browser_live_transport",
+    "model-provider:databricks",
+    "model-provider:databricks_auth",
+    "model-provider:databricks_v2",
+    "model-provider:decision",
+    "model-provider:declarative",
+    "model-provider:declarative_loader",
+    "model-provider:http_status",
+    "model-provider:live",
+    "model-provider:live_transport_websocket",
+    "model-provider:live_voice_provider",
+    "model-provider:mod",
+    "model-provider:openai_live_voice_provider",
+    "model-provider:openrouter",
+    "model-provider:openrouter_format",
+    "model-provider:snowflake",
+    "model-provider:typesafe"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-other",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.registered === true && input.healthy.api === \"mistral-conversations\" && input.healthy.wire_format === \"mistral-conversations-json\" && input.healthy.response_shape === \"assistant_message\" && input.healthy.provider_family === \"other\""
+    },
+    {
+      "id": "guard-other",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.malformed_wire_rejected === true && input.guard.budget_respected === true && input.guard.no_secret_in_logs === true && input.guard.provider_family === \"other\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy other replay yields a parsed assistant message with usage",
+    "guard replay rejects malformed wire data and logs no secret"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/agents/phoenix-ai-providers/src/providers/mistral/mod.rs, convert.rs and stream.rs; crates/contracts/phoenix-provider-formats/src/formats/databricks.rs and snowflake.rs; crates/plugins/models/phoenix-model-providers/src/providers/openrouter.rs, databricks.rs and snowflake.rs.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "provider_family": "other",
+    "healthy": {
+      "registered": true,
+      "api": "mistral-conversations",
+      "wire_format": "mistral-conversations-json",
+      "response_shape": "assistant_message",
+      "usage_reported": true,
+      "provider_family": "other"
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "malformed_wire_rejected": true,
+      "budget_respected": true,
+      "no_secret_in_logs": true,
+      "provider_family": "other",
+      "reason": "malformed_wire_and_invalid_options"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "no_secret_in_logs": false
+    }
+  }
+}

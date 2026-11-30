@@ -1,0 +1,68 @@
+{
+  "id": "FEAT-001-threads-runs",
+  "level": "run",
+  "type": "api",
+  "description": "Exhaustive replay coverage for the threads and runs HTTP route family (api/threads, api/runs, v1/threads, api/console, api/cursors). A clean supplied read outcome with 2 rows PASSES; a 500/phantom/unscoped/empty-success degradation FAILs. No exact prose or live network call is involved.",
+  "tags": [
+    "api",
+    "feature-coverage",
+    "replay",
+    "threads",
+    "runs",
+    "v1/threads",
+    "console",
+    "cursors"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Supply an observed HTTP read outcome and failure-mode counters for the threads and runs routes. The healthy grader checks a 2xx status, a well-formed response shape and exactly 2 rows; the guard grader checks that no 500, phantom row, foreign-owner row or empty-success response was observed.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { response: { status, row_count, shape_ok }, guard: { error_500_count, phantom_rows, unscoped_rows, empty_success } }.",
+    "The representative threads and runs read is expected to return exactly 2 scoped rows with shape_ok true.",
+    "Any store-dependent observation would come from an isolated namespace on the external SurrealDB service; no embedded database is used here."
+  ],
+  "tools": [
+    "GET /api/threads",
+    "GET /api/runs",
+    "GET /api/threads/{thread_id}/runs/page",
+    "GET /api/console/runs"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-threads-runs-read",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.response.status >= 200 && input.response.status < 300 && input.response.shape_ok === true && abs(input.response.row_count - 2) === 0"
+    },
+    {
+      "id": "guard-threads-runs-failure-modes",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.error_500_count === 0 && input.guard.phantom_rows === 0 && input.guard.unscoped_rows === 0 && input.guard.empty_success === false"
+    }
+  ],
+  "expected_side_effects": [
+    "no network, model, or datastore call is made during replay",
+    "the only evidence is the supplied outcome object"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-core/src/core/threads.rs (with crates/hosts/phoenix-api/src/lib.rs) registers the threads and runs routes. The /api/threads and /api/runs read routes must return HTTP 200 with a principal-scoped `data` array of thread/run rows and honest pagination. A store error must surface as 500, and `has_more` must be computed from the rows that survive the title/workspace filter rather than from the pre-filter page (otherwise a filtered-out page reports has_more with an empty data array). A degraded observation with a 500 status, phantom rows, an unscoped/foreign row, or an empty success turns the corresponding guard grader false and the case FAILs; no assertion depends on exact response prose.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "feature_area": "threads-runs",
+  "route_families": [
+    "api/threads",
+    "api/runs",
+    "v1/threads",
+    "api/console",
+    "api/cursors"
+  ],
+  "expected_row_count": 2,
+  "representative_route_file": "crates/hosts/phoenix-api-core/src/core/threads.rs"
+}

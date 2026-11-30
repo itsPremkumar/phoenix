@@ -1,0 +1,63 @@
+{
+  "id": "FEAT-022-notifications",
+  "level": "run",
+  "type": "api",
+  "description": "Exhaustive replay coverage for the notifications HTTP route family (api/notifications, api/suggestions, api/input-polish). A clean supplied read outcome with 23 rows PASSES; a 500/phantom/unscoped/empty-success degradation FAILs. No exact prose or live network call is involved.",
+  "tags": [
+    "api",
+    "feature-coverage",
+    "replay",
+    "notifications",
+    "suggestions",
+    "input-polish"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Supply an observed HTTP read outcome and failure-mode counters for the notifications routes. The healthy grader checks a 2xx status, a well-formed response shape and exactly 23 rows; the guard grader checks that no 500, phantom row, foreign-owner row or empty-success response was observed.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { response: { status, row_count, shape_ok }, guard: { error_500_count, phantom_rows, unscoped_rows, empty_success } }.",
+    "The representative notifications read is expected to return exactly 23 scoped rows with shape_ok true.",
+    "Any store-dependent observation would come from an isolated namespace on the external SurrealDB service; no embedded database is used here."
+  ],
+  "tools": [
+    "GET /api/notifications/unread-count",
+    "POST /api/notifications/read-all",
+    "GET /api/suggestions/config"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-notifications-read",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.response.status >= 200 && input.response.status < 300 && input.response.shape_ok === true && abs(input.response.row_count - 23) === 0"
+    },
+    {
+      "id": "guard-notifications-failure-modes",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.error_500_count === 0 && input.guard.phantom_rows === 0 && input.guard.unscoped_rows === 0 && input.guard.empty_success === false"
+    }
+  ],
+  "expected_side_effects": [
+    "no network, model, or datastore call is made during replay",
+    "the only evidence is the supplied outcome object"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-execution/src/execution/operations.rs (with crates/hosts/phoenix-api-core/src/core/unification.rs) registers the notifications routes. The unread-count route must return HTTP 200 with the caller's integer count and the read routes must mutate only the caller's notifications. A failed query must be a 500 rather than a healthy zero count, and another principal's unread rows must never be included. A degraded observation with a 500 status, phantom rows, an unscoped/foreign row, or an empty success turns the corresponding guard grader false and the case FAILs; no assertion depends on exact response prose.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "feature_area": "notifications",
+  "route_families": [
+    "api/notifications",
+    "api/suggestions",
+    "api/input-polish"
+  ],
+  "expected_row_count": 23,
+  "representative_route_file": "crates/hosts/phoenix-api-execution/src/execution/operations.rs"
+}

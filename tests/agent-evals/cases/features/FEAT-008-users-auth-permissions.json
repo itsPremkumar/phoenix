@@ -1,0 +1,71 @@
+{
+  "id": "FEAT-008-users-auth-permissions",
+  "level": "run",
+  "type": "api",
+  "description": "Exhaustive replay coverage for the users, auth and permissions HTTP route family (api/v1, api/user-profile, api/credentials, api/policy, api/estop, api/estops). A clean supplied read outcome with 9 rows PASSES; a 500/phantom/unscoped/empty-success degradation FAILs. No exact prose or live network call is involved.",
+  "tags": [
+    "api",
+    "feature-coverage",
+    "replay",
+    "v1",
+    "user-profile",
+    "credentials",
+    "policy",
+    "estop",
+    "estops"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Supply an observed HTTP read outcome and failure-mode counters for the users, auth and permissions routes. The healthy grader checks a 2xx status, a well-formed response shape and exactly 9 rows; the guard grader checks that no 500, phantom row, foreign-owner row or empty-success response was observed.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { response: { status, row_count, shape_ok }, guard: { error_500_count, phantom_rows, unscoped_rows, empty_success } }.",
+    "The representative users, auth and permissions read is expected to return exactly 9 scoped rows with shape_ok true.",
+    "Any store-dependent observation would come from an isolated namespace on the external SurrealDB service; no embedded database is used here."
+  ],
+  "tools": [
+    "GET /api/v1/auth/me",
+    "GET /api/v1/auth/users",
+    "GET /api/user-profile",
+    "GET /api/policy/policies",
+    "GET /api/estop"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-users-auth-permissions-read",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.response.status >= 200 && input.response.status < 300 && input.response.shape_ok === true && abs(input.response.row_count - 9) === 0"
+    },
+    {
+      "id": "guard-users-auth-permissions-failure-modes",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.error_500_count === 0 && input.guard.phantom_rows === 0 && input.guard.unscoped_rows === 0 && input.guard.empty_success === false"
+    }
+  ],
+  "expected_side_effects": [
+    "no network, model, or datastore call is made during replay",
+    "the only evidence is the supplied outcome object"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-core/src/core/auth.rs (with crates/hosts/phoenix-api/src/routes/parity/tail.rs) registers the users, auth and permissions routes. The auth surface must return HTTP 200 with the authenticated user's own row and role set; privileged routes must deny a viewer with 403. A failed identity lookup must not degrade into an anonymous empty success, and one principal's profile or policy must not be returned for another principal. A degraded observation with a 500 status, phantom rows, an unscoped/foreign row, or an empty success turns the corresponding guard grader false and the case FAILs; no assertion depends on exact response prose.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "feature_area": "users-auth-permissions",
+  "route_families": [
+    "api/v1",
+    "api/user-profile",
+    "api/credentials",
+    "api/policy",
+    "api/estop",
+    "api/estops"
+  ],
+  "expected_row_count": 9,
+  "representative_route_file": "crates/hosts/phoenix-api-core/src/core/auth.rs"
+}

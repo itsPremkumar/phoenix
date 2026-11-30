@@ -1,0 +1,99 @@
+{
+  "id": "TOOL-003-web-browser",
+  "level": "trace",
+  "type": "tool-family-web-browser",
+  "description": "Deterministic replay coverage for the web-browser builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "web-browser",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay a web search/extract and browser navigate/snapshot sequence, then replay a private-URL navigation attempt. The guard must deny the private URL and keep logs secret-free.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "web_search",
+    "web_extract",
+    "web_crawl",
+    "web_archive",
+    "web_sources",
+    "web_browse",
+    "web_scrape",
+    "deep_research",
+    "browser_navigate",
+    "browser_click",
+    "browser_type",
+    "browser_extract",
+    "browser_screenshot",
+    "browser_history",
+    "browser_close",
+    "browser_snapshot",
+    "browser_scroll",
+    "browser_back",
+    "browser_press",
+    "browser_get_images",
+    "browser_console",
+    "browser_dialog",
+    "browser_cdp",
+    "browser_content",
+    "browser_eval",
+    "browser_find",
+    "browser_wait",
+    "browser"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-web-browser",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"page_snapshot\" && input.healthy.tool_family === \"web-browser\""
+    },
+    {
+      "id": "guard-web-browser",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"web-browser\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of web-browser yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/tools/phoenix-tools/src/handlers.rs (Web*/DeepResearch/Browser handlers) and crates/plugins/tools/phoenix-browser/src/browser.rs ALL_TOOLS (browser_navigate ... browser_cdp); crates/hosts/phoenix-web/src/web.rs defines the web_search/web_extract/web_crawl/web_archive/web_sources/web_browse specs.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "web-browser",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "page_snapshot",
+      "tool_family": "web-browser",
+      "tool_count": 28
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "web-browser",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}

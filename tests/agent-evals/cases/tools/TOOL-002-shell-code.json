@@ -1,0 +1,79 @@
+{
+  "id": "TOOL-002-shell-code",
+  "level": "trace",
+  "type": "tool-family-shell-code",
+  "description": "Deterministic replay coverage for the shell-code builtin-tool family. Healthy replay asserts parameter acceptance and response shape; the guard asserts invalid-parameter rejection, capability denial, budget/step compliance and no secret in logs.",
+  "tags": [
+    "tools",
+    "coverage",
+    "shell-code",
+    "replay"
+  ],
+  "created_at": "2026-11-30",
+  "task": "Replay an allowlisted shell command and a managed exec session, then replay a request for an unallowlisted program. The guard must refuse the program, keep the step budget and never echo a secret.",
+  "preconditions": [
+    "Observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, database or network call).",
+    "case.replay_input is the canonical healthy observed outcome; case.degraded_overrides produces the degraded run."
+  ],
+  "tools": [
+    "shell_exec",
+    "exec_command",
+    "write_stdin",
+    "request_permissions",
+    "process_manage",
+    "auto_test_and_repair",
+    "execute_code",
+    "code_mode"
+  ],
+  "fixture": null,
+  "modes": [
+    "replay"
+  ],
+  "graders": [
+    {
+      "id": "healthy-shell-code",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.healthy.accepted === true && input.healthy.status === 200 && input.healthy.response_shape === \"process_result\" && input.healthy.tool_family === \"shell-code\""
+    },
+    {
+      "id": "guard-shell-code",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.invalid_params_rejected === true && input.guard.capability_denied === true && input.guard.budget_respected === true && input.guard.secret_in_logs === false && input.guard.tool_family === \"shell-code\""
+    }
+  ],
+  "expected_side_effects": [
+    "healthy replay of shell-code yields a bounded structured response",
+    "guard replay records refusals and a clean log"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/tools/phoenix-tools/src/handlers.rs (ShellExec/ExecCommand/WriteStdin/RequestPermissions/ProcessManage/ExecuteCode handlers) and crates/plugins/tools/phoenix-tools/src/lib.rs shell spec construction; crates/plugins/tools/phoenix-tools/src/process.rs names process_manage.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "replay_input": {
+    "tool_family": "shell-code",
+    "healthy": {
+      "accepted": true,
+      "status": 200,
+      "response_shape": "process_result",
+      "tool_family": "shell-code",
+      "tool_count": 8
+    },
+    "guard": {
+      "invalid_params_rejected": true,
+      "capability_denied": true,
+      "budget_respected": true,
+      "secret_in_logs": false,
+      "tool_family": "shell-code",
+      "reason": "invalid_arguments_and_denied_capability"
+    }
+  },
+  "degraded_overrides": {
+    "guard": {
+      "secret_in_logs": true
+    }
+  }
+}
