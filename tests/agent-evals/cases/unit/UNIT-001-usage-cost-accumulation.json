@@ -1,0 +1,37 @@
+{
+  "id": "UNIT-001-usage-cost-accumulation",
+  "level": "run",
+  "type": "unit",
+  "description": "Usage::accumulate must collapse reported/estimated cost through cost_usd(), sum the two measurements, and preserve None when both are absent (bug L-4).",
+  "tags": ["unit", "cost", "usage", "pure-logic"],
+  "created_at": "2026-11-30",
+  "task": "Given two Usage records, accumulate the second into the first and report the resulting cost fields. One record has a provider-reported cost of 0.10 and the other has only a catalog-estimated cost of 0.05; a second scenario has no cost on either record.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model or tool calls).",
+    "No database, network, or model provider is required for this case."
+  ],
+  "tools": [],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "mixed-reported-and-estimated-is-0-15",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "abs(input.mixed.result.reported_cost_usd - 0.15) < 1e-9 && input.mixed.result.estimated_cost_usd === null && abs(input.mixed.result.reported_cost_usd - (input.mixed.self.reported_cost_usd + input.mixed.other.estimated_cost_usd)) < 1e-9"
+    },
+    {
+      "id": "both-absent-is-null",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.both_absent.self.reported_cost_usd == null && input.both_absent.self.estimated_cost_usd == null && input.both_absent.other.reported_cost_usd == null && input.both_absent.other.estimated_cost_usd == null && input.both_absent.result.reported_cost_usd === null && input.both_absent.result.estimated_cost_usd === null"
+    }
+  ],
+  "expected_side_effects": [],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "Usage::cost_usd() is reported_cost_usd.or(estimated_cost_usd): a reported value wins over an estimate on the SAME record. Usage::accumulate first collapses each side through cost_usd(), then combines the two Option<f64> values as (None, None) => None, otherwise Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)). It writes the combined value to self.reported_cost_usd and clears self.estimated_cost_usd to None. Therefore a record with reported 0.10 accumulated with a record having only estimated 0.05 produces reported_cost_usd = Some(0.15) and estimated_cost_usd = None; two records with neither field produce None for both (JSON null). Never add reported and estimated from the same record, and never return 0.0 when both are absent. Floating-point comparisons use a 1e-9 tolerance.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}
