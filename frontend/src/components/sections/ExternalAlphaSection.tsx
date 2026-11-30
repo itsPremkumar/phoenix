@@ -112,7 +112,7 @@ function DownloadTranscriptButton({ conversationId }: { conversationId: string }
       anchor.href = url;
       anchor.download = `alpha-peer-transcript-${conversationId}.json`;
       anchor.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (cause) {
       setError(errMsg(cause));
     } finally {

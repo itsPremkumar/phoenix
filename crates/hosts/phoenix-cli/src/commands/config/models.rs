@@ -11,7 +11,7 @@
 //! request against the running host. When no host answers they say so plainly
 //! and fall back to local file inspection; they never claim a live service.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -117,10 +117,13 @@ fn delegate(
     let Some(script) = script_path(script_relative) else {
         record(
             script_relative,
-            Check::Skip("not found from the current directory".into()),
+            Check::Fail("required script not found from the current directory".into()),
             counts,
         );
-        return Ok(0);
+        eprintln!(
+            "error: required script `{script_relative}` was not found; the mandatory check could not run"
+        );
+        return Ok(1);
     };
     let output = match std::process::Command::new("node")
         .arg(&script)
@@ -129,8 +132,9 @@ fn delegate(
     {
         Ok(output) => output,
         Err(error) => {
-            record("node", Check::Skip(format!("unavailable: {error}")), counts);
-            return Ok(0);
+            record("node", Check::Fail(format!("unavailable: {error}")), counts);
+            eprintln!("error: `node` is unavailable; the mandatory check could not run: {error}");
+            return Ok(1);
         }
     };
     if !output.stdout.is_empty() {
@@ -148,35 +152,53 @@ fn delegate(
     Ok(if output.status.success() { 0 } else { 1 })
 }
 
+/// Count a check without printing a human line. Used under `--json`, where the
+/// counters still drive the exit code but only the JSON object may own stdout.
+fn count_check(counts: &mut (usize, usize, usize), result: &Check) {
+    match result {
+        Check::Pass(_) => counts.0 += 1,
+        Check::Fail(_) => counts.1 += 1,
+        Check::Skip(_) => counts.2 += 1,
+    }
+}
+
+/// Emit a check line only for human output. Under `--json` the counters advance
+/// silently so `[PASS]`/`[FAIL]`/`[SKIP]` lines cannot surround the JSON object.
+fn emit_check(label: &str, result: Check, json: bool, counts: &mut (usize, usize, usize)) {
+    if json {
+        count_check(counts, &result);
+    } else {
+        record(label, result, counts);
+    }
+}
+
 fn validate(args: ConfigModelsValidateArgs) -> Result<i32> {
-    // Additive surface: `--json` switches to the pure Rust validator; all
-    // legacy flags and output shapes are unchanged.
+    // `--strict` and `--check-env` are hidden from `--help` and rejected here:
+    // neither is wired into any validator, so accepting them would silently
+    // claim a check that never ran. Never report [SKIP] for a requested check.
+    if args.strict || args.check_env {
+        let flags = [
+            ("--strict", args.strict),
+            ("--check-env", args.check_env),
+        ]
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(", ");
+        anyhow::bail!("unsupported: {flags} is not implemented; it is rejected instead of being silently skipped");
+    }
+    // `--json` switches to the pure Rust validator, which does honour --file.
     if args.json {
         return validate_with_rust(args.file.as_deref());
     }
+    // The legacy generator path has no single-file mode: fail closed instead
+    // of reporting a [SKIP] that looks like a completed check.
+    if args.file.is_some() {
+        anyhow::bail!("unsupported: --file is only supported with `--json`; the legacy validator always checks the discovered authority files");
+    }
     println!("Phoenix model configuration validation");
     let mut counts = (0usize, 0usize, 0usize);
-    if let Some(file) = args.file.as_deref() {
-        record(
-            &file.display().to_string(),
-            Check::Skip("single-file validation is not yet wired; authority files are checked".into()),
-            &mut counts,
-        );
-    }
-    if args.strict {
-        record(
-            "--strict",
-            Check::Skip("strict mode is not yet wired into the generator".into()),
-            &mut counts,
-        );
-    }
-    if args.check_env {
-        record(
-            "--check-env",
-            Check::Skip("env-name checks are not yet wired into the generator".into()),
-            &mut counts,
-        );
-    }
     let code = delegate(CHECK_SCRIPT, &[], &mut counts)?;
     println!(
         "Summary: {} passed, {} failed, {} skipped",
@@ -848,10 +870,42 @@ fn source_line(label: &str, lines: &BTreeMap<String, usize>, key: &str) -> Strin
     }
 }
 
-fn list_rows(catalog: &Catalog, include_source: bool) -> Vec<Value> {
+/// Canonical ids referenced by a named profile, so `--profile` is a real
+/// filter rather than a header label. `None` means the name is not a configured
+/// profile; callers then leave the catalog unfiltered (and say so in the
+/// output) instead of silently showing rows the profile never selected.
+fn profile_canonical_ids(catalog: &Catalog, profile: &str) -> Option<BTreeSet<String>> {
+    let profile = catalog.profiles.get(profile)?;
+    let mut ids: BTreeSet<String> = profile
+        .local_models
+        .values()
+        .map(|model| model.canonical_id.clone())
+        .collect();
+    for target in [&profile.default_model, &profile.eval_model, &profile.judge_model]
+        .into_iter()
+        .flatten()
+    {
+        let canonical = catalog.aliases.get(target.as_str()).unwrap_or(target);
+        if catalog
+            .models
+            .iter()
+            .any(|model| &model.canonical_id == canonical)
+        {
+            ids.insert(canonical.clone());
+        }
+    }
+    Some(ids)
+}
+
+fn list_rows(
+    catalog: &Catalog,
+    include_source: bool,
+    allowed: Option<&BTreeSet<String>>,
+) -> Vec<Value> {
     catalog
         .models
         .iter()
+        .filter(|model| allowed.map_or(true, |ids| ids.contains(&model.canonical_id)))
         .map(|model| {
             let aliases = aliases_for(catalog, &model.canonical_id);
             let mut row = json!({
@@ -892,24 +946,37 @@ fn list_rows(catalog: &Catalog, include_source: bool) -> Vec<Value> {
 }
 
 fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool) -> String {
+    let allowed = profile_canonical_ids(catalog, profile);
+    let models: Vec<&ModelFact> = catalog
+        .models
+        .iter()
+        .filter(|model| allowed.as_ref().map_or(true, |ids| ids.contains(&model.canonical_id)))
+        .collect();
+    let alias_count = catalog
+        .aliases
+        .iter()
+        .filter(|(_, target)| models.iter().any(|model| &model.canonical_id == target.as_str()))
+        .count();
     if json {
         return serde_json::to_string_pretty(&json!({
             "profile": profile,
-            "models": list_rows(catalog, include_source),
-            "alias_count": catalog.aliases.len(),
+            "profile_found": allowed.is_some(),
+            "models": list_rows(catalog, include_source, allowed.as_ref()),
+            "alias_count": alias_count,
         }))
         .unwrap_or_else(|_| "{}".to_string());
     }
     let mut out = format!("Phoenix model configuration (profile: {profile})\n");
-    let id_width = catalog
-        .models
+    if allowed.is_none() {
+        out.push_str("  [INFO] profile not found in the catalog; showing all models\n");
+    }
+    let id_width = models
         .iter()
         .map(|model| model.canonical_id.len())
         .max()
         .unwrap_or(15)
         .max(15);
-    let alias_width = catalog
-        .models
+    let alias_width = models
         .iter()
         .map(|model| aliases_for(catalog, &model.canonical_id).len())
         .max()
@@ -937,7 +1004,7 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
         out.push_str("  source");
     }
     out.push('\n');
-    for model in &catalog.models {
+    for model in &models {
         let cost = format!(
             "{}/{}",
             money(model.cost_per_million.input),
@@ -964,8 +1031,8 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
     }
     out.push_str(&format!(
         "Summary: {} model(s), {} alias(es)\n",
-        catalog.models.len(),
-        catalog.aliases.len()
+        models.len(),
+        alias_count
     ));
     out
 }
@@ -1329,37 +1396,49 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
             Ok(if status.eq_ignore_ascii_case("rejected") { 1 } else { 0 })
         }
         None => {
-            println!("Phoenix model config: status");
-            println!("  [INFO] no running host at {base}; local files only (no service is claimed live)");
+            // Under `--json` the machine-readable object must be the only thing
+            // on stdout: no banner, no [PASS] lines, no human Summary. The
+            // checks still run so their counts keep driving the exit code.
+            if !args.json {
+                println!("Phoenix model config: status");
+                println!("  [INFO] no running host at {base}; local files only (no service is claimed live)");
+            }
             let catalog = load_catalog(false).ok();
             let mut counts = (0usize, 0usize, 0usize);
             if let Some(catalog) = catalog.as_ref() {
                 for rel in [MODELS_FILE, PROVIDERS_FILE, OPERATOR_FILE] {
-                    match catalog.sources.get(rel) {
-                        Some(file) if file.exists => record(
-                            rel,
-                            Check::Pass(format!("{} bytes, sha256 {}", file.bytes, file.sha256)),
-                            &mut counts,
-                        ),
-                        _ => record(rel, Check::Fail("file not found".into()), &mut counts),
-                    }
+                    let result = match catalog.sources.get(rel) {
+                        Some(file) if file.exists => Check::Pass(format!(
+                            "{} bytes, sha256 {}",
+                            file.bytes, file.sha256
+                        )),
+                        _ => Check::Fail("file not found".into()),
+                    };
+                    emit_check(rel, result, args.json, &mut counts);
                 }
                 if catalog.cache_drift.is_empty() && catalog.manifest_drift.is_empty() {
-                    record("generated cache", Check::Pass("fresh".into()), &mut counts);
+                    emit_check("generated cache", Check::Pass("fresh".into()), args.json, &mut counts);
                 } else {
                     for drift in catalog.cache_drift.iter().chain(catalog.manifest_drift.iter()) {
-                        record("generated cache", Check::Fail(drift.clone()), &mut counts);
+                        emit_check(
+                            "generated cache",
+                            Check::Fail(drift.clone()),
+                            args.json,
+                            &mut counts,
+                        );
                     }
                 }
-                record(
+                emit_check(
                     "live generation",
                     Check::Skip("requires a running host".into()),
+                    args.json,
                     &mut counts,
                 );
             } else {
-                record(
+                emit_check(
                     "authority files",
                     Check::Skip("could not project local files (node unavailable)".into()),
+                    args.json,
                     &mut counts,
                 );
             }
@@ -1373,11 +1452,12 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
                     }))
                     .unwrap_or_else(|_| "{}".to_string())
                 );
+            } else {
+                println!(
+                    "Summary: {} passed, {} failed, {} skipped (local files only)",
+                    counts.0, counts.1, counts.2
+                );
             }
-            println!(
-                "Summary: {} passed, {} failed, {} skipped (local files only)",
-                counts.0, counts.1, counts.2
-            );
             Ok(if counts.1 == 0 { 0 } else { 1 })
         }
     }
@@ -1428,7 +1508,7 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
             Check::Skip(detail) => json!({"check": label, "status": "skip", "detail": detail}),
         };
         json_rows.push(row);
-        record(label, result, &mut counts);
+        emit_check(label, result, args.json, &mut counts);
     };
 
     // 1. Env NAME presence. Values are never read or printed.
@@ -1582,6 +1662,7 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
     }
 
     if args.json {
+        // JSON owns stdout: no [PASS]/[FAIL]/[SKIP] rows and no human Summary.
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
@@ -1592,11 +1673,12 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
             }))
             .unwrap_or_else(|_| "{}".to_string())
         );
+    } else {
+        println!(
+            "Summary: {} passed, {} failed, {} skipped",
+            counts.0, counts.1, counts.2
+        );
     }
-    println!(
-        "Summary: {} passed, {} failed, {} skipped",
-        counts.0, counts.1, counts.2
-    );
     Ok(if counts.1 == 0 { 0 } else { 1 })
 }
 

@@ -530,6 +530,20 @@ export function MessagesSection(props: {
   const [roomSearch, setRoomSearch] = useState("");
   /** The open room's durable polls. */
   const [polls, setPolls] = useState<RoomPoll[]>([]);
+  // A failed read is NOT "no polls". Keep the server's reason (or the
+  // transport's) so an empty list is never presented as an empty room.
+  const [pollsError, setPollsError] = useState<string | null>(null);
+  /** Which room the poll list belongs to; guards responses across switches. */
+  const pollsRoom = useRef<string | null>(null);
+  const applyPolls = (name: string, rows: RoomPoll[]) => {
+    if (pollsRoom.current !== name) return;
+    setPolls(rows);
+    setPollsError(null);
+  };
+  const failPolls = (name: string, cause: unknown) => {
+    if (pollsRoom.current !== name) return;
+    setPollsError(errMsg(cause));
+  };
   const [pollsOpen, setPollsOpen] = useState(false);
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState("");
@@ -884,10 +898,17 @@ export function MessagesSection(props: {
   useEffect(() => {
     const current = sel;
     if (!current || current.kind !== "group") {
+      pollsRoom.current = null;
       setRoomLive(false);
       return;
     }
     const name = current.name;
+    let cancelled = false;
+    if (pollsRoom.current !== name) {
+      pollsRoom.current = name;
+      setPolls([]);
+      setPollsError(null);
+    }
     let lastLoad = 0;
     const reloadRoom = () => {
       const now = Date.now();
@@ -912,8 +933,12 @@ export function MessagesSection(props: {
       }
       if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
         void listRoomPolls(name)
-          .then((rows) => setPolls(rows))
-          .catch(() => undefined);
+          .then((rows) => {
+            if (!cancelled) applyPolls(name, rows);
+          })
+          .catch((cause) => {
+            if (!cancelled) failPolls(name, cause);
+          });
         return;
       }
       reloadRoom();
@@ -922,9 +947,14 @@ export function MessagesSection(props: {
       setRoomLive(status === "online");
     }, reloadRoom);
     void listRoomPolls(name)
-      .then((rows) => setPolls(rows))
-      .catch(() => setPolls([]));
+      .then((rows) => {
+        if (!cancelled) applyPolls(name, rows);
+      })
+      .catch((cause) => {
+        if (!cancelled) failPolls(name, cause);
+      });
     return () => {
+      cancelled = true;
       close();
       setRoomLive(false);
       setRoomStreamStatus("offline");
@@ -3717,9 +3747,10 @@ export function MessagesSection(props: {
                         onClick={() => {
                           setPollsOpen((prev) => !prev);
                           if (!pollsOpen && sel) {
-                            void listRoomPolls(sel.name)
-                              .then((rows) => setPolls(rows))
-                              .catch(() => undefined);
+                            const name = sel.name;
+                            void listRoomPolls(name)
+                              .then((rows) => applyPolls(name, rows))
+                              .catch((cause) => failPolls(name, cause));
                           }
                         }}
                         className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
@@ -3780,7 +3811,7 @@ export function MessagesSection(props: {
                           anchor.href = url;
                           anchor.download = `${sel.name}-transcript.json`;
                           anchor.click();
-                          URL.revokeObjectURL(url);
+                          window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                         }}
                         className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
                         title="Download the room's transcript as JSON"
@@ -3791,7 +3822,12 @@ export function MessagesSection(props: {
                   )}
                   {sel?.kind === "group" && pollsOpen && (
                     <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-2 mb-2">
-                      {polls.length === 0 && (
+                      {pollsError && (
+                        <p className="text-[11px] text-destructive" role="status">
+                          Polls could not be read: {pollsError}
+                        </p>
+                      )}
+                      {!pollsError && polls.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">
                           No polls yet — ask the room a question with two or more options.
                         </p>

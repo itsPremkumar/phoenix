@@ -2007,9 +2007,10 @@ export function ProjectInspectorSection(props: {
       setError(errMsg(err));
       setInspection(null);
     } finally {
-      if (generation.current !== token) return;
-      setLoading(false);
-      setRefreshing(false);
+      if (generation.current === token) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 

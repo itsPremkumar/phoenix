@@ -1,7 +1,7 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FolderPicker } from "./FolderPicker";
 import { listWorkspaceDir } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
@@ -169,6 +169,13 @@ export function ProjectsSection(props: {
   const [memberRole, setMemberRole] = useState("worker");
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
+  // The refresh effect is installed once on mount, so it would otherwise keep
+  // testing the flags from that first render. Mirror the board's interaction
+  // ref: update on every render, then test the ref inside the handlers.
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const creatingProjectRef = useRef(creatingProject);
+  creatingProjectRef.current = creatingProject;
   // Quick-start: a template fills the instructions and proposes a set of agent
   // *roles*. Bots are runtime roster data, so the role→bot mapping is shown for
   // confirmation and stays editable before anything is created.
@@ -429,11 +436,11 @@ export function ProjectsSection(props: {
   useEffect(() => {
     void load();
     const onRefresh = () => {
-      if (!editing && !creatingProject) void load();
+      if (!editingRef.current && !creatingProjectRef.current) void load();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !editing && !creatingProject) {
+      if (document.visibilityState === "visible" && !editingRef.current && !creatingProjectRef.current) {
         void load();
       }
     }, 15000);

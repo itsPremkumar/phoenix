@@ -4,6 +4,17 @@ use phoenix_security::auth_store_path;
 
 use crate::cli::{SecretsArgs, SecretsSubcommand};
 
+/// Describe one apply outcome for the operator. Skipped outcomes carry a reason
+/// that must be shown; they are never collapsed into a silent success.
+fn outcome_label(outcome: &phoenix_security::secrets::ApplyOutcome) -> (&'static str, Option<&str>) {
+    use phoenix_security::secrets::ApplyOutcome;
+    match outcome {
+        ApplyOutcome::Written => ("written", None),
+        ApplyOutcome::Unchanged => ("unchanged", None),
+        ApplyOutcome::Skipped(reason) => ("skipped", Some(reason.as_str())),
+    }
+}
+
 pub async fn run(args: SecretsArgs) -> Result<()> {
     let _config = Config::load().unwrap_or_default();
     let store = auth_store_path();
@@ -26,24 +37,36 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             let plan = phoenix_security::secrets::Plan::read(&path)?;
             let report = phoenix_security::secrets::apply::apply(&plan, &store, dry_run, scrub)
                 .map_err(|error| anyhow::anyhow!("{error}"))?;
+            // Do not claim success before inspecting every outcome.
             if report.dry_run {
-                println!("Nothing was written. The plan would change:");
+                println!("Dry run — nothing was written. The plan would change:");
             } else {
-                println!("The plan was applied.");
+                println!("Applying the plan:");
             }
+            let mut skipped = Vec::new();
             for (index, outcome) in report.outcomes.iter().enumerate() {
                 let target = &plan.targets[index];
-                let description = match outcome {
-                    phoenix_security::secrets::ApplyOutcome::Written => "written",
-                    phoenix_security::secrets::ApplyOutcome::Unchanged => "unchanged",
-                    phoenix_security::secrets::ApplyOutcome::Skipped(_reason) => {
-                        return Ok(());
+                let (label, reason) = outcome_label(outcome);
+                match reason {
+                    Some(reason) => {
+                        println!("  {:<40} {} — {}", target.path, label, reason);
+                        skipped.push(format!("{}: {reason}", target.path));
                     }
-                };
-                println!("  {:<40} {description}", target.path);
+                    None => println!("  {:<40} {}", target.path, label),
+                }
             }
             if !report.scrubbed.is_empty() {
                 println!("Scrubbed {} source file(s).", report.scrubbed.len());
+            }
+            if !skipped.is_empty() {
+                anyhow::bail!(
+                    "the plan was not fully applied; {} target(s) skipped: {}",
+                    skipped.len(),
+                    skipped.join("; ")
+                );
+            }
+            if !report.dry_run {
+                println!("The plan was applied.");
             }
             Ok(())
         }
@@ -82,5 +105,20 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             );
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outcome_label;
+    use phoenix_security::secrets::ApplyOutcome;
+
+    #[test]
+    fn skips_are_labelled_with_their_reason() {
+        assert_eq!(outcome_label(&ApplyOutcome::Written), ("written", None));
+        assert_eq!(outcome_label(&ApplyOutcome::Unchanged), ("unchanged", None));
+        let (label, reason) = outcome_label(&ApplyOutcome::Skipped("env var missing".into()));
+        assert_eq!(label, "skipped");
+        assert_eq!(reason, Some("env var missing"));
     }
 }

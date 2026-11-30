@@ -889,10 +889,16 @@ fn init_tracing(cli: &cli::Cli) {
                 .with_writer(std::io::stderr)
                 .init();
         }
+        // Non-service commands write machine-readable payloads (for example
+        // `--json`) to stdout. Tracing is diagnostic and must never contaminate
+        // that stream. There are many per-subcommand `--json` flags this
+        // function cannot enumerate, so send all non-service tracing to stderr
+        // rather than trying to guess which command is in JSON mode. The
+        // service branch above keeps its rotating-file + stdout behaviour.
         _ => {
             tracing_subscriber::fmt()
                 .with_env_filter(filter)
-                .with_writer(service::TeeWriter::console())
+                .with_writer(std::io::stderr)
                 .init();
         }
     }

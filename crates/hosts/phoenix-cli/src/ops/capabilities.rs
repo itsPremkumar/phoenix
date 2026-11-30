@@ -367,6 +367,49 @@ async fn run_cli_probe(
     }
 }
 
+/// Evaluate an `/api/ops/readiness` body. `None` means `ready == true`;
+/// otherwise return a reason (including the failed checks) so a 2xx carrying
+/// `"ready": false` is never reported as working.
+fn readiness_failure(body: &str) -> Option<String> {
+    let value: serde_json::Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(error) => return Some(format!("the readiness body was not valid JSON: {error}")),
+    };
+    if value.get("ready").and_then(serde_json::Value::as_bool) == Some(true) {
+        return None;
+    }
+    let failed: Vec<String> = value
+        .get("checks")
+        .and_then(serde_json::Value::as_array)
+        .map(|checks| {
+            checks
+                .iter()
+                .filter(|check| check.get("ok").and_then(serde_json::Value::as_bool) != Some(true))
+                .map(|check| {
+                    let name = check
+                        .get("check")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unknown");
+                    let detail = check
+                        .get("detail")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if detail.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{name}: {detail}")
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(if failed.is_empty() {
+        "the service reported ready=false".to_string()
+    } else {
+        format!("the service reported ready=false ({})", failed.join(", "))
+    })
+}
+
 async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
     for path in API_PROBES {
         let started = Instant::now();
@@ -375,13 +418,27 @@ async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
         match result {
             Ok(response) if response.status().is_success() => {
                 let bytes = response.content_length().unwrap_or(0);
-                rows.push(Row::new(
-                    "api",
-                    path,
-                    Status::Ok,
-                    format!("{bytes} bytes"),
-                    elapsed,
-                ));
+                if *path == "/api/ops/readiness" {
+                    let body = response.text().await.unwrap_or_default();
+                    match readiness_failure(&body) {
+                        None => rows.push(Row::new(
+                            "api",
+                            path,
+                            Status::Ok,
+                            format!("{bytes} bytes; ready"),
+                            elapsed,
+                        )),
+                        Some(reason) => rows.push(Row::new("api", path, Status::Fail, reason, elapsed)),
+                    }
+                } else {
+                    rows.push(Row::new(
+                        "api",
+                        path,
+                        Status::Ok,
+                        format!("{bytes} bytes"),
+                        elapsed,
+                    ));
+                }
             }
             Ok(response) => {
                 let status = response.status();
@@ -703,6 +760,29 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
+/// Decide the reinforcement probe row. With no records available there is
+/// nothing to reinforce, so report Off with an explicit reason instead of
+/// claiming `0 record(s) were reinforced` as `working`.
+fn reinforcement_outcome(record_ids: usize, reinforced: usize, elapsed: Duration) -> Row {
+    if record_ids == 0 {
+        Row::new(
+            "probe",
+            "memory-reinforcement",
+            Status::Off,
+            "no records available to reinforce",
+            elapsed,
+        )
+    } else {
+        Row::new(
+            "probe",
+            "memory-reinforcement",
+            Status::Ok,
+            format!("{reinforced} record(s) were reinforced"),
+            elapsed,
+        )
+    }
+}
+
 async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let ids = service
@@ -757,13 +837,7 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
             }
         }
     }
-    rows.push(Row::new(
-        "probe",
-        "memory-reinforcement",
-        Status::Ok,
-        format!("{reinforced} record(s) were reinforced"),
-        started.elapsed(),
-    ));
+    rows.push(reinforcement_outcome(ids.len(), reinforced, started.elapsed()));
 }
 
 async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
@@ -1137,4 +1211,35 @@ async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
         detail,
         started.elapsed(),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readiness_requires_ready_true() {
+        let ready = r#"{"ready":true,"checks":[{"check":"database","ok":true,"detail":"the database is reachable"}]}"#;
+        assert!(readiness_failure(ready).is_none());
+
+        let not_ready = r#"{"ready":false,"checks":[{"check":"database","ok":false,"detail":"the database is reachable"},{"check":"models","ok":true,"detail":"at least one model is configured"}]}"#;
+        let reason = readiness_failure(not_ready).expect("ready=false must not be accepted");
+        assert!(reason.contains("ready=false"), "{reason}");
+        assert!(reason.contains("database"), "{reason}");
+        assert!(!reason.contains("models"), "{reason}");
+
+        let malformed = readiness_failure("not json").expect("malformed body must fail closed");
+        assert!(malformed.contains("not valid JSON"), "{malformed}");
+    }
+
+    #[test]
+    fn reinforcement_without_records_is_not_working() {
+        let row = reinforcement_outcome(0, 0, Duration::ZERO);
+        assert_eq!(row.status, Status::Off);
+        assert!(row.detail.contains("no records available"), "{}", row.detail);
+
+        let row = reinforcement_outcome(2, 2, Duration::ZERO);
+        assert_eq!(row.status, Status::Ok);
+        assert!(row.detail.contains("2 record(s) were reinforced"));
+    }
 }

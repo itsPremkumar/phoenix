@@ -321,6 +321,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 22, name: "0022_delegation", content: include_str!("../../../../../config/migrations/0022_delegation.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../../../../../config/migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 24, name: "0024_durability", content: include_str!("../../../../../config/migrations/0024_durability.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 100, name: "0100_usage_cost_micros_optional", content: include_str!("../../../../../config/migrations/0100_usage_cost_micros_optional.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -467,7 +468,8 @@ fn rebaseline_migration(base: &[Migration]) -> Migration {
 }
 
 /// Load every embedded migration, computing checksums and substituting owner
-/// values. Sorted by version; the server-permissions file is last (99).
+/// values. Sorted by version: 99 is the server-permissions file and 100 is an
+/// additive base field redefinition that does not touch table permissions.
 ///
 /// Includes the generated [`REBASELINE_MIGRATION_VERSION`] entry so an opt-in
 /// upgrade can persist the corrected checksums instead of skipping drift.
@@ -885,9 +887,10 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 216 base
-    /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`) plus
-    /// one server-permissions group. The generated re-baseline adds eight narrow
+    /// The `.surql` files replaced the old Rust literals one-for-one: 217 base
+    /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
+    /// the additive 0100 cost field redefinition) plus one server-permissions
+    /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
     /// The staged 0026-0029 files add eight groups in their own list and are
     /// deliberately absent from the boot count. Pinning all four counts catches
@@ -895,7 +898,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 216);
+        assert_eq!(migration_statements().len(), 217);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -966,7 +969,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain(std::iter::once(99))
+                .chain([99, 100])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
