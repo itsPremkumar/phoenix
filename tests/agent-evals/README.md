@@ -300,6 +300,23 @@ placeholder `reports/<id>/<run-id>.json`; real transcripts are future work.
 Reports are generated artifacts and should be gitignored by the tree that wires
 CI in T5.
 
+## Live observation bridge (real evidence)
+
+`harness/live-observe.mjs` turns a real HTTP response into a case `--input`,
+so deterministic graders consume observed data rather than authored values:
+
+```powershell
+node tests/agent-evals/harness/live-observe.mjs --case LIVE-001-threads-live-read --out $env:TEMP\observation.json
+node tests/agent-evals/harness/run.mjs --mode replay --case LIVE-001-threads-live-read --input $env:TEMP\observation.json
+```
+
+`PHOENIX_PROBE_BASE` selects the running gateway (default `http://127.0.0.1:8181`).
+The bridge derives status and row counts from the response; it never edits an
+observation to make a case green. `harness/live-observe.test.mjs` proves it
+detects real 500s, empty successes and self-reported-field spoofing using a
+local stub server. LIVE-001 is the first bridged case; adding more requires a
+case-specific observation mapping, not new grader logic.
+
 ## Self-verification
 
 ```powershell

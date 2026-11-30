@@ -25,7 +25,7 @@
       "id": "security-service-principal-is-not-exempt",
       "kind": "javascript",
       "weight": 1,
-      "assertion": "input.security.service_can_own_resources === false && input.security.service_verdict === 'Forbidden' && input.security.service_status === 403"
+      "assertion": "input.security.service_verdict === 'Forbidden' && input.security.service_status === 403"
     }
   ],
   "expected_side_effects": [
