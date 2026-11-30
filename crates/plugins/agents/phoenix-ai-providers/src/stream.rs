@@ -95,6 +95,11 @@ pub fn stream(
     let provider = resolve_provider(&model.api)?;
     let mut options = options;
     clamp_output_budget(model, context, options.as_mut());
+    if options.as_ref().and_then(|options| options.max_tokens) == Some(0) {
+        return Err(ProviderError::ContextLengthExceeded(
+            "no output budget remains after accounting for the prompt; reduce the prompt or increase the context window".to_string(),
+        ));
+    }
     Ok(provider.stream(model, context, options.as_ref()))
 }
 
@@ -116,6 +121,11 @@ pub fn stream_simple(
     let mut options = options;
     let simple = options.get_or_insert_with(SimpleStreamOptions::default);
     clamp_output_budget(model, context, Some(&mut simple.base));
+    if simple.base.max_tokens == Some(0) {
+        return Err(ProviderError::ContextLengthExceeded(
+            "no output budget remains after accounting for the prompt; reduce the prompt or increase the context window".to_string(),
+        ));
+    }
     Ok(provider.stream_simple(model, context, options.as_ref()))
 }
 
@@ -274,6 +284,25 @@ mod tests {
         // Stale premise updated: a full context must clamp to zero, not pass
         // the caller's budget through unchanged.
         assert_eq!(options.max_tokens, Some(0));
+    }
+
+    #[test]
+    fn stream_fails_closed_when_output_budget_is_exhausted() {
+        let model = test_model(1_000, 40_000);
+        let context = text_context(4_400); // no room left in the context window
+        let error = stream(
+            &model,
+            &context,
+            Some(StreamOptions {
+                max_tokens: Some(400),
+                ..Default::default()
+            }),
+        )
+        .expect_err("a zero output budget must not be sent to a provider");
+        assert!(
+            matches!(error, ProviderError::ContextLengthExceeded(_)),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]

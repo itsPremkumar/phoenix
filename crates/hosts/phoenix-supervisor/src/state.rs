@@ -200,6 +200,54 @@ pub struct StopRequest {
     pub at: DateTime<Utc>,
 }
 
+/// Write a complete temporary file first, then publish it by rename. The
+/// destination is never truncated in place: an interruption during the write
+/// leaves either the previous valid request or no request at all, never a
+/// partial JSON document that the fail-closed reader could misinterpret.
+///
+/// Residual window: on Windows a rename over an existing file can be refused.
+/// There we remove the old request only after the replacement is fully written
+/// and synced, then retry the rename. Between those two calls no stop file
+/// exists, so a concurrent `stop_requested` may briefly observe "no stop".
+/// This is deliberately preferred over ever exposing a truncated file.
+fn publish_stop_request(temp: &Path, destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+
+    match std::fs::rename(temp, destination) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if cfg!(windows)
+                && destination.exists()
+                && matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+                ) =>
+        {
+            std::fs::remove_file(destination)?;
+            match std::fs::rename(temp, destination) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let _ = std::fs::remove_file(temp);
+                    Err(error)
+                }
+            }
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(temp);
+            Err(error)
+        }
+    }
+}
+
 pub fn request_stop(paths: &ServicePaths, pid: Option<u32>) -> std::io::Result<()> {
     if let Some(parent) = paths.stop_request_file.parent() {
         if !parent.as_os_str().is_empty() {
@@ -212,7 +260,8 @@ pub fn request_stop(paths: &ServicePaths, pid: Option<u32>) -> std::io::Result<(
     };
     let serialized = serde_json::to_vec(&request)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    std::fs::write(&paths.stop_request_file, serialized)
+    let temporary = paths.stop_request_file.with_extension("stop.tmp");
+    publish_stop_request(&temporary, &paths.stop_request_file, &serialized)
 }
 
 pub fn stop_request(paths: &ServicePaths) -> Option<StopRequest> {
@@ -229,7 +278,10 @@ pub fn stop_request(paths: &ServicePaths) -> Option<StopRequest> {
 
 pub fn stop_requested(paths: &ServicePaths, max_age: Duration) -> bool {
     let Some(request) = stop_request(paths) else {
-        return false;
+        // A present but malformed stop request is not evidence that the stop
+        // was withdrawn. Fail closed so a truncated file cannot resurrect a
+        // service the operator asked to stop.
+        return paths.stop_request_file.exists();
     };
     let age = Utc::now().signed_duration_since(request.at);
     if age > chrono::Duration::from_std(max_age).unwrap_or(chrono::Duration::MAX) {
@@ -383,6 +435,14 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_stop_request_fails_closed() {
+        let (_dir, paths) = paths();
+        assert!(!stop_requested(&paths, Duration::from_secs(60)));
+        std::fs::write(&paths.stop_request_file, b"{truncated").expect("write stop request");
+        assert!(stop_requested(&paths, Duration::from_secs(60)));
+    }
+
+    #[test]
     fn a_written_heartbeat_is_fresh() {
         let (_dir, paths) = paths();
         write_heartbeat(&paths).expect("write");
@@ -494,6 +554,49 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_request_is_published_as_complete_json() {
+        let (_dir, paths) = paths();
+        request_stop(&paths, Some(7)).expect("publish");
+        let raw = std::fs::read_to_string(&paths.stop_request_file).expect("read request");
+        let request: StopRequest = serde_json::from_str(&raw).expect("complete JSON");
+        assert_eq!(request.pid, Some(7));
+        assert!(!paths.stop_request_file.with_extension("stop.tmp").exists());
+    }
+
+    #[test]
+    fn a_failed_stop_request_write_does_not_truncate_the_previous_request() {
+        let (_dir, paths) = paths();
+        request_stop(&paths, Some(1)).expect("first publish");
+        let before = std::fs::read(&paths.stop_request_file).expect("read first request");
+
+        // Force the temporary write to fail after a valid request exists.
+        let temporary = paths.stop_request_file.with_extension("stop.tmp");
+        std::fs::create_dir(&temporary).expect("block the temporary file");
+        let error = request_stop(&paths, Some(2)).expect_err("the temporary write must fail");
+
+        assert!(
+            !error.to_string().is_empty(),
+            "the write error must be returned to the caller"
+        );
+        let after = std::fs::read(&paths.stop_request_file).expect("destination still readable");
+        assert_eq!(after, before, "a failed write must never truncate the destination");
+        assert_eq!(stop_request(&paths).and_then(|request| request.pid), Some(1));
+    }
+
+    #[test]
+    fn publishing_replaces_a_truncated_stop_request_without_leaving_partial_json() {
+        let (_dir, paths) = paths();
+        std::fs::write(&paths.stop_request_file, b"{\"pid\":9,\"at\":\"202").expect("truncated");
+        // The fail-closed reader treats this as a live stop request.
+        assert!(stop_requested(&paths, Duration::from_secs(60)));
+
+        request_stop(&paths, Some(10)).expect("replacement publish");
+        let raw = std::fs::read_to_string(&paths.stop_request_file).expect("read request");
+        let request: StopRequest = serde_json::from_str(&raw).expect("no partial JSON remains");
+        assert_eq!(request.pid, Some(10));
+    }
+
+    #[test]
     fn a_legacy_stop_request_is_still_understood() {
         let (_dir, paths) = paths();
         let at = Utc::now();
@@ -517,10 +620,13 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_stop_request_does_not_latch_the_watchdog() {
+    fn an_unreadable_stop_request_also_fails_closed() {
+        // Stale premise updated: with the fail-closed reader, any present but
+        // unparseable stop file is treated as a live stop request. Expecting
+        // `false` here contradicted `a_malformed_stop_request_fails_closed`.
         let (_dir, paths) = paths();
         std::fs::write(&paths.stop_request_file, "garbage").expect("write");
-        assert!(!stop_requested(&paths, Duration::from_secs(60)));
+        assert!(stop_requested(&paths, Duration::from_secs(60)));
     }
 
     #[test]

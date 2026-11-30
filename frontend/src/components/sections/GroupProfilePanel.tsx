@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link2, Pencil, Plus, RefreshCw, Target, Trash2, UserRound, CheckCircle2, Circle, Copy } from "lucide-react";
 
 import { Badge, Btn, ErrorBox, Field, inputCls } from "@/components/ui";
@@ -132,11 +132,17 @@ export function GroupProfilePanel(props: {
   }, []);
 
   const room = props.roomName;
+  // Each read captures the generation it was started in. The room-change
+  // effect bumps it before firing the new reads, so a slow answer for a room
+  // the operator already left cannot repaint the charter now on screen.
+  const roomGeneration = useRef(0);
 
   const loadProfile = useCallback(async () => {
+    const token = roomGeneration.current;
     setProfileError(null);
     try {
       const read = await fetchGroupProfile(room);
+      if (roomGeneration.current !== token) return;
       setProfile(read);
       setDraft({
         description: read.description ?? "",
@@ -145,6 +151,7 @@ export function GroupProfilePanel(props: {
         tags: (read.tags ?? []).join(", "),
       });
     } catch (e) {
+      if (roomGeneration.current !== token) return;
       // The previous profile (if any) stays on screen; a stale-but-real value
       // is distinguishable from a blank one, a blank one is not.
       setProfileError(errMsg(e));
@@ -152,39 +159,50 @@ export function GroupProfilePanel(props: {
   }, [room]);
 
   const loadLinks = useCallback(async () => {
+    const token = roomGeneration.current;
     setLinksError(null);
     try {
       const read = await fetchGroupLinks(room);
+      if (roomGeneration.current !== token) return;
       setLinks(Array.isArray(read?.links) ? read.links : []);
       setLinkTypes(Array.isArray(read?.valid_types) ? read.valid_types : []);
     } catch (e) {
+      if (roomGeneration.current !== token) return;
       setLinksError(errMsg(e));
     }
   }, [room]);
 
   const loadGoals = useCallback(async () => {
+    const token = roomGeneration.current;
     setGoalsError(null);
     try {
       const readGoals = await fetchGroupGoals(room);
+      if (roomGeneration.current !== token) return;
       setGoals(Array.isArray(readGoals) ? readGoals : []);
     } catch (e) {
+      if (roomGeneration.current !== token) return;
       setGoalsError(errMsg(e));
     }
   }, [room]);
 
   const loadProject = useCallback(async () => {
+    const token = roomGeneration.current;
     setProjectError(null);
     try {
-      setProjectLink(await fetchGroupProjectLink(room));
+      const link = await fetchGroupProjectLink(room);
+      if (roomGeneration.current !== token) return;
+      setProjectLink(link);
       // `null` here is an ANSWER ("this room binds no project"), not a
       // pending read — the read flag is what makes that distinction.
       setProjectRead(true);
     } catch (e) {
+      if (roomGeneration.current !== token) return;
       setProjectError(errMsg(e));
     }
   }, [room]);
 
   useEffect(() => {
+    roomGeneration.current += 1;
     setProfile(null);
     setLinks(null);
     setGoals(null);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   inspectProject,
   inspectionSections,
@@ -1988,17 +1988,26 @@ export function ProjectInspectorSection(props: {
   // flight — a double-click must not open two reads of the same subsystem.
   const [refreshing, setRefreshing] = useState(false);
 
+  // An inspection for a project the operator already left must not overwrite
+  // the project now on screen (or its tab). Each load carries its own token.
+  const generation = useRef(0);
+
   const load = async () => {
+    const token = ++generation.current;
     setRefreshing(true);
     setError(null);
     try {
       // inspectProject never rejects, so this only catches a whole-read failure
       // that cannot currently happen — surfaced anyway rather than swallowed.
-      setInspection(await inspectProject(props.projectId, botRole));
+      const read = await inspectProject(props.projectId, botRole);
+      if (generation.current !== token) return;
+      setInspection(read);
     } catch (err) {
+      if (generation.current !== token) return;
       setError(errMsg(err));
       setInspection(null);
     } finally {
+      if (generation.current !== token) return;
       setLoading(false);
       setRefreshing(false);
     }

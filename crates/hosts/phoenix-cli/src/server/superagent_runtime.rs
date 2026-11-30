@@ -586,6 +586,11 @@ impl ServerSuperagentAssignmentExecutor {
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
                 cost_micros: usage.cost_micros,
+                // Observations aggregated here carry no in-flight reservation
+                // or indeterminate marker; unpriced capped usage is already
+                // refused above.
+                reserved_cost_micros: 0,
+                cost_indeterminate: false,
                 steps: usage.model_steps,
                 tool_calls: usage.tool_calls,
                 elapsed_ms: 0,

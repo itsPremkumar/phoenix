@@ -42,7 +42,9 @@ pub struct UsageRecord {
 
 #[async_trait]
 pub trait UsageSink: Send + Sync {
-    async fn record(&self, rec: UsageRecord);
+    /// Persist one usage observation. A failure must reach the caller: a turn
+    /// with unrecorded usage cannot be reported as fully accounted.
+    async fn record(&self, rec: UsageRecord) -> phoenix_core::Result<()>;
 }
 
 pub fn provider_error(provider: &str, message: impl Into<String>) -> PhoenixError {

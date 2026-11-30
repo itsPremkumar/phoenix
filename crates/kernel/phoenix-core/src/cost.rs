@@ -5,14 +5,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Usage;
 
-/// Pricing and free-tier markers from `config/catalogs/model_pricing.json`.
-/// Keeping them in the catalog means a new model family never needs a code edit.
+/// Shape of the legacy pricing catalog. The file that used to feed it is gone,
+/// so the runtime catalog now carries only free-tier markers and no prices.
 #[derive(Debug, Deserialize)]
 struct PricingCatalog {
-    fallback: ModelCost,
+    /// `None` means the legacy catalog has no price authority for an id. It is
+    /// deliberately not a free or average rate: a fabricated number would be
+    /// reported as a measured cost and would hide an indeterminate price.
+    fallback: Option<ModelCost>,
     families: Vec<ModelFamily>,
     free_markers: Vec<String>,
 }
+
+/// Free-tier markers carry genuine zero-price semantics (`:free`, `/free`,
+/// local runtimes), not a guess at a paid model's rate. They stay in code so
+/// the empty legacy catalog can still recognise a truly free model while an
+/// unlisted paid model has no price at all.
+const FREE_MODEL_MARKERS: &[&str] = &[
+    "ollama", "llama.cpp", "lmstudio", "lm-studio", ":free", "/free", "-local", "local-",
+];
 
 #[derive(Debug, Deserialize)]
 struct ModelFamily {
@@ -24,20 +35,23 @@ fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
     serde_json::from_str(raw).map_err(|error| format!("invalid model pricing catalog: {error}"))
 }
 
-/// Legacy compile-time pricing catalog (`include_str!` of
-/// `config/catalogs/model_pricing.json`).
+/// Legacy compile-time pricing catalog.
 ///
-/// Deprecated as an authority by the runtime-editable architecture (plan §7
-/// S3). New callers should use [`price_usage_default`] / [`price_usage_runtime`]
-/// with the runtime exact-id pricing; this function and the substring family
-/// matcher in [`model_cost`] stay as the fallback for an explicit `off` or an
-/// unknown id.
+/// Deprecated as a price authority by the runtime-editable architecture (plan
+/// §7 S3): the cited `config/catalogs/model_pricing.json` no longer exists, so
+/// there are no family rates and **no fallback rate**. New callers should use
+/// [`price_usage_default`] / [`price_usage_runtime`] with the exact-id runtime
+/// pricing. The only legacy signal kept here is which names are *genuinely*
+/// free; an unlisted paid model is indeterminate, never a measured $0.
 fn catalog() -> &'static PricingCatalog {
     static CATALOG: OnceLock<PricingCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| PricingCatalog {
-        fallback: ModelCost::FREE,
+        fallback: None,
         families: Vec::new(),
-        free_markers: Vec::new(),
+        free_markers: FREE_MODEL_MARKERS
+            .iter()
+            .map(|marker| (*marker).to_string())
+            .collect(),
     })
 }
 
@@ -62,27 +76,36 @@ impl ModelCost {
     }
 }
 
-pub fn model_cost(model: &str) -> ModelCost {
+/// Legacy price lookup. `Some(ModelCost::FREE)` is a *genuine* free model;
+/// `None` means the price is unknown and must stay indeterminate. Returning
+/// `Option` is the root-cause fix: a missing entry can no longer be mistaken
+/// for a measured zero by [`price_usage`].
+pub fn model_cost(model: &str) -> Option<ModelCost> {
     let id = model.to_ascii_lowercase();
     if is_free_model(&id) {
-        return ModelCost::FREE;
+        return Some(ModelCost::FREE);
     }
     let catalog = catalog();
     for family in &catalog.families {
         if id.contains(&family.contains) {
-            return family.cost;
+            return Some(family.cost);
         }
     }
     catalog.fallback
 }
 
-pub fn default_cost() -> ModelCost {
+/// The legacy catalog has no default rate: with no family match, no price is
+/// known. Callers must treat `None` as indeterminate, not as free.
+pub fn default_cost() -> Option<ModelCost> {
     catalog().fallback
 }
 
-pub fn model_cost_for(model: &str, provider: Option<crate::model::ProviderKind>) -> ModelCost {
+pub fn model_cost_for(
+    model: &str,
+    provider: Option<crate::model::ProviderKind>,
+) -> Option<ModelCost> {
     if let Some(crate::model::ProviderKind::Ollama) = provider {
-        return ModelCost::FREE;
+        return Some(ModelCost::FREE);
     }
     model_cost(model)
 }
@@ -129,6 +152,15 @@ pub fn price_usage(usage: &Usage, cost: &ModelCost) -> Option<f64> {
     (computed.is_finite() && computed >= 0.0).then_some(computed)
 }
 
+/// Prices a usage record whose model price may be unknown.
+///
+/// `None` means there is no known price, so the result is indeterminate
+/// (`None`) rather than a fabricated `Some(0.0)`. `Some(&ModelCost::FREE)` is a
+/// genuinely free model and still prices as `Some(0.0)` via [`price_usage`].
+pub fn price_usage_known(usage: &Usage, cost: Option<&ModelCost>) -> Option<f64> {
+    price_usage(usage, cost?)
+}
+
 /// Value of the `PHOENIX_MODEL_CONFIG_V2` flag (architecture plan §7:
 /// `off | shadow | on`). Since Wave 2 the runtime-editable paths are **on by
 /// default**; only an explicit `off` restores the compile-time-catalog
@@ -172,8 +204,9 @@ impl<T: RuntimePricingHandle + ?Sized> RuntimePricingHandle for std::sync::Arc<T
 /// Prices a usage record using the runtime-editable catalog through `handle`.
 ///
 /// The lookup is **exact canonical id only**. When the V2 flag is off, or the
-/// handle has no entry for the id, the legacy [`model_cost`] (substring family
-/// matcher) stays in force as an additive fallback. The math is unchanged:
+/// handle has no entry for the id, the legacy [`model_cost`] is consulted only
+/// for genuinely free names; an unlisted paid id stays indeterminate (`None`)
+/// instead of being billed at a fabricated rate. The math is unchanged:
 /// [`price_usage`] remains the single price calculator.
 pub fn price_usage_runtime<H: RuntimePricingHandle>(
     usage: &Usage,
@@ -197,13 +230,14 @@ pub fn price_usage_runtime_with_flag<H: RuntimePricingHandle>(
             return price_usage(usage, &cost);
         }
     }
-    price_usage(usage, &model_cost(model_id))
+    price_usage_known(usage, model_cost(model_id).as_ref())
 }
 
 /// Default production price path: prefers the generated exact-id runtime price
-/// file and falls back to the legacy substring [`model_cost`] **only** when the
-/// runtime file is absent/invalid, the id is unknown to it, or V2 is explicitly
-/// off. [`price_usage`] stays the single arithmetic calculator.
+/// file and consults the legacy [`model_cost`] only for genuinely free names
+/// when the runtime file is absent/invalid, the id is unknown to it, or V2 is
+/// explicitly off. An unlisted paid id is indeterminate, never a measured $0.
+/// [`price_usage`] stays the single arithmetic calculator.
 #[must_use]
 pub fn price_usage_default(usage: &Usage, model_id: &str) -> Option<f64> {
     price_usage_default_with_flag(usage, model_id, model_config_v2_enabled())
@@ -245,7 +279,7 @@ pub fn price_usage_default_from_path_with_flag(
             return price_usage(usage, &cost);
         }
     }
-    price_usage(usage, &model_cost(model_id))
+    price_usage_known(usage, model_cost(model_id).as_ref())
 }
 
 /// Generated exact-id price cache (`config/generated/model-pricing.json`,
@@ -420,7 +454,13 @@ mod tests {
         }"#;
         let parsed = parse_catalog(raw).expect("valid catalog");
         assert_eq!(parsed.families[0].cost.input_per_million, 1.0);
-        assert_eq!(parsed.fallback.output_per_million, 8.0);
+        assert_eq!(
+            parsed
+                .fallback
+                .expect("a catalog that carries a fallback")
+                .output_per_million,
+            8.0
+        );
         assert!(parsed
             .free_markers
             .iter()
@@ -429,57 +469,110 @@ mod tests {
     }
 
     #[test]
-    fn a_known_model_has_its_own_price() {
-        let cost = model_cost("claude-sonnet-4-5-20250514");
-        assert_eq!(cost.input_per_million, 3.0);
-        assert_eq!(cost.output_per_million, 15.0);
+    fn an_unlisted_paid_model_has_no_fabricated_legacy_price() {
+        // Stale premise updated: the cited `config/catalogs/model_pricing.json`
+        // no longer exists, so the legacy catalog has no `claude-sonnet` family
+        // rate. Paid prices come only from the generated exact-id file; the
+        // legacy lookup must report `None`, never a guessed or free rate.
+        assert!(model_cost("claude-sonnet-4-5-20250514").is_none());
+        assert!(price_usage_known(
+            &Usage {
+                input_tokens: 1_000,
+                ..Default::default()
+            },
+            model_cost("claude-sonnet-4-5-20250514").as_ref()
+        )
+        .is_none());
     }
 
     #[test]
-    fn an_unknown_model_falls_back_to_the_default() {
-        assert_eq!(model_cost("some-model-nobody-has-heard-of"), default_cost());
+    fn an_unknown_paid_model_has_no_default_price() {
+        // Stale premise updated: `default_cost()` used to be a fabricated
+        // fallback rate (and later FREE). Both the lookup and the default are
+        // now `None`, so an unknown price cannot become a measured $0.
+        assert_eq!(model_cost("some-model-nobody-has-heard-of"), None);
+        assert_eq!(default_cost(), None);
     }
 
     #[test]
     fn a_local_model_is_free_when_the_provider_says_it_is_local() {
+        // Ollama runs on the operator's hardware: a genuine free model, so it
+        // stays `Some(FREE)` and prices as a measured $0.
         assert!(model_cost_for(
             "llama3.2:3b-instruct-q4_K_M",
             Some(crate::model::ProviderKind::Ollama)
         )
+        .expect("Ollama is genuinely free")
         .is_free());
+        // Stale premise updated: the same name behind a paid provider used to
+        // inherit a fabricated family rate. With no legacy rate it is now
+        // unknown (`None`), which is not the same as free.
         assert!(
-            !model_cost_for(
+            model_cost_for(
                 "llama3.2:3b-instruct-q4_K_M",
                 Some(crate::model::ProviderKind::OpenAiCompatible)
             )
-            .is_free(),
-            "the same name behind a paid provider is not free"
+            .is_none(),
+            "the same name behind a paid provider is unknown, not free"
         );
     }
 
     #[test]
     fn only_unambiguous_markers_make_a_name_free() {
-        assert!(model_cost("gpt-4o:free").is_free());
-        assert!(model_cost("my-local-assistant").is_free());
-        assert!(!model_cost("llama3.2:3b-instruct-q4_K_M").is_free());
-        assert!(!model_cost("gpt-4o").is_free());
+        // Genuine free markers keep their measured-zero price.
+        assert!(model_cost("gpt-4o:free")
+            .expect("a :free marker is genuinely free")
+            .is_free());
+        assert!(model_cost("my-local-assistant")
+            .expect("a local- marker is genuinely free")
+            .is_free());
+        // Stale premise updated: "not free" used to mean a fabricated family
+        // rate existed. Unmarked paid names are now indeterminate instead.
+        assert!(model_cost("llama3.2:3b-instruct-q4_K_M").is_none());
+        assert!(model_cost("gpt-4o").is_none());
+    }
+
+    #[test]
+    fn an_unknown_paid_model_is_indeterminate_not_measured_zero() {
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert_eq!(
+            price_usage_known(&usage, model_cost("a-new-paid-model").as_ref()),
+            None,
+            "no price means indeterminate, never a fabricated measured $0"
+        );
+        let free = model_cost("gpt-4o:free").expect("genuinely free");
+        assert_eq!(price_usage(&usage, &free), Some(0.0));
     }
 
     #[test]
     fn an_anthropic_cached_read_costs_a_tenth_of_a_fresh_input() {
-        let cost = model_cost("claude-sonnet-4-5");
+        // Stale premise updated: the rate now comes from the exact-id runtime
+        // authority, not the removed legacy family catalog.
+        let cost = exact_handle()
+            .exact_cost("anthropic/claude-sonnet-4-5")
+            .expect("an exact runtime price");
         assert!((cost.cache_read_per_million * 10.0 - cost.input_per_million).abs() < 1e-9);
     }
 
     #[test]
     fn an_openai_cached_read_costs_half_of_a_fresh_input() {
-        let cost = model_cost("gpt-4o");
+        // Stale premise updated: use the exact-id price instead of a legacy
+        // substring family rate.
+        let cost = exact_handle()
+            .exact_cost("openai/gpt-4o")
+            .expect("an exact runtime price");
         assert!((cost.cache_read_per_million * 2.0 - cost.input_per_million).abs() < 1e-9);
     }
 
     #[test]
     fn a_usage_record_is_priced_with_its_cached_tokens_separated() {
-        let cost = model_cost("claude-sonnet-4-5");
+        let cost = exact_handle()
+            .exact_cost("anthropic/claude-sonnet-4-5")
+            .expect("an exact runtime price");
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 0,
@@ -492,7 +585,9 @@ mod tests {
 
     #[test]
     fn a_provider_reported_cost_wins_over_the_table() {
-        let cost = model_cost("gpt-4o");
+        let cost = exact_handle()
+            .exact_cost("openai/gpt-4o")
+            .expect("an exact runtime price");
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 1_000_000,
@@ -505,7 +600,8 @@ mod tests {
 
     #[test]
     fn a_free_model_costs_nothing_even_with_tokens() {
-        let cost = model_cost_for("llama3.2:3b", Some(crate::model::ProviderKind::Ollama));
+        let cost = model_cost_for("llama3.2:3b", Some(crate::model::ProviderKind::Ollama))
+            .expect("Ollama is genuinely free");
         let usage = Usage {
             input_tokens: 10_000_000,
             output_tokens: 10_000_000,
@@ -546,7 +642,9 @@ mod tests {
 
     #[test]
     fn an_invalid_reported_cost_is_unknown_not_measured() {
-        let cost = model_cost("gpt-4o");
+        let cost = exact_handle()
+            .exact_cost("openai/gpt-4o")
+            .expect("an exact runtime price");
         for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
             let usage = Usage {
                 input_tokens: 1_000_000,
@@ -573,6 +671,14 @@ mod tests {
         ExactHandle {
             prices: std::collections::HashMap::from([
                 (
+                    "anthropic/claude-sonnet-4-5",
+                    ModelCost {
+                        input_per_million: 3.0,
+                        output_per_million: 15.0,
+                        cache_read_per_million: 0.3,
+                    },
+                ),
+                (
                     "openai/gpt-4o-mini",
                     ModelCost {
                         input_per_million: 0.15,
@@ -593,12 +699,16 @@ mod tests {
     }
 
     #[test]
-    fn legacy_substring_matcher_overcharges_gpt_4o_mini() {
-        // Documents the bug the V2 path fixes: "gpt-4o-mini" contains
-        // "gpt-4o", so the legacy family rule bills 2.5/10 instead of 0.15/0.60.
+    fn legacy_catalog_has_no_substring_rate_for_gpt_4o_mini() {
+        // Stale premise updated: the legacy substring family matcher was
+        // removed together with the missing catalog file. Its old bug (billing
+        // gpt-4o-mini at the gpt-4o rate) is gone because there is no guessed
+        // rate at all — the exact-id runtime price is the only paid authority.
         let legacy = model_cost("gpt-4o-mini");
-        assert_eq!(legacy.input_per_million, 2.5);
-        assert_eq!(legacy.output_per_million, 10.0);
+        assert!(
+            legacy.is_none(),
+            "an unlisted paid id has no legacy price, not a substring rate"
+        );
     }
 
     #[test]
@@ -646,25 +756,25 @@ mod tests {
     }
 
     #[test]
-    fn runtime_pricing_falls_back_to_legacy_when_off_or_id_absent() {
+    fn runtime_pricing_never_fabricates_a_legacy_rate_when_off_or_id_absent() {
+        // Stale premise updated: the legacy fallback used to fabricate a 2.5 +
+        // 10 rate for every unknown id. It now only recognises genuinely free
+        // names; an unlisted paid id stays indeterminate.
         let handle = exact_handle();
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 1_000_000,
             ..Default::default()
         };
-        let off = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, false)
-            .expect("legacy fallback");
+        let off = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, false);
+        assert!(off.is_none(), "V2 off has no fabricated legacy rate: {off:?}");
+        let absent = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-nano", &handle, true);
         assert!(
-            (off - 12.5).abs() < 1e-9,
-            "V2 off preserves the legacy 2.5 + 10 rate: {off}"
+            absent.is_none(),
+            "an unlisted canonical id is indeterminate: {absent:?}"
         );
-        let absent = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-nano", &handle, true)
-            .expect("legacy fallback for unknown id");
-        assert!(
-            (absent - 12.5).abs() < 1e-9,
-            "an unlisted canonical id keeps the legacy rate: {absent}"
-        );
+        let free = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini:free", &handle, false);
+        assert_eq!(free, Some(0.0), "a genuine free marker still prices as $0");
     }
 
     #[test]
@@ -678,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn default_price_path_prefers_runtime_file_and_falls_back_when_absent_or_unknown() {
+    fn default_price_path_prefers_runtime_file_and_keeps_unknown_indeterminate() {
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 1_000_000,
@@ -710,25 +820,24 @@ mod tests {
         .expect("runtime price");
         assert!((runtime - 0.75).abs() < 1e-9, "exact price: {runtime}");
 
-        // Unknown id, explicit off, absent file and damaged file all keep the
-        // legacy fallback without panicking.
+        // Stale premise updated: unknown id, explicit off, absent file and
+        // damaged file used to inherit a fabricated 12.5 legacy rate. With no
+        // legacy price authority they must all stay indeterminate (`None`).
         let unknown = price_usage_default_from_path_with_flag(
             &usage,
             "openai/gpt-4o-nano",
             Some(&path),
             true,
-        )
-        .expect("legacy fallback for unknown id");
-        assert!((unknown - 12.5).abs() < 1e-9);
+        );
+        assert!(unknown.is_none(), "unknown id: {unknown:?}");
 
         let off = price_usage_default_from_path_with_flag(
             &usage,
             "openai/gpt-4o-mini",
             Some(&path),
             false,
-        )
-        .expect("legacy fallback when disabled");
-        assert!((off - 12.5).abs() < 1e-9);
+        );
+        assert!(off.is_none(), "explicit off: {off:?}");
 
         let absent_path = path.with_extension("absent.json");
         let absent = price_usage_default_from_path_with_flag(
@@ -736,9 +845,8 @@ mod tests {
             "openai/gpt-4o-mini",
             Some(&absent_path),
             true,
-        )
-        .expect("legacy fallback when file is absent");
-        assert!((absent - 12.5).abs() < 1e-9);
+        );
+        assert!(absent.is_none(), "absent file: {absent:?}");
 
         std::fs::write(&path, "{broken").expect("damage generated pricing");
         let damaged = price_usage_default_from_path_with_flag(
@@ -746,9 +854,8 @@ mod tests {
             "openai/gpt-4o-mini",
             Some(&path),
             true,
-        )
-        .expect("legacy fallback when file is invalid");
-        assert!((damaged - 12.5).abs() < 1e-9);
+        );
+        assert!(damaged.is_none(), "invalid file: {damaged:?}");
 
         let _ = std::fs::remove_file(&path);
     }

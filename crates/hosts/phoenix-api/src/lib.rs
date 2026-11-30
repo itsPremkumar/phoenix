@@ -1638,13 +1638,25 @@ async fn ready(State(state): State<AppState>) -> Response {
 }
 
 async fn vitals(State(state): State<AppState>) -> Response {
-    let database = state.config.database.url.clone();
-    let watched = std::path::Path::new(&database)
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|parent| parent.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-    let disk = phoenix_vitals::disk_space(&watched);
+    // Only a local datastore has a disk to measure. Derive the watched path
+    // from the configured store path (or a local surrealkv:// URL); for a
+    // remote ws:// endpoint report no disk figure instead of a misleading one.
+    let watched = state
+        .config
+        .database
+        .surreal
+        .path
+        .as_ref()
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let url = &state.config.database.url;
+            let local = url.strip_prefix("surrealkv://")?;
+            let parent = std::path::Path::new(local).parent()?;
+            (!parent.as_os_str().is_empty()).then(|| parent.to_path_buf())
+        });
+    let disk = watched
+        .as_deref()
+        .and_then(phoenix_vitals::disk_space);
     let sampled = tokio::task::spawn_blocking(|| {
         (phoenix_vitals::memory_usage(), phoenix_vitals::cpu_usage())
     })

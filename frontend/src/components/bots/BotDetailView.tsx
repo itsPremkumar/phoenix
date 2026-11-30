@@ -19,7 +19,7 @@
  */
 
 import Link from "@/components/Link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Building2, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 
@@ -124,13 +124,28 @@ export function BotDetailView({ name }: { name: string }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const load = useCallback(async () => {
+  // A read issued for one bot must never paint another bot's page. `load`
+  // captures a generation token for every call; the route effect adds an
+  // `alive` guard so a torn-down effect cannot write either.
+  const generation = useRef(0);
+
+  const load = useCallback(async (alive: () => boolean = () => true) => {
+    const token = ++generation.current;
+    const fresh = () => alive() && generation.current === token;
     setLoading(true);
     setKanban({ state: "loading" });
     void fetchKanbanTasks()
-      .then((tasks) => setKanban({ state: "ok", tasks }))
-      .catch((err: unknown) => setKanban({ state: "error", reason: errText(err) }));
-    setBundle(await fetchBotDetail(name));
+      .then((tasks) => {
+        if (!fresh()) return;
+        setKanban({ state: "ok", tasks });
+      })
+      .catch((err: unknown) => {
+        if (!fresh()) return;
+        setKanban({ state: "error", reason: errText(err) });
+      });
+    const detail = await fetchBotDetail(name);
+    if (!fresh()) return;
+    setBundle(detail);
     setLoading(false);
   }, [name]);
 
@@ -165,7 +180,11 @@ export function BotDetailView({ name }: { name: string }) {
   }, [name, navigate]);
 
   useEffect(() => {
-    void load();
+    let alive = true;
+    void load(() => alive);
+    return () => {
+      alive = false;
+    };
   }, [load]);
 
   // The org-event log is the bot's run history, so it is polled on its own:
@@ -174,12 +193,16 @@ export function BotDetailView({ name }: { name: string }) {
   useEffect(() => {
     const tick = () => {
       if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      const token = generation.current;
       fetchBotEvents(name)
-        .then((events) =>
+        .then((events) => {
+          // The log belongs to the bot that owned this tick; a route change
+          // bumps the generation through `load()` before the new page reads.
+          if (generation.current !== token) return;
           setBundle((current) =>
             current ? { ...current, events: { state: "ok", value: events } } : current,
-          ),
-        )
+          );
+        })
         .catch(() => {
           // Keep the last good log.
         });

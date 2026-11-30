@@ -79,6 +79,17 @@ pub struct BudgetSnapshot {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_micros: u64,
+    /// Cost still reserved by in-flight calls when the checkpoint was taken.
+    /// Restored as a live reservation so a resumed run cannot spend the same
+    /// headroom twice. `#[serde(default)]` keeps older snapshots readable.
+    #[serde(default)]
+    pub reserved_cost_micros: u64,
+    /// Fail-closed marker: a dispatched cost was indeterminate and must be
+    /// reconciled before further capped work. Persisted across approval resume
+    /// so the flag cannot be reset by rebuilding a tracker. Older snapshots
+    /// default to `false` because the marker did not exist when they were made.
+    #[serde(default)]
+    pub cost_indeterminate: bool,
     pub steps: u64,
     pub tool_calls: u64,
     pub elapsed_ms: u64,
@@ -130,8 +141,11 @@ impl BudgetTracker {
             input_tokens: AtomicU64::new(snapshot.input_tokens),
             output_tokens: AtomicU64::new(snapshot.output_tokens),
             cost_micros: AtomicU64::new(snapshot.cost_micros),
-            reserved_cost_micros: Mutex::new(0),
-            uncertain_cost: AtomicBool::new(false),
+            // Fail-closed state must survive the checkpoint/resume boundary;
+            // resetting either field here would let a resumed run spend past
+            // `max_cost_usd` with unmeasured or double-counted spend.
+            reserved_cost_micros: Mutex::new(snapshot.reserved_cost_micros),
+            uncertain_cost: AtomicBool::new(snapshot.cost_indeterminate),
             steps: AtomicU64::new(snapshot.steps),
             tool_calls: AtomicU64::new(snapshot.tool_calls),
             elapsed_before: Duration::from_millis(snapshot.elapsed_ms),
@@ -152,6 +166,11 @@ impl BudgetTracker {
             input_tokens: self.input_tokens.load(Ordering::Relaxed),
             output_tokens: self.output_tokens.load(Ordering::Relaxed),
             cost_micros: self.cost_micros.load(Ordering::Relaxed),
+            reserved_cost_micros: *self
+                .reserved_cost_micros
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            cost_indeterminate: self.uncertain_cost.load(Ordering::Acquire),
             steps: self.steps.load(Ordering::Relaxed),
             tool_calls: self.tool_calls.load(Ordering::Relaxed),
             elapsed_ms: self.elapsed().as_millis() as u64,
@@ -658,6 +677,8 @@ mod tests {
             input_tokens: 11,
             output_tokens: 7,
             cost_micros: 23,
+            reserved_cost_micros: 0,
+            cost_indeterminate: false,
             steps: 2,
             tool_calls: 3,
             elapsed_ms: 4_000,
@@ -694,6 +715,8 @@ mod tests {
                 input_tokens: 0,
                 output_tokens: 0,
                 cost_micros: 0,
+                reserved_cost_micros: 0,
+                cost_indeterminate: false,
                 steps: 1,
                 tool_calls: 1,
                 elapsed_ms: 1,
@@ -701,5 +724,88 @@ mod tests {
         );
         assert!(tracker.check().is_err());
         assert!(tracker.check_wall_clock().is_ok());
+    }
+
+    #[test]
+    fn snapshot_round_trip_preserves_indeterminate_cost_and_reservation() {
+        let budget = Budget {
+            max_cost_micros: Some(1_000),
+            ..Default::default()
+        };
+        let tracker = Arc::new(BudgetTracker::new(budget));
+        let reservation = tracker.reserve_cost(80).expect("headroom for a call");
+        tracker.record_usage(&Usage {
+            reported_cost_usd: Some(f64::NAN),
+            ..Default::default()
+        });
+        let snapshot = tracker.snapshot();
+        assert_eq!(snapshot.reserved_cost_micros, 80);
+        assert!(snapshot.cost_indeterminate);
+        drop(reservation);
+
+        let round_tripped = serde_json::from_str::<BudgetSnapshot>(
+            &serde_json::to_string(&snapshot).expect("serialize snapshot"),
+        )
+        .expect("deserialize snapshot");
+        assert_eq!(round_tripped, snapshot);
+
+        let restored = BudgetTracker::from_snapshot(budget, round_tripped);
+        let restored_snapshot = restored.snapshot();
+        assert_eq!(restored_snapshot.reserved_cost_micros, 80);
+        assert!(restored_snapshot.cost_indeterminate);
+        assert!(restored.cost_is_indeterminate());
+        assert!(
+            restored.check().is_err(),
+            "an indeterminate cost stays fail-closed after resume"
+        );
+    }
+
+    #[test]
+    fn resume_from_snapshot_keeps_fail_closed_state_and_cannot_spend_past_the_cap() {
+        let budget = Budget {
+            max_cost_micros: Some(100),
+            ..Default::default()
+        };
+        let base = BudgetSnapshot {
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_micros: 60,
+            reserved_cost_micros: 30,
+            cost_indeterminate: false,
+            steps: 0,
+            tool_calls: 0,
+            elapsed_ms: 0,
+        };
+        let restored = Arc::new(BudgetTracker::from_snapshot(budget, base));
+        let snap = restored.snapshot();
+        assert_eq!(snap.cost_micros, 60);
+        assert_eq!(snap.reserved_cost_micros, 30);
+        assert!(!snap.cost_indeterminate);
+        assert!(restored.check().is_ok(), "60 + 30 leaves 10 of headroom");
+        assert!(
+            restored.reserve_cost(11).is_err(),
+            "the resumed run cannot reserve past the remaining headroom"
+        );
+
+        let indeterminate = BudgetTracker::from_snapshot(
+            budget,
+            BudgetSnapshot {
+                cost_indeterminate: true,
+                ..base
+            },
+        );
+        assert!(indeterminate.cost_is_indeterminate());
+        assert!(indeterminate.check().is_err());
+        assert!(Arc::new(indeterminate).reserve_cost(1).is_err());
+    }
+
+    #[test]
+    fn an_old_snapshot_without_cost_fields_deserializes_with_safe_defaults() {
+        let legacy = r#"{"input_tokens":1,"output_tokens":2,"cost_micros":3,"steps":4,"tool_calls":5,"elapsed_ms":6}"#;
+        let snapshot: BudgetSnapshot =
+            serde_json::from_str(legacy).expect("an older checkpoint still loads");
+        assert_eq!(snapshot.reserved_cost_micros, 0);
+        assert!(!snapshot.cost_indeterminate);
+        assert_eq!(snapshot.total_tokens(), 3);
     }
 }

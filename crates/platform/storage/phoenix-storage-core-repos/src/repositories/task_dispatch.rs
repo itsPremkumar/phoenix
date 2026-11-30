@@ -172,6 +172,10 @@ pub async fn budget_snapshot(
         input_tokens: 0,
         output_tokens: 0,
         cost_micros: 0,
+        // Ancestor run counters carry no in-flight cost reservation or
+        // indeterminate marker.
+        reserved_cost_micros: 0,
+        cost_indeterminate: false,
         steps: 0,
         tool_calls: 0,
         elapsed_ms: 0,

@@ -191,6 +191,11 @@ export function KanbanSection(props: {
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [editing, setEditing] = useState<Card | null>(null);
+  // The refresh effects are installed once per board scope, so they would
+  // otherwise test the `editing` value captured by that first render. Keep the
+  // live flag in a ref, updated on every render, and test the ref instead.
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const interactionRef = useRef(false);
   const [dragId, setDragId] = useState<string | null>(null);
   /** Card whose move is in flight. See `move()` for what this prevents. */
@@ -270,11 +275,11 @@ export function KanbanSection(props: {
   useEffect(() => {
     load(boardScope);
     const onRefresh = () => {
-      if (!editing && !interactionRef.current) void load(boardScope, { refresh: true });
+      if (!editingRef.current && !interactionRef.current) void load(boardScope, { refresh: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !editing && !interactionRef.current) {
+      if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
         void load(boardScope, { refresh: true });
       }
     }, 12000);
@@ -298,7 +303,7 @@ export function KanbanSection(props: {
       window.setTimeout(() => {
         pending = false;
         lastReload = Date.now();
-        if (document.visibilityState === "visible" && !editing && !interactionRef.current) {
+        if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
           void load(boardScope, { refresh: true });
         }
       }, wait);
@@ -614,7 +619,8 @@ export function KanbanSection(props: {
     link.href = url;
     link.download = `kanban-${boardScope.replace(/[^a-z0-9_-]/gi, "_")}-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    // Revoke after the browser has had a chance to open the download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
   const saveEditing = async (card: Card) => {

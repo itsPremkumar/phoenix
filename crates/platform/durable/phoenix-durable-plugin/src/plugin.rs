@@ -42,6 +42,19 @@ impl Default for DurablePluginSettings {
     }
 }
 
+/// The plugin advertises `storage.durable` and the `durable.*` capabilities.
+/// An in-memory backend would satisfy neither, so refuse it before a harness
+/// is opened rather than silently returning a non-durable API (B5).
+const NON_DURABLE_STORAGE_ERROR: &str =
+    "durable storage kind `memory` is not durable; configure `surreal` instead";
+
+fn ensure_durable_storage(kind: &str) -> Result<(), String> {
+    if kind == "memory" {
+        return Err(NON_DURABLE_STORAGE_ERROR.to_string());
+    }
+    Ok(())
+}
+
 impl DurablePluginSettings {
     pub fn from_value(value: &serde_json::Value) -> Result<Self, String> {
         serde_json::from_value(value.clone()).map_err(|e| format!("invalid durable settings: {e}"))
@@ -167,6 +180,9 @@ impl PhoenixPlugin for DurablePlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        // Fail before any service is registered: a non-durable backend must
+        // never be reachable through this plugin's durable API.
+        ensure_durable_storage(&self.settings.storage)?;
         let backend: Arc<dyn phoenix_durable_core::StorageBackend> =
             match self.settings.storage.as_str() {
                 "surreal" => {
@@ -184,7 +200,9 @@ impl PhoenixPlugin for DurablePlugin {
                     };
                     Arc::new(storage)
                 }
-                "memory" => Arc::new(phoenix_durable_core::MemoryStorage::new()),
+                // Kept as a second guard so the invariant is local to the
+                // backend selection even if `activate` gains another caller.
+                "memory" => return Err(NON_DURABLE_STORAGE_ERROR.to_string()),
                 other => return Err(format!("unknown durable storage kind `{other}`")),
             };
 
@@ -289,5 +307,20 @@ mod tests {
             .endpoint_with(None)
             .expect_err("no endpoint must not fall back to a guessed URL");
         assert!(error.contains("no SurrealDB endpoint configured"), "{error}");
+    }
+
+    #[test]
+    fn the_memory_backend_is_refused_as_non_durable() {
+        let error = ensure_durable_storage("memory")
+            .expect_err("a memory backend must not satisfy the durable plugin");
+        assert!(error.contains("not durable"), "{error}");
+        assert!(
+            error.contains("surreal"),
+            "the error must name the durable alternative: {error}"
+        );
+        assert!(
+            ensure_durable_storage(&DurablePluginSettings::default().storage).is_ok(),
+            "the production default stays valid"
+        );
     }
 }

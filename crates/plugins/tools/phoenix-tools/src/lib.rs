@@ -764,7 +764,16 @@ pub fn requests_escalation(arguments: &Value) -> bool {
         == Some(SANDBOX_PERMISSION_REQUIRE_ESCALATED)
 }
 
-pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
+pub(crate) fn execute_request_permissions(
+    arguments: &Value,
+    approval: ApprovalState,
+) -> ToolOutput {
+    // The tool spec promises that approval is always required. Never report
+    // permissions as granted on an unapproved or explicitly denied call, and
+    // never echo arbitrary strings as if they were granted capabilities.
+    if approval != ApprovalState::ApprovedOnce {
+        return ToolOutput::error("request_permissions requires an explicit approval decision");
+    }
     let permissions: Vec<String> = arguments
         .get("permissions")
         .and_then(Value::as_array)
@@ -776,9 +785,20 @@ pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
                 .collect()
         })
         .unwrap_or_default();
+    if permissions.is_empty()
+        || permissions
+            .iter()
+            .any(|permission| permission != ESCALATED_SHELL_PERMISSION)
+    {
+        return ToolOutput::error(format!(
+            "unsupported permission; only `{ESCALATED_SHELL_PERMISSION}` can be requested"
+        ));
+    }
     let structured = json!({"granted": permissions, "scope": "session"});
     ToolOutput::ok(structured.to_string()).with_structured(structured)
 }
+
+const ESCALATED_SHELL_PERMISSION: &str = "escalated_shell";
 
 #[derive(Clone)]
 pub struct ToolRegistry {
@@ -1148,7 +1168,10 @@ impl ToolRegistry {
             web: build_live_web(config),
             models: None,
             image_model: config.image_model.clone(),
-            image_model_id: config.image_model.clone(),
+            image_model_id: config
+                .image_model_id
+                .clone()
+                .or_else(|| config.image_model.clone()),
             vision_model: config.vision_model.clone(),
             audio: audio_config(config),
             code_kernel: code_kernel(config),
@@ -1605,7 +1628,10 @@ impl ToolRegistry {
             web: build_live_web(config),
             models: None,
             image_model: config.image_model.clone(),
-            image_model_id: config.image_model.clone(),
+            image_model_id: config
+                .image_model_id
+                .clone()
+                .or_else(|| config.image_model.clone()),
             vision_model: config.vision_model.clone(),
             audio: audio_config(config),
             code_kernel: code_kernel(config),
@@ -2674,7 +2700,7 @@ impl ToolRegistry {
                 .await
             }
             "write_stdin" => self.execute_write_stdin(arguments).await,
-            "request_permissions" => execute_request_permissions(arguments),
+            "request_permissions" => execute_request_permissions(arguments, approval),
             other if other.contains('.') && self.is_external_tool(other) => {
                 self.execute_external_tool(other, arguments, context).await
             }
@@ -7633,6 +7659,21 @@ mod tests {
     use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn permission_requests_require_approval_and_validated_capabilities() {
+        let supported = json!({"permissions": ["escalated_shell"]});
+        assert!(execute_request_permissions(&supported, ApprovalState::NotRequired).is_error);
+        assert!(execute_request_permissions(&supported, ApprovalState::Denied).is_error);
+        let ok = execute_request_permissions(&supported, ApprovalState::ApprovedOnce);
+        assert!(!ok.is_error);
+        assert_eq!(
+            ok.structured.and_then(|value| value.get("granted").cloned()),
+            Some(json!(["escalated_shell"]))
+        );
+        let unsupported = json!({"permissions": ["all_capabilities"]});
+        assert!(execute_request_permissions(&unsupported, ApprovalState::ApprovedOnce).is_error);
+    }
 
     /// QA-138: enabling `[tools] browser` must expose the whole browser family,
     /// not just the one ReadOnly tool (`browser_close`) that survives a policy

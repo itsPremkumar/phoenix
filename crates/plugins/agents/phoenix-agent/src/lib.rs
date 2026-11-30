@@ -1459,6 +1459,12 @@ impl AgentRunner {
             input_tokens: run.tokens_in.max(0) as u64,
             output_tokens: run.tokens_out.max(0) as u64,
             cost_micros: run.cost_micros.max(0) as u64,
+            // This path rebuilds from durable run counters, which do not carry
+            // in-flight reservations or an indeterminate marker. Checkpoints
+            // made by `BudgetTracker::snapshot()` do carry them and are restored
+            // verbatim by `BudgetTracker::from_snapshot` on the approval path.
+            reserved_cost_micros: 0,
+            cost_indeterminate: false,
             steps: run.steps.max(0) as u64,
             tool_calls: self.runs().subtree_tool_call_count(id).await?,
             elapsed_ms,
@@ -5824,6 +5830,19 @@ impl AgentRunner {
                 self.config.agent.budget,
                 budget_snapshot,
             );
+            // B6: `from_snapshot` now restores the indeterminate marker and any
+            // outstanding cost reservation. Refuse to resume an approved call
+            // while the cost is indeterminate so the run cannot spend past
+            // `max_cost_usd` with unmeasured spend.
+            if restored_budget.cost_is_indeterminate() {
+                let error = PhoenixError::BudgetExhausted(
+                    "a dispatched model cost is indeterminate; reconcile it before resuming an approved call".into(),
+                );
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), &error.public_message())
+                    .await?;
+                return Err(error);
+            }
             if let Err(error) = restored_budget.check_wall_clock() {
                 self.approval_repository()
                     .revoke_tool_approval(&approval_id.to_string(), &error.public_message())

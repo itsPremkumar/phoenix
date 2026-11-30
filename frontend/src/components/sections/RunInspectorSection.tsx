@@ -1644,7 +1644,11 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   const [state, setState] = useState<RunInspectorState>({ ...EMPTY_STATE, showPicker });
   const [reloadKey, setReloadKey] = useState(0);
   // A slow read for a run the user already left must not repaint the new one.
-  const generation = useRef(0);
+  // The list and the detail reads own separate generations: each result is
+  // applied only against the token its own effect captured, so a list fetch
+  // cannot quietly invalidate a detail fetch for the same thread.
+  const listGeneration = useRef(0);
+  const detailGeneration = useRef(0);
   // A synchronous lock for the copy: the control only disables on the next
   // render, and a second click before that render must not start a second write.
   const copying = useRef(false);
@@ -1654,12 +1658,16 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   useEffect(() => {
     setState((prev) => ({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" }));
     if (!props.threadId) return;
-    const token = ++generation.current;
+    const token = ++listGeneration.current;
+    // The previous thread's selected run is still in state for this commit.
+    // Invalidate any detail read issued for it before the list selects a run
+    // that actually belongs to the thread being opened here.
+    detailGeneration.current += 1;
     let cancelled = false;
     void (async () => {
       try {
         const list = await fetchRecentRuns(props.threadId!);
-        if (cancelled || generation.current !== token) return;
+        if (cancelled || listGeneration.current !== token) return;
         // A permalink survives a reload, so the run it names is opened here
         // instead of the newest one. A link for a *different* conversation
         // names no run in this one, so it is not opened and not hidden either.
@@ -1682,7 +1690,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
           selectionNote: note,
         }));
       } catch (e) {
-        if (cancelled || generation.current !== token) return;
+        if (cancelled || listGeneration.current !== token) return;
         setState((prev) => ({ ...prev, runs: [], runsError: errMsg(e) }));
       }
     })();
@@ -1695,7 +1703,11 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   const runId = state.selectedRunId;
   useEffect(() => {
     if (!props.threadId || !runId) return;
-    const token = ++generation.current;
+    // The list effect resets `state.threadId` on a thread change, but this
+    // effect can still see the previous thread's selected run in the same
+    // commit. Wait for the render that pairs the run with its own thread.
+    if (state.threadId !== props.threadId) return;
+    const token = ++detailGeneration.current;
     let cancelled = false;
     setState((prev) => ({ ...prev, loadingRun: true, loadingDelegations: true, errors: {} }));
     const read = async <T,>(
@@ -1723,7 +1735,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
         // report "no delegations" for a run that made one.
         read("delegations", () => fetchThreadDelegations(props.threadId!)),
       ]);
-      if (cancelled || generation.current !== token) return;
+      if (cancelled || detailGeneration.current !== token) return;
       const errors: RunInspectorState["errors"] = {};
       const patch: Partial<RunInspectorState> = { loadingRun: false, loadingDelegations: false };
       for (const [key, value, error] of results) {
@@ -1746,7 +1758,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId, runId, reloadKey]);
+  }, [props.threadId, runId, reloadKey, state.threadId]);
 
   const onSelect = useCallback(
     (next: string) => {

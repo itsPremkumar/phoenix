@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use phoenix_core::{EventId, Severity};
+use phoenix_core::{EventId, PhoenixError, Severity};
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
 use phoenix_storage_surrealdb::{
     EventRow, OwnedResource, OwnershipRepository, RunRepository, Store, UsageRecord, UsageRepository,
@@ -51,6 +51,9 @@ impl StoreUsageSink {
         }
     }
 
+    /// Disclosure is part of accounting, not a side effect: if the run cannot
+    /// be told that accounting failed, the caller must see that failure too
+    /// instead of a swallowed `tracing::debug!`.
     async fn append_diagnostic(
         &self,
         owner: &str,
@@ -58,9 +61,11 @@ impl StoreUsageSink {
         kind: &str,
         message: &str,
         detail: serde_json::Value,
-    ) {
+    ) -> phoenix_core::Result<()> {
         let Some(runs) = self.runs.as_ref() else {
-            return;
+            // Repositories injected without a run repository have no run to
+            // disclose on; the returned accounting error still surfaces.
+            return Ok(());
         };
         let event = EventRow {
             id: EventId::new().to_string(),
@@ -72,15 +77,25 @@ impl StoreUsageSink {
             payload: detail.to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        if let Err(error) = runs.scoped_to(owner).append_event(&event).await {
-            tracing::debug!(%error, run_id, "usage diagnostic could not be appended to the run");
-        }
+        runs.scoped_to(owner)
+            .append_event(&event)
+            .await
+            .map(|_| ())
+            .map_err(|error| {
+                tracing::error!(%error, run_id, kind, "usage diagnostic could not be appended to the run");
+                PhoenixError::Storage(format!(
+                    "usage diagnostic `{kind}` could not be appended to run {run_id}: {}",
+                    error.public_message()
+                ))
+            })
     }
-}
 
-#[async_trait]
-impl UsageSink for StoreUsageSink {
-    async fn record(&self, rec: ProviderUsage) {
+    /// Fallible accounting entry point. Callers reporting a successful turn
+    /// must await this and treat `Err` as a failed turn. The `UsageSink`
+    /// implementation below is a compatibility bridge for the still-void
+    /// `phoenix_models::UsageSink::record` trait: it logs the error but cannot
+    /// fail the turn until that trait and the router propagate it.
+    pub async fn record(&self, rec: ProviderUsage) -> phoenix_core::Result<()> {
         // Cost is only a number when the provider reported one or a catalog
         // estimate exists. `cost_usd() == None` means "unknown", never zero.
         let cost_usd = rec.usage.cost_usd();
@@ -121,11 +136,16 @@ impl UsageSink for StoreUsageSink {
                             run_id,
                             "provider usage has no owning run; accounting was not written"
                         );
-                        return;
+                        return Err(PhoenixError::Storage(format!(
+                            "provider usage for run {run_id} has no owning run; accounting was not written"
+                        )));
                     }
                     Err(error) => {
                         tracing::error!(run_id, %error, "could not resolve provider-usage owner");
-                        return;
+                        return Err(PhoenixError::Storage(format!(
+                            "could not resolve provider-usage owner for run {run_id}: {}",
+                            error.public_message()
+                        )));
                     }
                 }
             } else {
@@ -147,26 +167,52 @@ impl UsageSink for StoreUsageSink {
                             "provider usage had no reported or estimated cost",
                             json!({"cost_known": false, "cost_is_estimated": false}),
                         )
-                        .await;
+                        .await?;
                     }
                 }
+                Ok(())
             }
             Err(error) => {
-                // Failures are no longer logged and swallowed: they are
-                // attached to the run so the turn cannot claim full success.
                 tracing::error!(%error, "failed to persist provider usage");
+                let mut disclosure_error = None;
                 if let (Some(owner), Some(run_id)) = (owner.as_deref(), record.run_id.as_deref()) {
-                    self.append_diagnostic(
-                        owner,
-                        run_id,
-                        "usage.persist_failed",
-                        "provider usage could not be persisted",
-                        json!({"error": error.public_message(), "cost_is_estimated": cost_is_estimated}),
-                    )
-                    .await;
+                    if let Err(disclosure) = self
+                        .append_diagnostic(
+                            owner,
+                            run_id,
+                            "usage.persist_failed",
+                            "provider usage could not be persisted",
+                            json!({"error": error.public_message(), "cost_is_estimated": cost_is_estimated}),
+                        )
+                        .await
+                    {
+                        tracing::error!(%disclosure, run_id, "the accounting failure could not be disclosed on the run");
+                        disclosure_error = Some(disclosure);
+                    }
                 }
+                // The persistence failure is always returned; a failed
+                // compensating disclosure is reported alongside it, never
+                // swallowed.
+                Err(PhoenixError::Storage(match disclosure_error {
+                    Some(disclosure) => format!(
+                        "provider usage could not be persisted ({}); run disclosure also failed ({})",
+                        error.public_message(),
+                        disclosure.public_message()
+                    ),
+                    None => format!(
+                        "provider usage could not be persisted: {}",
+                        error.public_message()
+                    ),
+                }))
             }
         }
+    }
+}
+
+#[async_trait]
+impl UsageSink for StoreUsageSink {
+    async fn record(&self, rec: ProviderUsage) -> phoenix_core::Result<()> {
+        StoreUsageSink::record(self, rec).await
     }
 }
 
@@ -210,7 +256,8 @@ mod tests {
                 estimated_cost_usd: Some(0.0125),
             },
         })
-        .await;
+        .await
+        .expect("the priced observation must be recorded");
         sink.record(ProviderUsage {
             provider: "openai".into(),
             model: "gpt-4o".into(),
@@ -220,7 +267,8 @@ mod tests {
             error_kind: Some("unavailable".into()),
             usage: Usage::default(),
         })
-        .await;
+        .await
+        .expect("the unpriced observation must be recorded");
 
         let row = store.get_run(run).await.unwrap().unwrap();
         assert_eq!(row.tokens_in, 1_000);
@@ -276,7 +324,8 @@ mod tests {
             error_kind: None,
             usage: Usage::default(),
         })
-        .await;
+        .await
+        .expect("the unpriced observation must be recorded");
 
         let events = store
             .repositories()
@@ -299,5 +348,133 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert!(records[0].cost_unknown, "an unpriced model must stay unknown");
         assert_eq!(records[0].cost_micros, None, "never persist a fabricated zero");
+    }
+
+    /// A repository that fails only the write, while every read still works,
+    /// so the test can observe both the returned error and the compensating
+    /// disclosure on the run.
+    struct FailingUsage {
+        inner: Arc<dyn UsageRepository>,
+    }
+
+    #[async_trait]
+    impl UsageRepository for FailingUsage {
+        fn scoped_to(&self, owner_id: &str) -> Arc<dyn UsageRepository> {
+            Arc::new(Self {
+                inner: self.inner.scoped_to(owner_id),
+            })
+        }
+
+        async fn apply_provider_usage(
+            &self,
+            _record: &UsageRecord,
+            _steps: u64,
+        ) -> phoenix_core::Result<()> {
+            Err(PhoenixError::Storage("injected write failure".into()))
+        }
+
+        async fn list_usage_records(
+            &self,
+            run_id: Option<String>,
+            limit: usize,
+        ) -> phoenix_core::Result<Vec<UsageRecord>> {
+            self.inner.list_usage_records(run_id, limit).await
+        }
+
+        async fn usage_totals(
+            &self,
+            run_id: Option<String>,
+        ) -> phoenix_core::Result<
+            phoenix_storage_surrealdb::contracts::core_records::UsageTotals,
+        > {
+            self.inner.usage_totals(run_id).await
+        }
+
+        async fn dashboard(
+            &self,
+            since: Option<chrono::DateTime<chrono::Utc>>,
+            session_limit: usize,
+        ) -> phoenix_core::Result<
+            phoenix_storage_surrealdb::contracts::usage_repository::UsageDashboardData,
+        > {
+            self.inner.dashboard(since, session_limit).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_usage_write_is_returned_instead_of_swallowed() {
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+                .await
+                .unwrap();
+        let store = repositories.store_for_owner("user-owner");
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store
+            .repositories()
+            .runs
+            .create_run_with_parent(run, thread, "measure", None)
+            .await
+            .unwrap();
+
+        let failing = Arc::new(FailingUsage {
+            inner: repositories.usage,
+        });
+        let runs = store.repositories().runs.clone();
+        let sink = StoreUsageSink::with_repositories_and_runs(
+            failing,
+            repositories.ownership,
+            runs.clone(),
+        );
+        let error = sink
+            .record(ProviderUsage {
+                provider: "openai".into(),
+                model: "gpt-4o".into(),
+                run_id: Some(run.to_string()),
+                latency_ms: 7,
+                ok: true,
+                error_kind: None,
+                usage: Usage::default(),
+            })
+            .await
+            .expect_err("a failed write must surface to the caller");
+        assert!(
+            error.to_string().contains("could not be persisted"),
+            "{error}"
+        );
+
+        let events = runs
+            .list_events_after(run, 0, 100)
+            .await
+            .unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "usage.persist_failed"),
+            "the compensating disclosure must still be attempted"
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_without_an_owning_run_is_reported_as_an_accounting_failure() {
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+                .await
+                .unwrap();
+        let sink = StoreUsageSink::with_repositories(repositories.usage, repositories.ownership);
+        let error = sink
+            .record(ProviderUsage {
+                provider: "openai".into(),
+                model: "gpt-4o".into(),
+                run_id: Some("run-with-no-owner".into()),
+                latency_ms: 1,
+                ok: true,
+                error_kind: None,
+                usage: Usage::default(),
+            })
+            .await
+            .expect_err("a row with no owning run must not be silently dropped");
+        assert!(error.to_string().contains("no owning run"), "{error}");
     }
 }

@@ -607,7 +607,7 @@ impl ModelRouter {
                         true,
                         None,
                     )
-                    .await;
+                    .await?;
                     if self.scoped_budget.is_some()
                         && !scoped_budget::cost_is_free(&desc)
                         && response.usage.map_or(true, |u| {
@@ -678,15 +678,21 @@ impl ModelRouter {
                         }
                         None => {
                             let kind = error.class().as_str().to_string();
-                            self.record_usage(
-                                &desc.provider,
-                                &desc.upstream_model,
-                                run_id,
-                                Some(&Usage::default()),
-                                false,
-                                Some(kind),
-                            )
-                            .await;
+                            if let Err(accounting) = self
+                                .record_usage(
+                                    &desc.provider,
+                                    &desc.upstream_model,
+                                    run_id,
+                                    Some(&Usage::default()),
+                                    false,
+                                    Some(kind),
+                                )
+                                .await
+                            {
+                                // Preserve the original provider error; never
+                                // mask it with the accounting failure.
+                                tracing::error!(%accounting, "usage accounting failed on a failed provider call");
+                            }
                             return Err(error);
                         }
                     }
@@ -901,7 +907,7 @@ impl ModelRouter {
                     if let Err(error) = reservation.settle(&u) { yield Err(error); return; }
                 }
                 if let Some(sink) = sink.as_ref() {
-                    sink.record(UsageRecord {
+                    if let Err(error) = sink.record(UsageRecord {
                         provider: provider.clone(),
                         model: upstream_model.clone(),
                         run_id: rid.clone(),
@@ -909,7 +915,10 @@ impl ModelRouter {
                         ok: true,
                         error_kind: None,
                         usage: u,
-                    }).await;
+                    }).await {
+                        yield Err(error);
+                        return;
+                    }
                 }
                 if let Some(m) = self_metrics.as_ref() {
                     m.incr(phoenix_observability::names::MODEL_REQUESTS, 1);
@@ -927,11 +936,11 @@ impl ModelRouter {
         usage: Option<&Usage>,
         ok: bool,
         error_kind: Option<String>,
-    ) {
+    ) -> phoenix_core::Result<()> {
         // AL-05: no reported usage means there is no measured observation to
         // persist. Emitting `Usage::default()` would claim zero tokens/cost.
         let Some(usage) = usage else {
-            return;
+            return Ok(());
         };
         if let Some(sink) = self.usage_sink.as_ref() {
             let rec = UsageRecord {
@@ -943,8 +952,9 @@ impl ModelRouter {
                 error_kind,
                 usage: *usage,
             };
-            sink.record(rec).await;
+            sink.record(rec).await?;
         }
+        Ok(())
     }
 
     pub async fn list_models(&self) -> Vec<UpstreamModel> {
@@ -1355,8 +1365,9 @@ mod tests {
 
     #[async_trait]
     impl UsageSink for RecordingSink {
-        async fn record(&self, rec: UsageRecord) {
+        async fn record(&self, rec: UsageRecord) -> phoenix_core::Result<()> {
             self.0.lock().unwrap().push(rec);
+            Ok(())
         }
     }
 

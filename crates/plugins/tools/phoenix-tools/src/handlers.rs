@@ -516,8 +516,10 @@ async fn write_stdin(request: HandlerRequest<'_>) -> ToolOutput {
 }
 
 async fn request_permissions(request: HandlerRequest<'_>) -> ToolOutput {
-    let HandlerRequest { arguments, .. } = request;
-    crate::execute_request_permissions(arguments)
+    let HandlerRequest {
+        arguments, approval, ..
+    } = request;
+    crate::execute_request_permissions(arguments, approval)
 }
 
 async fn process_manage(request: HandlerRequest<'_>) -> ToolOutput {

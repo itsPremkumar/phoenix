@@ -141,23 +141,33 @@ async fn list_messages(
                 .await
         }
         None => {
-            let mut all = Vec::new();
+            // A failed read must surface as an error, never as a 200 with an
+            // empty list that looks like "no messages".
             let repository = state.cross_sessions();
-            for peer in repository
-                .list_session_peers(false)
-                .await
-                .unwrap_or_default()
-            {
-                all.extend(
-                    repository
-                        .list_session_messages(&peer.session_id, limit)
-                        .await
-                        .unwrap_or_default(),
-                );
+            let mut all = Vec::new();
+            let mut failure: Option<phoenix_core::PhoenixError> = None;
+            for peer in match repository.list_session_peers(false).await {
+                Ok(peers) => peers,
+                Err(error) => {
+                    failure = Some(error);
+                    Vec::new()
+                }
+            } {
+                match repository.list_session_messages(&peer.session_id, limit).await {
+                    Ok(messages) => all.extend(messages),
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
             }
-            all.sort_by(|left, right| right.created_at.cmp(&left.created_at));
-            all.truncate(limit);
-            Ok(all)
+            if let Some(error) = failure {
+                Err(error)
+            } else {
+                all.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+                all.truncate(limit);
+                Ok(all)
+            }
         }
     };
     match messages {

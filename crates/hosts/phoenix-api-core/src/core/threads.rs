@@ -439,9 +439,9 @@ async fn search_threads(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
-    let has_more = threads.len() > limit;
-    threads.truncate(limit);
-    let data = threads
+    // Filter before deciding whether another page exists: a fully filtered
+    // page must not be reported as "empty with more results" (empty-success).
+    let mut data = threads
         .into_iter()
         .filter(|thread| {
             needle.is_empty()
@@ -456,6 +456,8 @@ async fn search_threads(
         })
         .map(thread_json)
         .collect::<Vec<_>>();
+    let has_more = data.len() > limit;
+    data.truncate(limit);
     Json(json!({"data": data, "offset": offset, "limit": limit, "has_more": has_more}))
         .into_response()
 }
