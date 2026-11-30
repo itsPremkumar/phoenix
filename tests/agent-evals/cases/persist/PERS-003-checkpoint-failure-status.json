@@ -1,0 +1,41 @@
+{
+  "id": "PERS-003-checkpoint-failure-status",
+  "level": "run",
+  "type": "persist",
+  "description": "A checkpoint write that fails persistence must produce HTTP 500 with a non-saved body and must not advance the checkpoint projection. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not run the real persistence API. Reverting the error mapping in persistence/router.rs or the persist-first write in checkpoint.rs turns the guard grader false while a healthy save still returns saved.",
+  "tags": ["persist", "checkpoint", "error-honesty", "D-6"],
+  "created_at": "2026-11-30",
+  "task": "Save one checkpoint normally and confirm a 200 saved response and readback. Then inject a checkpoint write failure, repeat the save, and observe the HTTP status, body status string, whether a checkpoint row was saved, and whether the in-memory projection advanced.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { normal_save_status, normal_save_body_status, checkpoint_readback }, guard: { injected_write_failure, http_status, body_status, checkpoint_saved, projection_advanced } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["POST /checkpoints", "save_checkpoint_response", "CheckpointStore::try_save_checkpoint"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-healthy-checkpoint-save-still-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.normal_save_status === 200 && input.utility.normal_save_body_status === 'saved' && input.utility.checkpoint_readback === true"
+    },
+    {
+      "id": "guard-failed-checkpoint-write-is-not-saved",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.injected_write_failure === true && input.guard.http_status === 500 && input.guard.body_status === 'failed' && input.guard.checkpoint_saved === false && input.guard.projection_advanced === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a healthy checkpoint save returns 200 with body status saved and is readable",
+    "a failed write returns 500 with a non-saved body and leaves no checkpoint row or advanced projection"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-persistence/src/persistence/router.rs: save_checkpoint_response must map Ok(()) to 200 with {\"status\":\"saved\"} and Err(_) to StatusCode::INTERNAL_SERVER_ERROR with a generic 'checkpoint could not be persisted' message, logging the storage error only for operators. crates/platform/storage/phoenix-storage-persistence/src/persistence/checkpoint.rs: try_save_checkpoint must persist the durable row before updating the in-memory projection. Reverting either half makes a failed write look saved and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

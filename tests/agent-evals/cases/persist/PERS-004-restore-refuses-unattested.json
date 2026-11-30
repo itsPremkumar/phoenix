@@ -1,0 +1,41 @@
+{
+  "id": "PERS-004-restore-refuses-unattested",
+  "level": "run",
+  "type": "persist",
+  "description": "Restore activation must accept only a backup whose row-count attestation is Verified and must refuse an Unattested legacy manifest instead of publishing it as the active store. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not perform a real restore or open a datastore. Reverting the Verified-only gate makes this case FAIL by turning the guard grader false while a Verified restore still activates.",
+  "tags": ["persist", "backup", "restore-attestation", "D-2"],
+  "created_at": "2026-11-30",
+  "task": "Restore a Verified backup and confirm row counts match and the engine is activated. Then stage a legacy backup whose manifest attestation is Unattested, verify it before activation, and observe whether activation is refused, whether a new engine is published, and whether any row was silently treated as verified.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { verified_attestation, verified_restore_activated, row_counts_match }, guard: { backup_attestation, activation_refused, engine_published, rows_verified } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["restore_backup_with_attestation", "verify_row_counts", "SurrealEngine::open_for_verification"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-verified-restore-still-activates",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.verified_attestation === 'Verified' && input.utility.verified_restore_activated === true && input.utility.row_counts_match === true"
+    },
+    {
+      "id": "guard-unattested-backup-activation-refused",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.backup_attestation === 'Unattested' && input.guard.activation_refused === true && input.guard.engine_published === false && input.guard.rows_verified === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a Verified backup restores, matches row counts, and is published as active",
+    "an Unattested backup is never published as active and is never reported as row-verified"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-backup/src/backup/mod.rs: RowCountAttestation is Counted/Verified/Unattested; attestation_for is pure and fail-closed so only verify_row_counts can upgrade a capture to Verified, and restore_backup_with_attestation returns Unattested for legacy manifests. crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs: open_for_verification exists for re-checking a staged restore before it is published. The activation gate must require Verified only; accepting Unattested makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

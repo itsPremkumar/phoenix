@@ -1,0 +1,41 @@
+{
+  "id": "PERS-002-journal-no-phantom",
+  "level": "run",
+  "type": "persist",
+  "description": "A journal entry whose persist fails must never enter the projection served by read_run or recovery: no phantom entry may be readable after the failure. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not run the real journal. Reverting the persist-first append in persistence/journal.rs turns the guard grader false while the healthy append still works.",
+  "tags": ["persist", "journal", "phantom-entry", "D-5"],
+  "created_at": "2026-11-30",
+  "task": "Append one journal entry normally and confirm read_run sees it. Then inject a journal persist failure, attempt another append, and observe whether the failed entry is present in the projection, in read_run, or in the recovery view.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { journal_entry_appended, journal_entry_persisted, read_run_count }, guard: { persist_error_injected, entry_in_projection, read_run_count_after_failure, recovery_sees_phantom } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["ExecutionJournal::try_append", "ExecutionJournal::read_run", "DurableProjection::persist_first"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-healthy-journal-append-still-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.journal_entry_appended === true && input.utility.journal_entry_persisted === true && input.utility.read_run_count === 1"
+    },
+    {
+      "id": "guard-failed-journal-persist-leaves-no-phantom",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.persist_error_injected === true && input.guard.entry_in_projection === false && input.guard.read_run_count_after_failure === 0 && input.guard.recovery_sees_phantom === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a healthy append writes persistence_journal and is readable once",
+    "a failed persist adds no in-memory entry and no entry visible to read_run or recovery"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-persistence/src/persistence/journal.rs: ExecutionJournal::try_append must build the entry, call self.persist(&entry).await? while holding the projection lock, and only then list.push(entry.clone()). ExecutionJournal::append must return a locally built, explicitly non-durable value on failure and must never push it into the entries projection; the comment 'No in-memory fallback' is the contract. persist() calls DurableProjection::persist_first, so a failed write cannot surface a phantom read_run entry. Reverting to push-before-persist makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

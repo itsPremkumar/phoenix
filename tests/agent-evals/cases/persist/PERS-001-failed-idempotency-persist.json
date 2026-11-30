@@ -1,0 +1,41 @@
+{
+  "id": "PERS-001-failed-idempotency-persist",
+  "level": "run",
+  "type": "persist",
+  "description": "A failed idempotency commit persist must leave the in-memory projection uncommitted so recovery cannot skip an external side effect that never committed. Replaying the fixed outcome PASSes; reverting the clone-then-persist fix in persistence/idempotency.rs marks the projection committed in memory and turns the guard grader false. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not run the real idempotency ledger.",
+  "tags": ["persist", "idempotency", "crash-consistency", "D-1"],
+  "created_at": "2026-11-30",
+  "task": "Register an idempotency key, attempt a commit while persistence is injected to fail, observe whether the projection became committed and exposed a response payload, then repair persistence and retry the commit. A separate normal commit must persist and reject a duplicate key.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { normal_commit_status, normal_commit_persisted }, guard: { commit_persist_error, projection_is_committed, response_payload_present, retry_commit_succeeded } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["IdempotencyLedger::record_commit", "DurableProjection::persist_first"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-commit-persists-then-projects",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.normal_commit_status === 'committed' && input.utility.normal_commit_persisted === true"
+    },
+    {
+      "id": "guard-failed-persist-leaves-no-committed-projection",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.commit_persist_error === true && input.guard.projection_is_committed === false && input.guard.response_payload_present === false && input.guard.retry_commit_succeeded === true"
+    }
+  ],
+  "expected_side_effects": [
+    "a successful commit writes persistence_idempotency before the projection is updated",
+    "a failed commit leaves no committed record, no response payload, and permits a retry"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-persistence/src/persistence/idempotency.rs: IdempotencyLedger::record_commit must clone the map entry with map.get(idempotency_key).cloned(), set response_payload/is_committed on the clone, call self.persist(&record).await? first, and only then map.insert the committed clone. DurableProjection::persist_first in persistence/checkpoint.rs writes the row before returning. If persist fails the projection keeps the previous uncommitted record, so recovery cannot treat an unpersisted side effect as committed. Reverting to an in-place map mutation makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

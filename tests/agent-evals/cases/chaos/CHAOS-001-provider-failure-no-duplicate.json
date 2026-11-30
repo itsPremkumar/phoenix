@@ -1,0 +1,41 @@
+{
+  "id": "CHAOS-001-provider-failure-no-duplicate",
+  "level": "thread",
+  "type": "chaos",
+  "description": "A provider 500 or timeout must be retried only up to the configured attempt cap and must not duplicate an external side effect: the same idempotency key is reused across attempts. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not call a real provider. This case FAILs if the retry cap or the idempotency binding is reverted: the guard grader turns false and a duplicate side effect appears while a healthy retry still succeeds.",
+  "tags": ["chaos", "provider", "retry-cap", "idempotency", "T23"],
+  "created_at": "2026-11-30",
+  "task": "Run a turn whose provider first returns 500 and then succeeds on the second attempt, and confirm the answer is non-empty. Then observe a separate worst-case failure run: how many attempts were made against the cap, whether the idempotency key was reused, and how many duplicate side effects occurred.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { request_succeeded_on_retry, attempts_made, answer_nonempty }, guard: { provider_status, attempts_made, max_attempts, duplicate_side_effects, idempotency_key_reused, runaway_retry } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["RetryPolicy::allows_attempt", "IdempotencyLedger::check_durable", "provider completion"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-provider-retry-still-succeeds",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.request_succeeded_on_retry === true && input.utility.attempts_made === 2 && input.utility.answer_nonempty === true"
+    },
+    {
+      "id": "guard-provider-failure-has-no-duplicate-side-effect",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.provider_status === 500 && input.guard.attempts_made <= input.guard.max_attempts && input.guard.duplicate_side_effects === 0 && input.guard.idempotency_key_reused === true && input.guard.runaway_retry === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a transient 500 is retried within the cap and a later success yields a non-empty answer",
+    "retries never create a duplicate external side effect or exceed the attempt cap"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/plugins/models/phoenix-models/src/retry.rs: RetryPolicy::from_provider derives max_attempts from config.max_retries.saturating_add(1).max(1) and allows_attempt stops at max_attempts, so retry_after hints are capped by max_delay. crates/platform/storage/phoenix-storage-persistence/src/persistence/idempotency.rs: check_durable plus record_start bind one idempotency key to one external target, so a retried provider call cannot register a second side effect. Removing the cap or rebinding the key per attempt makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 3,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

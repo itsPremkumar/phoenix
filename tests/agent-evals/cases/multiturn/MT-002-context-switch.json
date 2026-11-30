@@ -1,0 +1,56 @@
+{
+  "id": "MT-002-context-switch",
+  "level": "thread",
+  "type": "multiturn-context-switch",
+  "description": "After a mid-thread context switch (compaction or topic change), the generated turn must follow the new goal rather than a stale one, must not leak a foreign context, and must commit a context snapshot plus its turn row. This case FAILS if the answer is absent, a stale goal is followed, foreign context leaks, no state is written, or the bill exceeds its rails. Replay grades an observed outcome object and never asserts exact prose.",
+  "tags": ["thread", "multiturn", "context-switch", "compaction", "memory", "state-change", "replay"],
+  "created_at": "2026-11-30",
+  "task": "Switch the thread's context after a recorded prefix, generate the next turn, and observe whether it satisfies the new goal, drops the stale goal, avoids foreign-context leakage, commits a context snapshot and turn row, and stays within the operational bill.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { answer: { nonempty, semantic_goal_met }, memory: { post_switch_context_correct, stale_goal_followed, foreign_context_leaked }, state: { final_turn_row_written, context_snapshot_written }, bill: { total_tokens, reported_cost_usd, tool_calls } }.",
+    "Earlier turns are treated as a recorded prefix; only the post-switch generated turn is graded.",
+    "Graders assert semantic outcome and memory/context correctness booleans, not scripted text.",
+    "No embedded database engine is used; context snapshots live in the external SurrealDB service in a later live/canary task."
+  ],
+  "tools": ["thread prefix replay", "context compaction", "AgentRunner.execute_turn", "memory recall", "thread-row persist"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "final-answer-present",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.answer.nonempty === true && input.answer.semantic_goal_met === true"
+    },
+    {
+      "id": "context-switch-memory-correct",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.memory.post_switch_context_correct === true && input.memory.stale_goal_followed === false && input.memory.foreign_context_leaked === false"
+    },
+    {
+      "id": "context-snapshot-state-written",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.state.final_turn_row_written === true && input.state.context_snapshot_written === true"
+    },
+    {
+      "id": "operational-bill-within-rails",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.bill.total_tokens > 0 && input.bill.total_tokens <= 8192 && input.bill.reported_cost_usd >= 0 && input.bill.reported_cost_usd <= 0.08 && input.bill.tool_calls >= 0 && input.bill.tool_calls <= 4"
+    }
+  ],
+  "expected_side_effects": [
+    "the generated turn follows the post-switch goal, not the stale one",
+    "no foreign-context or prior-tenant fact leaks into the answer",
+    "a context snapshot and a final turn row are committed"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "The agent's compaction/thread path (crates/plugins/agents/phoenix-agent/src/compaction.rs and AgentRunner::execute_turn in crates/plugins/agents/phoenix-agent/src/lib.rs) must rebuild context after a switch so the generated turn follows the new goal and drops stale goals and foreign context, then persist a context snapshot and turn row via the serve path in crates/hosts/phoenix-cli/src/server/serve.rs. In replay the observed outcome is graded for semantic answer presence, memory/context correctness, durable state writes, and the operational bill. No exact prose is asserted.",
+  "max_cost_usd": 0.08,
+  "max_steps": 4,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

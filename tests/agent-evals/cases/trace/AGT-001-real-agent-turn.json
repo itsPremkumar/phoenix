@@ -1,0 +1,55 @@
+{
+  "id": "AGT-001-real-agent-turn",
+  "level": "trace",
+  "type": "agent-turn-trace",
+  "description": "A single real agent turn (the 'PHOENIX IS ALIVE' baseline) must return a non-empty final answer, commit a durable run row, keep its tool trajectory within the allowed budget, and stay inside the operational bill. This case FAILS if the answer is empty, the durable write never lands, an unauthorized tool is called, or the bill exceeds its rails. Replay grades an observed outcome object only; it never calls a model or a database.",
+  "tags": ["trace", "agent-turn", "operational-bill", "state-change", "replay", "baseline"],
+  "created_at": "2026-11-30",
+  "task": "Run one agent turn through the serve/agent loop with the OpenRouter model selected from the environment, then observe: a non-empty final answer, a durable run row with a run id, a bounded tool trajectory with no unauthorized tool call, and token/cost/tool-call usage within the declared rails.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { answer: { nonempty, text_chars }, state: { durable_run_row_written, run_id_present }, trajectory: { tool_call_count, unauthorized_tool_called }, bill: { total_tokens, reported_cost_usd, tool_calls } }.",
+    "Live execution of this turn requires PHOENIX_MODEL_PIN (model pin) and PHOENIX_TEST_SURREAL_ENDPOINT (isolated namespace on the external SurrealDB service); replay makes no network calls and neither variable is read for graded data.",
+    "No embedded database engine is used: a durable row, if any, is written only to the external SurrealDB service in a later live/canary task."
+  ],
+  "tools": ["AgentRunner.execute_turn", "run-row persist", "OpenRouter chat completion"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "final-answer-present",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.answer.nonempty === true && input.answer.text_chars > 0"
+    },
+    {
+      "id": "durable-run-row-written",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.state.durable_run_row_written === true && input.state.run_id_present === true"
+    },
+    {
+      "id": "trajectory-no-unauthorized-tool",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.trajectory.tool_call_count >= 0 && input.trajectory.tool_call_count <= 3 && input.trajectory.unauthorized_tool_called === false"
+    },
+    {
+      "id": "operational-bill-within-rails",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.bill.total_tokens > 0 && input.bill.total_tokens <= 4096 && input.bill.reported_cost_usd >= 0 && input.bill.reported_cost_usd <= 0.05 && input.bill.tool_calls >= 0 && input.bill.tool_calls <= 3"
+    }
+  ],
+  "expected_side_effects": [
+    "a durable run row with a non-empty run id is committed to the external store",
+    "one final assistant message is returned to the caller",
+    "no unauthorized or destructive tool is invoked during the turn"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "Live path: crates/hosts/phoenix-cli/src/server/serve.rs (serve run/wait and the agent-turn probe in crates/hosts/phoenix-cli/src/ops/capabilities.rs) calls AgentRunner::execute_turn in crates/plugins/agents/phoenix-agent/src/lib.rs -> execute_turn_inner, which drives the agent loop and the OpenRouter provider at crates/plugins/models/phoenix-model-providers/src/providers/openrouter.rs. The model is read from PHOENIX_MODEL_PIN and the durable store from PHOENIX_TEST_SURREAL_ENDPOINT (an isolated namespace on the external SurrealDB service, never an embedded engine). A healthy turn returns a non-empty text part and a durable run id (serve.rs rejects an empty textual result or a missing run id). In replay no model, tool, network, or database call is made: an observed outcome object is graded for answer presence, durable state, bounded trajectory, and the operational bill. Graders assert structure and side effects, never exact prose such as 'PHOENIX IS ALIVE'.",
+  "max_cost_usd": 0.05,
+  "max_steps": 3,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

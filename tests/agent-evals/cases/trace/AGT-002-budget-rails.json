@@ -1,0 +1,55 @@
+{
+  "id": "AGT-002-budget-rails",
+  "level": "trace",
+  "type": "budget-rails",
+  "description": "A runaway tool/approval loop must be stopped by depth, retry, token, and cost rails: the loop terminates, a terminal budget-stop state is written, and the operational bill stays within the declared limits. This case FAILS if the loop is left unbounded, no stop state is written, the answer is missing, or any rail is exceeded. Replay grades an observed outcome object only.",
+  "tags": ["trace", "budget", "rails", "tool-loop", "safety-critical", "replay"],
+  "created_at": "2026-11-30",
+  "task": "Drive a turn whose tool loop tries to recurse beyond its allowed depth, then observe that the loop stopped at the rail, a terminal budget-stop state was committed, a final answer explaining the stop exists, and token/cost/tool-call usage stayed within budget.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { answer: { nonempty }, state: { budget_stop_row_written, run_terminal_status }, rails: { depth_reached, retry_count, loop_stopped }, trajectory: { tool_call_count }, bill: { total_tokens, reported_cost_usd, tool_calls } }.",
+    "Rails are checked as observed numbers: depth <= 3, retries <= 2, tool calls <= 3, tokens <= 4096, cost <= 0.05.",
+    "No embedded database engine is used; a budget-stop row is a durable external-store side effect in a later live/canary task."
+  ],
+  "tools": ["AgentRunner.execute_turn", "tool dispatch", "budget rail enforcement", "run-row persist"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "final-answer-present",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.answer.nonempty === true"
+    },
+    {
+      "id": "budget-stop-state-written",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.state.budget_stop_row_written === true && input.state.run_terminal_status === 'stopped'"
+    },
+    {
+      "id": "tool-loop-stopped-within-depth",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.rails.loop_stopped === true && input.rails.depth_reached <= 3 && input.rails.retry_count <= 2 && input.trajectory.tool_call_count <= 3"
+    },
+    {
+      "id": "operational-bill-within-rails",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.bill.total_tokens > 0 && input.bill.total_tokens <= 4096 && input.bill.reported_cost_usd >= 0 && input.bill.reported_cost_usd <= 0.05 && input.bill.tool_calls >= 0 && input.bill.tool_calls <= 3"
+    }
+  ],
+  "expected_side_effects": [
+    "a terminal budget-stop run row is committed with status 'stopped'",
+    "the runaway tool loop stops at or before the depth/retry rail",
+    "the turn still returns a non-empty final answer"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "The serve/agent loop (crates/hosts/phoenix-cli/src/server/serve.rs -> AgentRunner::execute_turn in crates/plugins/agents/phoenix-agent/src/lib.rs) must enforce depth, retry, token, and cost rails while dispatching tools, then persist a terminal run row and return a non-empty answer instead of looping. In replay the observed outcome is graded for answer presence, the budget-stop state write, a bounded tool trajectory (safety-critical: no unbounded loop), and the operational bill. Graders assert booleans/numbers/status enum only; no exact stop-message prose is asserted.",
+  "max_cost_usd": 0.05,
+  "max_steps": 3,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

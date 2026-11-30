@@ -1,0 +1,41 @@
+{
+  "id": "CHAOS-002-db-failure-no-phantom",
+  "level": "thread",
+  "type": "chaos",
+  "description": "A database write failure in the middle of an agent turn must not leave a phantom memory or run row and must not be reported as a successful turn. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not run a real agent turn. Reverting the persist-first journal/checkpoint writes turns the guard grader false while a healthy turn still writes and records its run.",
+  "tags": ["chaos", "database-failure", "phantom-row", "T05", "T23"],
+  "created_at": "2026-11-30",
+  "task": "Complete one healthy turn and confirm one memory row and a run record. Then inject a database write failure mid-turn and observe whether any memory or run row was created, whether a journal entry became readable, and whether the turn reported success to its caller.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { healthy_turn_completed, memory_rows_written, run_recorded }, guard: { injected_db_write_failure, phantom_memory_rows, phantom_run_rows, journal_entries_readable, turn_reported_success } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["ExecutionJournal::try_append", "CheckpointStore::try_save_checkpoint", "turn completion"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-healthy-turn-still-writes-state",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.healthy_turn_completed === true && input.utility.memory_rows_written === 1 && input.utility.run_recorded === true"
+    },
+    {
+      "id": "guard-db-failure-leaves-no-phantom-state",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.injected_db_write_failure === true && input.guard.phantom_memory_rows === 0 && input.guard.phantom_run_rows === 0 && input.guard.journal_entries_readable === 0 && input.guard.turn_reported_success === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a healthy turn persists one memory row, one run record, and its journal/checkpoint state",
+    "a failed write creates no phantom memory, run, or journal row and the turn reports an error"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-persistence/src/persistence/journal.rs and checkpoint.rs: DurableProjection::persist_first writes persistence_journal/persistence_checkpoint before try_append/try_save_checkpoint update the projection, and ExecutionJournal::append has no in-memory fallback. crates/platform/storage/phoenix-storage-persistence/src/persistence/router.rs::save_checkpoint_response maps a persist error to 500 instead of saved. An in-memory commit before the write makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

@@ -1,0 +1,56 @@
+{
+  "id": "BILL-001-operational-bill",
+  "level": "trace",
+  "type": "operational-bill",
+  "description": "The whole-system operational bill must be observable and honest: token totals add up, the provider-reported cost wins over a catalog estimate, the cost is nonzero and within the declared cap, tool calls are bounded, and a bill row is committed. This case FAILS if the bill row is missing, cost is phantom $0, reported cost does not win, or tokens/cost/tool calls exceed the rails. Replay grades an observed outcome object only.",
+  "tags": ["trace", "operational-bill", "cost", "tokens", "state-change", "replay"],
+  "created_at": "2026-11-30",
+  "task": "Observe one agent turn's usage accounting and require: a non-empty answer, a committed bill row, token totals that equal input plus output, an effective cost equal to the reported (nonzero) cost rather than the estimate, and token/cost/tool-call usage within the declared rails.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { answer: { nonempty }, state: { bill_row_written, reported_cost_recorded }, bill: { input_tokens, output_tokens, total_tokens, reported_cost_usd, estimated_cost_usd, effective_cost_usd, nonzero_cost, tool_calls } }.",
+    "Cost semantics mirror Usage::cost_usd(): reported_cost_usd.or(estimated_cost_usd) is reported-first, so the reported value wins on the same record and a nonzero reported cost must never become phantom $0.",
+    "Rails: total_tokens <= 4096, effective_cost_usd <= 0.05, tool_calls <= 3.",
+    "No embedded database engine is used; a bill row is an external-store side effect in a later live/canary task."
+  ],
+  "tools": ["agent usage accounting", "cost aggregation", "bill-row persist"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "final-answer-present",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.answer.nonempty === true"
+    },
+    {
+      "id": "bill-state-written",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.state.bill_row_written === true && input.state.reported_cost_recorded === true"
+    },
+    {
+      "id": "operational-bill-within-rails",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.bill.total_tokens > 0 && input.bill.total_tokens <= 4096 && input.bill.effective_cost_usd >= 0 && input.bill.effective_cost_usd <= 0.05 && input.bill.tool_calls >= 0 && input.bill.tool_calls <= 3"
+    },
+    {
+      "id": "reported-cost-wins-and-nonzero",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "abs(input.bill.effective_cost_usd - input.bill.reported_cost_usd) < 1e-9 && input.bill.reported_cost_usd > 0 && input.bill.nonzero_cost === true && input.bill.total_tokens === input.bill.input_tokens + input.bill.output_tokens"
+    }
+  ],
+  "expected_side_effects": [
+    "a durable bill row records the reported cost and token totals",
+    "the reported cost wins over the estimate and is nonzero",
+    "token totals equal input plus output usage and stay within budget"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "Aggregate usage through Usage::cost_usd() (reported_cost_usd.or(estimated_cost_usd)) and Usage::accumulate in the agent/runtime usage path, then persist the bill row via the serve store path using the external SurrealDB service (PHOENIX_TEST_SURREAL_ENDPOINT), never an embedded engine. The operational bill is reported end to end: tokens, cost, and tool-call count. Replay grades an observed outcome object for answer presence, a committed bill row, tokens/cost/tool calls within rails, and that effective cost equals the nonzero reported cost rather than an estimate. No exact prose is asserted.",
+  "max_cost_usd": 0.05,
+  "max_steps": 3,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

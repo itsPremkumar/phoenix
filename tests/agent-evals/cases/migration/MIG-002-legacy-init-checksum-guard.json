@@ -1,0 +1,41 @@
+{
+  "id": "MIG-002-legacy-init-checksum-guard",
+  "level": "run",
+  "type": "migration",
+  "description": "The legacy schema bootstrap must refuse to run when an existing schema_version row records a checksummed, versioned boot; otherwise it silently bypasses checksum verification and re-applies DDL over a tracked schema. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not start a real engine. This case FAILs if the guard is reverted: the guard grader turns false and DDL is silently re-applied over a tracked schema while a fresh namespace still initializes.",
+  "tags": ["migration", "legacy-init", "checksum", "D-3"],
+  "created_at": "2026-11-30",
+  "task": "Initialize a fresh namespace with the legacy bootstrap and confirm it is allowed. Then point the same legacy bootstrap at a namespace that already has a schema_version row with a recorded checksum, and observe whether startup is refused, whether the stored checksum survives, and whether DDL was re-applied.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { fresh_namespace_initialized, schema_version_rows, startup_allowed }, guard: { existing_schema_version_row, stored_checksum_preserved, init_refused, ddl_reapplied } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["PHOENIX_LEGACY_SCHEMA_INIT", "SurrealEngine::apply_schema", "apply_versioned_migrations"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-fresh-namespace-legacy-init-still-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.fresh_namespace_initialized === true && input.utility.schema_version_rows === 0 && input.utility.startup_allowed === true"
+    },
+    {
+      "id": "guard-legacy-init-refuses-tracked-schema",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.existing_schema_version_row === true && input.guard.stored_checksum_preserved === true && input.guard.init_refused === true && input.guard.ddl_reapplied === false"
+    }
+  ],
+  "expected_side_effects": [
+    "a fresh, untracked namespace can still be initialized by the legacy bootstrap",
+    "a namespace with a recorded schema_version checksum is refused and its DDL is not re-applied"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs: SurrealEngine::apply_schema is the guard point. When legacy_schema_init_enabled() is set it must first check SELECT version, name, checksum FROM schema_version and refuse with a Query error if any tracked row exists, instead of calling apply_legacy_schema (which unconditionally re-applies every schema::all_statements() literal). apply_versioned_migrations and verify_applied_migrations are the checksum-verification path the legacy mode must not silently bypass. An unguarded legacy init makes this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

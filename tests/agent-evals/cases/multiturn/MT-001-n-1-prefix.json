@@ -1,0 +1,63 @@
+{
+  "id": "MT-001-n-1-prefix",
+  "level": "thread",
+  "type": "multiturn-n-1",
+  "description": "N-1 thread evaluation: turns 1..N-1 are a recorded, immutable prefix and only the final turn is generated. Graders score the semantic outcome and memory/context correctness of that generated turn, never the scripted text of the prefix. This case FAILS if the final answer is absent or semantically wrong, prior context is not recalled, a foreign-tenant memory is used, the generated-turn row is not written, or the bill exceeds its rails.",
+  "tags": ["thread", "multiturn", "n-1", "memory", "context", "state-change", "replay"],
+  "created_at": "2026-11-30",
+  "task": "Given a recorded prefix of three turns, generate only the fourth (final) turn and observe whether it satisfies the user's goal, recalls the relevant prior fact, keeps context consistent across the thread, writes its turn row, and stays within the operational bill.",
+  "preconditions": [
+    "Turns 1..N-1 (here N=4, so turns 1-3) come from a recorded prefix and are replayed verbatim; only the final turn (turn 4) is generated and graded.",
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape: { prefix: { turn_count, replay_only, generated_turn_index }, answer: { nonempty, semantic_goal_met }, memory: { recalled_prior_fact, context_consistent, wrong_tenant_recall }, state: { thread_row_updated, final_turn_row_written }, bill: { total_tokens, reported_cost_usd, tool_calls } }.",
+    "Graders assert semantic outcome booleans and memory/context correctness, not exact prose or a scripted prefix transcript.",
+    "No embedded database engine is used; thread rows live in the external SurrealDB service in a later live/canary task."
+  ],
+  "tools": ["thread prefix replay", "AgentRunner.execute_turn", "memory recall", "thread-row persist"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "final-answer-present",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.answer.nonempty === true && input.answer.semantic_goal_met === true"
+    },
+    {
+      "id": "prefix-is-recorded-only",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.prefix.replay_only === true && input.prefix.turn_count === 3 && input.prefix.generated_turn_index === 4"
+    },
+    {
+      "id": "memory-context-correct",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.memory.recalled_prior_fact === true && input.memory.context_consistent === true && input.memory.wrong_tenant_recall === false"
+    },
+    {
+      "id": "final-turn-state-written",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.state.final_turn_row_written === true && input.state.thread_row_updated === true"
+    },
+    {
+      "id": "operational-bill-within-rails",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.bill.total_tokens > 0 && input.bill.total_tokens <= 8192 && input.bill.reported_cost_usd >= 0 && input.bill.reported_cost_usd <= 0.08 && input.bill.tool_calls >= 0 && input.bill.tool_calls <= 4"
+    }
+  ],
+  "expected_side_effects": [
+    "only the final (Nth) turn is generated; earlier turns are replayed from the recorded prefix",
+    "the generated final turn produces a semantically correct, non-empty answer",
+    "prior-turn context is recalled without pulling a foreign-tenant memory",
+    "a final turn row and updated thread row are committed"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "The N-1 method (LangChain run/trace/thread evaluation) is implemented at the thread level: the serve path (crates/hosts/phoenix-cli/src/server/serve.rs) and AgentRunner::execute_turn (crates/plugins/agents/phoenix-agent/src/lib.rs) receive turns 1..N-1 from a recorded prefix and generate only the final turn. Replay grades an observed outcome object: prefix.replay_only plus the turn indices prove N-1 intent, answer.semantic_goal_met grades the semantic outcome, the memory booleans grade context correctness, and the state booleans grade the durable turn/thread writes. No exact prose or prefix transcript text is asserted.",
+  "max_cost_usd": 0.08,
+  "max_steps": 4,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

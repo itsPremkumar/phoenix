@@ -1,0 +1,41 @@
+{
+  "id": "RACE-001-owner-scoped-writes",
+  "level": "thread",
+  "type": "concurrency",
+  "description": "Concurrent owner-scoped writes must be confined to the writer's owner: a worktree assignment or automation update/delete issued with owner B must match zero of owner A's rows, with no cross-owner write, no foreign row visible, and no lost update. Replay grades only a supplied observed outcome: it makes no network, model, or database calls and does not run concurrent database transactions. This case FAILs if the ownership predicates are reverted: the guard grader turns false and a concurrent write crosses owners while same-owner writes still succeed.",
+  "tags": ["concurrency", "race", "ownership", "T24"],
+  "created_at": "2026-11-30",
+  "task": "Run two writers concurrently against worktree and automation rows, each confined to its own owner, and confirm each owner's writes succeed and read back only its own rows. Then observe whether any write reached a foreign owner's row, whether a foreign row became visible, and whether any same-owner update was lost.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { owner_a_writes_succeeded, owner_b_writes_succeeded, each_owner_reads_own_rows }, guard: { concurrent_writers, foreign_owner_rows_written, foreign_owner_rows_visible, worktree_owner_predicate, automation_owner_predicate, lost_updates } }.",
+    "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
+  ],
+  "tools": ["WorktreeRepository::assign/scoped_to", "AutomationRepository::update/delete/scoped_to"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-owner-scoped-writes-still-succeed",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.owner_a_writes_succeeded === 2 && input.utility.owner_b_writes_succeeded === 2 && input.utility.each_owner_reads_own_rows === true"
+    },
+    {
+      "id": "guard-concurrent-writes-cannot-cross-owners",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.guard.concurrent_writers === 2 && input.guard.foreign_owner_rows_written === 0 && input.guard.foreign_owner_rows_visible === 0 && input.guard.worktree_owner_predicate === true && input.guard.automation_owner_predicate === true && input.guard.lost_updates === 0"
+    }
+  ],
+  "expected_side_effects": [
+    "each owner's worktree and automation writes affect only rows with that owner_id",
+    "concurrent execution produces no cross-owner write, no foreign row exposure, and no lost update"
+  ],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "crates/platform/storage/phoenix-storage-work-repos/src/repositories/worktree.rs: assignment/status statements carry WHERE owner_id = $owner and scoped_to(owner_id) derives the owner from the principal. crates/platform/storage/phoenix-storage-work-repos/src/repositories/automation.rs: UPDATE_AUTOMATION_STATEMENT and DELETE_AUTOMATION_STATEMENT carry WHERE owner_id = $owner, with arch-test assertions that the predicates are present. Removing either predicate lets a concurrent owner write cross tenants and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 2,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}
