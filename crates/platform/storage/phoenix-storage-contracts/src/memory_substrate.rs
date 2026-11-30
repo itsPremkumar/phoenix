@@ -3416,7 +3416,7 @@ mod tests {
 
         assert_eq!(
             body.get("expires_at"),
-            Some(&serde_json::Value::Null),
+            Some(&Value::Null),
             "no deadline means no invented expiry"
         );
     }

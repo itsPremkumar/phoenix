@@ -13785,6 +13785,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -14687,6 +14688,7 @@ mod tests {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         };
         store.insert_task(&task).await.unwrap();
         let claim = store
@@ -14856,6 +14858,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             })
             .await
             .unwrap();

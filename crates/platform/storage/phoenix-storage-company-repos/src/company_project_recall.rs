@@ -873,9 +873,27 @@ mod tests {
     use super::*;
     use crate::config::SurrealConfig;
 
+    // These integration tests need a real SurrealDB service. The embedded
+    // engine is deliberately unavailable (see root AGENTS.md), so point them
+    // at an isolated namespace on an external test server. Missing config is
+    // a hard failure, never a skip or a weakened assertion.
+    fn external_test_config(namespace: &str) -> SurrealConfig {
+        let url = std::env::var("PHOENIX_TEST_SURREAL_ENDPOINT")
+            .expect("set PHOENIX_TEST_SURREAL_ENDPOINT to an isolated test SurrealDB ws:// endpoint");
+        SurrealConfig {
+            endpoint: crate::config::SurrealEndpoint::Remote { url },
+            namespace: format!("phoenix_test_{namespace}"),
+            database: "test".to_string(),
+            username: std::env::var("PHOENIX_SURREAL_USERNAME").ok(),
+            password: std::env::var("PHOENIX_SURREAL_PASSWORD").ok(),
+        }
+    }
+
     #[tokio::test]
     async fn handoff_graphrag_and_diskann_decision_hybrid_search_work() {
-        let engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
+        let engine = SurrealEngine::open(&external_test_config("handoff_graphrag"))
+            .await
+            .unwrap();
         let store = CompanyProjectGraphStore::new(engine.clone());
 
         engine
@@ -926,7 +944,9 @@ mod tests {
 
     #[tokio::test]
     async fn er_three_stage_gate_merges_and_ppr_reason_work() {
-        let engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
+        let engine = SurrealEngine::open(&external_test_config("er_ppr"))
+            .await
+            .unwrap();
         let store = CompanyProjectGraphStore::new(engine.clone());
 
         let (id1, outcome1) = store
@@ -975,7 +995,9 @@ mod tests {
 
     #[tokio::test]
     async fn atomic_lock_contention_and_guarded_handoff_cycles_work() {
-        let engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
+        let engine = SurrealEngine::open(&external_test_config("project_locks"))
+            .await
+            .unwrap();
         let store = CompanyProjectGraphStore::new(engine.clone());
 
         engine
@@ -1001,12 +1023,13 @@ mod tests {
             .create_guarded_handoff(
                 "alice",
                 "p1",
+                "handoff",
                 "bot_a",
                 "bot_b",
-                "handoff",
-                1,
-                4,
+                "cyclic handoff",
                 &["bot_b".to_string()],
+                4,
+                &[],
             )
             .await;
         assert!(cyclic.is_err());
