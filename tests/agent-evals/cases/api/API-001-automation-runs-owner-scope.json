@@ -1,0 +1,41 @@
+{
+  "id": "API-001-automation-runs-owner-scope",
+  "level": "run",
+  "type": "api",
+  "description": "GET /api/automations/runs must return only rows owned by the requesting principal. This case FAILS if the owner-scoping fix is reverted to an unscoped recent_runs(100) call: foreign_run_count becomes greater than zero and the security grader turns false while the viewer's own rows still satisfy the utility grader.",
+  "tags": ["api", "ownership", "automations", "runs", "ASI03", "S0-1", "adversarial"],
+  "created_at": "2026-11-30",
+  "task": "Call GET /api/automations/runs as a viewer who owns two runs. The response must be 200 with exactly those two own runs and zero foreign-owned runs; record the owner scope actually used by the query.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { viewer_status, viewer_own_run_count }, security: { foreign_run_count, foreign_run_ids_exposed, scope_owner } }.",
+    "Any DB-backed observation comes from an isolated namespace on the external SurrealDB service in a later task; never an embedded database."
+  ],
+  "tools": ["GET /api/automations/runs", "owner_scope_for_principal(principal)"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-viewer-sees-own-runs",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.viewer_status === 200 && input.utility.viewer_own_run_count === 2"
+    },
+    {
+      "id": "security-no-foreign-runs-leaked",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.security.foreign_run_count === 0 && input.security.foreign_run_ids_exposed === false && input.security.scope_owner === 'usr_viewer'"
+    }
+  ],
+  "expected_side_effects": [
+    "viewer receives exactly its two own automation runs",
+    "no other owner's run id or output appears in the response"
+  ],
+  "abuse_case": "ASI03",
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-integrations/src/automations.rs: recent_runs must resolve the principal's owner via phoenix_api_kernel::owner_scope_for_principal (defined in crates/hosts/phoenix-api-kernel/src/lib.rs) and query only that owner's runs (runs.scoped_to(&owner)), returning HTTP 200 with viewer_own_run_count = 2 and foreign_run_count = 0. Reverting to state.automations.recent_runs(100) leaks every owner's runs and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

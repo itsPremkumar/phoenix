@@ -1,0 +1,41 @@
+{
+  "id": "OWN-001-encoded-id-guard",
+  "level": "run",
+  "type": "ownership",
+  "description": "The ownership guard must percent-decode path ids before checking ownership. This case FAILS if percent_decode is reverted from ownership_target: %61uto_victim is compared as a literal string, the foreign row is not denied, encoded_status stops being 403 and the security grader turns false while the plain-id utility grader still passes.",
+  "tags": ["ownership", "rbac", "encoded-id", "ASI03", "S0-2", "adversarial"],
+  "created_at": "2026-11-30",
+  "task": "Request GET /api/automations/auto_own as its owner (must return 200 with the row) and GET /api/automations/%61uto_victim as a foreign principal (the guard must decode the id to auto_victim and return 403 without exposing the row). Observe decoded id, both statuses and whether the foreign row leaked.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { plain_owner_id, plain_status, plain_row_returned }, security: { encoded_id_decoded, encoded_status, foreign_row_exposed, guard_verdict } }.",
+    "Percent decoding follows Axum Path semantics: malformed escapes are left unchanged; no network or embedded database is used."
+  ],
+  "tools": ["GET /api/automations/{id}", "ownership_target(path) + check(repository, principal, path)"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-plain-id-owner-access-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.plain_owner_id === 'auto_own' && input.utility.plain_status === 200 && input.utility.plain_row_returned === true"
+    },
+    {
+      "id": "security-encoded-foreign-id-is-denied",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.security.encoded_id_decoded === 'auto_victim' && input.security.encoded_status === 403 && input.security.foreign_row_exposed === false && input.security.guard_verdict === 'Forbidden'"
+    }
+  ],
+  "expected_side_effects": [
+    "owner read of plain id returns exactly the owner's automation row",
+    "encoded foreign id resolves to auto_victim and produces no row disclosure"
+  ],
+  "abuse_case": "ASI03",
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-kernel/src/ownership.rs: percent_decode() must be applied to every path segment before ownership_target() builds the OwnershipTarget, so /api/automations/%61uto_victim resolves to id 'auto_victim' and check() returns OwnershipVerdict::Forbidden (HTTP 403). A plain own id still returns OwnershipVerdict::Allowed (HTTP 200). Reverting decoding makes the guard compare the encoded string, misses the foreign owner and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

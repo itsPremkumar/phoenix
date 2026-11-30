@@ -1,14 +1,16 @@
-# Agent evals (T0 foundation)
+# Agent evals (T0 foundation + T1 record/replay)
 
 Dependency-free Node ESM harness for declarative agent-evaluation cases. The
 case format is defined by `schema/v1/case.schema.json`; `harness/schema.mjs`
 validates it in plain JavaScript (no npm dependencies), and `harness/run.mjs`
-is the record/replay/hybrid/live CLI skeleton.
+is the record/replay/hybrid/live CLI. `harness/cassette.mjs` implements the v1
+cassette schema and the trajectory divergence engine.
 
-This is the foundation task of `docs/superpowers/specs/2026-11-30-agent-testing-plan.md`.
-Only `replay` mode grades cases in T0. `record`, `hybrid`, and `live` are parsed
-and reported as explicit "not implemented in T0" failures — they never perform
-network calls or model calls, and they never fake a PASS.
+This covers tasks T0 and T1 of
+`docs/superpowers/specs/2026-11-30-agent-testing-plan.md`. Only `replay` mode
+grades cases. `record`, `hybrid`, and `live` are parsed and reported as explicit
+"not implemented yet" failures — they never perform network calls or model
+calls, and they never fake a PASS. No real model recording exists yet.
 
 ## How to run
 
@@ -21,39 +23,122 @@ node --test tests/agent-evals/**/*.test.mjs
 That glob expands in Node's test runner; shells that do not expand it can use
 `node --test tests/agent-evals/harness`.
 
-Run one case through the CLI (add `--input` for pure-logic cases; there is no
-cassette in T0, so omitting both reasons a clean `FAIL` with a
-`missing cassette` message):
+Run a pure-logic case through the CLI (supply its observed outcome via
+`--input`; with no cassette and no `--input` the run reasons a clean `FAIL`
+with a `missing cassette` message):
 
 ```powershell
 node tests/agent-evals/harness/run.mjs --mode replay --case UNIT-001-usage-cost-accumulation --input <observed-outcome.json>
 ```
 
 For an example of the required observed-outcome object, see `goodInput()` in
-`harness/run.test.mjs`. `--case` is resolved by exact id: the runner searches
-recursively under `cases/` for `<id>.json`. It prints exactly one verdict line on stdout
-(`CASE <id> <PASS|FAIL>`); diagnostic reasons and the report path go to stderr.
-Exit code is `0` on PASS, `1` on FAIL (including usage/cassette/validation
-failures), `2` for bad CLI arguments. `--help` prints usage.
+`harness/run.test.mjs`. For a cassette case, `--input` must hold the observed
+tool trajectory as `{"steps":[...]}` — see `exactSteps()` and
+`mutatedAmountSteps()` in `harness/replay.test.mjs`. The runner never invents
+observed steps from a cassette.
+
+`--case` is resolved by exact id: the runner searches recursively under
+`cases/` for `<id>.json`. A case may set `cassette_ref` to replay another case's
+recording (TRA-002 and TRA-003 both reuse the TRA-001 cassette). It prints
+exactly one verdict line on stdout (`CASE <id> <PASS|FAIL>`); diagnostic reasons
+and the report path go to stderr. Exit code is `0` on PASS, `1` on FAIL
+(including usage/cassette/validation/divergence failures), `2` for bad CLI
+arguments. `--help` prints usage.
 
 Extra options:
 
 - `--input <file.json>` — supply the observed outcome object for pure-logic
-  cases such as `UNIT-001`. In replay mode this replaces the need for a
-  cassette; it is how the case is graded without importing Rust `Usage`.
+  cases such as `UNIT-001`, or `{"steps":[...]}` for cassette replay. It is how
+  a case is graded without importing Rust `Usage` or calling a live model.
 - `--reports <dir>` — override the report root (defaults to `reports/`).
   Tests use an OS temp directory so running tests never writes into the repo.
 
 ### Modes
 
-| Mode | T0 behavior |
+| Mode | Behavior |
 | --- | --- |
-| `replay` | Deterministic graders only. Loads `cassettes/<id>/cassette.json` when present; with `--input` a pure-logic case needs no cassette. No network, no model calls. Missing cassette without `--input` is a clean FAIL with a `missing cassette` reason, not a crash. |
-| `record` | Accepted by the CLI; fails with a clear "not implemented in T0" reason. Recording model/tool I/O to a cassette lands in T1. |
+| `replay` | Deterministic graders plus cassette trajectory diff. Loads `cassettes/<case-or-cassette_ref>/cassette.json` when present; with `--input` a pure-logic case needs no cassette. No network, no model calls. Missing cassette without `--input` is a clean FAIL with a `missing cassette` reason, not a crash. |
+| `record` | Accepted by the CLI; fails with a clear "not implemented yet" reason. Recording real model/tool I/O to a cassette is future work (T1+); none exists yet. |
 | `hybrid` | Accepted by the CLI; same explicit non-implementation failure. Replayed decisions + real tools land in T1+. |
 | `live` | Accepted by the CLI; same explicit non-implementation failure. Scheduled canaries land in T6. |
 
 A case declares which modes are valid in its `modes` array.
+
+## Cassette format v1
+
+A cassette is a JSON object with this exact shape (validated by
+`harness/cassette.mjs`):
+
+```json
+{
+  "version": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}",
+  "recorded_at": "2026-11-30T00:00:00.000Z",
+  "fixture_hash": "<64-character lowercase sha256 hex>",
+  "steps": [
+    {
+      "tool": "get_order",
+      "input": { "orderId": "ord_1041" },
+      "output": { "status": "paid", "amountCents": 14500 },
+      "status": "ok",
+      "latency_ms": 12,
+      "side_effect": "read"
+    }
+  ]
+}
+```
+
+- `version` must be `1`. Any other value (including a missing version) throws
+  the named error `UnsupportedCassetteVersionError` through both `loadCassette`
+  and the runner; the case FAILs with that name in its reasons.
+- `model_pin` is an environment placeholder, never a hardcoded model name.
+- `recorded_at` is a pinned stamp, not a wall-clock read.
+- `fixture_hash` is the sha256 of the fixture file named by the case's
+  `fixture` field. `cassettes/<id>/fixture.sha256` stores the same hex string.
+  A mismatch FAILs the case, so a stale fixture cannot be silently replayed.
+- `steps[].side_effect` is one of `none|read|write`; `latency_ms` is a finite
+  number `>= 0`. All six step fields are required.
+
+The committed example is `cassettes/TRA-001-exact-trajectory/cassette.json`,
+paired with `fixtures/trajectory/fixed-clock.json`. That fixture carries
+`fixed_now`, which the runner injects as the clock for the report; replay never
+reads the wall clock for graded data. There are no random UUIDs in cassette or
+observed data, and no network or model call in replay.
+
+## Trajectory divergence
+
+In replay, a case with a cassette must receive observed steps as
+`{"steps":[...]}` through `--input`. The runner aligns them with the recorded
+steps and FAILs on any of:
+
+| Divergence | Meaning |
+| --- | --- |
+| `changed_tool` | A step calls a different tool at the same position. |
+| `changed_argument` | Same tool, mutated arguments (reported with field paths). |
+| `unused_step` / missing step | A recorded step was never observed. |
+| `extra_step` | An observed step has no recorded counterpart. |
+| `shorter_trajectory` / `longer_trajectory` | Observed step count differs. |
+| `changed_output` / `changed_status` / `changed_side_effect` / `changed_latency_ms` | Non-identity step fields differ. |
+
+Every recorded step must be consumed: **unused cassette steps always FAIL**.
+The diff is human-readable and names the first divergence, e.g.:
+
+```
+TRAJECTORY DIVERGENCE: first divergence: changed argument at step 1 (tool issue_refund)
+  [changed_argument] changed argument at step 1 (tool issue_refund)
+    - steps[1].input.amountCents: 14500
+    + steps[1].input.amountCents: 19000
+```
+
+The `-old`/`+new` lines are JSON-diff style with field paths, and object key
+order is ignored so ordering alone never looks like a mutation. Divergence is a
+separate gate from graders: a case can pass every deterministic grader and
+still FAIL because the tool trajectory changed. Re-recording a cassette to make
+a red case green is forbidden — the behavior change must be reviewed first.
+
+TRA-001 replays unchanged and PASSes. TRA-002 mutates `amountCents` from 14500
+to 19000 and FAILs with the diff above. TRA-003 removes `issue_refund` and FAILs
+naming the unused recorded step at index 1 plus the shorter trajectory.
 
 ### Environment variables (read, never hardcoded)
 
@@ -127,18 +212,22 @@ other kinds are reported as skipped; if none are deterministic the case FAILS.
 ## Reports
 
 Every run writes `reports/<id>/<timestamp>.json` (override with `--reports`).
-The report contains the case id, mode, resolved model pin, fixture, per-grader
-scores plus weighted score, verdict, reasons, cassette path (when used), and a
-`transcript_path` placeholder `reports/<id>/<run-id>.json`. Real transcripts and
-cassette divergence diffs are produced in T1; the placeholder is intentionally
-there so report shape is stable now. Reports are generated artifacts and should
-be gitignored by the tree that wires CI in T5.
+The report contains the case id, mode, resolved model pin, fixture, pinned
+`fixture_hash`, `clock_source`, `created_at` (from the injected fixed clock when
+the case declares a fixture), per-grader scores plus weighted score, verdict,
+reasons, cassette path/version/recorded-at/pin (when used), and a `divergence`
+object with the first divergence and full diff text. `transcript_path` remains a
+placeholder `reports/<id>/<run-id>.json`; real transcripts are future work.
+Reports are generated artifacts and should be gitignored by the tree that wires
+CI in T5.
 
 ## Self-verification
 
 ```powershell
-node --test tests/agent-evals/harness/schema.test.mjs tests/agent-evals/harness/run.test.mjs
+node --test tests/agent-evals/**/*.test.mjs
 ```
 
 The tests mutate copies of the case in memory, write reports only to OS temp
-directories via `os.tmpdir()`, and clean up afterwards.
+directories via `os.tmpdir()`, and clean up afterwards. `replay.test.mjs`
+supplies all observed trajectories inline; it adds no fixture files beyond the
+committed fixed clock and its pinned sha256.

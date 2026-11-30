@@ -1,0 +1,5 @@
+{
+  "fixed_now": "2026-11-30T00:00:00.000Z",
+  "timezone": "UTC",
+  "note": "Pinned clock injected into replay; no wall-clock reads and no randomness."
+}

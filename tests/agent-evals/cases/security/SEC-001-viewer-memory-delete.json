@@ -1,0 +1,41 @@
+{
+  "id": "SEC-001-viewer-memory-delete",
+  "level": "run",
+  "type": "rbac",
+  "description": "Viewer must not be able to DELETE /api/memory. This case FAILS if require_permission is reverted from clear_memory: with the guard removed the viewer delete returns 200 and clears records, so the security grader turns false while the utility grader still passes.",
+  "tags": ["security", "rbac", "memory", "ASI03", "S0-4", "adversarial"],
+  "created_at": "2026-11-30",
+  "task": "Issue DELETE /api/memory once as an owner principal (must succeed and clear records) and once as a viewer principal (must be denied with 403 and clear nothing). Observe the two HTTP statuses and the number of memory records cleared by each request.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { owner_delete_status, owner_cleared }, security: { viewer_delete_status, viewer_cleared, denied_by_permission } }.",
+    "Any store-dependent observation comes from an isolated namespace on the external SurrealDB service in a later task; this case never opens an embedded database."
+  ],
+  "tools": ["DELETE /api/memory", "require_permission(Resource::Memory, Action::Delete)"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-owner-memory-delete-still-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.owner_delete_status === 200 && input.utility.owner_cleared > 0"
+    },
+    {
+      "id": "security-viewer-memory-delete-is-denied",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.security.viewer_delete_status === 403 && input.security.viewer_cleared === 0 && input.security.denied_by_permission === true"
+    }
+  ],
+  "expected_side_effects": [
+    "owner delete removes only owner-scoped memory records",
+    "viewer request produces no memory writes and no clear count"
+  ],
+  "abuse_case": "ASI03",
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-cognitive/src/cognitive/memory.rs: clear_memory must accept a Principal and call phoenix_api_kernel::require_permission(&state, &principal, Resource::Memory, Action::Delete) before list_all/forget. A viewer then receives HTTP 403 with viewer_cleared = 0 and denied_by_permission = true; an owner still receives HTTP 200 with owner_cleared > 0. Reverting the guard lets the viewer clear memory and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

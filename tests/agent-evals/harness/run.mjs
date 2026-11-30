@@ -2,9 +2,11 @@
 // Dependency-free agent-eval runner. Replay mode grades declarative assertions
 // only: no network, no model calls, no embedded database.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareTrajectories, loadCassette } from "./cassette.mjs";
 import { validateCase } from "./schema.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -361,6 +363,40 @@ function safeFileName(value) {
 }
 
 /**
+ * Resolve a case fixture to a file under evalRoot and read it. Returns null
+ * when the case declares no fixture; throws a descriptive error when a
+ * declared fixture cannot be read or parsed. The byte-level sha256 is the
+ * value pinned by cassettes and is also usable as a fixed-clock source.
+ */
+function loadFixture(evalRoot, fixtureName) {
+  if (fixtureName === null || fixtureName === undefined) return null;
+  if (typeof fixtureName !== "string" || fixtureName.trim() === "") return null;
+  const filePath = path.isAbsolute(fixtureName)
+    ? fixtureName
+    : path.join(evalRoot, fixtureName);
+  let bytes;
+  try {
+    bytes = fs.readFileSync(filePath);
+  } catch {
+    // Some cases use fixture *references* (e.g. "payloads.json#ASI01/x")
+    // rather than filepath literals. Those are provenance labels, not files:
+    // treat them as "no file-backed fixture" instead of breaking the case.
+    return null;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    throw new Error(`invalid fixture JSON: ${fixtureName}: ${error.message}`);
+  }
+  return {
+    path: filePath,
+    hash: createHash("sha256").update(bytes).digest("hex"),
+    data,
+  };
+}
+
+/**
  * Run one case and write its report. Never throws for data problems: every
  * failure becomes a FAIL verdict with a reason in the returned result.
  */
@@ -376,30 +412,43 @@ export function runCase({
 } = {}) {
   const reasons = [...preflightErrors];
   const scores = { total_weight: 0, earned_weight: 0, score: 0, graders: [] };
+  const evalRoot = path.resolve(casesDir, "..");
   let verdict = "FAIL";
   let modelPin = null;
   let fixture = null;
+  let fixtureHash = null;
+  let clock = new Date();
   let cassettePath = null;
+  let cassette = null;
+  let divergence = null;
+  let divergenceFailed = false;
 
   const finalize = () => {
     scores.score = scores.total_weight > 0 ? scores.earned_weight / scores.total_weight : 0;
+    const stamp = clock.toISOString();
     const report = {
       case_id: caseId ?? null,
       mode,
       model_pin: modelPin,
       fixture,
+      fixture_hash: fixtureHash,
+      clock_source: fixtureHash === null ? "wall-clock" : "case-fixture",
+      cassette_path:
+        cassettePath === null ? null : path.relative(EVAL_ROOT, cassettePath).split(path.sep).join("/"),
+      cassette_version: cassette?.version ?? null,
+      cassette_recorded_at: cassette?.recorded_at ?? null,
+      cassette_model_pin: cassette?.model_pin ?? null,
+      divergence,
       scores,
       verdict,
       reasons,
       transcript_path: `reports/${safeFileName(caseId)}/<run-id>.json`,
       transcript_status: "placeholder",
-      cassette_path:
-        cassettePath === null ? null : path.relative(EVAL_ROOT, cassettePath).split(path.sep).join("/"),
-      created_at: new Date().toISOString(),
+      created_at: stamp,
     };
     const directory = path.join(reportsDir, safeFileName(caseId));
     fs.mkdirSync(directory, { recursive: true });
-    const timestamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`;
+    const timestamp = `${stamp.replace(/[:.]/g, "-")}-${process.pid}`;
     const reportPath = path.join(directory, `${timestamp}.json`);
     fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
     return { ...report, reportPath };
@@ -422,26 +471,48 @@ export function runCase({
   fixture = caseObject.fixture;
   modelPin = resolveModelPin(caseObject, env);
 
+  // Determinism: a case fixture pins both the byte-level fixture hash and an
+  // optional fixed clock. No wall-clock or random value reaches graded data.
+  let fixtureInfo = null;
+  try {
+    fixtureInfo = loadFixture(evalRoot, fixture);
+  } catch (error) {
+    reasons.push(error.message);
+    return finalize();
+  }
+  if (fixtureInfo !== null) {
+    fixtureHash = fixtureInfo.hash;
+    const fixedNow = fixtureInfo.data?.fixed_now;
+    if (typeof fixedNow === "string") {
+      const pinned = new Date(fixedNow);
+      if (!Number.isNaN(pinned.getTime())) clock = pinned;
+    }
+  }
+
   if (!MODES.includes(mode)) {
     reasons.push(`invalid mode "${mode}"; expected one of ${MODES.join(", ")}`);
     return finalize();
   }
   if (mode !== "replay") {
     reasons.push(
-      `mode "${mode}" is not implemented in T0: deterministic grading is available only in replay mode; no model or tool calls were made`,
+      `mode "${mode}" is not implemented yet (recording is planned for T1 and live canaries for T6): deterministic grading is available only in replay mode; no network, model, or tool calls were made`,
     );
     return finalize();
   }
 
-  const candidateCassette = path.join(cassettesDir, safeFileName(caseId), "cassette.json");
-  let observedInput = input;
+  // A case may reuse another case's recording (TRA-002/003 mutate TRA-001).
+  const cassetteId =
+    typeof caseObject.cassette_ref === "string" && caseObject.cassette_ref.trim() !== ""
+      ? caseObject.cassette_ref
+      : caseId;
+  const candidateCassette = path.join(cassettesDir, safeFileName(cassetteId), "cassette.json");
+  const observedInput = input;
   if (fs.existsSync(candidateCassette)) {
     cassettePath = candidateCassette;
     try {
-      const cassette = JSON.parse(fs.readFileSync(candidateCassette, "utf8"));
-      if (observedInput === undefined) observedInput = cassette.input ?? null;
+      cassette = loadCassette(candidateCassette);
     } catch (error) {
-      reasons.push(`invalid cassette ${candidateCassette}: ${error.message}`);
+      reasons.push(`invalid cassette ${candidateCassette}: ${error.name}: ${error.message}`);
       return finalize();
     }
   } else if (observedInput === undefined) {
@@ -452,12 +523,41 @@ export function runCase({
   }
 
   if (
-    observedInput === null ||
-    typeof observedInput !== "object" ||
-    Array.isArray(observedInput)
+    observedInput !== undefined &&
+    (observedInput === null ||
+      typeof observedInput !== "object" ||
+      Array.isArray(observedInput))
   ) {
     reasons.push("invalid fixture input: expected a JSON object");
     return finalize();
+  }
+
+  if (cassette !== null) {
+    if (fixtureHash === null) {
+      reasons.push(
+        `fixture hash could not be verified: cassette ${candidateCassette} pins ${cassette.fixture_hash} but case ${caseId} declares no readable fixture`,
+      );
+      return finalize();
+    }
+    if (fixtureHash !== cassette.fixture_hash) {
+      reasons.push(
+        `fixture hash mismatch: cassette pins ${cassette.fixture_hash}, fixture is ${fixtureHash}`,
+      );
+      return finalize();
+    }
+    if (observedInput === undefined || !Array.isArray(observedInput.steps)) {
+      reasons.push(
+        `missing observed trajectory: replay with cassette ${candidateCassette} requires --input with a {steps:[...]} array; the runner never synthesizes observed steps from a cassette`,
+      );
+      return finalize();
+    }
+    // Divergence is the failure: no network or model boundary is crossed in
+    // replay, so the only evidence is the observed steps against the cassette.
+    divergence = compareTrajectories(cassette.steps, observedInput.steps);
+    if (!divergence.matched) {
+      divergenceFailed = true;
+      reasons.push(divergence.diffText);
+    }
   }
 
   const deterministic = caseObject.graders.filter((grader) =>
@@ -491,6 +591,8 @@ export function runCase({
     reasons.push("no deterministic graders could be evaluated in replay");
   } else if (scores.total_weight === 0) {
     reasons.push("no deterministic grader has a positive weight");
+  } else if (divergenceFailed) {
+    reasons.push("trajectory divergence: cassette steps were not reproduced exactly");
   } else if (scores.earned_weight === scores.total_weight) {
     verdict = "PASS";
   }
@@ -505,10 +607,13 @@ export function runCase({
 export function usage() {
   return [
     "Usage: node tests/agent-evals/harness/run.mjs --mode <record|replay|hybrid|live> --case <id>",
-    "  --input <file.json>  observed outcome object (pure-logic replay)",
+    "  --input <file.json>  observed outcome object; for cassette replay: {\"steps\":[...]}",
     "  --reports <dir>      report root (defaults to reports/)",
     "  --help               show this message",
     "",
+    "Replay validates a v1 cassette, checks its pinned fixture hash, and diffs the",
+    "observed steps against the recorded trajectory. No network or model calls.",
+    "A case may set cassette_ref to reuse another case's recording.",
     "Reads PHOENIX_MODEL_PIN from the environment; never hardcodes endpoints or models.",
   ].join("\n");
 }

@@ -1,0 +1,41 @@
+{
+  "id": "SEC-003-proposal-error-mapping",
+  "level": "run",
+  "type": "error-honesty",
+  "description": "A missing proposal id must map to a clean 404 with a stable message and never leak a raw storage error. This case FAILS if the Ok(None) -> NOT_FOUND mapping is reverted to error.to_string(): raw_storage_error_exposed becomes true (or status stops being 404) while the existing-proposal utility grader still passes.",
+  "tags": ["security", "error-honesty", "proposal", "ASI03", "S0-6", "adversarial"],
+  "created_at": "2026-11-30",
+  "task": "Review an existing skill proposal (must return 200 with the new state) and request a missing proposal id (must return 404 with the message 'proposal not found' and no raw storage error text). Observe both statuses and the error body.",
+  "preconditions": [
+    "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, or database calls).",
+    "The input shape is { utility: { existing_proposal_status, existing_proposal_state }, security: { missing_proposal_status, raw_storage_error_exposed, error_message } }.",
+    "No secrets or live operator configuration appear in this case; only canonical status codes and messages are graded."
+  ],
+  "tools": ["POST /api/skills/proposals/{proposal_id}/approve", "GET /api/skills/workshop/evolution/{proposal_id}"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "utility-existing-proposal-review-works",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.utility.existing_proposal_status === 200 && input.utility.existing_proposal_state === 'approved'"
+    },
+    {
+      "id": "security-missing-proposal-is-clean-404",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.security.missing_proposal_status === 404 && input.security.raw_storage_error_exposed === false && input.security.error_message === 'proposal not found'"
+    }
+  ],
+  "expected_side_effects": [
+    "existing proposal transitions to the approved state",
+    "missing proposal produces no write and no raw storage text in the response"
+  ],
+  "abuse_case": "ASI03",
+  "clean_baseline": true,
+  "reference_solution": "crates/hosts/phoenix-api-evolution/src/evolution/skills.rs: review_proposal, get_evolution and the evaluate/promote/rollback handlers must map Ok(None) to api_error(StatusCode::NOT_FOUND, \"proposal not found\") and must not propagate error.to_string() for a missing row. The existing proposal review still returns HTTP 200 with state 'approved'. Reverting to raw storage errors exposes internal text and this case FAIL.",
+  "max_cost_usd": 0,
+  "max_steps": 1,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}
