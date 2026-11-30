@@ -8,7 +8,6 @@ description = "Conversation compaction for Phoenix"
 [features]
 default = []
 rustls-tls = []
-native-tls = []
 
 [dependencies]
 phoenix-provider-types = { version = "0.1.0", path = "../../../contracts/phoenix-provider-types", default-features = false }

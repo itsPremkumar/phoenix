@@ -8,12 +8,11 @@ license.workspace = true
 
 [features]
 # Defaults empty: existing consumers see no change; the providers shim maps its
-# features through. The workspace reqwest is 0.12, so the TLS features use the
-# 0.12 names (rustls-tls, native-tls).
+# features through. The workspace reqwest is 0.12, so the TLS feature uses the
+# 0.12 name (rustls-tls).
 default = []
 rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
 live-websocket = ["dep:reqwest-websocket"]
-native-tls = ["dep:pem", "dep:pkcs8", "dep:sec1", "reqwest13/native-tls", "rmcp/reqwest-native-tls"]
 local-inference = []
 
 [dependencies]
@@ -62,9 +61,6 @@ tokio.workspace = true
 url.workspace = true
 urlencoding = "2"
 uuid.workspace = true
-pem = { version = "4.0.0", default-features = false, features = ["std"], optional = true }
-pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"], optional = true }
-sec1 = { version = "0.8", default-features = false, features = ["der", "std"], optional = true }
 reqwest-websocket = { version = "0.6", default-features = false, optional = true }
 
 [dev-dependencies]

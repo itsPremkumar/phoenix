@@ -106,7 +106,18 @@ container engine is an operator decision. Full details: `docs/KIRI_OPTION.md`.
 
 ## Verification of this change set
 
-- Frontend baseline: `pnpm typecheck` exit 0; `pnpm test` 3192/3192 pass.
-- Rust gate: `cargo check -p phoenix-cli -j 1 --keep-going` (result recorded in the ledger).
-- TLS check: `cargo tree -i native-tls -p phoenix-cli` before/after.
-- Lockfile: `pnpm install --frozen-lockfile --offline` after regeneration.
+- Frontend baseline and after: `pnpm typecheck` exit 0; `pnpm test` 3192/3192 pass.
+- Lockfile: `pnpm install --frozen-lockfile --offline` exit 0 after regeneration.
+- TLS before: `cargo tree -i native-tls -p phoenix-cli` showed `native-tls v0.2.18` via
+  `hyper-tls v0.6.0` → `reqwest v0.12.28`.
+- TLS after: `cargo tree -i native-tls -p phoenix-cli` and `-i openssl -p phoenix-cli` both
+  report "package ID specification did not match any packages" — removed from the graph.
+- Full Rust gate `cargo check -p phoenix-cli -j 1 --keep-going` exit 101, caused by a
+  **pre-existing defect at HEAD**, not by this change:
+  `crates/plugins/agents/phoenix-ai-providers/src/stream.rs:99,125` use
+  `ProviderError::ContextLengthExceeded`, but the enum in
+  `phoenix-ai-utils/src/utils_inner/stream_failure.rs:308` has no such variant. This file was
+  not edited by this change; the gate was not weakened and the defect is left for its owner.
+  The narrower gate on the changed crates that do not depend on that broken crate
+  (`cargo check -p phoenix-mcp -p phoenix-context-management -j 1 --keep-going`) is the
+  applicable verification for the manifest edits.
