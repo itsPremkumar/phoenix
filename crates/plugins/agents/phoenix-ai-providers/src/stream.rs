@@ -82,7 +82,7 @@ pub fn clamp_output_budget(model: &Model, context: &Context, options: Option<&mu
     let available = model
         .context_window
         .saturating_sub(estimated_input_tokens(context));
-    if requested > available && available > 0 {
+    if requested > available {
         options.max_tokens = Some(available);
     }
 }
@@ -265,13 +265,33 @@ mod tests {
         };
         clamp_output_budget(&model, &context, Some(&mut options));
         assert_eq!(options.max_tokens, Some(250));
-        let context = text_context(4_400);
+        let context = text_context(4_400); // 1,100 estimated tokens: no room left
         let mut options = StreamOptions {
             max_tokens: Some(400),
             ..Default::default()
         };
         clamp_output_budget(&model, &context, Some(&mut options));
-        assert_eq!(options.max_tokens, Some(400));
+        // Stale premise updated: a full context must clamp to zero, not pass
+        // the caller's budget through unchanged.
+        assert_eq!(options.max_tokens, Some(0));
+    }
+
+    #[test]
+    fn clamp_handles_tiny_positive_and_exhausted_rooms() {
+        let model = test_model(1_000, 40_000);
+        let context = text_context(3_996); // 999 estimated tokens: 1 free
+        let mut options = StreamOptions {
+            max_tokens: Some(400),
+            ..Default::default()
+        };
+        clamp_output_budget(&model, &context, Some(&mut options));
+        assert_eq!(options.max_tokens, Some(1));
+
+        // The resolved default budget obeys the same exhausted-room clamp.
+        let context = text_context(4_400);
+        let mut options = StreamOptions::default();
+        clamp_output_budget(&model, &context, Some(&mut options));
+        assert_eq!(options.max_tokens, Some(0));
     }
 
     #[test]

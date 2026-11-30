@@ -224,7 +224,7 @@ impl CronSchedule {
                     if naive <= after_naive {
                         continue;
                     }
-                    if let Some(candidate) = localize(naive, self.timezone) {
+                    if let Some(candidate) = localize_after(naive, self.timezone, after) {
                         return Some(candidate);
                     }
                 }
@@ -307,12 +307,28 @@ pub fn parse_timezone(timezone: &str) -> Result<Tz, CronError> {
         .map_err(|_| CronError::UnknownTimezone(trimmed.to_string()))
 }
 
-fn localize(naive: NaiveDateTime, timezone: Tz) -> Option<DateTime<Utc>> {
-    match timezone.from_local_datetime(&naive) {
-        chrono::LocalResult::Single(value) => Some(value.with_timezone(&Utc)),
-        chrono::LocalResult::Ambiguous(earliest, _latest) => Some(earliest.with_timezone(&Utc)),
-        chrono::LocalResult::None => None,
-    }
+/// Resolve a wall-clock time to the first UTC instant strictly after `after`.
+/// During a DST fall-back a wall-clock time occurs twice; always taking the
+/// earlier occurrence can produce an instant before `after`, which would
+/// schedule a run in the past and fire it twice.
+fn localize_after(
+    naive: NaiveDateTime,
+    timezone: Tz,
+    after: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let candidate = match timezone.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(value) => value.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(earliest, latest) => {
+            let earliest = earliest.with_timezone(&Utc);
+            if earliest > after {
+                earliest
+            } else {
+                latest.with_timezone(&Utc)
+            }
+        }
+        chrono::LocalResult::None => return None,
+    };
+    (candidate > after).then_some(candidate)
 }
 
 fn first_day_of_next_month(day: NaiveDate) -> NaiveDate {
@@ -510,6 +526,18 @@ mod tests {
         assert_eq!(next, at("2026-11-01T05:30:00Z"));
         let following = schedule.next_after(next).expect("a later fire time");
         assert_eq!(following, at("2026-11-02T06:30:00Z"));
+    }
+
+    #[test]
+    fn a_fall_back_time_already_passed_resolves_to_its_later_occurrence() {
+        // 01:30 on 2026-11-01 is ambiguous in America/New_York: it happens at
+        // 05:30Z (EDT) and again at 06:30Z (EST). From 06:00Z the first
+        // occurrence is in the past; returning it would re-run the job.
+        let schedule = sched("30 1 * * *", "America/New_York");
+        let after = at("2026-11-01T06:00:00Z");
+        let next = schedule.next_after(after).expect("a fire time");
+        assert!(next > after, "next run must be strictly after the reference");
+        assert_eq!(next, at("2026-11-01T06:30:00Z"));
     }
 
     #[test]

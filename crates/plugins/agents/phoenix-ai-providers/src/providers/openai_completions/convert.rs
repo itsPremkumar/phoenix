@@ -612,7 +612,7 @@ mod tests {
     fn canonical_component_sum_equals_the_pre_consolidation_total() {
         let model = model("openai", 0.0, 0.0);
         for (prompt, completion, cached, cache_write) in [
-            (0, 0, 0, 0),
+            (0u64, 0u64, 0u64, 0u64),
             (50_000, 50_000, 0, 0),
             (1_000, 400, 250, 50),
             (1_000_000_000, 1_000_000_000, 1_000_000_000, 1_000_000_000),

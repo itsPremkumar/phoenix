@@ -235,14 +235,15 @@ impl Usage {
             (None, None) => None,
             (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
         };
-        self.reported_cost_usd = match (self.reported_cost_usd, other.reported_cost_usd) {
+        // A reported cost and an estimated cost are two ways of expressing the
+        // same measurement. Collapse them through `cost_usd()` so a mix of the
+        // two is not silently reduced to just one of them (COST-02).
+        let combined_cost = match (self.cost_usd(), other.cost_usd()) {
             (None, None) => None,
             (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
         };
-        self.estimated_cost_usd = match (self.estimated_cost_usd, other.estimated_cost_usd) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-        };
+        self.reported_cost_usd = combined_cost;
+        self.estimated_cost_usd = None;
     }
 
     pub fn cost_usd(&self) -> Option<f64> {
@@ -340,6 +341,25 @@ mod tests {
             ..Default::default()
         }
         .is_usable());
+    }
+
+    #[test]
+    fn usage_accumulation_combines_reported_and_estimated_costs() {
+        let mut a = Usage {
+            reported_cost_usd: Some(0.10),
+            ..Default::default()
+        };
+        a.accumulate(&Usage {
+            estimated_cost_usd: Some(0.05),
+            ..Default::default()
+        });
+        let combined = a.cost_usd().expect("a combined cost");
+        assert!((combined - 0.15).abs() < 1e-9);
+        assert_eq!(a.estimated_cost_usd, None);
+
+        let mut none = Usage::default();
+        none.accumulate(&Usage::default());
+        assert_eq!(none.cost_usd(), None);
     }
 
     #[test]

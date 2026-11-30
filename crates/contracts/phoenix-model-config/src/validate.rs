@@ -500,13 +500,22 @@ pub fn validate_models(config: &ModelsConfig) -> Vec<ConfigIssue> {
         }
         for (tier_index, tier) in cost.tiers.iter().enumerate() {
             let tier_path = format!("{path}.cost_per_million.tiers[{tier_index}]");
-            if tier.input < 0.0 || tier.output < 0.0 {
-                issue(
-                    &mut issues,
-                    "E_PRICE_INVALID",
-                    &tier_path,
-                    "tier prices must be non-negative",
-                );
+            for (field, value) in [
+                ("input", Some(tier.input)),
+                ("output", Some(tier.output)),
+                ("cache_read", tier.cache_read),
+                ("cache_write", tier.cache_write),
+            ] {
+                if let Some(value) = value {
+                    if !value.is_finite() || value < 0.0 {
+                        issue(
+                            &mut issues,
+                            "E_PRICE_INVALID",
+                            format!("{tier_path}.{field}"),
+                            format!("price '{field}' must be a finite, non-negative number"),
+                        );
+                    }
+                }
             }
         }
     }
@@ -1256,6 +1265,58 @@ mod tests {
 
         let mut models = minimal_models();
         assert!(!codes(&validate_models(&models)).contains(&"E_SUBSTRING_PRICING"));
+    }
+
+    /// Regression: tier rates must use the same finite/non-negative rule as
+    /// base rates. NaN and infinity slip through plain `< 0.0` comparisons,
+    /// and the optional cache rates were not checked at all.
+    #[test]
+    fn rejects_non_finite_and_negative_tier_prices() {
+        let mut models = minimal_models();
+        let mut tier: PriceTier = serde_json::from_value(json!({
+            "above_input_tokens": 200_000,
+            "input": 0.30,
+            "output": 1.20,
+        }))
+        .expect("tier parses");
+        tier.input = f64::NAN;
+        tier.output = f64::INFINITY;
+        tier.cache_read = Some(-0.1);
+        tier.cache_write = Some(f64::NEG_INFINITY);
+        models.models[0].cost_per_million.tiers.push(tier);
+
+        let issues = validate_models(&models);
+        let paths: Vec<&str> = issues
+            .iter()
+            .filter(|issue| issue.code == "E_PRICE_INVALID")
+            .map(|issue| issue.path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                "models[0].cost_per_million.tiers[0].input",
+                "models[0].cost_per_million.tiers[0].output",
+                "models[0].cost_per_million.tiers[0].cache_read",
+                "models[0].cost_per_million.tiers[0].cache_write",
+            ],
+            "all four tier rates must be checked: {issues:?}"
+        );
+
+        // A tier that omits both optional cache rates stays valid.
+        let mut models = minimal_models();
+        models.models[0]
+            .cost_per_million
+            .tiers
+            .push(serde_json::from_value(json!({
+                "above_input_tokens": 200_000,
+                "input": 0.30,
+                "output": 1.20,
+            }))
+            .expect("tier parses"));
+        assert!(
+            validate_models(&models).is_empty(),
+            "a finite tier without cache overrides must be accepted"
+        );
     }
 
     #[test]

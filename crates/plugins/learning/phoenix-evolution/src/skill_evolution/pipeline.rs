@@ -152,6 +152,8 @@ pub enum EvolutionError {
     TokenBudget(u64),
     #[error("evolution exceeded the configured ${0:.2} cost budget")]
     CostBudget(f64),
+    #[error("evolution usage has no reported or estimated cost; refusing to enforce an indeterminate cost budget")]
+    CostUnknown,
     #[error("model request timed out after {0:?}")]
     Timeout(Duration),
     #[error("model call failed: {0}")]
@@ -172,7 +174,8 @@ struct BudgetUse {
 impl BudgetUse {
     /// Providers may omit usage entirely (AL-05). For budget enforcement an
     /// unreported stream contributes zero *measured* tokens; it is never a
-    /// claim that the call was free.
+    /// claim that the call was free. A missing cost signal fails closed:
+    /// there is no way to prove the budget was respected.
     fn add(&mut self, usage: Option<Usage>, config: &EvolutionConfig) -> Result<(), EvolutionError> {
         self.usage.accumulate(&usage.unwrap_or_default());
         let tokens = self.usage.total_tokens();
@@ -181,9 +184,8 @@ impl BudgetUse {
         }
         let cost = self
             .usage
-            .estimated_cost_usd
-            .or(self.usage.reported_cost_usd)
-            .unwrap_or(0.0);
+            .cost_usd()
+            .ok_or(EvolutionError::CostUnknown)?;
         if cost > config.max_cost_usd {
             return Err(EvolutionError::CostBudget(config.max_cost_usd));
         }
@@ -448,11 +450,7 @@ pub async fn run_skill_evolution_with_executor(
             } else {
                 (None, None, None, false)
             };
-        let cost = budget
-            .usage
-            .estimated_cost_usd
-            .or(budget.usage.reported_cost_usd)
-            .unwrap_or(0.0);
+        let cost = budget.usage.cost_usd().unwrap_or(0.0);
         Ok(EvolutionReport {
             run_id: run_id.clone(),
             target: skill_name.into(),
@@ -780,6 +778,31 @@ fn pareto_indices(candidates: &[(String, String, MetricScore, MetricScore, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_uses_reported_cost_before_a_tiny_estimate() {
+        let config = EvolutionConfig {
+            max_cost_usd: 1.0,
+            ..Default::default()
+        };
+        let usage = Usage {
+            reported_cost_usd: Some(5.0),
+            estimated_cost_usd: Some(0.01),
+            ..Default::default()
+        };
+        let mut budget = BudgetUse::default();
+        let error = budget.add(Some(usage), &config).expect_err("over budget");
+        assert!(matches!(error, EvolutionError::CostBudget(cost) if cost == 1.0));
+    }
+
+    #[test]
+    fn budget_fails_closed_when_cost_is_indeterminate() {
+        let config = EvolutionConfig::default();
+        let mut budget = BudgetUse::default();
+        let error = budget.add(None, &config).expect_err("an unknown cost");
+        assert!(matches!(error, EvolutionError::CostUnknown));
+    }
+
     #[test]
     fn pareto_keeps_quality_cost_tradeoffs_and_drops_dominated() {
         let c = vec![
