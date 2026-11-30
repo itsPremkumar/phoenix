@@ -1,0 +1,52 @@
+{
+  "id": "SOAK-001-bounded-queue",
+  "level": "thread",
+  "type": "soak",
+  "description": "A bounded 200-turn soak must keep the queue depth capped, heap growth within its limit, total run duration within budget, and retries per turn under the cap with no runaway loop. Replay grades the measurements supplied via --input (pure logic: no model, tool, network, or database calls). A live soak over the external SurrealDB service is future canary work and is NOT executed by this case; no embedded database engine is used. Any grader turning false means a bounded-rail regression and the case FAILs.",
+  "tags": ["soak", "queue", "heap", "duration", "retries", "T25", "T5", "replay"],
+  "created_at": "2026-11-30",
+  "task": "Drive (or observe) 200 consecutive turns and report the peak and final queue depth, overflow event count, heap start/end and net growth, total wall duration, and retry counts. Supply those numbers as an --input object; replay checks the rails without running a live soak or opening a store.",
+  "preconditions": [
+    "The observed run measurements are supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
+    "Input shape (numeric/boolean fields only): { turns, queue: { max_depth, depth_limit, final_depth, overflow_events, depth_bounded }, heap: { start_mb, end_mb, growth_mb, growth_limit_mb, growth_bounded }, duration: { total_ms, max_ms, within_budget }, retries: { total, max_per_turn, runaway } }.",
+    "The canonical workload is 200 turns; a queue depth rail of 12, a heap growth rail of 64 MB, a duration rail of 60000 ms, and at most 2 retries per turn are the checked bounds.",
+    "A live soak would use an isolated namespace on the external SurrealDB service via PHOENIX_TEST_SURREAL_ENDPOINT; that is future canary work. This replay case never opens an embedded database and never reads a live endpoint.",
+    "No exact-prose assertion is made: only numeric and boolean rail measurements are graded."
+  ],
+  "tools": ["bounded queue", "heap measurement", "run duration measurement", "retry rail"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "queue-depth-bounded-over-200-turns",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.turns === 200 && input.queue.max_depth > 0 && input.queue.max_depth <= input.queue.depth_limit && input.queue.final_depth <= input.queue.depth_limit && input.queue.overflow_events === 0 && input.queue.depth_bounded === true"
+    },
+    {
+      "id": "heap-growth-bounded",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.heap.growth_mb >= 0 && input.heap.growth_mb <= input.heap.growth_limit_mb && input.heap.end_mb >= input.heap.start_mb && input.heap.growth_bounded === true"
+    },
+    {
+      "id": "run-duration-bounded",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.duration.total_ms > 0 && input.duration.total_ms <= input.duration.max_ms && input.duration.within_budget === true"
+    },
+    {
+      "id": "no-runaway-retries",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.retries.total >= 0 && input.retries.max_per_turn <= 2 && input.retries.runaway === false"
+    }
+  ],
+  "expected_side_effects": [],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "The serve path must bound each per-run queue (crates/hosts/phoenix-cli/src/server/serve.rs and the agent supervisor), cap the retry policy through RetryPolicy::allows_attempt so no turn loops past max_attempts, and let a 200-turn sequence finish within its duration and heap rails. Replay grades the supplied rail measurements: queue peak and final depth against depth_limit with zero overflow events, net heap growth against growth_limit_mb, total_ms against max_ms, and max_per_turn against 2 with runaway false. If any rail is removed the matching grader turns false. No live soak or model call is part of replay; a scheduled canary on the external store is future work.",
+  "max_cost_usd": 0,
+  "max_steps": 200,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}

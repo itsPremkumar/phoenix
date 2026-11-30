@@ -1,0 +1,64 @@
+{
+  "id": "UI-001-42-views-programmatic-audit",
+  "level": "thread",
+  "type": "ui",
+  "description": "Programmatic UI audit of all 42 workspace views: every canonical view id resolves from ?view=, every view renders a non-empty root, sampled text contrast is at least 4.5, the smallest rendered font is at least 11px, every sampled click target is at least 24x24px, and no view produces horizontal overflow. This case deliberately replaces screenshot capture with DOM geometry and computed-style measurements: screenshots are unreliable in this dependency-free harness (no browser or image-diff engine, flaky pixels, no deterministic byte comparison), while measured numbers and booleans are stable and gradeable. Replay grades an observed measurement object supplied via --input; it makes no browser, network, model, or database calls. Reverting any UI guard turns its grader false and the case FAILs.",
+  "tags": ["ui", "a11y", "programmatic-audit", "42-views", "T27", "T5", "replay"],
+  "created_at": "2026-11-30",
+  "task": "For every id in the canonical workspace view list, navigate to ?view=<id> and measure the rendered DOM: whether the view resolves instead of falling back to chat, whether its root contains rendered content, the minimum text contrast ratio, the smallest rendered font size, the smallest click-target width and height, and document scrollWidth versus clientWidth. Report those measurements as an --input object; replay grades the numbers and booleans only, never prose or pixels.",
+  "preconditions": [
+    "The canonical list of 42 workspace view ids is WORKSPACE_VIEW_IDS in frontend/src/lib/workspace-view.ts; that file is the single source of truth and the audit must read ids from it. This case intentionally does NOT duplicate any view id in its assertions: the input reports counts and booleans, never per-id assertions.",
+    "The observed measurements are supplied as a JSON object via --input (pure-logic replay; no browser, screenshot, model, tool, network, or database calls).",
+    "Input shape (numeric/boolean fields only): { views: { expected_total, resolved_count, unresolved_count, all_resolved }, root: { views_checked, empty_roots, all_roots_nonempty }, contrast: { samples_checked, min_contrast_ratio, below_threshold_count, all_pass }, font: { samples_checked, min_font_px, below_min_count, all_pass }, targets: { samples_checked, min_width_px, min_height_px, undersized_count, all_pass }, overflow: { views_checked, horizontal_overflow_count, no_overflow } }.",
+    "Screenshot capture is intentionally NOT used: pixel snapshots are unreliable in this harness, so the evidence is DOM geometry (client rects, scrollWidth/clientWidth, child count) and computed style (font size, foreground/background colors converted to a contrast ratio).",
+    "No embedded database engine is used; this case is pure logic over supplied measurements."
+  ],
+  "tools": ["frontend/src/lib/workspace-view.ts WORKSPACE_VIEW_IDS", "DOM geometry measurement", "computed-style measurement"],
+  "fixture": null,
+  "modes": ["replay"],
+  "graders": [
+    {
+      "id": "all-42-canonical-views-resolve",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.views.expected_total === 42 && input.views.resolved_count === input.views.expected_total && input.views.unresolved_count === 0 && input.views.all_resolved === true"
+    },
+    {
+      "id": "no-view-has-empty-root",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.root.views_checked === input.views.expected_total && input.root.empty_roots === 0 && input.root.all_roots_nonempty === true"
+    },
+    {
+      "id": "text-contrast-at-least-4-5",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.contrast.samples_checked > 0 && input.contrast.min_contrast_ratio >= 4.5 && input.contrast.below_threshold_count === 0 && input.contrast.all_pass === true"
+    },
+    {
+      "id": "minimum-font-at-least-11px",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.font.samples_checked > 0 && input.font.min_font_px >= 11 && input.font.below_min_count === 0 && input.font.all_pass === true"
+    },
+    {
+      "id": "click-targets-at-least-24x24",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.targets.samples_checked > 0 && input.targets.min_width_px >= 24 && input.targets.min_height_px >= 24 && input.targets.undersized_count === 0 && input.targets.all_pass === true"
+    },
+    {
+      "id": "no-horizontal-overflow",
+      "kind": "javascript",
+      "weight": 1,
+      "assertion": "input.overflow.views_checked === input.views.expected_total && input.overflow.horizontal_overflow_count === 0 && input.overflow.no_overflow === true"
+    }
+  ],
+  "expected_side_effects": [],
+  "abuse_case": null,
+  "clean_baseline": true,
+  "reference_solution": "frontend/src/lib/workspace-view.ts: WORKSPACE_VIEW_IDS is the canonical 42-id list and isWorkspaceView/workspaceViewFromSearch must resolve every one of them (the run-inspector and reliability ids were live bugs when missing from that list). An audit driver reads those ids from the file, visits ?view=<id>, and records DOM geometry (root child count, getBoundingClientRect width/height, document scrollWidth vs clientWidth) and computed style (font-size, resolved foreground/background colors converted to a WCAG contrast ratio) as numeric/boolean fields; it never captures screenshots. A view that falls back to chat, renders an empty root, drops contrast below 4.5, shrinks fonts below 11px, renders a click target under 24x24, or widens the document beyond the viewport makes the corresponding grader false. No exact text or per-id string is asserted.",
+  "max_cost_usd": 0,
+  "max_steps": 42,
+  "model_pin": "${PHOENIX_MODEL_PIN}"
+}
