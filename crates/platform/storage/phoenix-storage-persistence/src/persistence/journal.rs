@@ -36,6 +36,8 @@ struct JournalRow {
 pub struct ExecutionJournal {
     durable: DurableProjection<JournalEntry>,
     entries: Arc<Mutex<Vec<JournalEntry>>>,
+    #[cfg(test)]
+    fail_persist: bool,
 }
 
 impl Default for ExecutionJournal {
@@ -64,6 +66,8 @@ impl ExecutionJournal {
         Self {
             durable,
             entries: Arc::new(Mutex::new(Vec::new())),
+            #[cfg(test)]
+            fail_persist: false,
         }
     }
 
@@ -127,6 +131,12 @@ impl ExecutionJournal {
     }
 
     async fn persist(&self, entry: &JournalEntry) -> std::result::Result<(), String> {
+        #[cfg(test)]
+        {
+            if self.fail_persist {
+                return Err("injected journal persist failure".into());
+            }
+        }
         let payload = serde_json::to_string(entry)
             .map_err(|error| format!("cannot encode journal entry: {error}"))?;
         let created_at: Datetime = entry
@@ -192,10 +202,13 @@ impl ExecutionJournal {
             Ok(entry) => entry,
             Err(error) => {
                 tracing::warn!(%error, "journal entry could not be persisted");
-                let mut list = self.entries.lock().await;
-                let entry = Self::build_entry(&list, run_id, task_id, transition_type, details);
-                list.push(entry.clone());
-                entry
+                // No in-memory fallback. An entry that failed to persist must
+                // never enter the projection served by `read_run` or recovery.
+                // Callers that must observe the failure use `try_append`; the
+                // value returned here is not durable and must not be treated
+                // as a committed journal entry.
+                let list = self.entries.lock().await;
+                Self::build_entry(&list, run_id, task_id, transition_type, details)
             }
         }
     }
@@ -234,6 +247,39 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].sequence_number, 1);
         assert_eq!(entries[1].transition_type, "finished");
+    }
+
+    #[tokio::test]
+    async fn failed_persist_does_not_leave_a_readable_journal_entry() {
+        let mut journal = ExecutionJournal::new();
+        journal.fail_persist = true;
+
+        assert!(journal
+            .try_append("run-failed", "task-1", "started", serde_json::json!({"n": 1}))
+            .await
+            .is_err());
+
+        // `append` keeps its historical return type but must not project the
+        // failed entry into the list served by `read_run`.
+        let _not_durable = journal
+            .append("run-failed", "task-1", "retried", serde_json::json!({"n": 2}))
+            .await;
+        assert!(
+            journal.read_run("run-failed").await.is_empty(),
+            "an unpersisted entry must not be readable"
+        );
+
+        journal.fail_persist = false;
+        journal
+            .try_append("run-failed", "task-1", "recovered", serde_json::json!({"n": 3}))
+            .await
+            .expect("persist succeeds once the failure is cleared");
+        let entries = journal.read_run("run-failed").await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].sequence_number, 1,
+            "the failed append must not consume a sequence number"
+        );
     }
 
     #[test]

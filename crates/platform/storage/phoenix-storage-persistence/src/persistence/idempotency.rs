@@ -41,6 +41,8 @@ fn row_id(owner_id: &str, key: &str) -> String {
 pub struct IdempotencyLedger {
     durable: DurableProjection<IdempotencyRecord>,
     records: Arc<RwLock<HashMap<String, IdempotencyRecord>>>,
+    #[cfg(test)]
+    fail_persist: bool,
 }
 
 impl Default for IdempotencyLedger {
@@ -68,6 +70,8 @@ impl IdempotencyLedger {
                 },
             ),
             records: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(test)]
+            fail_persist: false,
         }
     }
 
@@ -76,6 +80,12 @@ impl IdempotencyLedger {
     }
 
     async fn persist(&self, record: &IdempotencyRecord) -> std::result::Result<(), String> {
+        #[cfg(test)]
+        {
+            if self.fail_persist {
+                return Err("injected idempotency persist failure".into());
+            }
+        }
         let payload = serde_json::to_string(&record)
             .map_err(|error| format!("cannot encode idempotency record: {error}"))?;
         let recorded_at: Datetime = record
@@ -215,12 +225,18 @@ impl IdempotencyLedger {
         response_payload: Value,
     ) -> std::result::Result<(), String> {
         let mut map = self.records.write().await;
-        let record = map
-            .get_mut(idempotency_key)
+        // Work on a clone: the durable row must be written before the
+        // projection is changed. If persist fails, the projection keeps the
+        // previous (uncommitted) record so recovery cannot skip a side effect
+        // that never committed.
+        let mut record = map
+            .get(idempotency_key)
+            .cloned()
             .ok_or_else(|| format!("No idempotency record found for {idempotency_key}"))?;
         record.response_payload = Some(response_payload);
         record.is_committed = true;
-        self.persist(record).await?;
+        self.persist(&record).await?;
+        map.insert(idempotency_key.to_string(), record);
         Ok(())
     }
 }
@@ -253,6 +269,42 @@ mod tests {
         let record = read.check("key-1").await.expect("record reloaded");
         assert!(record.is_committed);
         assert_eq!(record.response_payload, Some(serde_json::json!({"ok": true})));
+    }
+
+    #[tokio::test]
+    async fn failed_commit_persist_leaves_the_projection_uncommitted() {
+        let mut ledger = IdempotencyLedger::new();
+        ledger
+            .record_start("key-injected", "email", "target")
+            .await
+            .expect("in-memory start succeeds");
+
+        ledger.fail_persist = true;
+        assert!(ledger
+            .record_commit("key-injected", serde_json::json!({"ok": true}))
+            .await
+            .is_err());
+
+        let record = ledger
+            .check("key-injected")
+            .await
+            .expect("record remains in the projection");
+        assert!(
+            !record.is_committed,
+            "a failed persist must not mark the record committed in memory"
+        );
+        assert_eq!(
+            record.response_payload, None,
+            "a failed persist must not expose the response payload"
+        );
+
+        ledger.fail_persist = false;
+        ledger
+            .record_commit("key-injected", serde_json::json!({"ok": true}))
+            .await
+            .expect("retry succeeds once persistence works");
+        let record = ledger.check("key-injected").await.expect("record present");
+        assert!(record.is_committed);
     }
 
     #[tokio::test]

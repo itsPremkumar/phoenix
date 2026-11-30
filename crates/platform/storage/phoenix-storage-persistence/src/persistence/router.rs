@@ -87,8 +87,23 @@ async fn save_checkpoint(
     State(state): State<PersistenceApiState>,
     Json(cp): Json<WorkflowCheckpoint>,
 ) -> Response {
-    state.checkpoints.save_checkpoint(cp).await;
-    Json(json!({ "status": "saved" })).into_response()
+    save_checkpoint_response(state.checkpoints.try_save_checkpoint(cp).await)
+}
+
+/// Map a checkpoint save outcome to an HTTP response. The error is logged for
+/// operators but never echoed to the client, which could leak storage details.
+fn save_checkpoint_response(result: std::result::Result<(), String>) -> Response {
+    match result {
+        Ok(()) => Json(json!({ "status": "saved" })).into_response(),
+        Err(error) => {
+            tracing::warn!(%error, "checkpoint could not be persisted");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "checkpoint could not be persisted" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn get_journal(
@@ -124,4 +139,65 @@ async fn create_backup_manifest(Json(req): Json<BackupRequest>) -> Response {
         &req.checksum,
     );
     Json(json!(manifest)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use chrono::Utc;
+    use std::collections::HashMap;
+
+    fn sample_checkpoint() -> WorkflowCheckpoint {
+        WorkflowCheckpoint {
+            checkpoint_id: "cp-1".into(),
+            run_id: "run-1".into(),
+            completed_step_ids: vec!["a".into()],
+            pending_step_ids: vec!["b".into()],
+            step_outputs: HashMap::new(),
+            context_snapshot_ref: None,
+            consumed_budget_usd: 0.5,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn test_state() -> PersistenceApiState {
+        PersistenceApiState {
+            checkpoints: Arc::new(CheckpointStore::new()),
+            journal: Arc::new(ExecutionJournal::new()),
+            idempotency: Arc::new(IdempotencyLedger::new()),
+            recovery: Arc::new(RecoveryCoordinator::new(
+                CheckpointStore::new(),
+                IdempotencyLedger::new(),
+            )),
+            supervisor: Arc::new(ServiceSupervisor::default()),
+        }
+    }
+
+    #[tokio::test]
+    async fn save_checkpoint_handler_reports_success() {
+        let response = save_checkpoint(State(test_state()), Json(sample_checkpoint())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body is readable");
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("response is JSON");
+        assert_eq!(value["status"], "saved");
+    }
+
+    #[tokio::test]
+    async fn failed_checkpoint_save_maps_to_redacted_500() {
+        let response = save_checkpoint_response(Err("secret owner::run detail".into()));
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body is readable");
+        let value: serde_json::Value = serde_json::from_slice(&body).expect("response is JSON");
+        assert_eq!(value["error"], "checkpoint could not be persisted");
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            !text.contains("secret owner::run detail"),
+            "the raw storage error must not reach the client"
+        );
+    }
 }
