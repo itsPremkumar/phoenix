@@ -19,9 +19,11 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn thread_bot(&self, thread_id: &str) -> phoenix_core::Result<Option<String>> {
-        unavailable("thread_bot")
+        self.repositories
+            .conversations
+            .thread_bot(parse_key(thread_id)?)
+            .await
     }
 
     #[allow(unused_variables)]

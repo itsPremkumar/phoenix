@@ -11,6 +11,11 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
 
 #[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ThreadBotRecord {
+    bot_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
 struct QueuedMessageRecord {
     id: RecordId,
     record_id: String,
@@ -368,6 +373,21 @@ impl ConversationRepository for SurrealConversationRepository {
             ],
         ).await.map_err(Self::storage_error)?;
         Ok(!updated.is_empty())
+    }
+
+    async fn thread_bot(&self, id: ThreadId) -> Result<Option<String>> {
+        let rows: Vec<ThreadBotRecord> = self.core.engine().query_with(
+            "SELECT bot_id FROM thread WHERE record_id = $thread AND owner_id = $owner LIMIT 1;",
+            vec![
+                ("thread", crate::engine::value(id.to_string())),
+                ("owner", crate::engine::value(self.owner_id.clone())),
+            ],
+        ).await.map_err(Self::storage_error)?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .and_then(|row| row.bot_id)
+            .filter(|bot| !bot.trim().is_empty()))
     }
 
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>> {

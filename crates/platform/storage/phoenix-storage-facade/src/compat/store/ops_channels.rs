@@ -1112,13 +1112,87 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
+    fn restore_version_error(
+        export: &crate::export::ThreadExport,
+    ) -> Option<phoenix_core::PhoenixError> {
+        if crate::restore::RESTORABLE_VERSIONS.contains(&export.version.as_str()) {
+            None
+        } else {
+            Some(phoenix_core::PhoenixError::Invalid(format!(
+                "export version `{}` is not one this build restores",
+                export.version
+            )))
+        }
+    }
+
+    fn restore_degraded_notes(
+        export: &crate::export::ThreadExport,
+        options: &crate::restore::RestoreOptions,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        if export.truncated {
+            notes.push("source export was truncated; only the recorded messages can be restored".to_string());
+        }
+        if !export.runs.is_empty() {
+            notes.push(format!(
+                "{} run record(s) in the export are not restored by this endpoint",
+                export.runs.len()
+            ));
+        }
+        if options.dry_run {
+            notes.push(format!(
+                "dry run: no records were written; {} message(s) would be imported",
+                export.messages.len()
+            ));
+        }
+        notes
+    }
+
+    fn restore_dry_run_report(
+        export: &crate::export::ThreadExport,
+        options: &crate::restore::RestoreOptions,
+    ) -> crate::restore::RestoreReport {
+        crate::restore::RestoreReport {
+            thread_id: export.thread_id.clone(),
+            messages_restored: 0,
+            messages_skipped: export.messages.len(),
+            dry_run: true,
+            degraded: Self::restore_degraded_notes(export, options),
+        }
+    }
+
     pub async fn restore_export(
         &self,
         export: &crate::export::ThreadExport,
         options: &crate::restore::RestoreOptions,
     ) -> phoenix_core::Result<crate::restore::RestoreReport> {
-        unavailable("restore_export")
+        if let Some(error) = Self::restore_version_error(export) {
+            return Err(error);
+        }
+        let degraded = Self::restore_degraded_notes(export, options);
+        if options.dry_run {
+            return Ok(Self::restore_dry_run_report(export, options));
+        }
+        let mut prepared = export.clone();
+        if let Some(prefix) = options.title_prefix.as_deref() {
+            let original = prepared
+                .title
+                .clone()
+                .unwrap_or_else(|| export.thread_id.clone());
+            prepared.title = Some(format!("{prefix} {original}"));
+        }
+        let (thread_id, restored) = crate::support::export::import_thread_from_repository(
+            &*self.repositories.conversations,
+            &prepared,
+        )
+        .await?;
+        Ok(crate::restore::RestoreReport {
+            thread_id: thread_id.to_string(),
+            messages_restored: restored,
+            messages_skipped: export.messages.len().saturating_sub(restored),
+            dry_run: false,
+            degraded,
+        })
     }
 
     #[allow(unused_variables)]
@@ -2346,6 +2420,68 @@ mod tests {
     fn audit_event(action: &str, source: &str) -> AuditEvent {
         AuditEvent::new(AuditKind::AgentRun, AuditOutcome::Started, action, source, 0)
             .with_summary(action)
+    }
+
+    fn sample_export() -> crate::export::ThreadExport {
+        crate::export::ThreadExport {
+            version: "1.0.0".to_string(),
+            thread_id: "thr_source".to_string(),
+            title: Some("Source thread".to_string()),
+            workspace: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            messages: vec![crate::export::ExportedMessage {
+                id: "msg_1".to_string(),
+                role: "user".to_string(),
+                text: "hello".to_string(),
+                tool_calls: Vec::new(),
+                tool_name: None,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            }],
+            runs: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn restore_export_accepts_only_restorable_versions() {
+        assert!(Store::restore_version_error(&sample_export()).is_none());
+        let mut unsupported = sample_export();
+        unsupported.version = "9.9.9".to_string();
+        let error = Store::restore_version_error(&unsupported).expect("unsupported version");
+        assert!(error.to_string().contains("not one this build restores"));
+    }
+
+    #[test]
+    fn restore_export_dry_run_report_states_no_writes() {
+        let report = Store::restore_dry_run_report(
+            &sample_export(),
+            &crate::restore::RestoreOptions {
+                dry_run: true,
+                title_prefix: None,
+            },
+        );
+        assert!(report.dry_run);
+        assert_eq!(report.messages_restored, 0);
+        assert_eq!(report.messages_skipped, 1);
+        assert!(report
+            .degraded
+            .iter()
+            .any(|note| note.contains("no records were written")));
+    }
+
+    #[test]
+    fn restore_export_notes_truncated_source_exports() {
+        let mut export = sample_export();
+        export.truncated = true;
+        let notes = Store::restore_degraded_notes(
+            &export,
+            &crate::restore::RestoreOptions {
+                dry_run: false,
+                title_prefix: None,
+            },
+        );
+        assert!(notes.iter().any(|note| note.contains("truncated")));
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<()>;
     async fn get_thread(&self, id: ThreadId) -> Result<Option<ThreadRow>>;
     async fn set_thread_bot(&self, id: ThreadId, bot_id: &str) -> Result<bool>;
+    async fn thread_bot(&self, id: ThreadId) -> Result<Option<String>>;
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>>;
     async fn list_threads_page(&self, offset: usize, limit: usize) -> Result<Vec<ThreadRow>> {
         let limit = limit.clamp(1, 500);

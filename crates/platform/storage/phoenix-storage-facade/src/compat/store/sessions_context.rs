@@ -752,6 +752,12 @@ impl crate::ConversationRepository for Store {
             .set_thread_bot(id, bot_id)
             .await
     }
+    async fn thread_bot(
+        &self,
+        id: phoenix_core::ThreadId,
+    ) -> phoenix_core::Result<Option<String>> {
+        self.repositories.conversations.thread_bot(id).await
+    }
     async fn list_threads(&self, limit: usize) -> phoenix_core::Result<Vec<crate::ThreadRow>> {
         self.repositories.conversations.list_threads(limit).await
     }

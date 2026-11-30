@@ -1074,6 +1074,13 @@ mod tests {
             unimplemented!()
         }
 
+        async fn thread_bot(
+            &self,
+            _: phoenix_core::ThreadId,
+        ) -> phoenix_core::Result<Option<String>> {
+            Ok(None)
+        }
+
         async fn list_threads(
             &self,
             _: usize,
