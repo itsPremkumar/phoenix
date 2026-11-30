@@ -318,7 +318,10 @@ impl SurrealRepositories {
             identity: Arc::new(identity_adapter.clone()),
             learning: Arc::new(SurrealLearningRepository::new(engine.clone())),
             ownership: Arc::new(identity_adapter),
-            automations: Arc::new(SurrealAutomationRepository::new(engine.clone())),
+            automations: Arc::new(SurrealAutomationRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             notifications: Arc::new(SurrealNotificationRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -498,7 +501,10 @@ impl SurrealRepositories {
             identity: self.identity.clone(),
             learning: self.learning.clone(),
             ownership: self.ownership.clone(),
-            automations: self.automations.clone(),
+            automations: Arc::new(SurrealAutomationRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             notifications: Arc::new(SurrealNotificationRepository::new(
                 self.core.clone(),
                 owner_id.clone(),

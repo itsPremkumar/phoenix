@@ -7,7 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{optional, value, SurrealEngine};
+use crate::engine::{optional, value, Param, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct WorktreeRecord {
@@ -45,6 +45,31 @@ struct IntegrationRecord {
     conflicts: i64,
     summary: String,
     created_at: Datetime,
+}
+
+// Both writes are keyed by a caller-supplied record id, so the owner predicate
+// is the only thing that keeps one tenant from mutating another tenant's
+// worktree. `$owner` must always be bound from `self.owner_id`, never from
+// caller-supplied fields.
+const ASSIGN_STATEMENT: &str =
+    "UPDATE type::record('worktree', $id) SET assignee = $assignee, status = 'active' WHERE owner_id = $owner RETURN AFTER;";
+const SET_STATUS_STATEMENT: &str =
+    "UPDATE type::record('worktree', $id) SET status = $status WHERE owner_id = $owner RETURN AFTER;";
+
+fn assign_params(worktree_id: &str, assignee: &str, owner: &str) -> Vec<Param> {
+    vec![
+        ("id", value(worktree_id.to_owned())),
+        ("assignee", value(assignee.to_owned())),
+        ("owner", value(owner.to_owned())),
+    ]
+}
+
+fn set_status_params(worktree_id: &str, status: &str, owner: &str) -> Vec<Param> {
+    vec![
+        ("id", value(worktree_id.to_owned())),
+        ("status", value(status.to_owned())),
+        ("owner", value(owner.to_owned())),
+    ]
 }
 
 #[derive(Clone)]
@@ -156,11 +181,8 @@ impl WorktreeRepository for SurrealWorktreeRepository {
         let updated: Vec<WorktreeRecord> = self
             .engine
             .query_with(
-                "UPDATE type::record('worktree', $id) SET assignee = $assignee, status = 'active' RETURN AFTER;",
-                vec![
-                    ("id", value(worktree_id.to_owned())),
-                    ("assignee", value(assignee.to_owned())),
-                ],
+                ASSIGN_STATEMENT,
+                assign_params(worktree_id, assignee, &self.owner_id),
             )
             .await
             .map_err(Self::storage)?;
@@ -175,11 +197,8 @@ impl WorktreeRepository for SurrealWorktreeRepository {
         let updated: Vec<WorktreeRecord> = self
             .engine
             .query_with(
-                "UPDATE type::record('worktree', $id) SET status = $status RETURN AFTER;",
-                vec![
-                    ("id", value(worktree_id.to_owned())),
-                    ("status", value(status.as_str().to_owned())),
-                ],
+                SET_STATUS_STATEMENT,
+                set_status_params(worktree_id, status.as_str(), &self.owner_id),
             )
             .await
             .map_err(Self::storage)?;
@@ -364,5 +383,57 @@ impl WorktreeRepository for SurrealWorktreeRepository {
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::change_row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // These are SQL-shape assertions, not DB round-trip tests: the in-crate
+    // harness opens `mem://` via `SurrealEngine::open_in_memory()`, which the
+    // repository rules forbid adding to. The assertions still pin the exact
+    // predicate and bindings that stop a foreign owner from writing here.
+
+    #[test]
+    fn worktree_writes_require_an_owner_predicate() {
+        for statement in [ASSIGN_STATEMENT, SET_STATUS_STATEMENT] {
+            assert!(
+                statement.contains("WHERE owner_id = $owner"),
+                "worktree write must be owner-scoped: {statement}"
+            );
+            assert!(
+                statement.contains("RETURN AFTER;"),
+                "zero matching rows must still map to the not-found error: {statement}"
+            );
+        }
+    }
+
+    #[test]
+    fn foreign_owner_cannot_pass_the_owner_binding() {
+        let owner = "tenant-a";
+        let foreign_owner = "tenant-b";
+        let assignee = "some-assignee";
+
+        for params in [
+            assign_params("worktree-1", assignee, owner),
+            set_status_params("worktree-1", "integrated", owner),
+        ] {
+            assert_eq!(params.len(), 3, "id, payload and owner must be bound");
+            assert_eq!(
+                params
+                    .iter()
+                    .find(|(key, _)| *key == "owner")
+                    .map(|(_, value)| value),
+                Some(&value(owner.to_owned())),
+                "owner binding must come from the repository owner"
+            );
+            assert!(
+                !params
+                    .iter()
+                    .any(|(_, bound)| *bound == value(foreign_owner.to_owned())),
+                "caller-supplied data must never supply the owner binding"
+            );
+        }
     }
 }

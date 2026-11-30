@@ -35,7 +35,7 @@ async fn scheduler_records_claim_once_and_keep_idempotent_receipts() {
     let engine = SurrealEngine::open_in_memory()
         .await
         .expect("open local SurrealDB engine");
-    let repository = SurrealAutomationRepository::new(engine);
+    let repository = SurrealAutomationRepository::new(engine, "owner-1");
     let due = (Utc::now() - Duration::seconds(5)).to_rfc3339();
     repository
         .insert_automation(&job("job-1", Some(due.clone())))

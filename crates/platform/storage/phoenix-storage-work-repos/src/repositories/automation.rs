@@ -4,7 +4,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::engine::{optional, value, SurrealEngine};
+use crate::engine::{optional, value, Param, SurrealEngine};
 use crate::{SurrealError, SurrealResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -60,14 +60,26 @@ struct AutomationReceiptRecord {
     updated_at: Datetime,
 }
 
+// Both writes are keyed only by a caller-supplied record id. The owner
+// predicate is the only thing that prevents one tenant from rewriting or
+// deleting another tenant's automation; `$owner` must always be bound from
+// `self.owner_id`, never from the caller's row.
+const UPDATE_AUTOMATION_STATEMENT: &str =
+    "UPDATE $id CONTENT $record WHERE owner_id = $owner RETURN AFTER;";
+const DELETE_AUTOMATION_STATEMENT: &str = "DELETE $id WHERE owner_id = $owner RETURN BEFORE;";
+
 #[derive(Clone)]
 pub struct SurrealAutomationRepository {
     engine: SurrealEngine,
+    owner_id: String,
 }
 
 impl SurrealAutomationRepository {
-    pub fn new(engine: SurrealEngine) -> Self {
-        Self { engine }
+    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
+        Self {
+            engine,
+            owner_id: owner_id.into(),
+        }
     }
 
     pub fn engine(&self) -> &SurrealEngine {
@@ -145,6 +157,32 @@ impl SurrealAutomationRepository {
             created_at: record.created_at.to_string(),
             updated_at: record.updated_at.to_string(),
         }
+    }
+
+    fn scoped_automation_record(
+        row: &AutomationRow,
+        owner: &str,
+    ) -> SurrealResult<AutomationRecord> {
+        let mut record = Self::automation_record(row)?;
+        // CONTENT replaces the whole record, so the caller must not be able to
+        // persist a different owner than the one this repository is scoped to.
+        record.owner_id = Some(owner.to_owned());
+        Ok(record)
+    }
+
+    fn update_automation_params(record: &AutomationRecord, owner: &str) -> Vec<Param> {
+        vec![
+            ("id", value(record.id.clone())),
+            ("record", value(record.clone())),
+            ("owner", value(owner.to_owned())),
+        ]
+    }
+
+    fn delete_automation_params(id: &str, owner: &str) -> Vec<Param> {
+        vec![
+            ("id", value(Self::id("automation", id))),
+            ("owner", value(owner.to_owned())),
+        ]
     }
 
     fn run_record(row: &AutomationRunRow) -> SurrealResult<AutomationRunRecord> {
@@ -277,12 +315,13 @@ impl AutomationRepository for SurrealAutomationRepository {
     }
 
     async fn update_automation(&self, job: &AutomationRow) -> Result<bool> {
-        let record = Self::automation_record(job).map_err(Self::storage_error)?;
+        let record =
+            Self::scoped_automation_record(job, &self.owner_id).map_err(Self::storage_error)?;
         let rows = self
             .engine
             .query_with::<AutomationRecord>(
-                "UPDATE $id CONTENT $record RETURN AFTER;",
-                vec![("id", value(record.id.clone())), ("record", value(record))],
+                UPDATE_AUTOMATION_STATEMENT,
+                Self::update_automation_params(&record, &self.owner_id),
             )
             .await
             .map_err(Self::storage_error)?;
@@ -293,8 +332,8 @@ impl AutomationRepository for SurrealAutomationRepository {
         let rows = self
             .engine
             .query_with::<AutomationRecord>(
-                "DELETE $id RETURN BEFORE;",
-                vec![("id", value(Self::id("automation", id)))],
+                DELETE_AUTOMATION_STATEMENT,
+                Self::delete_automation_params(id, &self.owner_id),
             )
             .await
             .map_err(Self::storage_error)?;
@@ -448,5 +487,98 @@ impl AutomationRepository for SurrealAutomationRepository {
             .await
             .map_err(Self::storage_error)?;
         Ok(rows.into_iter().next().map(Self::receipt_row))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SQL-shape assertions only. The crate's existing DB tests use
+    // `SurrealEngine::open_in_memory()` (`mem://`), which the repository rules
+    // forbid adding to; these assertions pin the exact predicate and bindings
+    // that keep update/delete inside the repository's owner scope.
+
+    fn foreign_owner_row() -> AutomationRow {
+        AutomationRow {
+            id: "job-1".to_string(),
+            name: "nightly".to_string(),
+            schedule_json: "{}".to_string(),
+            payload_json: "{}".to_string(),
+            session_target: "isolated".to_string(),
+            thread_id: None,
+            enabled: true,
+            keep_after_run: false,
+            tools: "memory_search".to_string(),
+            model: None,
+            delivery: "none".to_string(),
+            delivery_url: None,
+            owner_id: Some("tenant-b".to_string()),
+            state_json: "{}".to_string(),
+            pacing_json: None,
+            spec_json: None,
+            next_run_at: None,
+            last_run_at: None,
+            last_status: None,
+            consecutive_errors: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn update_cannot_take_over_or_match_a_foreign_owner_row() {
+        let row = foreign_owner_row();
+        let record =
+            SurrealAutomationRepository::scoped_automation_record(&row, "tenant-a").unwrap();
+        assert_eq!(
+            record.id,
+            SurrealAutomationRepository::id("automation", &row.id)
+        );
+        assert_eq!(record.owner_id.as_deref(), Some("tenant-a"));
+
+        assert!(
+            UPDATE_AUTOMATION_STATEMENT.contains("WHERE owner_id = $owner"),
+            "update must be owner-scoped: {UPDATE_AUTOMATION_STATEMENT}"
+        );
+        let params = SurrealAutomationRepository::update_automation_params(&record, "tenant-a");
+        assert_eq!(params.len(), 3, "id, record and owner must be bound");
+        assert_eq!(
+            params
+                .iter()
+                .find(|(key, _)| *key == "owner")
+                .map(|(_, bound)| bound),
+            Some(&value("tenant-a".to_owned())),
+            "owner binding must come from the repository owner"
+        );
+        assert!(
+            !params
+                .iter()
+                .any(|(_, bound)| *bound == value("tenant-b".to_owned())),
+            "the written record must never carry the foreign owner"
+        );
+    }
+
+    #[test]
+    fn delete_is_scoped_to_the_repository_owner() {
+        assert!(
+            DELETE_AUTOMATION_STATEMENT.contains("WHERE owner_id = $owner"),
+            "delete must be owner-scoped: {DELETE_AUTOMATION_STATEMENT}"
+        );
+        let params = SurrealAutomationRepository::delete_automation_params("job-1", "tenant-a");
+        assert_eq!(params.len(), 2, "id and owner must be bound");
+        assert_eq!(
+            params
+                .iter()
+                .find(|(key, _)| *key == "owner")
+                .map(|(_, bound)| bound),
+            Some(&value("tenant-a".to_owned()))
+        );
+        assert!(
+            !params
+                .iter()
+                .any(|(_, bound)| *bound == value("tenant-b".to_owned())),
+            "a foreign owner must never be bound to the delete"
+        );
     }
 }
