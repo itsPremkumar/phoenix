@@ -76,11 +76,13 @@ export CARGO_TARGET_DIR="$REPO_ROOT/target"
 cargo install --path crates/hosts/phoenix-cli --locked --force
 
 step "Running health check (phoenix doctor)"
-phoenix doctor || true
+# Fail closed: a failed doctor must stop setup instead of being swallowed.
+phoenix doctor
 
 if [ "$NO_LAUNCH" -eq 0 ]; then
   step "Installing & starting always-on self-healing service"
-  phoenix service install || true
+  # Fail closed: a failed service install must stop setup.
+  phoenix service install
 
   step "Waiting for backend & SurrealDB at ${PHOENIX_URL}/api/health"
   ready=0
@@ -100,11 +102,15 @@ if [ "$NO_LAUNCH" -eq 0 ]; then
       open "$PHOENIX_URL" >/dev/null 2>&1 || true
     fi
   else
-    printf '\033[33mServer did not answer within 30s; run "phoenix service status" or "phoenix".\033[0m\n'
+    printf '\033[31mServer did not answer at %s within 30s; setup failed.\033[0m\n' "$PHOENIX_URL" >&2
+    printf 'Check "phoenix service status" and "phoenix doctor" before retrying.\n' >&2
+    exit 1
   fi
 else
-  printf '\n\033[32mPhoenix is installed and ready!\033[0m\n'
-  printf '  - Always-on service: phoenix service install\n'
-  printf '  - Web UI:            %s\n' "$PHOENIX_URL"
+  # No service was installed and no health check was run in this mode, so do
+  # not claim the backend is "ready".
+  printf '\n\033[32mPhoenix CLI is installed (--no-launch; no service or health check was run).\033[0m\n'
+  printf '  - Start the service: phoenix service install\n'
+  printf '  - Web UI (once running): %s\n' "$PHOENIX_URL"
   printf '  - CLI TUI:           phoenix tui\n'
 fi

@@ -112,6 +112,34 @@ impl SurrealProjectRepository {
         Ok(rows.into_iter().next())
     }
 
+    /// Crew and presence rows are keyed per agent, so `put_domain_row` stores
+    /// them as `{project_id}:{agent}`. Reads, updates and removals are addressed
+    /// by the bare agent id, so every write path must derive the record key the
+    /// same way or it silently targets a row that does not exist.
+    fn domain_row_id(kind: &str, project_id: &str, id: &str) -> String {
+        if matches!(kind, "crew" | "presence") {
+            format!("{project_id}:{id}")
+        } else {
+            id.to_owned()
+        }
+    }
+
+    /// `put_domain_row` has no separate `id` argument; its stable key comes
+    /// from the row itself. Keep that derivation next to the shared helper so
+    /// the write path and the update/remove paths cannot drift apart again.
+    fn domain_row_id_from_row(
+        kind: &str,
+        project_id: &str,
+        row: &serde_json::Value,
+    ) -> Result<String> {
+        let id = row
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| row.get("agent").and_then(serde_json::Value::as_str))
+            .ok_or_else(|| PhoenixError::Invalid("project row requires a stable id".into()))?;
+        Ok(Self::domain_row_id(kind, project_id, id))
+    }
+
     fn domain_table(kind: &str) -> Result<&'static str> {
         match kind {
             "decisions" => Ok("phoenix_project_decision"),
@@ -358,21 +386,7 @@ impl ProjectRepository for SurrealProjectRepository {
             });
         }
         let table = Self::domain_table(kind)?;
-        let record_id = row
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                row.get("agent")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .ok_or_else(|| PhoenixError::Invalid("project row requires a stable id".into()))?;
-        let record_id = if matches!(kind, "crew" | "presence") {
-            format!("{project_id}:{record_id}")
-        } else {
-            record_id
-        };
+        let record_id = Self::domain_row_id_from_row(kind, &project_id, &row)?;
         row.as_object_mut().map(|obj| obj.remove("owner_id"));
         let record = ProjectDomainRecord {
             id: RecordId::new(table, record_id.as_str()),
@@ -447,6 +461,7 @@ impl ProjectRepository for SurrealProjectRepository {
         if self.get_record(project_id).await?.is_none() {
             return Ok(false);
         }
+        let record_id = Self::domain_row_id(kind, project_id, id);
         let query = format!(
             "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id LIMIT 1;"
         );
@@ -457,7 +472,7 @@ impl ProjectRepository for SurrealProjectRepository {
                 vec![
                     ("owner", value(self.owner_id.clone())),
                     ("project", value(project_id)),
-                    ("id", value(id)),
+                    ("id", value(record_id)),
                 ],
             )
             .await
@@ -513,11 +528,7 @@ impl ProjectRepository for SurrealProjectRepository {
             return Ok(false);
         }
         let table = Self::domain_table(kind)?;
-        let id = if kind == "crew" {
-            format!("{project_id}:{id}")
-        } else {
-            id.to_owned()
-        };
+        let id = Self::domain_row_id(kind, project_id, id);
         let query = format!(
             "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id RETURN BEFORE;"
         );
@@ -534,5 +545,34 @@ impl ProjectRepository for SurrealProjectRepository {
             .await
             .map_err(Self::storage)?;
         Ok(!rows.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The write path (`put_domain_row`) and the update/remove paths are
+    /// addressed by the bare agent id. Prove they derive the same stored key
+    /// for both agent-keyed families; a DB-level round trip needs the external
+    /// SurrealDB service and is covered by the controller's integration gate.
+    #[test]
+    fn agent_keyed_put_update_and_remove_share_one_record_id() {
+        let project_id = "project-1";
+        let agent = "scout";
+        for kind in ["crew", "presence"] {
+            let row = serde_json::json!({ "project_id": project_id, "agent": agent });
+            let put_id = SurrealProjectRepository::domain_row_id_from_row(kind, project_id, &row)
+                .expect("agent-keyed row has a stable id");
+            let update_id = SurrealProjectRepository::domain_row_id(kind, project_id, agent);
+            let remove_id = SurrealProjectRepository::domain_row_id(kind, project_id, agent);
+            assert_eq!(put_id, format!("{project_id}:{agent}"));
+            assert_eq!(put_id, update_id, "{kind} update key diverges from put");
+            assert_eq!(put_id, remove_id, "{kind} remove key diverges from put");
+        }
+        assert_eq!(
+            SurrealProjectRepository::domain_row_id("decisions", project_id, "d1"),
+            "d1"
+        );
     }
 }

@@ -93,7 +93,9 @@ impl RecipeRunner {
                 record.thread_id
             ))
         })?;
-        let prior = record.step_states();
+        let prior = record
+            .try_step_states()
+            .map_err(phoenix_core::PhoenixError::from)?;
         self.run_with_progress(thread_id, &plan, Some(run_id))
             .await
             .map(|mut outcome| {
@@ -117,7 +119,7 @@ impl RecipeRunner {
         let mut final_output: Option<String> = None;
         if let Some(run_id) = run_id {
             if let Some(record) = self.agent.store().get_recipe_run(run_id).await? {
-                for state in record.step_states() {
+                for state in record.try_step_states().map_err(phoenix_core::PhoenixError::from)? {
                     if state.succeeded {
                         finished.insert(state.id.clone());
                         outcomes.push(RecipeStepOutcome {

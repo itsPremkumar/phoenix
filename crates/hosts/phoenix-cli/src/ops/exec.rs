@@ -2147,7 +2147,6 @@ mod tests {
             color: ColorChoice::Never,
             output_last_message: None,
             ephemeral: false,
-            skip_git_repo_check: false,
             model: None,
             reasoning_effort: None,
             ide_context: None,

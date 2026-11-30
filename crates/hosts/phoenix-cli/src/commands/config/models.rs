@@ -186,7 +186,7 @@ fn validate(args: ConfigModelsValidateArgs) -> Result<i32> {
         .map(|(name, _)| name)
         .collect::<Vec<_>>()
         .join(", ");
-        anyhow::bail!("unsupported: {flags} is not implemented; it is rejected instead of being silently skipped");
+        anyhow::bail!("unsupported flags: {flags} are not implemented; they are rejected instead of being silently skipped");
     }
     // `--json` switches to the pure Rust validator, which does honour --file.
     if args.json {
@@ -955,7 +955,11 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
     let alias_count = catalog
         .aliases
         .iter()
-        .filter(|(_, target)| models.iter().any(|model| &model.canonical_id == target.as_str()))
+        .filter(|(_, target)| {
+            models
+                .iter()
+                .any(|model| model.canonical_id.as_str() == target.as_str())
+        })
         .count();
     if json {
         return serde_json::to_string_pretty(&json!({
@@ -2169,5 +2173,41 @@ default_model = "chat"
         // `show` renders only authority data; it must not depend on secret values.
         let rendered = show_text(&fixture(), "chat", false, false).expect("alias must resolve");
         assert!(rendered.contains("NAME only"));
+    }
+
+    #[test]
+    fn json_mode_counts_checks_without_human_lines() {
+        // Under `--json` the counters must still advance (they drive the exit
+        // code) even though no `[PASS]`/`[FAIL]`/`[SKIP]` line may be emitted.
+        let mut counts = (0usize, 0usize, 0usize);
+        emit_check("x", Check::Pass("ok".into()), true, &mut counts);
+        emit_check("y", Check::Fail("bad".into()), true, &mut counts);
+        emit_check("z", Check::Skip("n/a".into()), true, &mut counts);
+        assert_eq!(counts, (1, 1, 1));
+    }
+
+    #[test]
+    fn list_filters_rows_by_named_profile() {
+        let mut catalog = fixture();
+        let mut extra = catalog.models[0].clone();
+        extra.canonical_id = "anthropic/claude".into();
+        catalog.models.push(extra);
+
+        let all = list_text(&catalog, "missing-profile", true, false);
+        let all: Value = serde_json::from_str(&all).expect("list JSON must parse");
+        assert_eq!(all["profile_found"], false);
+        assert_eq!(all["models"].as_array().expect("array").len(), 2);
+
+        let scoped = list_text(&catalog, "default", true, false);
+        let scoped: Value = serde_json::from_str(&scoped).expect("list JSON must parse");
+        assert_eq!(scoped["profile_found"], true);
+        let ids: Vec<&str> = scoped["models"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|row| row["canonical_id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, vec!["openai/gpt-4o-mini"]);
+        assert_eq!(scoped["alias_count"], 1);
     }
 }

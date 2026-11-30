@@ -117,8 +117,8 @@ impl SurrealProjectStore {
             } else {
                 Some(project.instructions.clone())
             },
-            constitution: "{}".to_string(),
-            phase: "executing".to_string(),
+            constitution: project.constitution.clone(),
+            phase: project.phase.clone(),
             state: project.status.as_str().to_string(),
             owner_id: Some(project.owner_id.clone()),
             created_at: project.created_at.to_rfc3339(),
@@ -165,6 +165,8 @@ impl SurrealProjectStore {
                 .unwrap_or_else(chrono::Utc::now),
             company_id: row.company_id,
             folder: row.folder,
+            constitution: row.constitution,
+            phase: row.phase,
         }
     }
 
@@ -355,5 +357,38 @@ impl ProjectPluginRepository for SurrealProjectStore {
         self.projects
             .remove_domain_row("locks", project_id, lock_id)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constitution_and_phase_survive_a_domain_row_round_trip() {
+        let mut project = Project::new("p1", "Demo", "owner-a").with_instructions("do the work");
+        project.constitution = "{\"rules\":[\"be careful\"]}".to_string();
+        project.phase = "verifying".to_string();
+
+        let row = SurrealProjectStore::row(&project);
+        assert_eq!(row.constitution, project.constitution);
+        assert_eq!(row.phase, project.phase);
+
+        let restored = SurrealProjectStore::project(row);
+        assert_eq!(restored.constitution, project.constitution);
+        assert_eq!(restored.phase, project.phase);
+    }
+
+    #[test]
+    fn older_project_json_uses_the_historical_defaults() {
+        let raw = r#"{"id":"p2","name":"Legacy","instructions":"","presentation":{},
+            "status":"active","owner_id":"owner-a","created_at":"2026-01-01T00:00:00Z",
+            "updated_at":"2026-01-01T00:00:00Z"}"#;
+        let project: Project = serde_json::from_str(raw).expect("legacy project parses");
+        assert_eq!(project.constitution, "{}");
+        assert_eq!(project.phase, "executing");
+        let row = SurrealProjectStore::row(&project);
+        assert_eq!(row.constitution, "{}");
+        assert_eq!(row.phase, "executing");
     }
 }

@@ -62,6 +62,21 @@ pub struct Project {
     pub company_id: Option<String>,
     #[serde(default)]
     pub folder: Option<String>,
+    // Carried through to ProjectRow so a domain save does not overwrite the
+    // operator-managed columns with hard-coded values. Older persisted Project
+    // JSON keeps its historical behaviour via these defaults.
+    #[serde(default = "default_constitution")]
+    pub constitution: String,
+    #[serde(default = "default_phase")]
+    pub phase: String,
+}
+
+fn default_constitution() -> String {
+    "{}".to_string()
+}
+
+fn default_phase() -> String {
+    "executing".to_string()
 }
 
 impl Project {
@@ -82,6 +97,8 @@ impl Project {
             updated_at: now,
             company_id: None,
             folder: None,
+            constitution: default_constitution(),
+            phase: default_phase(),
         }
     }
 

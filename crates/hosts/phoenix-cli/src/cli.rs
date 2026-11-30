@@ -1919,11 +1919,11 @@ pub struct ConfigModelsValidateArgs {
     /// Validate this file instead of the discovered authority files
     #[arg(long, value_name = "PATH")]
     pub file: Option<PathBuf>,
-    /// Treat warnings and generated-artifact drift as errors
-    #[arg(long)]
+    /// Treat warnings and generated-artifact drift as errors (unsupported; rejected at runtime)
+    #[arg(long, hide = true)]
     pub strict: bool,
-    /// Check that every api_key_env name is present in the process environment
-    #[arg(long)]
+    /// Check that every api_key_env name is present in the process environment (unsupported; rejected at runtime)
+    #[arg(long, hide = true)]
     pub check_env: bool,
 }
 
@@ -2028,9 +2028,6 @@ pub struct ExecArgs {
 
     #[arg(long = "ephemeral", global = true)]
     pub ephemeral: bool,
-
-    #[arg(long = "skip-git-repo-check", global = true)]
-    pub skip_git_repo_check: bool,
 
     #[arg(short = 'm', long = "model", global = true)]
     pub model: Option<String>,
@@ -2365,7 +2362,6 @@ mod tests {
             "never",
             "--sandbox",
             "read-only",
-            "--skip-git-repo-check",
             "--strict-config",
             "--ignore-rules",
             "-m",
@@ -2381,7 +2377,6 @@ mod tests {
         assert!(args.json);
         assert_eq!(args.color, ColorChoice::Never);
         assert_eq!(args.sandbox, Some(SandboxMode::ReadOnly));
-        assert!(args.skip_git_repo_check);
         assert!(args.strict_config);
         assert!(args.ignore_rules);
         assert_eq!(args.model.as_deref(), Some("coder"));
