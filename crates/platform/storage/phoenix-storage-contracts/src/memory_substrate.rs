@@ -1224,8 +1224,10 @@ impl MemorySubstrate {
     ) -> SurrealResult<Vec<String>> {
         let depth = max_depth.clamp(1, 5);
         let root = memory_id(record_id_str);
+        let active_filter = "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
         let sql = format!(
-            "SELECT VALUE ->linked_to{{1..{depth}}}->memory_item.content FROM $root WHERE owner_id = $owner;"
+            "SELECT VALUE ->linked_to{{1..{depth}}}->(memory_item WHERE owner_id = $owner AND {active_filter}).content \
+             FROM $root WHERE owner_id = $owner AND {active_filter};"
         );
         let rows: Vec<Vec<String>> = self
             .engine
@@ -1248,11 +1250,15 @@ impl MemorySubstrate {
     ) -> SurrealResult<Vec<String>> {
         let start = memory_id(from_record_id);
         let target = memory_id(to_record_id);
+        let active_filter = "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
+        let statement = format!(
+            "SELECT VALUE ->linked_to{{..+shortest=$target}}->(memory_item WHERE owner_id = $owner AND {active_filter}).record_id \
+             FROM $start WHERE owner_id = $owner AND {active_filter};"
+        );
         let rows: Vec<Vec<String>> = self
             .engine
             .query_with(
-                "SELECT VALUE ->linked_to{..+shortest=$target}->memory_item.record_id \
-                 FROM $start WHERE owner_id = $owner;",
+                &statement,
                 vec![
                     ("start", value(start)),
                     ("target", value(target)),
@@ -2257,14 +2263,16 @@ impl MemorySubstrate {
              AND ($category = NONE OR category = $category) \
              AND ($about = NONE OR about = $about) \
              AND ($valid_from = NONE OR valid_from <= $valid_from) \
-             AND ($valid_until = NONE OR valid_from <= $valid_until) \
+             AND ($valid_until = NONE OR valid_until >= $valid_from) \
              AND (valid_until IS NONE OR valid_until > time::now()) \
              AND confidence >= $minimum_confidence \
              AND (kind IS NONE OR kind != $corroboration_kind)"
         );
 
-        let assoc_hops = "<->linked_to<->memory_item".repeat(usize::from(graph_depth));
-        let rel_hops = "<->memory_rel<->memory_item".repeat(usize::from(graph_depth));
+        // Collect every node within `graph_depth`, not only those at exactly
+        // that depth. `+collect` keeps intermediate hops as well.
+        let assoc_hops = format!("@.{{1..{graph_depth}+collect}}(<->linked_to<->memory_item)");
+        let rel_hops = format!("@.{{1..{graph_depth}+collect}}(<->memory_rel<->memory_item)");
 
         let mut statement = String::new();
         if has_text {
@@ -3240,6 +3248,24 @@ fn graph_context(row: &RecallRow) -> Vec<String> {
     context
 }
 
+/// Sort key used for substrate-side selection. Mirrors the plugin strategy's
+/// key so its later `order_hits` pass cannot change which rows survive.
+fn recall_hit_sort_key(hit: &RecallHit) -> SortKey {
+    let successes = hit.success_count.max(0);
+    let failures = hit.failure_count.max(0);
+    SortKey {
+        at: (!hit.at.is_empty()).then(|| hit.at.clone()),
+        salience: hit.salience as f32,
+        success_ratio: if successes + failures > 0 {
+            successes as f32 / (successes + failures) as f32
+        } else {
+            0.0
+        },
+        score: hit.score,
+        covers_to: hit.covers.clone(),
+    }
+}
+
 fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<RecallHit> {
     let lexical: HashMap<String, f64> = envelope
         .lexical
@@ -3341,10 +3367,11 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
         })
         .collect();
 
+    // Selection must honour the requested order, not raw relevance: the
+    // plugin re-sorts for presentation after this point, so truncating by
+    // score first would silently drop the top Recency/SuccessRatio rows.
     hits.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        compare_by(query.order, &recall_hit_sort_key(a), &recall_hit_sort_key(b))
             .then_with(|| a.record_id.cmp(&b.record_id))
     });
     hits.truncate(limit);
@@ -3418,6 +3445,72 @@ mod tests {
             body.get("expires_at"),
             Some(&Value::Null),
             "no deadline means no invented expiry"
+        );
+    }
+
+    /// Regression: `recall_hybrid` must select under `query.order` before it
+    /// truncates. With score-first selection the newer, higher-success row is
+    /// dropped for Recency/SuccessRatio even though the plugin later re-sorts.
+    #[test]
+    fn blend_applies_requested_order_before_truncating() {
+        let row = |id: &str, at: &str, salience: f64, success: i64, failure: i64| RecallRow {
+            record_id: id.to_string(),
+            content: id.to_string(),
+            pillar: None,
+            category: None,
+            confidence: Some(1.0),
+            trust: Some(1.0),
+            salience: Some(salience),
+            success_count: Some(success),
+            failure_count: Some(failure),
+            covers: None,
+            about: None,
+            source_kind: None,
+            created_at: Some(at.to_string()),
+            associations: None,
+            rel_links: None,
+        };
+        let envelope = RecallEnvelope {
+            lexical: vec![
+                LexicalCandidate {
+                    id: "old-hot".into(),
+                    bm25: Some(10.0),
+                },
+                LexicalCandidate {
+                    id: "new-cold".into(),
+                    bm25: Some(1.0),
+                },
+            ],
+            vector: Vec::new(),
+            records: vec![
+                row("old-hot", "2020-01-01T00:00:00Z", 0.1, 0, 10),
+                row("new-cold", "2025-01-01T00:00:00Z", 0.9, 10, 0),
+            ],
+            traces: Vec::new(),
+        };
+        let mut query = RecallQuery::new("owner", "deploy", Vec::new());
+        query.limit = 1;
+
+        query.order = RecallOrder::Recency;
+        let hits = blend(&query, envelope.clone(), 1);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].record_id, "new-cold",
+            "Recency must select the newer row even when its relevance is lower"
+        );
+
+        query.order = RecallOrder::SuccessRatio;
+        let hits = blend(&query, envelope.clone(), 1);
+        assert_eq!(
+            hits[0].record_id, "new-cold",
+            "SuccessRatio must select the row with the better ratio"
+        );
+
+        query.order = RecallOrder::Relevance;
+        let hits = blend(&query, envelope, 1);
+        assert_eq!(
+            hits[0].record_id, "old-hot",
+            "Relevance must still select the highest-scoring row"
         );
     }
 }

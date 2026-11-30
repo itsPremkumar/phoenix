@@ -180,11 +180,18 @@ pub async fn import(file: &str) -> Result<()> {
     let export = phoenix_storage_surrealdb::parse_export(&content)?;
     let config = load_config()?;
     let repositories = repositories(&config).await?;
-    let (thread_id, imported) = phoenix_storage_surrealdb::import_thread_from_repository(
+    let report = phoenix_storage_surrealdb::import_thread_from_repository(
         repositories.conversations.as_ref(),
+        repositories.runs.as_ref(),
         &export,
     )
     .await?;
-    println!("imported {imported} message(s) into thread `{thread_id}`");
+    println!(
+        "imported {} message(s) and {} run(s) into thread `{}`",
+        report.messages_restored, report.runs_restored, report.thread_id
+    );
+    for note in &report.degraded {
+        println!("degraded: {note}");
+    }
     Ok(())
 }

@@ -109,9 +109,9 @@ pub mod contracts {
     pub use crate::support::export;
     pub use crate::support::export::{
         build_export, build_export_from_repositories, export_thread,
-        export_thread_from_repositories, import_thread, import_thread_from_repository,
-        parse_export, render_html, render_markdown, ExportFormat, ExportedMessage,
-        ExportedToolCall, ThreadExport,
+        export_thread_from_repositories, import_degraded_notes, import_thread,
+        import_thread_from_repository, parse_export, render_html, render_markdown, ExportFormat,
+        ExportedMessage, ExportedToolCall, ThreadExport, ThreadImportReport,
     };
 }
 pub use phoenix_storage_swarm_repos::delegation_repository;

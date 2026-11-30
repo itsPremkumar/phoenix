@@ -1,4 +1,5 @@
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {
@@ -18,6 +19,9 @@ pub struct AuditRow {
     pub summary: String,
     pub source_id: String,
     pub source_sequence: i64,
+    /// Bounded, redacted JSON text produced by the storage read path. The raw
+    /// (possibly secret-bearing) detail is never exposed through this row.
+    pub detail: Option<String>,
 }
 
 impl AuditRow {
@@ -38,7 +42,51 @@ impl AuditRow {
             summary: self.summary.clone(),
             source_id: self.source_id.clone(),
             source_sequence: self.source_sequence,
-            detail: None,
+            detail: self.detail.as_deref().map(|detail| {
+                serde_json::from_str::<Value>(detail)
+                    .unwrap_or_else(|_| Value::String(detail.to_string()))
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(detail: Option<String>) -> AuditRow {
+        AuditRow {
+            seq: 1,
+            id: "aud_test".into(),
+            at: "2026-01-02T03:04:05Z".into(),
+            kind: "agent_run".into(),
+            outcome: "started".into(),
+            action: "run.started".into(),
+            actor: "system".into(),
+            actor_id: "phoenix".into(),
+            agent_id: None,
+            session_id: None,
+            run_id: None,
+            tool_name: None,
+            tool_call_id: None,
+            summary: String::new(),
+            source_id: "test".into(),
+            source_sequence: 1,
+            detail,
+        }
+    }
+
+    #[test]
+    fn to_event_restores_a_read_detail() {
+        let event = row(Some(r#"{"tool":"search","hits":3}"#.to_string())).to_event();
+        assert_eq!(
+            event.detail,
+            Some(serde_json::json!({"tool": "search", "hits": 3}))
+        );
+    }
+
+    #[test]
+    fn to_event_without_detail_stays_none() {
+        assert_eq!(row(None).to_event().detail, None);
     }
 }

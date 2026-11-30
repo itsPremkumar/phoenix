@@ -1,6 +1,6 @@
 use crate::Store;
 use crate::{ConversationRepository, MessageRow, RunRepository, ThreadRow};
-use phoenix_core::{PhoenixError, Result, ThreadId};
+use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,8 +27,13 @@ pub async fn build_export(store: &Store, thread_id: ThreadId) -> Result<ThreadEx
     .await
 }
 
-pub async fn import_thread(store: &Store, export: &ThreadExport) -> Result<(ThreadId, usize)> {
-    import_thread_from_repository(store.repositories().conversations.as_ref(), export).await
+pub async fn import_thread(store: &Store, export: &ThreadExport) -> Result<ThreadImportReport> {
+    import_thread_from_repository(
+        store.repositories().conversations.as_ref(),
+        store.repositories().runs.as_ref(),
+        export,
+    )
+    .await
 }
 
 pub const MAX_EXPORT_MESSAGES: usize = 5_000;
@@ -399,10 +404,61 @@ fn escape_html(text: &str) -> String {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadImportReport {
+    pub thread_id: ThreadId,
+    pub messages_restored: usize,
+    pub runs_restored: usize,
+    /// Fields the export carries but the repository API cannot write, plus
+    /// per-record failures. Callers must surface these instead of claiming a
+    /// fully faithful restore.
+    pub degraded: Vec<String>,
+}
+
+/// Rebuild the two message columns from an exported message. Tool calls are
+/// kept both as parts (so `message_text` can still read the transcript) and in
+/// the dedicated `tool_calls` column (so downstream tool-call accounting sees
+/// them).
+fn imported_message_parts(message: &ExportedMessage) -> (String, Option<String>) {
+    let mut parts = Vec::with_capacity(message.tool_calls.len() + 1);
+    parts.push(serde_json::json!({ "type": "text", "text": message.text }));
+    for call in &message.tool_calls {
+        parts.push(serde_json::json!({
+            "type": "tool_call",
+            "id": call.id,
+            "name": call.name,
+            "arguments": call.arguments,
+        }));
+    }
+    let parts = serde_json::Value::Array(parts).to_string();
+    let tool_calls = (!message.tool_calls.is_empty())
+        .then(|| serde_json::to_string(&message.tool_calls).unwrap_or_else(|_| "[]".into()));
+    (parts, tool_calls)
+}
+
+/// Losses inherent to the export/import format, independent of any particular
+/// run's write result. Per-run failures are appended by the import itself.
+pub fn import_degraded_notes(export: &ThreadExport) -> Vec<String> {
+    let mut notes = Vec::new();
+    if export.truncated {
+        notes.push("source export was truncated; only the recorded messages can be restored".into());
+    }
+    if !export.runs.is_empty() {
+        notes.push(format!(
+            "{} exported run(s): id, thread, parent and model were re-created; state, steps, \
+             token/cost counters, error/failure class, input/output and timestamps are not \
+             restorable through the run repository API, and message-to-run links are not restored",
+            export.runs.len()
+        ));
+    }
+    notes
+}
+
 pub async fn import_thread_from_repository(
     conversations: &dyn ConversationRepository,
+    runs: &dyn RunRepository,
     export: &ThreadExport,
-) -> Result<(ThreadId, usize)> {
+) -> Result<ThreadImportReport> {
     let thread_id = ThreadId::new();
     let title = export
         .title
@@ -413,14 +469,14 @@ pub async fn import_thread_from_repository(
         .await?;
     let mut imported = 0usize;
     for message in &export.messages {
-        let parts = serde_json :: json ! ([{ "type" : "text" , "text" : message . text }]);
+        let (parts, tool_calls) = imported_message_parts(message);
         conversations
             .insert_message(&MessageRow {
                 id: phoenix_core::MessageId::new().to_string(),
                 thread_id: thread_id.to_string(),
                 role: message.role.clone(),
-                parts: parts.to_string(),
-                tool_calls: None,
+                parts,
+                tool_calls,
                 tool_call_id: None,
                 name: message.tool_name.clone(),
                 created_at: message.created_at.clone(),
@@ -429,7 +485,131 @@ pub async fn import_thread_from_repository(
             .await?;
         imported += 1;
     }
-    Ok((thread_id, imported))
+
+    let mut degraded = import_degraded_notes(export);
+    let mut runs_restored = 0usize;
+    for exported_run in &export.runs {
+        let id: RunId = match exported_run.id.parse() {
+            Ok(id) => id,
+            Err(_) => {
+                degraded.push(format!(
+                    "run `{}` was not re-created: its id is not a run id",
+                    exported_run.id
+                ));
+                continue;
+            }
+        };
+        let parent = match exported_run.parent_run_id.as_deref() {
+            Some(raw) => match raw.parse::<RunId>() {
+                Ok(parent) => Some(parent),
+                Err(_) => {
+                    degraded.push(format!(
+                        "run `{}` was re-created without its parent: `{}` is not a run id",
+                        exported_run.id, raw
+                    ));
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Err(error) = runs.create_run_with_parent(id, thread_id, "", parent).await {
+            degraded.push(format!(
+                "run `{}` was not re-created: {error}",
+                exported_run.id
+            ));
+            continue;
+        }
+        runs_restored += 1;
+        if let Some(model) = &exported_run.model {
+            if let Err(error) = runs.set_run_model(id, model).await {
+                degraded.push(format!(
+                    "run `{}` was re-created without its model: {error}",
+                    exported_run.id
+                ));
+            }
+        }
+    }
+    Ok(ThreadImportReport {
+        thread_id,
+        messages_restored: imported,
+        runs_restored,
+        degraded,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message() -> ExportedMessage {
+        ExportedMessage {
+            id: "msg1".into(),
+            role: "assistant".into(),
+            text: "here".into(),
+            tool_calls: vec![ExportedToolCall {
+                id: "call1".into(),
+                name: "search".into(),
+                arguments: serde_json::json!({ "q": "phoenix" }),
+            }],
+            tool_name: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn imported_messages_keep_tool_calls_in_parts_and_column() {
+        let (parts, tool_calls) = imported_message_parts(&message());
+        let parts: Value = serde_json::from_str(&parts).expect("parts are JSON");
+        let items = parts.as_array().expect("parts are a list");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["type"], "text");
+        assert_eq!(items[1]["type"], "tool_call");
+        assert_eq!(items[1]["name"], "search");
+        let calls: Value =
+            serde_json::from_str(&tool_calls.expect("tool calls column")).expect("calls are JSON");
+        assert_eq!(calls[0]["id"], "call1");
+        assert_eq!(calls[0]["arguments"]["q"], "phoenix");
+    }
+
+    #[test]
+    fn messages_without_tool_calls_have_no_tool_call_column() {
+        let mut plain = message();
+        plain.tool_calls.clear();
+        let (parts, tool_calls) = imported_message_parts(&plain);
+        assert_eq!(parts, r#"[{"type":"text","text":"here"}]"#);
+        assert!(tool_calls.is_none());
+    }
+
+    #[test]
+    fn run_loss_is_reported_in_degraded_notes() {
+        let export = ThreadExport {
+            version: export_version(),
+            thread_id: "th_test".into(),
+            title: None,
+            workspace: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            messages: Vec::new(),
+            runs: vec![ExportedRun {
+                id: "run_test".into(),
+                parent_run_id: None,
+                state: "completed".into(),
+                model: None,
+                steps: 1,
+                tokens_in: 1,
+                tokens_out: 1,
+                cost_micros: 0,
+                error: None,
+                failure_class: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                ended_at: None,
+            }],
+            truncated: true,
+        };
+        let notes = import_degraded_notes(&export);
+        assert!(notes.iter().any(|note| note.contains("truncated")));
+        assert!(notes.iter().any(|note| note.contains("1 exported run(s)")));
+    }
 }
 
 pub fn parse_export(json: &str) -> Result<ThreadExport> {

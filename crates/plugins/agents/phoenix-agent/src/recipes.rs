@@ -208,6 +208,11 @@ impl RecipeRunner {
         else {
             return;
         };
+        // Never overwrite state we cannot read; a corrupt column must be
+        // surfaced by `try_step_states` on the resume path, not reset here.
+        if record.try_step_states().is_err() {
+            return;
+        }
         let mut states: serde_json::Map<String, Value> = record
             .steps
             .parse::<Value>()

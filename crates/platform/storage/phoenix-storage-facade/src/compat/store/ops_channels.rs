@@ -1135,7 +1135,8 @@ impl Store {
         }
         if !export.runs.is_empty() {
             notes.push(format!(
-                "{} run record(s) in the export are not restored by this endpoint",
+                "{} exported run record(s) are only partially restorable: run state, \
+                 counters, error details and timestamps are not written by this endpoint",
                 export.runs.len()
             ));
         }
@@ -1181,15 +1182,18 @@ impl Store {
                 .unwrap_or_else(|| export.thread_id.clone());
             prepared.title = Some(format!("{prefix} {original}"));
         }
-        let (thread_id, restored) = crate::support::export::import_thread_from_repository(
+        let report = crate::support::export::import_thread_from_repository(
             &*self.repositories.conversations,
+            &*self.repositories.runs,
             &prepared,
         )
         .await?;
+        let mut degraded = degraded;
+        degraded.extend(report.degraded);
         Ok(crate::restore::RestoreReport {
-            thread_id: thread_id.to_string(),
-            messages_restored: restored,
-            messages_skipped: export.messages.len().saturating_sub(restored),
+            thread_id: report.thread_id.to_string(),
+            messages_restored: report.messages_restored,
+            messages_skipped: export.messages.len().saturating_sub(report.messages_restored),
             dry_run: false,
             degraded,
         })

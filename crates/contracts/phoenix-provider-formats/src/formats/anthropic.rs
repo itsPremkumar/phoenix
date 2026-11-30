@@ -1013,7 +1013,9 @@ where
             let event: StreamingEvent = match serde_json::from_str(data_part) {
                 Ok(event) => event,
                 Err(e) => {
-                    tracing::debug!("Failed to parse streaming event: {} - Line: {}", e, data_part);
+                    // The SSE body is provider-controlled and may echo credentials,
+                    // so only the parse error is logged — never the raw data line.
+                    tracing::debug!("Failed to parse streaming event: {}", e);
                     continue;
                 }
             };

@@ -3,12 +3,43 @@ use std::time::{Duration, SystemTime};
 use crate::providers::errors::ProviderError;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use futures::TryStreamExt;
+use phoenix_security::{redact_json, Redactor};
 use reqwest13::header::{HeaderMap, RETRY_AFTER};
 use reqwest13::{Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub const MAX_PROVIDER_JSON_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Provider error bodies are attacker-influenced and routinely echo the key
+/// that was sent. Only a short, canonically redacted prefix may be surfaced.
+const MAX_ERROR_DETAIL_CHARS: usize = 256;
+
+fn bounded_redacted(text: String) -> String {
+    if text.chars().count() <= MAX_ERROR_DETAIL_CHARS {
+        return text;
+    }
+    let mut prefix: String = text.chars().take(MAX_ERROR_DETAIL_CHARS).collect();
+    prefix.push_str("…[truncated]");
+    prefix
+}
+
+fn redacted_error_detail(payload: Option<&Value>) -> String {
+    let Some(payload) = payload else {
+        return String::new();
+    };
+    let redactor = Redactor::new();
+    bounded_redacted(redact_json(payload, &redactor).to_string())
+}
+
+fn failure_log_message(status: StatusCode, url: &str, request_id: Option<&str>) -> String {
+    format!(
+        "Provider request failed (status: {}, url: {}, request id: {})",
+        status,
+        sanitize_url(url),
+        request_id.unwrap_or("none")
+    )
+}
 
 pub fn sanitize_url(raw: &str) -> String {
     let Ok(mut url) = url::Url::parse(raw) else {
@@ -222,17 +253,18 @@ pub fn map_http_error(
     request_id: Option<&str>,
 ) -> ProviderError {
     let extract_message = || -> String {
-        let message = payload
+        let redactor = Redactor::new();
+        let detail = payload
             .as_ref()
             .and_then(|p| {
                 p.get("error")
                     .and_then(|e| e.get("message"))
                     .or_else(|| p.get("message"))
                     .and_then(|m| m.as_str())
-                    .map(String::from)
             })
-            .unwrap_or_else(|| payload.as_ref().map(|p| p.to_string()).unwrap_or_default());
-        format!("{message}{}", request_id_message_suffix(request_id))
+            .map(|message| bounded_redacted(redactor.redact(message)))
+            .unwrap_or_else(|| redacted_error_detail(payload.as_ref()));
+        format!("{detail}{}", request_id_message_suffix(request_id))
     };
 
     let error = match status {
@@ -276,12 +308,8 @@ pub fn map_http_error(
     };
 
     if !status.is_success() {
-        tracing::warn!(
-            "Provider request failed with status: {}. Payload: {:?}. Returning error: {:?}",
-            status,
-            payload,
-            error
-        );
+        // Never log the body: it can echo credentials and is unbounded.
+        tracing::warn!("{}", failure_log_message(status, url, request_id));
     }
 
     error
@@ -445,6 +473,7 @@ async fn handle_response_with_limit(
 mod tests {
     use super::*;
     use flate2::{write::GzEncoder, Compression};
+    use phoenix_security::REDACTED;
     use serde_json::json;
     use std::io::Write;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -630,6 +659,43 @@ mod tests {
             err.to_string().contains("req_abc123"),
             "request id should reach the user on failure, got: {err}"
         );
+    }
+
+    #[test]
+    fn echoed_provider_key_never_reaches_error_or_log_text() {
+        let fake_key = "sk-abcdefghijklmnopqrstuvwxyz123456";
+
+        // Structured error message path: the body echoes the sent key.
+        let payload = json!({ "error": { "message": format!("invalid key {fake_key}") } });
+        let error = map_http_error_to_provider_error(
+            StatusCode::UNAUTHORIZED,
+            Some(payload),
+            "http://test/endpoint",
+        );
+        let text = error.to_string();
+        assert!(!text.contains(fake_key), "key leaked into error: {text}");
+        assert!(text.contains(REDACTED), "redaction marker missing: {text}");
+
+        // Unstructured fallback used to embed the entire raw body verbatim.
+        let payload = json!({ "api_key": fake_key, "raw": format!("echo {fake_key}") });
+        let error = map_http_error_to_provider_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some(payload),
+            "http://test/endpoint",
+        );
+        let text = error.to_string();
+        assert!(!text.contains(fake_key), "key leaked into error: {text}");
+        assert!(text.len() < 512, "error detail is not bounded: {text}");
+
+        // The log line is limited to status + sanitized URL + request id.
+        let log = failure_log_message(
+            StatusCode::UNAUTHORIZED,
+            &format!("http://test/endpoint?key={fake_key}"),
+            Some("req_1"),
+        );
+        assert!(!log.contains(fake_key), "key leaked into log: {log}");
+        assert!(log.contains("status: 401 Unauthorized"), "got: {log}");
+        assert!(log.contains("req_1"), "got: {log}");
     }
 
     #[tokio::test]

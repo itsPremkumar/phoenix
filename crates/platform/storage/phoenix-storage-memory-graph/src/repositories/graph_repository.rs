@@ -490,7 +490,7 @@ impl SurrealGraphRepository {
     ) -> SurrealResult<()> {
         self.engine
             .execute_with(
-                "RELATE $from->$edge->$to SET \
+                "RELATE OR UPDATE $from->$edge->$to SET \
                  relation_id = $rid, owner_id = $owner, workspace = $ws, \
                  predicate = $predicate, fact = $fact, weight = $weight, \
                  confidence = $confidence, polarity = $polarity, \

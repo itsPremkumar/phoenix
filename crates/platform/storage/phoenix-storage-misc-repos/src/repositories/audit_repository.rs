@@ -1,6 +1,7 @@
 use crate::{AuditReadRepository, AuditRow};
 use async_trait::async_trait;
 use phoenix_core::{AuditEvent, AuditKind, PhoenixError, Result};
+use phoenix_security::{redact_json, Redactor};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
@@ -24,6 +25,7 @@ struct AuditRecord {
     summary: String,
     source_id: String,
     source_sequence: i64,
+    detail: Option<Value>,
 }
 
 #[derive(Debug, SurrealValue)]
@@ -71,6 +73,25 @@ impl SurrealAuditRepository {
         Self { core }
     }
 
+    /// Detail is caller-controlled: it may contain credentials or a large
+    /// payload. Reads expose only a bounded, canonically redacted JSON string;
+    /// the durable row still keeps the full detail for audit fidelity.
+    const MAX_EXPOSED_DETAIL_CHARS: usize = 512;
+
+    fn redacted_detail(detail: Option<Value>) -> Option<String> {
+        let redactor = Redactor::new();
+        let text = redact_json(&detail?.into_json_value(), &redactor).to_string();
+        if text.chars().count() <= Self::MAX_EXPOSED_DETAIL_CHARS {
+            return Some(text);
+        }
+        let mut prefix: String = text
+            .chars()
+            .take(Self::MAX_EXPOSED_DETAIL_CHARS)
+            .collect();
+        prefix.push_str("…[truncated]");
+        Some(prefix)
+    }
+
     fn row(record: AuditRecord) -> AuditRow {
         AuditRow {
             seq: record.seq,
@@ -89,6 +110,7 @@ impl SurrealAuditRepository {
             summary: record.summary,
             source_id: record.source_id,
             source_sequence: record.source_sequence,
+            detail: Self::redacted_detail(record.detail),
         }
     }
 
@@ -599,6 +621,62 @@ mod tests {
             None,
             "no detail is written when the event carries none"
         );
+    }
+
+    /// Pure-logic coverage of the read path: every read method funnels its
+    /// stored row through `row()`, so this proves detail is exposed without
+    /// needing a datastore (no embedded engine).
+    #[test]
+    fn read_path_exposes_stored_detail_bounded_and_redacted() {
+        let fake_key = "sk-abcdefghijklmnopqrstuvwxyz123456";
+        let stored = AuditRecord {
+            record_id: "aud_detail_read".into(),
+            seq: 1,
+            created_at: "2026-01-02T03:04:05Z"
+                .parse::<Datetime>()
+                .expect("valid timestamp"),
+            kind: "tool_action".into(),
+            outcome: "succeeded".into(),
+            action: "tool.called".into(),
+            actor: "system".into(),
+            actor_id: "phoenix".into(),
+            agent_id: None,
+            session_id: None,
+            run_id: None,
+            tool_name: Some("search".into()),
+            tool_call_id: None,
+            summary: "tool finished".into(),
+            source_id: "test".into(),
+            source_sequence: 1,
+            detail: Some(value(serde_json::json!({
+                "tool": "search",
+                "hits": 3,
+                "api_key": fake_key,
+            }))),
+        };
+
+        let row = SurrealAuditRepository::row(stored);
+        let exposed = row.detail.expect("the read path returns stored detail");
+        assert!(exposed.contains("\"tool\":\"search\""), "got: {exposed}");
+        assert!(exposed.contains("\"hits\":3"), "got: {exposed}");
+        assert!(
+            !exposed.contains(fake_key),
+            "secret leaked into the read path: {exposed}"
+        );
+        assert!(
+            exposed.contains(phoenix_security::REDACTED),
+            "redaction marker missing: {exposed}"
+        );
+        assert!(
+            row.to_event().detail.is_some(),
+            "to_event carries the exposed detail"
+        );
+
+        let oversized = value(serde_json::json!({ "blob": "x".repeat(2048) }));
+        let bounded = SurrealAuditRepository::redacted_detail(Some(oversized))
+            .expect("oversized detail still exposes a preview");
+        assert!(bounded.len() < 600, "detail is not bounded: {bounded}");
+        assert!(bounded.contains("truncated"), "got: {bounded}");
     }
 
     #[tokio::test]

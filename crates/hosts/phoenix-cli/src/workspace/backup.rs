@@ -165,11 +165,13 @@ mod tests {
     /// The CLI prints `SCHEMA_REVISION` in the backup summary. Staged
     /// consolidation files (0026-0029) must not advance that revision just by
     /// being present in `config/migrations`: they only apply behind the
-    /// explicit `PHOENIX_STORAGE_CONSOLIDATION=1` boot opt-in.
+    /// explicit `PHOENIX_STORAGE_CONSOLIDATION=1` boot opt-in. The revision
+    /// does track unconditional base files, including 0100.
     #[test]
     fn backup_revision_excludes_staged_consolidation_files() {
-        assert!(
-            phoenix_storage_surrealdb::schema::SCHEMA_REVISION < 26,
+        assert_eq!(
+            phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
+            phoenix_storage_surrealdb::schema::migrations::latest_base_migration_version(),
             "a staged consolidation migration leaked into SCHEMA_REVISION"
         );
     }
@@ -196,7 +198,11 @@ mod tests {
                 .version
                 .to_string()
         ));
-        assert_eq!(SCHEMA_REVISION, 25, "staged files must not bump the manifest revision");
+        assert_eq!(
+            SCHEMA_REVISION,
+            migrations::latest_base_migration_version(),
+            "staged files must not bump the manifest revision"
+        );
     }
 
     #[tokio::test]

@@ -92,7 +92,42 @@ fn audit_json(row: &phoenix_storage_surrealdb::AuditRow) -> Value {
         "summary": row.summary,
         "source_id": row.source_id,
         "source_sequence": row.source_sequence,
+        "detail": row.detail,
     })
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audit_json_exposes_the_redacted_detail() {
+        let row = phoenix_storage_surrealdb::AuditRow {
+            seq: 1,
+            id: "aud_test".into(),
+            at: "2026-01-02T03:04:05Z".into(),
+            kind: "tool_action".into(),
+            outcome: "succeeded".into(),
+            action: "tool.called".into(),
+            actor: "system".into(),
+            actor_id: "phoenix".into(),
+            agent_id: None,
+            session_id: None,
+            run_id: None,
+            tool_name: None,
+            tool_call_id: None,
+            summary: String::new(),
+            source_id: "test".into(),
+            source_sequence: 1,
+            detail: Some(r#"{"tool":"search","api_key":"[REDACTED]"}"#.to_string()),
+        };
+        let rendered = audit_json(&row);
+        assert_eq!(
+            rendered["detail"],
+            json!(r#"{"tool":"search","api_key":"[REDACTED]"}"#)
+        );
+        assert_eq!(rendered["source_sequence"], json!(1));
+    }
+}

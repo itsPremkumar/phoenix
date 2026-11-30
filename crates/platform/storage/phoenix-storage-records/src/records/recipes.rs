@@ -109,3 +109,53 @@ impl RecipeRunRow {
         self.try_step_states().unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(steps: &str) -> RecipeRunRow {
+        RecipeRunRow {
+            id: "rr_test".into(),
+            recipe_name: "demo".into(),
+            thread_id: "th_test".into(),
+            plan: "{}".into(),
+            steps: steps.into(),
+            state: "running".into(),
+            output: None,
+            error: None,
+            max_attempts: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            ended_at: None,
+        }
+    }
+
+    #[test]
+    fn absent_step_state_is_empty_not_an_error() {
+        for raw in ["", "null", "{}"] {
+            assert!(row(raw).try_step_states().is_ok());
+            assert!(row(raw).try_step_states().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn present_but_corrupt_step_state_is_a_typed_error() {
+        for raw in ["{not json", "[]", "42"] {
+            let error = row(raw).try_step_states().unwrap_err();
+            assert!(matches!(error, RecipeStepStateError::Invalid { .. }));
+            let converted: PhoenixError = error.into();
+            assert!(matches!(converted, PhoenixError::Storage(_)));
+        }
+    }
+
+    #[test]
+    fn attempt_counts_survive_decoding() {
+        let raw = r#"{"only":{"attempts":3,"succeeded":true,"output":"done","error":null}}"#;
+        let states = row(raw).try_step_states().expect("valid state");
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].id, "only");
+        assert_eq!(states[0].attempts, 3);
+        assert!(states[0].succeeded);
+    }
+}

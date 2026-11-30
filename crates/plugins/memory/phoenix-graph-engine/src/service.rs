@@ -338,25 +338,41 @@ impl GraphEngine {
                     continue;
                 }
                 let key = relation_key(&from_row.entity_id, &to_row.entity_id, &relation.predicate);
-                let merged: MergedRelation = match merged_relations.get(&key) {
-                    Some(pending) => merge::merge_relation(Some(pending), relation, &chunk_id),
-                    None => match relation_index.get(&key) {
-                        Some(stored) => {
-                            if temporal::contradicts(stored, &relation.polarity) {
-                                contradictions += 1;
-                                self.repository
-                                    .expire_relation(scope, &stored.relation_id)
-                                    .await
-                                    .map_err(Self::storage_error)?;
-                                merge::merge_relation(None, relation, &chunk_id)
-                            } else {
-                                merge::merge_relation(Some(stored), relation, &chunk_id)
+                // A non-contradictory merge must keep the stored relation id:
+                // RELATE with a fresh id would create a second active edge for
+                // the same (from, to, predicate) triple. Contradictions still
+                // expire the old edge and get a fresh id.
+                let (merged, relation_id): (MergedRelation, String) =
+                    match merged_relations.get(&key) {
+                        Some(pending) => (
+                            merge::merge_relation(Some(pending), relation, &chunk_id),
+                            pending.relation_id.clone(),
+                        ),
+                        None => match relation_index.get(&key) {
+                            Some(stored) => {
+                                if temporal::contradicts(stored, &relation.polarity) {
+                                    contradictions += 1;
+                                    self.repository
+                                        .expire_relation(scope, &stored.relation_id)
+                                        .await
+                                        .map_err(Self::storage_error)?;
+                                    (
+                                        merge::merge_relation(None, relation, &chunk_id),
+                                        Uuid::new_v4().to_string(),
+                                    )
+                                } else {
+                                    (
+                                        merge::merge_relation(Some(stored), relation, &chunk_id),
+                                        stored.relation_id.clone(),
+                                    )
+                                }
                             }
-                        }
-                        None => merge::merge_relation(None, relation, &chunk_id),
-                    },
-                };
-                let relation_id = Uuid::new_v4().to_string();
+                            None => (
+                                merge::merge_relation(None, relation, &chunk_id),
+                                Uuid::new_v4().to_string(),
+                            ),
+                        },
+                    };
                 let valid_at =
                     temporal::year_hint(&relation.fact).and_then(temporal::datetime_from_year);
                 let row = GraphRelationRow {
@@ -1707,6 +1723,52 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
             .await
             .expect("global query succeeds");
         assert!(bundle.trace.communities_considered >= 1, "{bundle:?}");
+    }
+
+    #[tokio::test]
+    async fn reingest_merges_into_the_existing_relation_instead_of_adding_an_edge() {
+        let engine = offline_engine().await;
+        let scope = scope();
+        engine
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: "The Phoenix graph stores its knowledge graph in SurrealDB.".into(),
+                    title: "first".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
+            .await
+            .expect("first ingest");
+        let before = engine.stats(&scope).await.expect("stats");
+        assert!(before.active_relations >= 1, "{before:?}");
+
+        // Different text (so a different document hash) but the same entity
+        // pair, predicate and polarity: this must merge, not duplicate.
+        let again = engine
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: "The Phoenix graph keeps its knowledge graph inside SurrealDB.".into(),
+                    title: "second".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
+            .await
+            .expect("second ingest");
+        assert!(!again.skipped, "a new document hash must be ingested");
+
+        let after = engine.stats(&scope).await.expect("stats");
+        assert_eq!(
+            after.active_relations, before.active_relations,
+            "re-ingest must not create a second active edge: {before:?} -> {after:?}"
+        );
+        assert_eq!(
+            after.relations, before.relations,
+            "re-ingest must reuse the stored relation id: {before:?} -> {after:?}"
+        );
     }
 
     #[tokio::test]

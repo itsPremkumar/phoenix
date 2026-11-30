@@ -1257,7 +1257,7 @@ mod tests {
             assert!(!statement.contains("DELETE"));
             assert!(!statement.contains("REMOVE"));
         }
-        assert_eq!(crate::schema::SCHEMA_REVISION, REBASELINE_MIGRATION_VERSION);
+        assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
     }
 
     #[test]

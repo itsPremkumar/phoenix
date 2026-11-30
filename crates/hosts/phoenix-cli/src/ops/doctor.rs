@@ -404,11 +404,20 @@ fn check_models(config: Option<&Config>) -> DoctorCheck {
     }
 }
 
+/// This probe reads each provider's model catalogue (`GET /models`); it never
+/// exercises inference (`chat/completions`). The label and every summary must
+/// say so, otherwise `ok` is mistaken for "ready to serve runs".
+const MODELS_CATALOGUE_CHECK_ID: &str = "models.catalogue_reachable";
+const MODELS_CHECK_SCOPE: &str = "catalogue read only; inference (chat/completions) is not probed";
+
+fn models_catalogue_check(status: CheckStatus, summary: impl Into<String>) -> DoctorCheck {
+    DoctorCheck::new(MODELS_CATALOGUE_CHECK_ID, "models", status, summary)
+        .detail(MODELS_CHECK_SCOPE)
+}
+
 async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
     let Some(config) = config else {
-        return DoctorCheck::new(
-            "models.reachable",
-            "models",
+        return models_catalogue_check(
             CheckStatus::Warning,
             "skipped: configuration could not be loaded",
         );
@@ -419,19 +428,15 @@ async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
         .filter(|provider| provider.enabled)
         .collect();
     if enabled_providers.is_empty() {
-        return DoctorCheck::new(
-            "models.reachable",
-            "models",
+        return models_catalogue_check(
             CheckStatus::Warning,
-            "no provider is enabled; every run would fail",
+            "no provider is enabled; no catalogue can be read",
         );
     }
     let router = match phoenix_models::build_router(config, None, None) {
         Ok(router) => router,
         Err(error) => {
-            return DoctorCheck::new(
-                "models.reachable",
-                "models",
+            return models_catalogue_check(
                 CheckStatus::Fail,
                 "the model router could not be built from the configuration",
             )
@@ -446,13 +451,11 @@ async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
     {
         Ok(discovery) => discovery,
         Err(_) => {
-            return DoctorCheck::new(
-                "models.reachable",
-                "models",
+            return models_catalogue_check(
                 CheckStatus::Warning,
                 "the providers did not answer the catalogue read within 20s",
             )
-            .remediation("A provider that is up but slow still serves runs; rerun doctor when it answers.");
+            .remediation("Rerun doctor when the catalogue read completes; inference is not probed.");
         }
     };
     let mut reachable = Vec::new();
@@ -468,24 +471,22 @@ async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
             ));
         }
     }
-    let check = DoctorCheck::new("models.reachable", "models", CheckStatus::Ok, "")
+    let check = models_catalogue_check(CheckStatus::Ok, "")
         .detail(format!("reachable: {}", reachable.join(", ")));
     if unreachable.is_empty() {
         return check.with_summary("every enabled provider answered its catalogue read");
     }
     if reachable.is_empty() {
-        return DoctorCheck::new(
-            "models.reachable",
-            "models",
+        return models_catalogue_check(
             CheckStatus::Fail,
-            "no enabled provider answered",
+            "no enabled provider answered its catalogue read",
         )
         .detail(format!("unreachable: {}", unreachable.join("; ")))
-        .remediation("Check the provider status page or the API keys, or route runs through another provider.");
+        .remediation("Check the provider status page or the API keys, then rerun doctor; inference is not probed.");
     }
     check
         .with_status(CheckStatus::Warning)
-        .with_summary("some providers did not answer; runs route around them")
+        .with_summary("some providers did not answer their catalogue read")
         .detail(format!("unreachable: {}", unreachable.join("; ")))
 }
 
@@ -1036,5 +1037,40 @@ mod tests {
             assert!(text.contains(id), "missing {id} in: {text}");
         }
         assert!(text.contains("overall:"));
+    }
+    #[tokio::test]
+    async fn models_check_label_matches_a_catalogue_probe() {
+        let missing = check_models_reachable(None).await;
+        assert_eq!(missing.id, MODELS_CATALOGUE_CHECK_ID);
+        assert!(
+            missing.id.contains("catalogue"),
+            "the id must name the probe actually performed: {}",
+            missing.id
+        );
+        assert!(
+            missing
+                .details
+                .iter()
+                .any(|detail| detail == MODELS_CHECK_SCOPE),
+            "the check must declare its limited scope: {:?}",
+            missing.details
+        );
+
+        let config = Config {
+            providers: Vec::new(),
+            ..Config::default()
+        };
+        let disabled = check_models_reachable(Some(&config)).await;
+        assert_eq!(disabled.id, MODELS_CATALOGUE_CHECK_ID);
+        assert!(
+            disabled.summary.contains("catalogue"),
+            "the summary must name the probe: {}",
+            disabled.summary
+        );
+        assert!(
+            !disabled.summary.contains("run"),
+            "the summary must not assert run readiness: {}",
+            disabled.summary
+        );
     }
 }
