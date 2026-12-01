@@ -31,14 +31,13 @@ test("every Rust check has a single job and test binaries use one thread", () =>
   }
 });
 
-test("recovery verification enables embedded storage regression targets", () => {
+test("recovery verification lists its external storage regression targets", () => {
   const steps = buildPlan({ scope: "recovery" });
-  for (const [id, target] of [["isolated-storage-regressions", "storage_facade_regressions"], ["isolated-backup-restore", "backup_restore"]]) {
-    const step = steps.find((item) => item.id === id);
-    assert.ok(step);
-    assert.deepEqual(step.args.slice(step.args.indexOf("--features"), step.args.indexOf("--features") + 2), ["--features", "embedded-db"]);
-    assert.ok(step.args.includes(target));
-  }
+  assert.deepEqual(steps.filter((step) => step.program === "cargo").map((step) => step.id), [
+    "isolated-storage-regressions",
+    "isolated-backup-restore",
+  ]);
+  assert.ok(steps.every((step) => !step.args.includes("--features")));
 });
 
 test("frontend batches include nested/extra suites explicitly without a build or server", () => {

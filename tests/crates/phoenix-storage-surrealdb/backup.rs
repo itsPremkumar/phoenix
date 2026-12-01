@@ -1,22 +1,21 @@
-//! Backup and restore against the persistent local SurrealKV engine.
+//! Backup and restore using the configured external SurrealDB service.
 
 use phoenix_storage_surrealdb::{
     backup::{restore_backup, write_backup},
     SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
 };
 use surrealdb::types::{Datetime, RecordId};
+use phoenix_surreal_engine::config::DatabaseSettings;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     let directory = tempfile::tempdir().expect("temporary backup directory");
-    let source_path = directory.path().join("source").join("phoenix.surrealdb");
     let backup_path = directory.path().join("backup");
-    let restore_path = directory.path().join("restored").join("phoenix.surrealdb");
-
-    let source_config = SurrealConfig {
-        endpoint: SurrealEndpoint::Local { path: source_path },
-        ..SurrealConfig::default()
-    };
+    let mut settings = DatabaseSettings::default();
+    settings.namespace = "phoenix_test".to_string();
+    settings.database = format!("backup_{}", Uuid::new_v4().simple());
+    let source_config = SurrealConfig::from_settings(&settings).expect("test SurrealDB config");
     let source_engine = SurrealEngine::open(&source_config)
         .await
         .expect("open persistent source store");
@@ -52,13 +51,12 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     assert_eq!(manifest.bytes, backup.bytes);
     assert_eq!(manifest.checksum, backup.digest);
 
-    let restored_engine = restore_backup(
-        &backup_path,
-        &SurrealConfig {
-            endpoint: SurrealEndpoint::Local { path: restore_path },
-            ..source_config
-        },
-    )
+    let mut restore_settings = DatabaseSettings::default();
+    restore_settings.namespace = "phoenix_test".to_string();
+    restore_settings.database = format!("restored_{}", Uuid::new_v4().simple());
+    let restore_config =
+        SurrealConfig::from_settings(&restore_settings).expect("restore SurrealDB config");
+    let restored_engine = restore_backup(&backup_path, &restore_config)
     .await
     .expect("import snapshot into new local datastore");
     let restored = SurrealCoreStore::new(restored_engine)

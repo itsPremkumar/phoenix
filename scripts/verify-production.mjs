@@ -56,8 +56,9 @@ export function buildPlan({ scope, root = ROOT, inventory, node = process.execPa
     add("cli-build-graph", "cargo", ["check", "-p", "phoenix-cli", "--locked", "-j", "1"]);
   }
   if (scope === "recovery") {
-    add("isolated-storage-regressions", "cargo", ["test", "-p", "phoenix-storage-surrealdb", "--features", "embedded-db", "--test", "storage_facade_regressions", "--locked", "-j", "1", "--", "--test-threads=1"]);
-    add("isolated-backup-restore", "cargo", ["test", "-p", "phoenix-storage-surrealdb", "--features", "embedded-db", "--test", "backup_restore", "--locked", "-j", "1", "--", "--test-threads=1"]);
+    // Storage regression tests use the configured external SurrealDB service.
+    add("isolated-storage-regressions", "cargo", ["test", "-p", "phoenix-storage-surrealdb", "--test", "storage_facade_regressions", "--locked", "-j", "1", "--", "--test-threads=1"]);
+    add("isolated-backup-restore", "cargo", ["test", "-p", "phoenix-storage-surrealdb", "--test", "backup_restore", "--locked", "-j", "1", "--", "--test-threads=1"]);
   }
   if (scope === "workspace") {
     add("workspace-build-graph", "cargo", ["check", "--workspace", "--locked", "-j", "1"]);

@@ -68,9 +68,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# The composition tests open a real store; enable the embedded engine only
-# for tests after `kv-mem` was removed from the lean production dependency.
-phoenix-storage-surrealdb = { workspace = true, features = ["embedded-db"] }
+phoenix-storage-surrealdb.workspace = true
 tempfile.workspace = true
 # Wave 2: exercise the plugin's real axum router and a recording SDK backend.
 tower.workspace = true

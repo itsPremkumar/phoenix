@@ -152,26 +152,25 @@ fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
             Ok(quick_xml::events::Event::Start(element)) => {
                 // Only <w:t> holds visible run text. Field codes (w:instrText)
                 // and tracked deletions (w:delText) must not be extracted.
-                if element.local_name().as_ref() == b"t" {
+                if element.local_name().as_ref() == "t" {
                     in_text_node = true;
                 }
             }
             Ok(quick_xml::events::Event::Empty(element)) => {
-                if element.local_name().as_ref() == b"t" {
+                if element.local_name().as_ref() == "t" {
                     in_text_node = false;
                 }
             }
             Ok(quick_xml::events::Event::Text(text)) => {
                 if in_text_node {
-                    let value = text.unescape().unwrap_or_default();
-                    current.push_str(&value);
+                    current.push_str(text.xml10_content().as_ref());
                 }
             }
             Ok(quick_xml::events::Event::End(element)) => {
-                if element.local_name().as_ref() == b"t" {
+                if element.local_name().as_ref() == "t" {
                     in_text_node = false;
                 }
-                if element.local_name().as_ref() == b"p" {
+                if element.local_name().as_ref() == "p" {
                     if !current.trim().is_empty() {
                         text.push_str(current.trim());
                         text.push('\n');

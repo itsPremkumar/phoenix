@@ -8,17 +8,14 @@ license = "MIT"
 
 [features]
 default = []
-embedded-db = ["surrealdb/kv-surrealkv", "surrealdb/kv-mem", "surrealdb/parse", "surrealdb/cjk"]
 
 [[test]]
 name = "backup_restore"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/backup.rs"
-required-features = ["embedded-db"]
 
 [[test]]
 name = "storage_facade_regressions"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
-required-features = ["embedded-db"]
 
 [dependencies]
 anyhow.workspace = true
@@ -63,11 +60,11 @@ tracing.workspace = true
 uuid.workspace = true
 url.workspace = true
 
-# This is Phoenix's SurrealDB backend. The `kv-surrealkv` engine is pure Rust, so
-# the build needs no C compiler; `cjk` carries the CJK tokenizers that the session and
-# memory search need; `parse` brings the SurrealQL parser the schema uses.
+# This backend connects to Phoenix's externally managed SurrealDB service.
 surrealdb.workspace = true
 
 [dev-dependencies]
+phoenix-surreal-engine = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true

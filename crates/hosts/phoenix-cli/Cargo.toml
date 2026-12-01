@@ -19,7 +19,6 @@ required-features = ["verification-runtime"]
 
 [features]
 verification-runtime = []
-embedded-db = ["phoenix-storage-surrealdb/embedded-db"]
 # Feature-gated subsystems. Keep the toolkit defaults: source modules for
 # code-mode/computer/multimodal are not yet fully cfg-gated, so turning these
 # off breaks compilation. Lean-build work is tracked as PA-10.

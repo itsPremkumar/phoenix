@@ -1,11 +1,19 @@
 use phoenix_core::{PhoenixError, ThreadId};
 use phoenix_storage_surrealdb::{NewBrainProposal, Store, SurrealRepositories};
+use phoenix_surreal_engine::config::DatabaseSettings;
+use phoenix_surreal_engine::SurrealConfig;
+use uuid::Uuid;
 
 async fn owner_store() -> Store {
-    SurrealRepositories::open_in_memory("storage-facade-regressions")
+    let mut settings = DatabaseSettings::default();
+    settings.namespace = "phoenix_test".to_string();
+    settings.database = format!("regressions_{}", Uuid::new_v4().simple());
+    let config = SurrealConfig::from_settings(&settings).expect("test SurrealDB config");
+    let repositories = SurrealRepositories::open(&config, "storage-facade-regressions")
         .await
-        .expect("open in-memory repositories")
-        .store_for_owner("owner-a")
+        .expect("open isolated remote repositories");
+    let store = repositories.store_for_owner("owner-a");
+    store
 }
 
 #[tokio::test]
