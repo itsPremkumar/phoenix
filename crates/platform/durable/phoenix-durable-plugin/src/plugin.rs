@@ -75,15 +75,15 @@ impl DurablePluginSettings {
             .filter(|url| !url.is_empty())
             .or_else(|| configured.map(str::trim).filter(|url| !url.is_empty()))
         {
-            return Ok(SurrealEndpoint::Remote { url: url.to_string() });
+            return Ok(SurrealEndpoint::Remote {
+                url: url.to_string(),
+            });
         }
-        // Server-first: the plugin joins the shared supervised store unless a
-        // caller explicitly customizes `path` (kept for isolated local mode).
+        // Server-first: the durable plugin only joins the shared external
+        // SurrealDB service. A file path is not a supported storage endpoint.
         const DEFAULT_PATH: &str = "data/phoenix-durable";
         if self.path != DEFAULT_PATH && !self.path.trim().is_empty() {
-            return Ok(SurrealEndpoint::Local {
-                path: std::path::PathBuf::from(&self.path),
-            });
+            return Err("local datastore paths are unsupported; configure the external SurrealDB `url` instead".into());
         }
         Err("no SurrealDB endpoint configured for the durable plugin; set the plugin's `url`, PHOENIX_SURREAL_ENDPOINT, or config/endpoints.json".into())
     }
@@ -110,8 +110,12 @@ fn configured_surreal_endpoint() -> Option<String> {
         }
     }
     for path in paths {
-        let Ok(raw) = std::fs::read_to_string(&path) else { continue };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
         let host = value
             .get("host")
             .and_then(serde_json::Value::as_str)
@@ -306,7 +310,22 @@ mod tests {
         let error = settings
             .endpoint_with(None)
             .expect_err("no endpoint must not fall back to a guessed URL");
-        assert!(error.contains("no SurrealDB endpoint configured"), "{error}");
+        assert!(
+            error.contains("no SurrealDB endpoint configured"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_local_path_is_not_accepted_as_a_durable_endpoint() {
+        let settings = DurablePluginSettings {
+            path: "operator-selected-local-path".into(),
+            ..DurablePluginSettings::default()
+        };
+        let error = settings
+            .endpoint_with(None)
+            .expect_err("durable storage must use the external SurrealDB service");
+        assert!(error.contains("local datastore paths are unsupported"));
     }
 
     #[test]

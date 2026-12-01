@@ -17,16 +17,12 @@ use surrealdb::Surreal;
 
 #[derive(Debug, Clone)]
 pub enum SurrealEndpoint {
-    Memory,
-    Local { path: std::path::PathBuf },
     Remote { url: String },
 }
 
 impl SurrealEndpoint {
     pub fn as_url(&self) -> String {
         match self {
-            Self::Memory => "memory".to_string(),
-            Self::Local { path } => format!("surrealkv://{}", path.display()),
             Self::Remote { url } => url.clone(),
         }
     }
@@ -114,9 +110,27 @@ impl SurrealStorage {
         namespace: &str,
         database: &str,
     ) -> Result<Self, StorageError> {
+        Self::open_with_credentials(endpoint, namespace, database, None, None).await
+    }
+
+    pub async fn open_with_credentials(
+        endpoint: SurrealEndpoint,
+        namespace: &str,
+        database: &str,
+        username: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<Self, StorageError> {
         let db: Db = surrealdb::engine::any::connect(endpoint.as_url())
             .await
             .map_err(|e| StorageError::Backend(format!("cannot open the datastore: {e}")))?;
+        if let (Some(username), Some(password)) = (username, password) {
+            db.signin(surrealdb::opt::auth::Root {
+                username: username.to_string(),
+                password: password.to_string(),
+            })
+            .await
+            .map_err(|error| StorageError::Backend(format!("cannot authenticate to the datastore: {error}")))?;
+        }
         db.use_ns(namespace)
             .await
             .map_err(|e| StorageError::Backend(format!("cannot select namespace: {e}")))?;
@@ -251,12 +265,9 @@ async fn tx_commit_batch(db: &Db, batch: &CommitBatch) -> Result<Seq, StorageErr
         .check()
         .map_err(query_err)?;
     let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
-    let seq = rows
-        .first()
-        .map(|row| row.seq as u64)
-        .ok_or_else(|| {
-            StorageError::Backend("durable sequence allocation returned no record".into())
-        })?;
+    let seq = rows.first().map(|row| row.seq as u64).ok_or_else(|| {
+        StorageError::Backend("durable sequence allocation returned no record".into())
+    })?;
 
     // Idempotency check inside the same transaction. A SELECT on the bare
     // connection before `begin()` let a concurrent duplicate slip past and
@@ -661,17 +672,20 @@ impl FromStr for SurrealEndpoint {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s == "memory" || s == "mem://" {
-            Ok(Self::Memory)
-        } else if let Some(path) = s.strip_prefix("surrealkv://") {
-            Ok(Self::Local {
-                path: std::path::PathBuf::from(path),
-            })
-        } else if s.starts_with("ws://") || s.starts_with("wss://") {
-            Ok(Self::Remote { url: s.to_string() })
-        } else {
-            Err(format!("unsupported surreal endpoint: {s}"))
+        let parsed = url::Url::parse(s)
+            .map_err(|_| "invalid external SurrealDB endpoint URL".to_string())?;
+        if !matches!(parsed.scheme(), "ws" | "wss")
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(
+                "Phoenix durable storage requires an external ws:// or wss:// SurrealDB endpoint without inline credentials, query, or fragment".to_string(),
+            );
         }
+        Ok(Self::Remote { url: s.to_string() })
     }
 }
 
@@ -683,13 +697,56 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::Arc;
 
+    async fn test_storage() -> (SurrealStorage, String) {
+        let config = phoenix_config::Config::load().expect("load Phoenix database configuration");
+        let surreal = phoenix_surreal_engine::SurrealConfig::from_settings(&config.database.surreal)
+            .expect("resolve configured Phoenix database settings");
+        let endpoint = match &surreal.endpoint {
+            phoenix_surreal_engine::SurrealEndpoint::Remote { url } => {
+                SurrealEndpoint::from_str(url).expect("valid remote endpoint")
+            }
+            _ => panic!("durable storage tests require the external SurrealDB service"),
+        };
+        let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
+        let storage = SurrealStorage::open_with_credentials(
+            endpoint,
+            &surreal.namespace,
+            &database,
+            surreal.username.as_deref(),
+            surreal.password.as_deref(),
+        )
+            .await
+            .expect("open isolated database on the external SurrealDB service");
+        (storage, database)
+    }
+
+    async fn remove_test_database(storage: &SurrealStorage, database: &str) {
+        assert!(database.starts_with("phoenix_test_"));
+        storage
+            .db
+            .query(format!("REMOVE DATABASE {database};"))
+            .await
+            .expect("remove isolated test database")
+            .check()
+            .expect("database removal succeeds");
+    }
+
+    #[test]
+    fn endpoint_parser_rejects_embedded_and_local_storage() {
+        for endpoint in ["memory", "file://./data", "ws://user:pass@localhost"] {
+            assert!(
+                SurrealEndpoint::from_str(endpoint).is_err(),
+                "unsupported embedded endpoint was accepted: {endpoint}"
+            );
+        }
+        assert!(SurrealEndpoint::from_str("ws://127.0.0.1:8000").is_ok());
+        assert!(SurrealEndpoint::from_str("wss://db.example.test").is_ok());
+    }
+
     #[tokio::test]
     async fn concurrent_commits_allocate_unique_monotonic_sequences() {
-        let storage = Arc::new(
-            SurrealStorage::open(SurrealEndpoint::Memory, "phoenix_test", "phoenix_seq")
-                .await
-                .expect("open in-memory durable store"),
-        );
+        let (storage, database) = test_storage().await;
+        let storage = Arc::new(storage);
         let mut handles = Vec::new();
         for index in 0..24_u64 {
             let storage = Arc::clone(&storage);
@@ -721,13 +778,12 @@ mod tests {
         let snapshot = storage.load(&Ctx::new()).await.expect("load");
         assert_eq!(snapshot.last_seq, sequences.len() as u64);
         assert_eq!(snapshot.memos.len(), sequences.len());
+        remove_test_database(&storage, &database).await;
     }
 
     #[tokio::test]
     async fn duplicate_request_ids_are_rejected_by_the_commit_path() {
-        let storage = SurrealStorage::open(SurrealEndpoint::Memory, "phoenix_test", "phoenix_dup")
-            .await
-            .expect("open in-memory durable store");
+        let (storage, database) = test_storage().await;
         let submission = |id: &str| Submission {
             id: id.to_string(),
             conversation_id: "conv".to_string(),
@@ -757,5 +813,6 @@ mod tests {
             matches!(error, StorageError::DuplicateRequest(..)),
             "{error:?}"
         );
+        remove_test_database(&storage, &database).await;
     }
 }

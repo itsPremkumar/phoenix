@@ -35,13 +35,17 @@ fn surr(e: surrealdb::Error) -> SwarmsError {
 async fn many<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Vec<T>> {
-    crate::storage::surreal_common::many_raw(resp).await.map_err(surr)
+    crate::storage::surreal_common::many_raw(resp)
+        .await
+        .map_err(surr)
 }
 
 async fn one<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Option<T>> {
-    crate::storage::surreal_common::one_raw(resp).await.map_err(surr)
+    crate::storage::surreal_common::one_raw(resp)
+        .await
+        .map_err(surr)
 }
 
 async fn upsert<T: Serialize + Clone + SurrealValue>(
@@ -62,16 +66,6 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 }
 
 impl SurrealSwarmsStore {
-    pub async fn connect_memory(namespace: &str) -> Result<Self> {
-        let db = crate::storage::surreal_common::connect_memory_db(namespace, DB_NAME)
-            .await
-            .map_err(surr)?;
-        Ok(Self {
-            db,
-            table_prefix: "",
-        })
-    }
-
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<Self> {
         let db = surrealdb::engine::any::connect(endpoint)
             .await

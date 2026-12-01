@@ -1317,7 +1317,7 @@ dependencies = [
  "log",
  "quick-xml 0.42.0",
  "serde",
- "zip 9.4.1",
+ "zip",
 ]
 
 [[package]]
@@ -2459,8 +2459,7 @@ dependencies = [
 [[package]]
 name = "docx-rs"
 version = "0.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fdf00e8af6d0b3e92d4bbf9b76f773d8b84ea80f310324ad16cbdc2e653e02c"
+source = "git+https://github.com/bokuweb/docx-rs.git?rev=3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a#3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -2470,7 +2469,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
- "zip 8.6.0",
+ "zip",
 ]
 
 [[package]]
@@ -7063,7 +7062,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "zip 9.4.1",
+ "zip",
 ]
 
 [[package]]
@@ -7358,7 +7357,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
- "zip 9.4.1",
+ "zip",
 ]
 
 [[package]]
@@ -7459,7 +7458,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
+ "phoenix-config",
  "phoenix-durable-core",
+ "phoenix-surreal-engine",
  "serde",
  "serde_json",
  "surrealdb",
@@ -7467,6 +7468,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -10911,7 +10913,7 @@ version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49aa1d1558e9465f5053bf9fb5361fe75db827c6a4423d5e5fe72096622f8908"
 dependencies = [
- "zip 9.4.1",
+ "zip",
 ]
 
 [[package]]
@@ -13159,12 +13161,6 @@ dependencies = [
 
 [[package]]
 name = "typed-path"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
-
-[[package]]
-name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
@@ -13228,7 +13224,7 @@ dependencies = [
  "rgb",
  "sha2 0.11.1",
  "thousands",
- "zip 9.4.1",
+ "zip",
 ]
 
 [[package]]
@@ -14605,20 +14601,6 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "8.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
-dependencies = [
- "crc32fast",
- "flate2",
- "indexmap 2.14.2",
- "memchr",
- "typed-path 0.12.4",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
 version = "9.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e"
@@ -14630,7 +14612,7 @@ dependencies = [
  "libc",
  "memchr",
  "nix 0.31.3",
- "typed-path 0.13.0",
+ "typed-path",
  "windows-sys 0.61.2",
  "zopfli",
 ]

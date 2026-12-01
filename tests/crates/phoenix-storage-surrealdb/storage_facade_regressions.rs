@@ -1,10 +1,10 @@
 use phoenix_core::{PhoenixError, ThreadId};
-use phoenix_storage_surrealdb::{NewBrainProposal, Store, SurrealRepositories};
+use phoenix_storage_surrealdb::{NewBrainProposal, Store, SurrealEngine, SurrealRepositories};
 use phoenix_surreal_engine::config::DatabaseSettings;
 use phoenix_surreal_engine::SurrealConfig;
 use uuid::Uuid;
 
-async fn owner_store() -> Store {
+async fn owner_store() -> (Store, SurrealEngine, String) {
     let mut settings = DatabaseSettings::default();
     settings.namespace = "phoenix_test".to_string();
     settings.database = format!("regressions_{}", Uuid::new_v4().simple());
@@ -12,13 +12,14 @@ async fn owner_store() -> Store {
     let repositories = SurrealRepositories::open(&config, "storage-facade-regressions")
         .await
         .expect("open isolated remote repositories");
+    let engine = repositories.engine.clone();
     let store = repositories.store_for_owner("owner-a");
-    store
+    (store, engine, settings.database)
 }
 
 #[tokio::test]
 async fn brain_files_and_proposals_are_persistent_and_owner_scoped() {
-    let store = owner_store().await;
+    let (store, engine, database) = owner_store().await;
     let other = store.scoped_to("owner-b");
 
     let file = store
@@ -81,11 +82,15 @@ async fn brain_files_and_proposals_are_persistent_and_owner_scoped() {
 
     assert!(store.delete_brain_file("soul.md").await.unwrap());
     assert!(store.list_brain_files().await.unwrap().is_empty());
+    engine
+        .remove_database(&database)
+        .await
+        .expect("remove isolated regression database");
 }
 
 #[tokio::test]
 async fn channel_bindings_round_trip_without_cross_owner_access() {
-    let store = owner_store().await;
+    let (store, engine, database) = owner_store().await;
     let other = store.scoped_to("owner-b");
     let thread_id = ThreadId::new();
     store
@@ -158,11 +163,15 @@ async fn channel_bindings_round_trip_without_cross_owner_access() {
     assert_eq!(store.list_channel_bindings().await.unwrap().len(), 1);
     assert!(store.unbind_channel("telegram", "chat-1").await.unwrap());
     assert!(store.list_channel_bindings().await.unwrap().is_empty());
+    engine
+        .remove_database(&database)
+        .await
+        .expect("remove isolated regression database");
 }
 
 #[tokio::test]
 async fn recipe_runs_are_resumable_idempotent_and_owner_scoped() {
-    let store = owner_store().await;
+    let (store, engine, database) = owner_store().await;
     let other = store.scoped_to("owner-b");
     let thread_id = ThreadId::new();
     store
@@ -333,4 +342,8 @@ async fn recipe_runs_are_resumable_idempotent_and_owner_scoped() {
         .await
         .unwrap()
         .is_empty());
+    engine
+        .remove_database(&database)
+        .await
+        .expect("remove isolated regression database");
 }

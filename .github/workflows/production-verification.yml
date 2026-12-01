@@ -59,6 +59,11 @@ jobs:
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           rustup default $env:RUSTUP_TOOLCHAIN
+          rustup component add clippy
+      - name: Install Rust verification tools
+        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
+        with:
+          tool: cargo-nextest
       - name: Native Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -110,8 +115,12 @@ jobs:
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs scripts/voice-catalog.test.mjs
       - name: Complete declared workspace check
         run: cargo check --workspace --locked -j 1
-      - name: Complete declared workspace tests
-        run: cargo test --workspace --locked -j 1 -- --test-threads=1
+      - name: Clippy all workspace targets
+        run: cargo clippy --workspace --all-targets --locked -j 1
+      - name: Complete declared workspace tests with nextest
+        run: cargo nextest run --profile ci --workspace --locked -j 1
+      - name: Complete declared workspace documentation tests
+        run: cargo test --workspace --doc --locked -j 1
       - name: All frontend checks including the nested relay suite
         working-directory: frontend
         run: pnpm verify
@@ -134,9 +143,22 @@ jobs:
       # Do not upload fixture receipts, auth cookies, raw browser logs or traces.
       # Live-provider, populated upgrade/restore, load and deployment gates remain separate.
 
+  security-audit:
+    name: Rust dependency security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
+        with:
+          tool: cargo-audit
+      - name: Audit the locked dependency graph
+        run: cargo audit
+
   windows-package:
     name: Windows release package
-    needs: verification
+    needs: [verification, security-audit]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:

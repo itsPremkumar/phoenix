@@ -8,7 +8,6 @@ pub use phoenix_surreal_engine::*;
 pub use phoenix_storage_artifacts::checkpoint;
 pub use phoenix_storage_company_repos::company_project_recall;
 pub use phoenix_storage_continuity::continuity;
-use phoenix_storage_schema::execution_schema;
 pub use phoenix_storage_contracts::memory_substrate;
 pub use phoenix_storage_persistence::persistence;
 pub use phoenix_storage_memory_records::recall;

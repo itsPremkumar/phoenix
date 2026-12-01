@@ -70,16 +70,12 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 
 impl SurrealSwarmStore {
     pub async fn connect(endpoint: Option<&str>, namespace: &str) -> Result<Self> {
-        if endpoint.is_some() {
-            return Self::connect_remote(endpoint.unwrap(), namespace).await;
-        }
-        let db = super::surreal_common::connect_memory_db(namespace, DB_NAME)
-            .await
-            .map_err(surr)?;
-        Ok(SurrealSwarmStore {
-            db,
-            table_prefix: "",
-        })
+        let endpoint = endpoint.ok_or_else(|| {
+            SwarmError::Surreal(
+                "no external SurrealDB endpoint configured for swarm storage".into(),
+            )
+        })?;
+        Self::connect_remote(endpoint, namespace).await
     }
 
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore> {

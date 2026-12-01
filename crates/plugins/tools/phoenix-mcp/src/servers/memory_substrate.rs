@@ -493,10 +493,9 @@ impl SubstrateMemoryServer {
         let params = params.0;
         let handoff_id = required(&params.handoff_record_id, "handoff_record_id")?;
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let context = store
             .recall_handoff_context(&self.state.owner, handoff_id)
             .await
@@ -516,10 +515,9 @@ impl SubstrateMemoryServer {
         let query = required(&params.query, "query")?;
         let limit = params.limit.unwrap_or(10);
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let hits = match params.target.as_str() {
             "company" => store
                 .search_company_docs_hybrid(&self.state.owner, query, None, limit)
@@ -549,7 +547,11 @@ impl SubstrateMemoryServer {
         let params = params.0;
         let from_id = required(&params.from_record_id, "from_record_id")?;
         let substrate = self.state.substrate().await?;
-        if let Some(to_id) = params.to_record_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(to_id) = params
+            .to_record_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             let path = substrate
                 .shortest_memory_path(&self.state.owner, from_id, to_id)
                 .await
@@ -576,10 +578,9 @@ impl SubstrateMemoryServer {
         let query = required(&params.query, "query")?;
         let limit = params.limit.unwrap_or(8);
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let hits = store
             .search_graph_communities_global(&self.state.owner, query, None, limit)
             .await
@@ -599,10 +600,9 @@ impl SubstrateMemoryServer {
         let name = required(&params.name, "name")?;
         let limit = params.limit.unwrap_or(10);
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let candidates = store
             .resolve_graph_entities(&self.state.owner, name, limit)
             .await
@@ -623,10 +623,9 @@ impl SubstrateMemoryServer {
         let resource = required(&params.resource, "resource")?;
         let holder_bot = required(&params.holder_bot, "holder_bot")?;
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let acquired = store
             .acquire_project_lock_atomic(
                 &self.state.owner,
@@ -642,7 +641,7 @@ impl SubstrateMemoryServer {
 
     #[tool(
         name = "working_memory_put",
-        description = "Store an ephemeral scratchpad entry in SurrealMX (mem://) hot working memory"
+        description = "Store an ephemeral process-local scratchpad entry in hot working memory"
     )]
     pub async fn working_memory_put(
         &self,
@@ -654,15 +653,24 @@ impl SubstrateMemoryServer {
         let scope = params.scope.as_deref().unwrap_or("global");
         let step = params.step.unwrap_or(0);
         let hot = self.state.working_memory().await?;
-        hot.put(&self.state.owner, scope, agent_id, key, &params.content, step)
-            .await
-            .map_err(failed)?;
-        json(&serde_json::json!({ "stored": true, "scope": scope, "agent_id": agent_id, "key": key, "step": step }))
+        hot.put(
+            &self.state.owner,
+            scope,
+            agent_id,
+            key,
+            &params.content,
+            step,
+        )
+        .await
+        .map_err(failed)?;
+        json(
+            &serde_json::json!({ "stored": true, "scope": scope, "agent_id": agent_id, "key": key, "step": step }),
+        )
     }
 
     #[tool(
         name = "working_memory_list",
-        description = "List ephemeral SurrealMX (mem://) hot working-memory entries for an agent"
+        description = "List ephemeral process-local hot working-memory entries for an agent"
     )]
     pub async fn working_memory_list(
         &self,
@@ -695,7 +703,14 @@ impl SubstrateMemoryServer {
         let hot = self.state.working_memory().await?;
         let substrate = self.state.substrate().await?;
         let memory_id = hot
-            .promote_to_durable(substrate, &self.state.owner, scope, agent_id, key, confidence)
+            .promote_to_durable(
+                substrate,
+                &self.state.owner,
+                scope,
+                agent_id,
+                key,
+                confidence,
+            )
             .await
             .map_err(failed)?;
         json(&serde_json::json!({ "promoted": memory_id.is_some(), "memory_id": memory_id }))
@@ -758,10 +773,9 @@ impl SubstrateMemoryServer {
         }
         let limit = params.limit.unwrap_or(8);
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let ranked = store
             .ppr_reason(&self.state.owner, &params.seed_record_ids, limit)
             .await
@@ -786,10 +800,9 @@ impl SubstrateMemoryServer {
         let entity_type = required(&params.entity_type, "entity_type")?;
         let scope = params.scope.as_deref().unwrap_or("global");
         let substrate = self.state.substrate().await?;
-        let store =
-            storage_backend::company_project_recall::CompanyProjectGraphStore::new(
-                substrate.engine().clone(),
-            );
+        let store = storage_backend::company_project_recall::CompanyProjectGraphStore::new(
+            substrate.engine().clone(),
+        );
         let (record_id, outcome) = store
             .upsert_resolved_graph_entity(
                 &self.state.owner,

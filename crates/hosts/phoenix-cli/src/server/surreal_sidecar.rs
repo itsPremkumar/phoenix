@@ -101,7 +101,6 @@ fn reclaim_stale_marker(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(feature = "embedded-db"))]
 pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
     let settings = &mut config.database.surreal;
     if settings.endpoint.is_some() {
@@ -136,16 +135,25 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
     let address: SocketAddr = format!("{}:{port}", phoenix_config::ports::host()).parse()?;
     let endpoint = format!("ws://{}:{port}", phoenix_config::ports::host());
     let mut command = Command::new(&executable);
-    command.args(command_prefix(&executable))
+    command
+        .args(command_prefix(&executable))
         .arg("start")
         .env(
             "SURREAL_BIND",
             format!("{}:{port}", phoenix_config::ports::host()),
         )
-        .env("SURREAL_PATH", format!("surrealkv://{}", data_path.to_string_lossy().replace('\\', "/")))
+        .env(
+            "SURREAL_PATH",
+            format!(
+                "surrealkv://{}",
+                data_path.to_string_lossy().replace('\\', "/")
+            ),
+        )
         .env("SURREAL_UNAUTHENTICATED", "true")
         .env("SURREAL_LOG", "warn")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -156,7 +164,11 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
     if let Err(error) = write_pid_marker(&marker, pid) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(format!("the SurrealDB pid marker at {} could not be written: {error}", marker.display()).into());
+        return Err(format!(
+            "the SurrealDB pid marker at {} could not be written: {error}",
+            marker.display()
+        )
+        .into());
     }
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
@@ -171,7 +183,11 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
             let _ = child.kill();
             let _ = child.wait();
             remove_pid_marker(&marker, pid);
-            return Err(format!("SurrealDB did not listen on loopback within {} seconds", STARTUP_TIMEOUT.as_secs()).into());
+            return Err(format!(
+                "SurrealDB did not listen on loopback within {} seconds",
+                STARTUP_TIMEOUT.as_secs()
+            )
+            .into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -183,11 +199,6 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         child,
         marker: Some(marker),
     }))
-}
-
-#[cfg(feature = "embedded-db")]
-pub fn start(_config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
-    Ok(None)
 }
 
 fn reserve_loopback_port() -> std::io::Result<u16> {
@@ -217,7 +228,10 @@ fn surreal_component_path(base: &Path, version: &str) -> PathBuf {
 }
 
 fn find_surreal_executable(version: &str) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE").map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
         return Some(path);
     }
     let names: &[&str] = if cfg!(windows) {
@@ -227,7 +241,10 @@ fn find_surreal_executable(version: &str) -> Option<PathBuf> {
     };
     if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths).find_map(|dir| {
-            names.iter().map(|name| dir.join(name)).find(|path| path.is_file())
+            names
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|path| path.is_file())
         })
     }) {
         return Some(path);
@@ -236,17 +253,23 @@ fn find_surreal_executable(version: &str) -> Option<PathBuf> {
         std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
         std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
         std::env::var_os("USERPROFILE").map(|p| surreal_component_path(Path::new(&p), version)),
-    ].into_iter().flatten().find(|path| path.is_file())
+    ]
+    .into_iter()
+    .flatten()
+    .find(|path| path.is_file())
 }
 
 fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let installer = std::env::var_os("PHOENIX_SURREAL_INSTALLER").map(PathBuf::from)
+    let installer = std::env::var_os("PHOENIX_SURREAL_INSTALLER")
+        .map(PathBuf::from)
         .filter(|path| path.is_file())
         .ok_or("bundled SurrealDB installer is unavailable")?;
     #[cfg(not(windows))]
     {
         let _ = (installer, version);
-        return Err("automatic SurrealDB installation is currently supported only on Windows".into());
+        return Err(
+            "automatic SurrealDB installation is currently supported only on Windows".into(),
+        );
     }
     #[cfg(windows)]
     {
@@ -256,17 +279,28 @@ fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error
 
         let status = Command::new("powershell.exe")
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(installer).arg("-Version").arg(version)
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW).status()?;
+            .arg(installer)
+            .arg("-Version")
+            .arg(version)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?;
         if !status.success() {
             return Err(format!("SurrealDB installer failed ({status})").into());
         }
-        find_surreal_executable(version).ok_or_else(|| "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found".into())
+        find_surreal_executable(version).ok_or_else(|| {
+            "SurrealDB installer completed but neither surreal-db.exe nor surreal.exe was found"
+                .into()
+        })
     }
 }
 
-fn verify_version(executable: &Path, required_version: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn verify_version(
+    executable: &Path,
+    required_version: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut command = Command::new(executable);
     command.args(command_prefix(executable));
     command.arg("--version");
@@ -278,7 +312,11 @@ fn verify_version(executable: &Path, required_version: &str) -> Result<(), Box<d
     let output = command.output()?;
     let version = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() || !version.contains(required_version) {
-        return Err(format!("SurrealDB {required_version} is required; found {}", version.trim()).into());
+        return Err(format!(
+            "SurrealDB {required_version} is required; found {}",
+            version.trim()
+        )
+        .into());
     }
     Ok(())
 }
@@ -287,7 +325,6 @@ fn verify_version(executable: &Path, required_version: &str) -> Result<(), Box<d
 mod tests {
     use super::*;
 
-    #[cfg(not(feature = "embedded-db"))]
     #[test]
     fn preserves_explicit_remote_endpoint_without_spawning() {
         let mut config = Config::default();
@@ -302,7 +339,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "embedded-db"))]
     #[test]
     fn rejects_credentials_for_managed_local_sidecar() {
         let mut config = Config::default();
@@ -364,7 +400,10 @@ mod tests {
             marker: Some(marker.clone()),
         };
         drop(sidecar);
-        assert!(!marker.exists(), "a graceful Drop must remove the pid marker");
+        assert!(
+            !marker.exists(),
+            "a graceful Drop must remove the pid marker"
+        );
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -374,7 +413,10 @@ mod tests {
                 .output()
                 .expect("tasklist");
             let text = String::from_utf8_lossy(&out.stdout);
-            assert!(!text.contains(&pid.to_string()), "child {pid} still alive: {text}");
+            assert!(
+                !text.contains(&pid.to_string()),
+                "child {pid} still alive: {text}"
+            );
         }
         #[cfg(not(windows))]
         {

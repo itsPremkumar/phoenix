@@ -1,0 +1,4 @@
+[profile.ci]
+fail-fast = false
+test-threads = 1
+failure-output = "immediate-final"

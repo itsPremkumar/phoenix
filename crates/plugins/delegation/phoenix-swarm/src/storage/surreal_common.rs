@@ -7,9 +7,7 @@
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
-use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
-use surrealdb::Surreal;
 
 #[derive(Debug, Clone, Deserialize, Serialize, SurrealValue)]
 pub(crate) struct SchemaVersionRecord {
@@ -35,15 +33,4 @@ pub(crate) async fn one_raw<T: DeserializeOwned + SurrealValue>(
 /// A prefixed table/index name for the owning store.
 pub(crate) fn prefixed(table_prefix: &str, name: &str) -> String {
     format!("{table_prefix}{name}")
-}
-
-/// In-memory SurrealDB handle bound to `namespace`/`db_name` (ephemeral by design).
-pub(crate) async fn connect_memory_db(
-    namespace: &str,
-    db_name: &str,
-) -> surrealdb::Result<Surreal<Any>> {
-    let db = surrealdb::engine::any::connect("mem://").await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
-    Ok(db)
 }

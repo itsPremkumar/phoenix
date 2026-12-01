@@ -25,6 +25,7 @@ default-members = [
 "crates/hosts/phoenix-api-parity-rest",
 "crates/hosts/phoenix-api-company-apex",
 ]
+
 members = [
     "crates/kernel/phoenix-core",
     "crates/platform/storage/phoenix-storage-surrealdb",
@@ -213,12 +214,14 @@ authors = ["Phoenix Contributors"]
 # `boa_engine/fuzz` is likewise required by
 # crates/plugins/tools/phoenix-code-mode/src/javascript.rs:266
 # (`.instructions_remaining()`), so it stays enabled at :365.
-# `kv-mem` IS safe off the lean path: this workspace dep (:390-393) has no
-# kv-mem feature, and the in-memory engine is reachable only through
-# phoenix-storage-surrealdb's `embedded-db` feature
-# (crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml:11), enabled by
-# phoenix-cli's `embedded-db` (:22) and host-composition/company-workspace
-# dev-deps. Keep it that way; do not add kv-mem back to the workspace default.
+# Phoenix uses an external SurrealDB server for all durable storage. Do not
+# enable embedded SurrealDB storage features here or in crate-specific manifests.
+
+# The published docx-rs 0.4.22 package still requires vulnerable zip 8.6.0.
+# Upstream fixed this in commit 3b959fa by requiring zip >= 9.0.5; pin that
+# reviewed commit until a fixed docx-rs release is published.
+[patch.crates-io]
+docx-rs = { git = "https://github.com/bokuweb/docx-rs.git", rev = "3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a" }
 
 [workspace.dependencies]
 phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }
@@ -394,9 +397,8 @@ subtle = "2.6"
 sha1 = "0.10"
 sha2 = "0.10"
 tempfile = "3"
-# `kv-mem` is only needed for embedded/ephemeral deployments. It is enabled by
-# `phoenix-storage-surrealdb/embedded-db` (and the CLI's `embedded-db` feature),
-# not by the lean ws-only build (PA-11).
+# Storage calls use the external SurrealDB WebSocket protocol. Keep embedded
+# key-value storage features disabled in every build profile.
 surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"] }
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }

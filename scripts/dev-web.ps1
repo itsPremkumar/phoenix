@@ -71,10 +71,6 @@ if (-not $SkipBuild) {
     try { cargo build -p phoenix-cli } finally { Pop-Location }
 }
 
-if (-not (Test-Path $binary)) {
-    throw "The Phoenix binary is missing at $binary. Run without -SkipBuild."
-}
-
 $runtime = $null
 try {
     $ready = $false
@@ -88,6 +84,9 @@ try {
     }
 
     if (-not $ready) {
+        if (-not (Test-Path $binary)) {
+            throw "The Phoenix binary is missing at $binary. Run without -SkipBuild."
+        }
         Write-Step "Starting the Phoenix runtime"
         $runtime = Start-Process -FilePath $binary `
             -ArgumentList @("serve") `

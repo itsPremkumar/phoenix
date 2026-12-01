@@ -279,11 +279,31 @@ mod tests {
     use crate::engine::coordinator::SuperagentCoordinator;
     use std::sync::atomic::AtomicUsize;
 
-    async fn test_db() -> Surreal<Any> {
-        let db = surrealdb::engine::any::connect("mem://")
+    async fn test_db() -> (Surreal<Any>, String) {
+        let endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                std::env::current_dir().ok().and_then(|cwd| {
+                    cwd.ancestors().find_map(|directory| {
+                        let path = directory.join("config/endpoints.json");
+                        let raw = std::fs::read_to_string(path).ok()?;
+                        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+                        let host = value.get("host")?.as_str()?;
+                        let port = value.get("surreal")?.as_u64()?;
+                        Some(format!("ws://{host}:{port}"))
+                    })
+                })
+            })
+            .expect("configure PHOENIX_SURREAL_ENDPOINT or config/endpoints.json");
+        let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
+        let db = surrealdb::engine::any::connect(endpoint)
             .await
-            .expect("mem engine");
-        db.use_ns("test").use_db("test").await.expect("ns/db");
+            .expect("external SurrealDB service");
+        db.use_ns("phoenix_test")
+            .use_db(&database)
+            .await
+            .expect("isolated namespace/database");
         db.query(
             "DEFINE TABLE IF NOT EXISTS superagent_ticket; \
              DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket TYPE string DEFAULT 'local'; \
@@ -296,7 +316,16 @@ mod tests {
         .expect("realtime test schema")
         .check()
         .expect("realtime test schema check");
-        db
+        (db, database)
+    }
+
+    async fn remove_test_database(db: &Surreal<Any>, database: &str) {
+        assert!(database.starts_with("phoenix_test_"));
+        db.query(format!("REMOVE DATABASE {database};"))
+            .await
+            .expect("remove isolated realtime test database")
+            .check()
+            .expect("realtime test database removal succeeds");
     }
 
     fn counter() -> Arc<AtomicUsize> {
@@ -324,8 +353,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_live_select_pushes_on_embedded_mem() {
-        let db = test_db().await;
+    async fn probe_live_select_pushes_on_external_surrealdb() {
+        let (db, database) = test_db().await;
         let mut stream = db
             .select(TICKET_TABLE)
             .live()
@@ -343,11 +372,13 @@ mod tests {
                 .expect("stream alive")
                 .expect("no stream error");
         assert_eq!(notification.action, Action::Create);
+        drop(stream);
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn ticket_insert_triggers_callback_within_2s() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
         let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
@@ -365,11 +396,12 @@ mod tests {
         wait_for_hits(&hits, 1).await;
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn watcher_filters_out_other_workspaces() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
         let watcher = RealtimeWatcher::new(db.clone())
@@ -406,11 +438,12 @@ mod tests {
         );
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn cancellation_stops_watcher_and_clears_liveness() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
         let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
@@ -445,11 +478,12 @@ mod tests {
             before,
             "a cancelled watcher must not fire"
         );
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn effect_insert_triggers_callback() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
         let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
@@ -467,11 +501,12 @@ mod tests {
         wait_for_hits(&hits, 1).await;
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn ticket_event_stream_emits_compact_event_on_change() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let stream = ticket_event_stream(db.clone(), Some("ws-a".into()))
             .await
             .expect("event stream");
@@ -510,11 +545,13 @@ mod tests {
             .expect("second event within 2s")
             .expect("stream alive");
         assert_eq!(event.id, "ticket-3");
+        drop(stream);
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn dropping_event_stream_ends_subscription_cleanly() {
-        let db = test_db().await;
+        let (db, database) = test_db().await;
         let stream = ticket_event_stream(db.clone(), None)
             .await
             .expect("event stream");
@@ -543,6 +580,8 @@ mod tests {
             .expect("second stream still delivers within 2s")
             .expect("second stream alive");
         assert_eq!(event.id, "after");
+        drop(stream2);
+        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]

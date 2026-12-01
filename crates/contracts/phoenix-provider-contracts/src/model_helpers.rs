@@ -1,7 +1,6 @@
 //! Small format-detection helpers moved here to break the formats<->contracts cycle.
-use std::sync::OnceLock;
 use regex::Regex;
-use crate::thinking::ThinkingEffort;
+use std::sync::OnceLock;
 
 pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
     if !is_openai_responses_model(model_name) {

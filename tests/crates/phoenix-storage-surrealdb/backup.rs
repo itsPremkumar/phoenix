@@ -2,10 +2,10 @@
 
 use phoenix_storage_surrealdb::{
     backup::{restore_backup, write_backup},
-    SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
+    SurrealConfig, SurrealCoreStore, SurrealEngine, ThreadRecord,
 };
-use surrealdb::types::{Datetime, RecordId};
 use phoenix_surreal_engine::config::DatabaseSettings;
+use surrealdb::types::{Datetime, RecordId};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -27,6 +27,10 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
             owner_id: "local-user".to_string(),
             title: Some("restore verification".to_string()),
             workspace: Some("default".to_string()),
+            mode: "chat".to_string(),
+            session_name: None,
+            forked_from: None,
+            forked_at_message_id: None,
             created_at: Datetime::now(),
             updated_at: Datetime::now(),
             history_seq: 0,
@@ -41,8 +45,8 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     let manifest: phoenix_storage_surrealdb::backup::BackupManifest =
         serde_json::from_slice(&std::fs::read(&backup.manifest).expect("read backup manifest"))
             .expect("parse versioned backup manifest");
-    assert_eq!(manifest.namespace, "phoenix");
-    assert_eq!(manifest.database, "phoenix");
+    assert_eq!(manifest.namespace, "phoenix_test");
+    assert_eq!(manifest.database, settings.database);
     assert_eq!(manifest.snapshot, "phoenix.surreal.dump");
     assert_eq!(
         manifest.schema_revision,
@@ -51,14 +55,23 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
     assert_eq!(manifest.bytes, backup.bytes);
     assert_eq!(manifest.checksum, backup.digest);
 
+    // Restore validation binds a backup to its namespace/database/owner. Drop
+    // the isolated source database, then recreate that same identity as the
+    // empty restore target on the external service.
+    source_engine
+        .remove_database(&settings.database)
+        .await
+        .expect("remove isolated source database before restore");
     let mut restore_settings = DatabaseSettings::default();
     restore_settings.namespace = "phoenix_test".to_string();
-    restore_settings.database = format!("restored_{}", Uuid::new_v4().simple());
+    restore_settings.database = settings.database.clone();
     let restore_config =
         SurrealConfig::from_settings(&restore_settings).expect("restore SurrealDB config");
     let restored_engine = restore_backup(&backup_path, &restore_config)
-    .await
-    .expect("import snapshot into new local datastore");
+        .await
+        .expect("import snapshot into the isolated external test database");
+    let restored_database = restore_settings.database.clone();
+    let restored_engine_for_cleanup = restored_engine.clone();
     let restored = SurrealCoreStore::new(restored_engine)
         .get_thread("thread-restore-check")
         .await
@@ -67,4 +80,9 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
 
     assert_eq!(restored.owner_id, "local-user");
     assert_eq!(restored.title.as_deref(), Some("restore verification"));
+
+    restored_engine_for_cleanup
+        .remove_database(&restored_database)
+        .await
+        .expect("remove isolated restore database");
 }

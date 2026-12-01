@@ -1,14 +1,34 @@
-//! The conformance battery against the two shipped backends: memory and
-//! SurrealDB (embedded `mem://` plus the `surrealkv://` file engine).
+//! Conformance battery for process-local memory and Phoenix's external SurrealDB.
 
+use std::str::FromStr;
 use std::sync::Arc;
 
 use phoenix_durable_core::{Ctx, MemoryStorage, StorageBackend};
-use phoenix_durable_storage::conformance;
-use phoenix_durable_storage::{SurrealEndpoint, SurrealStorage};
+use phoenix_durable_storage::{conformance, SurrealEndpoint, SurrealStorage};
 
 fn ctx() -> Ctx {
     Ctx::background()
+}
+
+async fn open_external(database: &str) -> SurrealStorage {
+    let config = phoenix_config::Config::load().expect("load Phoenix database configuration");
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .expect("resolve configured Phoenix database settings");
+    let endpoint = match &surreal.endpoint {
+        phoenix_storage_surrealdb::SurrealEndpoint::Remote { url } => {
+            SurrealEndpoint::from_str(url).expect("valid external endpoint")
+        }
+        _ => panic!("durable conformance requires the configured external SurrealDB service"),
+    };
+    SurrealStorage::open_with_credentials(
+        endpoint,
+        &surreal.namespace,
+        database,
+        surreal.username.as_deref(),
+        surreal.password.as_deref(),
+    )
+    .await
+    .expect("open isolated database on external SurrealDB")
 }
 
 #[tokio::test]
@@ -20,52 +40,22 @@ async fn memory_backend_conformance() {
 }
 
 #[tokio::test]
-async fn surreal_memory_engine_conformance() {
-    let backend: Arc<dyn StorageBackend> = SurrealStorage::open(SurrealEndpoint::Memory, "test", "durable")
-        .await
-        .map(|s| Arc::new(s) as Arc<dyn StorageBackend>)
-        .expect("open surreal mem");
+async fn external_surrealdb_conformance() {
+    let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
+    let backend: Arc<dyn StorageBackend> = Arc::new(open_external(&database).await);
     conformance::run(backend, &ctx())
         .await
-        .expect("surreal mem engine passes the conformance battery");
+        .expect("external SurrealDB passes the conformance battery");
 }
 
 #[tokio::test]
-async fn surreal_file_engine_conformance() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let backend: Arc<dyn StorageBackend> = SurrealStorage::open(
-        SurrealEndpoint::Local {
-            path: dir.path().to_path_buf(),
-        },
-        "test",
-        "durable",
-    )
-    .await
-    .map(|s| Arc::new(s) as Arc<dyn StorageBackend>)
-    .expect("open surreal file engine");
-    conformance::run(backend, &ctx())
-        .await
-        .expect("surrealkv file engine passes the conformance battery");
-}
-
-/// A reopen over the file engine preserves state across a full harness restart.
-#[tokio::test]
-async fn surreal_file_engine_survives_reopen() {
+async fn external_surrealdb_survives_reopen() {
     use phoenix_durable_core::commit::Tx;
     use phoenix_durable_core::entry::{Entry, EntryData};
     use phoenix_durable_core::task::Ownership;
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let endpoint = SurrealEndpoint::Local {
-        path: dir.path().to_path_buf(),
-    };
-    let ctx = ctx();
-
-    let backend: Arc<dyn StorageBackend> = Arc::new(
-        SurrealStorage::open(endpoint.clone(), "test", "durable")
-            .await
-            .expect("open"),
-    );
+    let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
+    let backend = open_external(&database).await;
     let mut tx = Tx::new(1);
     tx.create_conversation("c1", Ownership::conversation("c1"));
     tx.entry(
@@ -78,22 +68,12 @@ async fn surreal_file_engine_survives_reopen() {
         },
     );
     backend
-        .commit(tx.into_batch().expect("batch"), &ctx)
+        .commit(tx.into_batch().expect("batch"), &ctx())
         .await
         .expect("commit");
     drop(backend);
 
-    let backend: Arc<dyn StorageBackend> = Arc::new(
-        SurrealStorage::open(endpoint, "test", "durable")
-            .await
-            .expect("reopen"),
-    );
-    let snapshot = backend.load(&ctx).await.expect("load");
-    assert!(
-        snapshot
-            .entries
-            .iter()
-            .any(|row| row.entry.kind == Entry::USER),
-        "the committed entry survives a reopen"
-    );
+    let backend = open_external(&database).await;
+    let snapshot = backend.load(&ctx()).await.expect("load");
+    assert!(snapshot.entries.iter().any(|row| row.entry.kind == Entry::USER));
 }

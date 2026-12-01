@@ -719,7 +719,7 @@ async fn collaboration_settings(
         .list_domain_rows("collaboration", project_id)
         .await
     {
-        for row in rows {
+        if let Some(row) = rows.into_iter().next() {
             if let Some(obj) = settings.as_object_mut() {
                 for (key, value) in row.as_object().cloned().unwrap_or_default() {
                     if key != "id" && key != "record_id" && key != "project_id" {
@@ -727,7 +727,6 @@ async fn collaboration_settings(
                     }
                 }
             }
-            break;
         }
     }
     settings
