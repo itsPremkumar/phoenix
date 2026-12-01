@@ -54,15 +54,7 @@ pub struct LessonQuery {
 }
 
 async fn get_config(State(state): State<AppState>) -> Response {
-    Json(json!({
-        "harness": state.config.harness,
-        "surfaces": ["phoenix", "opencode", "codex"],
-        "budget": {
-            "rollouts_per_mode": "4k",
-            "sessions_per_mode": "3k",
-        },
-    }))
-    .into_response()
+    Json(json!({ "harness": state.config.harness })).into_response()
 }
 
 async fn list_runs(State(_state): State<AppState>, Query(_query): Query<RunQuery>) -> Response {

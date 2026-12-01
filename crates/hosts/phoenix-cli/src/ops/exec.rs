@@ -4,7 +4,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::{
@@ -13,7 +13,7 @@ use phoenix_core::{
 use phoenix_runtime::review::ReviewTarget;
 use phoenix_storage_surrealdb::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::cli::{
     ColorChoice, ExecArgs, ExecSubcommand, ForkArgs, ResumeArgs, ReviewArgs, SandboxMode,
@@ -130,10 +130,20 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
     let output_schema = load_output_schema(args.output_schema.as_deref())?;
     let audit = security_overrides(&args);
 
-    let (store, ephemeral_path) = open_store(&config, args.ephemeral).await?;
+    let (store, ephemeral_database) = open_store(&config, args.ephemeral).await?;
+    let cleanup_engine = ephemeral_database
+        .as_ref()
+        .map(|_| store.repositories().engine.clone());
     let result = dispatch(&args, &config, store, output_schema, audit).await;
-    if let Some(path) = ephemeral_path {
-        remove_database_files(&path);
+    if let (Some(database), Some(engine)) = (ephemeral_database, cleanup_engine) {
+        if let Err(error) = engine.remove_database(&database).await {
+            if result.is_ok() {
+                return Err(anyhow!(
+                    "the run completed, but ephemeral database `{database}` could not be removed: {error}"
+                ));
+            }
+            eprintln!("warning: could not remove ephemeral database `{database}`: {error}");
+        }
     }
     result
 }
@@ -320,18 +330,23 @@ async fn apply_configured_posture(
 pub(crate) async fn open_store(
     config: &Config,
     ephemeral: bool,
-) -> Result<(Store, Option<PathBuf>)> {
+) -> Result<(Store, Option<String>)> {
     let mut surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut cleanup_path = None;
+    if !matches!(
+        surreal.endpoint,
+        phoenix_storage_surrealdb::SurrealEndpoint::Remote { .. }
+    ) {
+        bail!(
+            "Phoenix requires the external SurrealDB service; configure `database.surreal.endpoint` or `PHOENIX_SURREAL_ENDPOINT`"
+        );
+    }
+    let mut cleanup_database = None;
     if ephemeral {
-        // Throwaway runs keep zero disk footprint: the in-memory SurrealDB
-        // engine (still SurrealDB, still fully isolated) replaces the per-run
-        // temp SurrealKV file, so nothing lands in %TEMP% and no cleanup pass
-        // is needed. `cleanup_path` stays in the signature for callers.
-        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Memory;
-        cleanup_path = None;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        surreal.database = format!("ephemeral_{suffix}");
+        cleanup_database = Some(surreal.database.clone());
     }
     if let phoenix_storage_surrealdb::SurrealEndpoint::Remote { url } = &surreal.endpoint {
         let reachable = reqwest::Url::parse(url)
@@ -350,15 +365,18 @@ pub(crate) async fn open_store(
             bail!(
                 "the shared SurrealDB at {url} is not reachable. Start `phoenix serve` / \
                  `phoenix service start` (and its datastore) first, or pass --ephemeral \
-                 for a throwaway in-memory run."
+                 for an isolated throwaway database on the configured SurrealDB service."
             );
         }
     }
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-    Ok((store, cleanup_path))
+    Ok((store, cleanup_database))
 }
 
 async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
@@ -386,20 +404,6 @@ async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
     ];
     if let Err(error) = exporter.export(&records).await {
         eprintln!("warning: {error}");
-    }
-}
-
-fn remove_database_files(path: &Path) {
-    for _ in 0..20 {
-        if !path.exists() {
-            return;
-        }
-        if path.is_dir() {
-            let _ = std::fs::remove_dir_all(path);
-        } else {
-            let _ = std::fs::remove_file(path);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -695,11 +699,11 @@ async fn execute_turn(
             .get(phoenix_memory::cognition_engine::CognitionPlugin::ID)
             .is_none_or(|activation| activation.enabled);
     let (cognition_plugins, cognition_unavailable) = if cognition_enabled {
-        match phoenix_memory::cognition_engine::service_from_config(config, "local", "default").await {
+        match phoenix_memory::cognition_engine::service_from_config(config, "local", "default")
+            .await
+        {
             Ok(Some(service)) => (
-                Some(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
-                    service,
-                )?),
+                Some(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(service)?),
                 None,
             ),
             Ok(None) => (None, None),
@@ -719,7 +723,10 @@ async fn execute_turn(
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     if let Some(reason) = cognition_unavailable {
         tools = tools
-            .with_unavailable_plugin(phoenix_memory::cognition_engine::CognitionPlugin::ID, reason)
+            .with_unavailable_plugin(
+                phoenix_memory::cognition_engine::CognitionPlugin::ID,
+                reason,
+            )
             .map_err(|error| anyhow::anyhow!("cannot record cognition plugin failure: {error}"))?;
     }
     let reviewer = setup::guardian_approval_reviewer(config, &models);
@@ -2395,9 +2402,10 @@ mod tests {
         let fork = store.list_messages(target, 10).await.unwrap();
         assert_eq!(original.len(), 2);
         assert_eq!(fork.len(), 2);
-        assert!(fork
-            .iter()
-            .all(|message| original.iter().all(|original| original.id != message.id)));
+        assert!(
+            fork.iter()
+                .all(|message| original.iter().all(|original| original.id != message.id))
+        );
         assert_eq!(message_text(&fork[0]), "hello");
         assert_eq!(message_text(&fork[1]), "hi");
         assert!(fork.iter().all(|message| message.run_id.is_none()));
@@ -2438,9 +2446,11 @@ mod tests {
 
         assert!(resolve_thread(&store, None, true, false).await.is_err());
 
-        assert!(resolve_thread(&store, Some("missing"), false, true)
-            .await
-            .is_err());
+        assert!(
+            resolve_thread(&store, Some("missing"), false, true)
+                .await
+                .is_err()
+        );
         assert!(resolve_thread(&store, None, false, false).await.is_err());
     }
 }

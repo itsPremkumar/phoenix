@@ -117,7 +117,8 @@ mod tests {
     fn skips_are_labelled_with_their_reason() {
         assert_eq!(outcome_label(&ApplyOutcome::Written), ("written", None));
         assert_eq!(outcome_label(&ApplyOutcome::Unchanged), ("unchanged", None));
-        let (label, reason) = outcome_label(&ApplyOutcome::Skipped("env var missing".into()));
+        let skipped = ApplyOutcome::Skipped("env var missing".into());
+        let (label, reason) = outcome_label(&skipped);
         assert_eq!(label, "skipped");
         assert_eq!(reason, Some("env var missing"));
     }

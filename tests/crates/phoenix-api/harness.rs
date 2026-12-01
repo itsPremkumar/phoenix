@@ -98,13 +98,13 @@ async fn seed(store: &Store) {
 }
 
 #[tokio::test]
-async fn the_config_route_reports_the_budget_identity() {
+async fn the_config_route_reports_configured_harness_settings_without_fake_limits() {
     let (client, _store, _dir) = Client::new().await;
     let (status, body) = client.get("/api/harness/config").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["budget"]["rollouts_per_mode"], "4k");
-    assert_eq!(body["budget"]["sessions_per_mode"], "3k");
     assert!(body["harness"]["k"].is_number());
+    assert!(body.get("budget").is_none());
+    assert!(body.get("surfaces").is_none());
 }
 
 #[tokio::test]

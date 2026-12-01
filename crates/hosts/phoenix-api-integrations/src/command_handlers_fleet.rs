@@ -197,7 +197,6 @@ pub(crate) fn fleet_remapping(family: &str, arguments: &str) -> Option<(&'static
             "auto" | "tier" => Some(("permissions:auto", rest)),
             _ => Some(("permissions", arguments.to_string())),
         },
-        "evolve" => Some(("evolve", arguments.to_string())),
         "evolve" | "evolves" => match verb.as_str() {
             "all" => Some(("evolve:all", rest)),
             _ => Some(("evolve", arguments.to_string())),
@@ -2299,6 +2298,14 @@ mod tests {
         assert_eq!(
             fleet_remapping("bot", "skills coder add rust"),
             Some(("bot:skills", "coder add rust".into()))
+        );
+        assert_eq!(
+            fleet_remapping("evolve", "all"),
+            Some(("evolve:all", String::new()))
+        );
+        assert_eq!(
+            fleet_remapping("evolves", "all active"),
+            Some(("evolve:all", "active".into()))
         );
     }
 

@@ -1,22 +1,11 @@
-#[cfg(not(feature = "embedded-db"))]
 use std::collections::HashMap;
-#[cfg(not(feature = "embedded-db"))]
 use std::sync::Arc;
 
-#[cfg(not(feature = "embedded-db"))]
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "embedded-db")]
-use surrealdb::engine::any::Any;
 use surrealdb::types::{Datetime, SurrealValue};
-#[cfg(feature = "embedded-db")]
-use surrealdb::Surreal;
 
-#[cfg(feature = "embedded-db")]
-use crate::engine::{record_id, value};
 use crate::error::SurrealResult;
-#[cfg(feature = "embedded-db")]
-use crate::error::SurrealError;
 use crate::memory_substrate::{MemorySubstrate, RememberRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -30,42 +19,18 @@ pub struct ScratchpadEntry {
     pub updated_at: Datetime,
 }
 
-#[derive(Clone)]
+/// Process-local scratchpad for short-lived agent working state.
+///
+/// This store is intentionally ephemeral. Durable memories are written through
+/// `MemorySubstrate`; this type must never open its own datastore.
+#[derive(Clone, Default)]
 pub struct WorkingMemoryStore {
-    #[cfg(feature = "embedded-db")]
-    db: Surreal<Any>,
-    #[cfg(not(feature = "embedded-db"))]
-    entries: Arc<RwLock<HashMap<String, ScratchpadEntry>>>,
+    entries: Arc<RwLock<HashMap<(String, String, String, String), ScratchpadEntry>>>,
 }
 
-#[cfg(feature = "embedded-db")]
 impl WorkingMemoryStore {
     pub async fn open() -> SurrealResult<Self> {
-        let db = surrealdb::engine::any::connect("mem://")
-            .await
-            .map_err(|e| SurrealError::Query(format!("cannot open working memory: {e}")))?;
-        db.use_ns("phoenix_hot")
-            .use_db("working_memory")
-            .await
-            .map_err(|e| SurrealError::Query(format!("cannot select working memory ns/db: {e}")))?;
-
-        db.query(
-            "DEFINE TABLE IF NOT EXISTS scratchpad SCHEMAFULL; \
-             DEFINE FIELD IF NOT EXISTS key ON TABLE scratchpad TYPE string; \
-             DEFINE FIELD IF NOT EXISTS owner_id ON TABLE scratchpad TYPE string; \
-             DEFINE FIELD IF NOT EXISTS agent_id ON TABLE scratchpad TYPE string; \
-             DEFINE FIELD IF NOT EXISTS scope ON TABLE scratchpad TYPE string; \
-             DEFINE FIELD IF NOT EXISTS content ON TABLE scratchpad TYPE string; \
-             DEFINE FIELD IF NOT EXISTS step ON TABLE scratchpad TYPE int; \
-             DEFINE FIELD IF NOT EXISTS updated_at ON TABLE scratchpad TYPE datetime; \
-             DEFINE INDEX IF NOT EXISTS scratchpad_lookup ON TABLE scratchpad FIELDS owner_id, scope, agent_id;",
-        )
-        .await
-        .map_err(|e| SurrealError::Query(format!("working memory schema failed: {e}")))?
-        .check()
-        .map_err(|e| SurrealError::Query(format!("working memory schema check failed: {e}")))?;
-
-        Ok(Self { db })
+        Ok(Self::default())
     }
 
     pub async fn put(
@@ -77,124 +42,12 @@ impl WorkingMemoryStore {
         content: &str,
         step: u32,
     ) -> SurrealResult<()> {
-        let id = record_id("scratchpad", format!("{owner_id}::{scope}::{agent_id}::{key}"));
-        let mut res = self
-            .db
-            .query(
-                "UPSERT $id CONTENT { \
-                    key: $key, \
-                    owner_id: $owner, \
-                    agent_id: $agent, \
-                    scope: $scope, \
-                    content: $content, \
-                    step: $step, \
-                    updated_at: time::now() \
-                 };",
-            )
-            .bind(("id", value(id)))
-            .bind(("key", value(key.to_string())))
-            .bind(("owner", value(owner_id.to_string())))
-            .bind(("agent", value(agent_id.to_string())))
-            .bind(("scope", value(scope.to_string())))
-            .bind(("content", value(content.to_string())))
-            .bind(("step", value(step as i64)))
-            .await
-            .map_err(|e| SurrealError::Query(format!("working memory put failed: {e}")))?;
-        res.check()
-            .map_err(|e| SurrealError::Query(format!("working memory put check failed: {e}")))?;
-        Ok(())
-    }
-
-    pub async fn list_for_agent(
-        &self,
-        owner_id: &str,
-        scope: &str,
-        agent_id: &str,
-    ) -> SurrealResult<Vec<ScratchpadEntry>> {
-        let mut res = self
-            .db
-            .query(
-                "SELECT key, owner_id, agent_id, scope, content, step, updated_at \
-                 FROM scratchpad \
-                 WHERE owner_id = $owner AND scope = $scope AND agent_id = $agent \
-                 ORDER BY step ASC;",
-            )
-            .bind(("owner", value(owner_id.to_string())))
-            .bind(("scope", value(scope.to_string())))
-            .bind(("agent", value(agent_id.to_string())))
-            .await
-            .map_err(|e| SurrealError::Query(format!("working memory list failed: {e}")))?;
-        let mut res = res
-            .check()
-            .map_err(|e| SurrealError::Query(format!("working memory list check failed: {e}")))?;
-        let rows: Vec<ScratchpadEntry> = res
-            .take(0)
-            .map_err(|e| SurrealError::Query(format!("working memory decode failed: {e}")))?;
-        Ok(rows)
-    }
-
-    pub async fn clear_agent(&self, owner_id: &str, scope: &str, agent_id: &str) -> SurrealResult<()> {
-        let mut res = self
-            .db
-            .query(
-                "DELETE scratchpad WHERE owner_id = $owner AND scope = $scope AND agent_id = $agent;",
-            )
-            .bind(("owner", value(owner_id.to_string())))
-            .bind(("scope", value(scope.to_string())))
-            .bind(("agent", value(agent_id.to_string())))
-            .await
-            .map_err(|e| SurrealError::Query(format!("working memory clear failed: {e}")))?;
-        res.check()
-            .map_err(|e| SurrealError::Query(format!("working memory clear check failed: {e}")))?;
-        Ok(())
-    }
-
-    pub async fn promote_to_durable(
-        &self,
-        substrate: &MemorySubstrate,
-        owner_id: &str,
-        scope: &str,
-        agent_id: &str,
-        key: &str,
-        confidence: f32,
-    ) -> SurrealResult<Option<String>> {
-        let entries = self.list_for_agent(owner_id, scope, agent_id).await?;
-        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
-            return Ok(None);
-        };
-        let mut req = RememberRequest::new(owner_id, &entry.content);
-        req.scope = Some(scope.to_string());
-        req.pillar = "experiential".to_string();
-        req.category = "episodic".to_string();
-        req.confidence = confidence as f64;
-        req.trust = confidence as f64;
-        req.salience = 0.7;
-        req.about = Some(key.to_string());
-        req.source_ref = Some(agent_id.to_string());
-        req.source_kind = Some("working_memory_promotion".to_string());
-        let id = substrate.remember(&req).await?;
-        Ok(Some(id))
-    }
-}
-
-#[cfg(not(feature = "embedded-db"))]
-impl WorkingMemoryStore {
-    pub async fn open() -> SurrealResult<Self> {
-        Ok(Self {
-            entries: Arc::new(RwLock::new(HashMap::new())),
-        })
-    }
-
-    pub async fn put(
-        &self,
-        owner_id: &str,
-        scope: &str,
-        agent_id: &str,
-        key: &str,
-        content: &str,
-        step: u32,
-    ) -> SurrealResult<()> {
-        let map_key = format!("{owner_id}::{scope}::{agent_id}::{key}");
+        let map_key = (
+            owner_id.to_string(),
+            scope.to_string(),
+            agent_id.to_string(),
+            key.to_string(),
+        );
         let entry = ScratchpadEntry {
             key: key.to_string(),
             owner_id: owner_id.to_string(),
@@ -202,7 +55,7 @@ impl WorkingMemoryStore {
             scope: scope.to_string(),
             content: content.to_string(),
             step,
-            updated_at: Datetime::default(),
+            updated_at: Datetime::now(),
         };
         self.entries.write().insert(map_key, entry);
         Ok(())
@@ -218,17 +71,24 @@ impl WorkingMemoryStore {
             .entries
             .read()
             .values()
-            .filter(|e| e.owner_id == owner_id && e.scope == scope && e.agent_id == agent_id)
+            .filter(|entry| {
+                entry.owner_id == owner_id && entry.scope == scope && entry.agent_id == agent_id
+            })
             .cloned()
             .collect();
-        rows.sort_by_key(|e| e.step);
+        rows.sort_by_key(|entry| entry.step);
         Ok(rows)
     }
 
-    pub async fn clear_agent(&self, owner_id: &str, scope: &str, agent_id: &str) -> SurrealResult<()> {
-        self.entries
-            .write()
-            .retain(|_, e| !(e.owner_id == owner_id && e.scope == scope && e.agent_id == agent_id));
+    pub async fn clear_agent(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        agent_id: &str,
+    ) -> SurrealResult<()> {
+        self.entries.write().retain(|_, entry| {
+            !(entry.owner_id == owner_id && entry.scope == scope && entry.agent_id == agent_id)
+        });
         Ok(())
     }
 
@@ -242,49 +102,109 @@ impl WorkingMemoryStore {
         confidence: f32,
     ) -> SurrealResult<Option<String>> {
         let entries = self.list_for_agent(owner_id, scope, agent_id).await?;
-        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+        let Some(entry) = entries.into_iter().find(|entry| entry.key == key) else {
             return Ok(None);
         };
-        let mut req = RememberRequest::new(owner_id, &entry.content);
-        req.scope = Some(scope.to_string());
-        req.pillar = "experiential".to_string();
-        req.category = "episodic".to_string();
-        req.confidence = confidence as f64;
-        req.trust = confidence as f64;
-        req.salience = 0.7;
-        req.about = Some(key.to_string());
-        req.source_ref = Some(agent_id.to_string());
-        req.source_kind = Some("working_memory_promotion".to_string());
-        let id = substrate.remember(&req).await?;
+        let mut request = RememberRequest::new(owner_id, &entry.content);
+        request.scope = Some(scope.to_string());
+        request.pillar = "experiential".to_string();
+        request.category = "episodic".to_string();
+        request.confidence = confidence as f64;
+        request.trust = confidence as f64;
+        request.salience = 0.7;
+        request.about = Some(key.to_string());
+        request.source_ref = Some(agent_id.to_string());
+        request.source_kind = Some("working_memory_promotion".to_string());
+        let id = substrate.remember(&request).await?;
         Ok(Some(id))
     }
 }
 
-#[cfg(all(test, feature = "embedded-db"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SurrealConfig;
-    use crate::engine::SurrealEngine;
 
     #[tokio::test]
-    async fn working_memory_isolates_hot_scratchpad_and_promotes_to_durable() {
-        let hot = WorkingMemoryStore::open().await.unwrap();
-        let durable_engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
-        let substrate = MemorySubstrate::new(durable_engine);
-
-        hot.put("alice", "project:p1", "bot_1", "plan", "Use DISKANN for cold docs", 1)
+    async fn scratchpad_is_scoped_sorted_and_cleared_without_a_datastore() {
+        let store = WorkingMemoryStore::open().await.unwrap();
+        store
+            .put("alice", "project:p1", "agent-a", "later", "second", 2)
             .await
             .unwrap();
-        let entries = hot.list_for_agent("alice", "project:p1", "bot_1").await.unwrap();
-        assert_eq!(entries.len(), 1);
-
-        let promoted_id = hot
-            .promote_to_durable(&substrate, "alice", "project:p1", "bot_1", "plan", 0.85)
+        store
+            .put("alice", "project:p1", "agent-a", "first", "first", 1)
             .await
             .unwrap();
-        assert!(promoted_id.is_some());
+        store
+            .put("alice", "project:p2", "agent-a", "other-scope", "kept", 1)
+            .await
+            .unwrap();
+        store
+            .put("bob", "project:p1", "agent-a", "other-owner", "kept", 1)
+            .await
+            .unwrap();
+        store
+            .put("alice::project", "p1", "agent-a", "same-key", "first", 1)
+            .await
+            .unwrap();
+        store
+            .put("alice", "project::p1", "agent-a", "same-key", "second", 1)
+            .await
+            .unwrap();
 
-        hot.clear_agent("alice", "project:p1", "bot_1").await.unwrap();
-        assert!(hot.list_for_agent("alice", "project:p1", "bot_1").await.unwrap().is_empty());
+        let entries = store
+            .list_for_agent("alice", "project:p1", "agent-a")
+            .await
+            .unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "later"]
+        );
+        assert_ne!(entries[0].updated_at, Datetime::default());
+
+        store
+            .clear_agent("alice", "project:p1", "agent-a")
+            .await
+            .unwrap();
+        assert!(store
+            .list_for_agent("alice", "project:p1", "agent-a")
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store
+                .list_for_agent("alice", "project:p2", "agent-a")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .list_for_agent("bob", "project:p1", "agent-a")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .list_for_agent("alice::project", "p1", "agent-a")
+                .await
+                .unwrap()[0]
+                .content,
+            "first"
+        );
+        assert_eq!(
+            store
+                .list_for_agent("alice", "project::p1", "agent-a")
+                .await
+                .unwrap()[0]
+                .content,
+            "second"
+        );
     }
 }

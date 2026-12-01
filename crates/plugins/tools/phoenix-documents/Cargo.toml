@@ -15,12 +15,12 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dependencies.calamine]
-version = "0.37"
+version = "0.38"
 default-features = false
 features = ["dates"]
 
 [dependencies.quick-xml]
-version = "0.37"
+version = "0.41"
 default-features = false
 
 [dependencies.csv]

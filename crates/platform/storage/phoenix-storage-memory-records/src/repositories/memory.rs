@@ -3817,6 +3817,6 @@ mod recall_adapter_tests {
         assert_eq!(canonical.limit, 20);
         let repository = RecallQuery::from(&canonical);
         assert_eq!(repository.limit, 20);
-        assert_eq!(RecallQuery::from(&repository).limit, 20);
+        assert_eq!(crate::memory_substrate::RecallQuery::from(&repository).limit, 20);
     }
 }

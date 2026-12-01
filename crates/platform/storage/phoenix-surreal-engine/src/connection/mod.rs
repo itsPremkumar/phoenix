@@ -1045,6 +1045,30 @@ impl SurrealEngine {
         Ok(records)
     }
 
+    /// Remove a database from the selected namespace after validating its
+    /// identifier. Used to clean up temporary remote databases created by
+    /// short-lived CLI runs.
+    pub async fn remove_database(&self, database: &str) -> SurrealResult<()> {
+        if database.is_empty()
+            || database.len() > 128
+            || !database
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(SurrealError::Query(
+                "database names must contain 1..128 letters, digits, underscores or hyphens"
+                    .into(),
+            ));
+        }
+        self.db
+            .query(format!("REMOVE DATABASE `{database}`;"))
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot remove database: {error}")))?
+            .check()
+            .map_err(|error| SurrealError::Query(format!("cannot remove database: {error}")))?;
+        Ok(())
+    }
+
     pub async fn query_with<T>(&self, statement: &str, params: Vec<Param>) -> SurrealResult<Vec<T>>
     where
         T: surrealdb::types::SurrealValue,

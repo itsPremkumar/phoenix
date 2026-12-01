@@ -1,10 +1,11 @@
-use std::process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::BoardRepository;
 use serde_json::json;
+use tokio::process::Command;
 
 const CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -323,23 +324,29 @@ async fn run_cli_probe(
     program: &std::path::Path,
     arguments: &[String],
 ) -> (Status, String) {
-    let program = program.to_path_buf();
-    let arguments = arguments.to_vec();
-    let output = tokio::time::timeout(
-        CLI_PROBE_TIMEOUT,
-        tokio::task::spawn_blocking(move || Command::new(&program).args(&arguments).output()),
-    )
-    .await;
-
-    let output = match output {
-        Ok(Ok(Ok(output))) => output,
-        Ok(Ok(Err(error))) => return (Status::Fail, format!("cannot run the probe: {error}")),
-        Ok(Err(error)) => return (Status::Fail, format!("the probe task failed: {error}")),
-        Err(_) => {
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return (Status::Fail, format!("cannot run the probe: {error}")),
+    };
+    let output = match wait_cli_probe(child, CLI_PROBE_TIMEOUT).await {
+        Ok(output) => output,
+        Err(CliProbeWaitError::Timeout) => {
             return (
                 Status::Fail,
-                "the surface did not finish in 90s".to_string(),
+                format!(
+                    "the surface did not finish in {}s",
+                    CLI_PROBE_TIMEOUT.as_secs()
+                ),
             )
+        }
+        Err(CliProbeWaitError::Wait(error)) => {
+            return (Status::Fail, format!("the probe task failed: {error}"))
         }
     };
     let text = format!(
@@ -364,6 +371,22 @@ async fn run_cli_probe(
         (Status::Ok, first_line(&text))
     } else {
         (Status::Fail, first_line(&text))
+    }
+}
+
+enum CliProbeWaitError {
+    Timeout,
+    Wait(std::io::Error),
+}
+
+async fn wait_cli_probe(
+    child: tokio::process::Child,
+    timeout: Duration,
+) -> Result<std::process::Output, CliProbeWaitError> {
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(CliProbeWaitError::Wait(error)),
+        Err(_) => Err(CliProbeWaitError::Timeout),
     }
 }
 
@@ -1216,6 +1239,35 @@ async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BLOCKING_PROBE_ENV: &str = "PHOENIX_CAPABILITIES_TEST_BLOCKING_CHILD";
+
+    #[tokio::test]
+    async fn a_timed_out_cli_probe_is_terminated() {
+        if std::env::var_os(BLOCKING_PROBE_ENV).is_some() {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            return;
+        }
+
+        let executable = std::env::current_exe().expect("test executable path");
+        let mut command = Command::new(executable);
+        command
+            .args([
+                "--exact",
+                "ops::capabilities::tests::a_timed_out_cli_probe_is_terminated",
+            ])
+            .env(BLOCKING_PROBE_ENV, "1")
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = command.spawn().expect("blocking child starts");
+
+        let started = Instant::now();
+        let result = wait_cli_probe(child, Duration::from_millis(20)).await;
+
+        assert!(matches!(result, Err(CliProbeWaitError::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn readiness_requires_ready_true() {

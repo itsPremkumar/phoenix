@@ -550,11 +550,9 @@ async fn perpetual_discover(
         return response;
     }
     crate::routes::require_ledger!(ledger, &state, &principal);
-    let manual_note = match body.get("note") {
-        Some(Value::String(note)) if !note.trim().is_empty() => Some(note.trim().to_owned()),
-        Some(Value::String(_)) => return bad("`note` must not be empty when supplied"),
-        Some(_) => return bad("`note` must be a string when supplied"),
-        None | Some(Value::Null) => None,
+    let manual_note = match parse_manual_note(&body) {
+        Ok(note) => note,
+        Err(message) => return bad(message),
     };
     let source = if manual_note.is_some() {
         body.get("source")
@@ -757,6 +755,39 @@ async fn perpetual_discover(
     conflict(format!(
         "project discoveries for `{project_id}` changed concurrently; retry"
     ))
+}
+
+fn parse_manual_note(body: &Value) -> Result<Option<String>, &'static str> {
+    match body.get("note") {
+        Some(Value::Null) | None => Ok(None),
+        Some(Value::String(note)) if !note.trim().is_empty() => Ok(Some(note.trim().to_owned())),
+        Some(Value::String(_)) => Err("`note` must not be empty when supplied"),
+        Some(_) => Err("`note` must be a string when supplied"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_manual_note;
+    use serde_json::json;
+
+    #[test]
+    fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
+        assert_eq!(parse_manual_note(&json!({})), Ok(None));
+        assert_eq!(parse_manual_note(&json!({ "note": null })), Ok(None));
+        assert_eq!(
+            parse_manual_note(&json!({ "note": "  investigate  " })),
+            Ok(Some("investigate".to_string()))
+        );
+        assert_eq!(
+            parse_manual_note(&json!({ "note": "  " })),
+            Err("`note` must not be empty when supplied")
+        );
+        assert_eq!(
+            parse_manual_note(&json!({ "note": 7 })),
+            Err("`note` must be a string when supplied")
+        );
+    }
 }
 
 async fn perpetual_consolidate(
