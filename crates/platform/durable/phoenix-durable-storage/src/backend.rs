@@ -72,6 +72,10 @@ struct TaskBlob {
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct SubmissionBlob {
     id: String,
+    #[serde(default)]
+    conversation_id: String,
+    #[serde(default)]
+    request_id: Option<String>,
     payload: String,
 }
 
@@ -102,6 +106,7 @@ struct LeaseBlob {
 pub struct SurrealStorage {
     db: Arc<Db>,
     read_only: bool,
+    commit_lock: tokio::sync::Mutex<()>,
 }
 
 impl SurrealStorage {
@@ -129,7 +134,9 @@ impl SurrealStorage {
                 password: password.to_string(),
             })
             .await
-            .map_err(|error| StorageError::Backend(format!("cannot authenticate to the datastore: {error}")))?;
+            .map_err(|error| {
+                StorageError::Backend(format!("cannot authenticate to the datastore: {error}"))
+            })?;
         }
         db.use_ns(namespace)
             .await
@@ -141,6 +148,7 @@ impl SurrealStorage {
         Ok(Self {
             db: Arc::new(db),
             read_only: false,
+            commit_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -188,7 +196,19 @@ fn query_err(e: impl std::fmt::Display) -> StorageError {
 /// Bounded retry for transient SurrealDB transaction conflicts under burst
 /// load. Only conflict-shaped backend errors are retried; validation and
 /// duplicate-request errors are returned to the caller immediately.
-const MAX_COMMIT_CONFLICT_ATTEMPTS: u32 = 5;
+const MAX_COMMIT_CONFLICT_ATTEMPTS: u32 = 32;
+
+fn commit_conflict_backoff(attempt: u32) -> std::time::Duration {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let exponent = attempt.saturating_sub(1).min(6);
+    let base_ms = (4_u64 << exponent).min(256);
+    let jitter_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| u64::from(time.subsec_nanos()) % (base_ms / 2 + 1))
+        .unwrap_or_default();
+    Duration::from_millis(base_ms + jitter_ms)
+}
 
 fn is_conflict_error(error: &StorageError) -> bool {
     let message = error.to_string().to_lowercase();
@@ -376,6 +396,8 @@ async fn tx_commit_batch(db: &Db, batch: &CommitBatch) -> Result<Seq, StorageErr
     for submission in &batch.submissions {
         let blob = SubmissionBlob {
             id: submission.id.clone(),
+            conversation_id: submission.conversation_id.clone(),
+            request_id: submission.request_id.clone(),
             payload: serde_json::to_string(submission)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
@@ -449,6 +471,10 @@ impl StorageBackend for SurrealStorage {
         if batch.is_empty() {
             return self.next_seq().await;
         }
+        // Local callers share one global sequence row. Serialize them here to
+        // avoid making every task race and retry the same database write; the
+        // bounded retry below still handles concurrent Phoenix processes.
+        let _commit_guard = self.commit_lock.lock().await;
         // Sequence allocation and the idempotency check both happen inside
         // the transaction in `tx_commit_batch`; doing either on the bare
         // connection first was a TOCTOU/non-atomic read-modify-write.
@@ -460,7 +486,7 @@ impl StorageBackend for SurrealStorage {
                     if !is_conflict_error(&error) || attempt >= MAX_COMMIT_CONFLICT_ATTEMPTS {
                         return Err(error);
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(4 * attempt as u64)).await;
+                    tokio::time::sleep(commit_conflict_backoff(attempt)).await;
                     attempt += 1;
                 }
             }
@@ -699,8 +725,9 @@ mod tests {
 
     async fn test_storage() -> (SurrealStorage, String) {
         let config = phoenix_config::Config::load().expect("load Phoenix database configuration");
-        let surreal = phoenix_surreal_engine::SurrealConfig::from_settings(&config.database.surreal)
-            .expect("resolve configured Phoenix database settings");
+        let surreal =
+            phoenix_surreal_engine::SurrealConfig::from_settings(&config.database.surreal)
+                .expect("resolve configured Phoenix database settings");
         let endpoint = match &surreal.endpoint {
             phoenix_surreal_engine::SurrealEndpoint::Remote { url } => {
                 SurrealEndpoint::from_str(url).expect("valid remote endpoint")
@@ -715,8 +742,8 @@ mod tests {
             surreal.username.as_deref(),
             surreal.password.as_deref(),
         )
-            .await
-            .expect("open isolated database on the external SurrealDB service");
+        .await
+        .expect("open isolated database on the external SurrealDB service");
         (storage, database)
     }
 
