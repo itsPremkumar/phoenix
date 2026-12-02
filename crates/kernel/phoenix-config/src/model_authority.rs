@@ -68,7 +68,10 @@ fn repair_dangling_model(
     default_model: Option<&str>,
     is_configured: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    if is_configured(current) {
+    // `default-chat` is a legacy session token as well as a configured chat
+    // alias in some installations. Evolution rejects it as a model id, so it
+    // must be repaired even when the legacy alias resolves in the catalog.
+    if current != "default-chat" && is_configured(current) {
         return None;
     }
 
@@ -370,6 +373,10 @@ mod tests {
 
         assert_eq!(
             repair_dangling_model("default-chat", None, Some("openrouter/model-a"), repair),
+            Some("openrouter/model-a".into())
+        );
+        assert_eq!(
+            repair_dangling_model("default-chat", None, Some("openrouter/model-a"), |_| true),
             Some("openrouter/model-a".into())
         );
         assert_eq!(
