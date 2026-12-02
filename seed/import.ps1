@@ -86,6 +86,19 @@ $healthUriBuilder.Path = '/health'
 $healthUriBuilder.Query = ''
 $healthUriBuilder.Fragment = ''
 $healthUrl = $healthUriBuilder.Uri.AbsoluteUri
+# SurrealDB's CLI `import` operation uses the HTTP `/import` endpoint. Phoenix
+# storage clients use ws(s):// for RPC, but passing that scheme to `surreal
+# import` selects an RPC path that cannot run imports against SurrealKV.
+$importUriBuilder = [UriBuilder]$endpointUri
+$importUriBuilder.Scheme = switch ($endpointUri.Scheme) {
+  'ws' { 'http' }
+  'wss' { 'https' }
+  default { $endpointUri.Scheme }
+}
+$importUriBuilder.Path = ''
+$importUriBuilder.Query = ''
+$importUriBuilder.Fragment = ''
+$importEndpoint = $importUriBuilder.Uri.AbsoluteUri.TrimEnd('/')
 $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
 $retryDelayMs = 250
 $isReady = $false
@@ -146,11 +159,13 @@ $pass = (Get-Content -LiteralPath $PassFile -Raw).Trim()
 Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
   Write-Host "Importing $($_.Name)"
   $sourceText = Get-Content -LiteralPath $_.FullName -Raw
-  $resolvedText = $sourceText.Replace("'local-user'", "'$localOwner'").Replace("'__legacy__'", "'$legacyOwner'")
+  # The CLI import endpoint requires OPTION IMPORT as the first statement.
+  # Seed files contain UPSERTs only, so suppressing live side effects is safe.
+  $resolvedText = "OPTION IMPORT;`n" + $sourceText.Replace("'local-user'", "'$localOwner'").Replace("'__legacy__'", "'$legacyOwner'")
   $tempSeed = Join-Path $env:TEMP "phoenix-seed-$($_.Name)"
   try {
     [System.IO.File]::WriteAllText($tempSeed, $resolvedText, [System.Text.UTF8Encoding]::new($false))
-    & $Cli import --endpoint $Endpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed
+    & $Cli import --endpoint $importEndpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed
     if ($LASTEXITCODE -ne 0) { throw "Failed to import $($_.Name)" }
   } finally {
     if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }

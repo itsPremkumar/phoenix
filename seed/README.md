@@ -25,8 +25,12 @@ the database contains.
 | `frontend-demo/demo-data.ts` | sample entities for the gated Overview preview |
 | `import.ps1` | applies every `.surql` in filename order to the running DB |
 
-Every statement is an `UPSERT` with a stable record id, so applying the files
-again is safe and operator edits to other records are preserved.
+Every statement is an `UPSERT` by its stable record id or natural key, so
+applying the files again is safe and operator edits to other records are
+preserved. Skills, prompts, projects, groups, group members, and company
+documents use the same natural keys as their storage repositories. This lets
+the seeds update records created by earlier Phoenix versions without
+colliding with generated record ids or writing to obsolete table layouts.
 
 ## Applying the seed
 
