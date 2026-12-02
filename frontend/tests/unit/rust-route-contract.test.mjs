@@ -17,6 +17,18 @@ test("current Rust source pins require the correct path, method, and composition
   assert.throws(() => assertRustRoutes([["GET", "/api/missing"]], fixture()), /missing GET/);
 });
 
+test("macro route groups count only when their builder is merged into the router", () => {
+  const mount = [
+    "macro_rules! merge_route_group { ($name:literal, $route_builder:expr) => {{",
+    "let routes = $route_builder; router = router.merge(routes); }}; }",
+    'merge_route_group!("example", example::router());',
+  ].join(" ");
+  assert.doesNotThrow(() => assertRustRoutes([["GET", "/api/example"]], fixture({ mount })));
+
+  const detached = mount.replace("router = router.merge(routes);", "let _detached = routes;");
+  assert.throws(() => assertRustRoutes([["GET", "/api/example"]], fixture({ mount: detached })), /does not compose/);
+});
+
 test("detached route declarations cannot earn a composed-route contract pass", () => {
   assert.throws(() => assertRustRoutes([["GET", "/api/example"]], fixture({ mount: "" })), /does not compose/);
 });

@@ -88,7 +88,16 @@ export function assertRustRoutes(required, { files, parityFiles, mounts, read = 
   for (const mount of mounts) {
     const root = mount.root === "parity" ? PARITY_SOURCE : API_SOURCE;
     const body = maskRust(routerBody(mount.file, mount.operation ?? "router", read, root)).replace(/\s+/g, "");
-    assert.ok(body.includes(`.merge(${mount.contribution})`),
+    const directMerge = body.includes(`.merge(${mount.contribution})`);
+    const routeGroupMacroStart = body.indexOf("macro_rules!merge_route_group");
+    const firstRouteGroupCall = body.indexOf("merge_route_group!(", routeGroupMacroStart);
+    const routeGroupMacro = routeGroupMacroStart >= 0 && firstRouteGroupCall >= 0
+      ? body.slice(routeGroupMacroStart, firstRouteGroupCall)
+      : "";
+    const macroFeedsRouter = routeGroupMacro.includes("router=router.merge(routes);");
+    const escapedContribution = mount.contribution.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const macroInvocation = new RegExp(`merge_route_group!\\([^,]*,${escapedContribution}\\);`).test(body);
+    assert.ok(directMerge || (macroFeedsRouter && macroInvocation),
       `${mount.file} does not compose ${mount.contribution}`);
   }
 }
