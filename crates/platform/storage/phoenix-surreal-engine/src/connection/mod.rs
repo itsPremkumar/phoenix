@@ -1374,8 +1374,18 @@ impl crate::StorageHealthRepository for SurrealEngine {
     }
 
     async fn health_check(&self) -> phoenix_core::Result<()> {
+        self.health_check_with_timeout(std::time::Duration::from_millis(
+            HEALTH_CHECK_TIMEOUT_MS,
+        ))
+        .await
+    }
+
+    async fn health_check_with_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> phoenix_core::Result<()> {
         match tokio::time::timeout(
-            std::time::Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS),
+            timeout,
             SurrealEngine::health_check(self),
         )
         .await
@@ -1385,7 +1395,7 @@ impl crate::StorageHealthRepository for SurrealEngine {
             }
             Err(elapsed) => Err(phoenix_core::PhoenixError::Storage(format!(
                 "database health check timed out after {}ms: {elapsed}",
-                HEALTH_CHECK_TIMEOUT_MS
+                timeout.as_millis()
             ))),
         }
     }

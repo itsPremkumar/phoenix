@@ -76,6 +76,19 @@ async fn augment_health_response(response: Response, suppressed: bool) -> Respon
 }
 
 pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let startup_started_at = std::time::Instant::now();
+    let mut startup_phase_started_at = startup_started_at;
+    macro_rules! startup_phase {
+        ($name:literal) => {{
+            tracing::info!(
+                phase = $name,
+                phase_ms = startup_phase_started_at.elapsed().as_millis() as u64,
+                total_ms = startup_started_at.elapsed().as_millis() as u64,
+                "Phoenix startup phase completed"
+            );
+            startup_phase_started_at = std::time::Instant::now();
+        }};
+    }
     // Some networking clients (Phoenix Link relays, surreal over ws, HTTP
     // clients) use rustls from background tasks. Select the process crypto
     // provider once up front so the first TLS connection cannot panic when
@@ -111,6 +124,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .filter(|path| !path.trim().is_empty())
         .map(std::path::PathBuf::from);
     let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
+    startup_phase!("SurrealDB sidecar startup");
     // Wave 2: build and watch the single runtime model-config handle before
     // the plugin host is composed. `load_handle()` uses the one loader in
     // `phoenix-config`; a missing/invalid config only sets `LoadStatus` and
@@ -144,11 +158,13 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+    startup_phase!("model config watcher setup");
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    startup_phase!("SurrealDB repositories opened");
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     // `unification` is already an Arc, and wire_surreal_adapters takes an
@@ -159,6 +175,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await;
+    startup_phase!("SurrealDB adapters wired");
     // Bundled skills are stored as ordinary skill_doc records in SurrealDB and
     // cached here at startup so the synchronous discovery call sites work.
     if let Ok(skill_docs) = store
@@ -179,6 +196,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(count, "loaded bundled skills from SurrealDB");
         }
     }
+    startup_phase!("bundled skills loaded");
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();
@@ -210,6 +228,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let recovered_task_leases = task_repository.recover_expired_task_leases().await?;
+    startup_phase!("startup recovery queries completed");
     if recovered_task_leases > 0 {
         tracing::warn!(
             count = recovered_task_leases,
@@ -217,6 +236,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let listener = tokio::net::TcpListener::bind(&address).await?;
+    startup_phase!("API listener bound");
     let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories_and_runs(
         usage_repository.clone(),
         store.repositories().ownership.clone(),
@@ -232,6 +252,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         )?,
         None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
     };
+    startup_phase!("model router built");
     let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
     if config.graph.enabled
         && config
@@ -504,6 +525,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(std::io::Error::other)?
     };
+    startup_phase!("Superagent composed");
     let superagent_plugin = superagent_composition.plugin.clone();
 
     host_plugins.push(Arc::new(phoenix_storage_surrealdb::continuity::ContinuityPlugin::new()));
@@ -694,6 +716,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         automation_service.clone(),
     ));
     host_plugins.push(automation_plugin);
+    startup_phase!("plugin declarations built");
     let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with_model_config(
         &config,
         store.clone(),
@@ -703,6 +726,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await
     .map_err(|error| error.to_string())?;
+    startup_phase!("plugin tooling composed");
     // Cross-tenant guard: this host serves one configured owner, so the
     // proactive engine must reject signals explicitly labeled for others.
     // Set after the plugin host is built, before any signal worker ticks.

@@ -2197,6 +2197,15 @@ impl crate::StorageHealthRepository for Store {
     async fn health_check(&self) -> phoenix_core::Result<()> {
         self.repositories.health.health_check().await
     }
+    async fn health_check_with_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .health
+            .health_check_with_timeout(timeout)
+            .await
+    }
 }
 
 #[async_trait::async_trait]

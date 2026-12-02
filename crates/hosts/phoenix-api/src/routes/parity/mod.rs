@@ -36,32 +36,51 @@ pub use phoenix_api_parity_ext::workflows_ext;
 use axum::Router;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .merge(agents_ext::router())
-        .merge(arena_ext::router())
-        .merge(apex_tail::router())
-        .merge(autonomy::router())
-        .merge(channels_ext::router())
-        .merge(company_ops::router())
-        .merge(completion::router())
-        .merge(evolution_ext::router())
-        .merge(free_router::router())
-        .merge(gateway_aliases::router())
-        .merge(goals_ext::router())
-        .merge(harness::router())
-        .merge(integrations::router())
-        .merge(intelligence::router())
-        .merge(mcp_ext::router())
-        .merge(missions_ext::router())
-        .merge(mods_ext::router())
-        .merge(office::router())
-        .merge(ops_tail::router())
-        .merge(peer_network::router())
-        .merge(projects::router())
-        .merge(scheduled::router())
-        .merge(surfaces::router())
-        .merge(workflows_ext::router())
-        .merge(tail::router())
+    use std::time::Instant;
+
+    let mut router = Router::new();
+    macro_rules! merge_route_group {
+        ($name:literal, $route_builder:expr) => {{
+            let started = Instant::now();
+            let routes = $route_builder;
+            let build_ms = started.elapsed().as_millis() as u64;
+            let started = Instant::now();
+            router = router.merge(routes);
+            tracing::info!(
+                route_group = $name,
+                build_ms,
+                merge_ms = started.elapsed().as_millis() as u64,
+                "assembled parity API route group"
+            );
+        }};
+    }
+
+    merge_route_group!("agents", agents_ext::router());
+    merge_route_group!("arena", arena_ext::router());
+    merge_route_group!("apex", apex_tail::router());
+    merge_route_group!("autonomy", autonomy::router());
+    merge_route_group!("channels", channels_ext::router());
+    merge_route_group!("company", company_ops::router());
+    merge_route_group!("completion", completion::router());
+    merge_route_group!("evolution", evolution_ext::router());
+    merge_route_group!("free", free_router::router());
+    merge_route_group!("gateway", gateway_aliases::router());
+    merge_route_group!("goals", goals_ext::router());
+    merge_route_group!("harness", harness::router());
+    merge_route_group!("integrations", integrations::router());
+    merge_route_group!("intelligence", intelligence::router());
+    merge_route_group!("mcp", mcp_ext::router());
+    merge_route_group!("missions", missions_ext::router());
+    merge_route_group!("mods", mods_ext::router());
+    merge_route_group!("office", office::router());
+    merge_route_group!("ops", ops_tail::router());
+    merge_route_group!("peer", peer_network::router());
+    merge_route_group!("projects", projects::router());
+    merge_route_group!("scheduled", scheduled::router());
+    merge_route_group!("surfaces", surfaces::router());
+    merge_route_group!("workflows", workflows_ext::router());
+    merge_route_group!("tail", tail::router());
+    router
 }
 
 

@@ -319,6 +319,7 @@ pub fn router_with_extras(
                     && status.state == phoenix_plugins::PluginState::Active
             })
     };
+    let memory_routes_started_at = std::time::Instant::now();
     let memory_routes = Router::new()
         .route("/api/memory", get(search_memory).post(create_memory))
         .route(
@@ -336,6 +337,10 @@ pub fn router_with_extras(
             memory_plugin_available,
             require_memory_plugin,
         ));
+    tracing::info!(
+        elapsed_ms = memory_routes_started_at.elapsed().as_millis() as u64,
+        "API startup phase: memory routes built"
+    );
     let auth_middleware = {
         let static_token = api_token.as_ref().map(|token| token.expose().to_string());
         let middleware_auth = auth_for_middleware.clone();
@@ -376,6 +381,7 @@ pub fn router_with_extras(
             }
         })
     };
+    let api_routes_started_at = std::time::Instant::now();
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/health", get(health))
@@ -556,6 +562,10 @@ pub fn router_with_extras(
         .merge(memory_routes)
         .merge(workforce::router())
         .layer(auth_middleware.clone());
+    tracing::info!(
+        elapsed_ms = api_routes_started_at.elapsed().as_millis() as u64,
+        "API startup phase: route groups merged"
+    );
     let frontend_dir = frontend_directory();
     let frontend_path = std::path::Path::new(&frontend_dir);
     let app = if frontend_path.join("index.html").exists() {
@@ -565,6 +575,7 @@ pub fn router_with_extras(
         // may not exist. Serve an explicit diagnostic instead.
         frontend::attach_missing(app, frontend_path)
     };
+    tracing::info!("API startup phase: frontend fallback attached");
     // FE-13: the shell is attached after the auth layer, so its fallback is
     // NOT wrapped by it. Without this guard an unknown `/api/*` path would be
     // answered with an anonymous 404 and leak nothing about the auth boundary
@@ -597,6 +608,86 @@ pub fn router_with_extras(
         )
     });
     let app = app.layer(middleware::from_fn(security_headers));
+    tracing::info!("API startup phase: middleware layered");
+    let agent_runner_started_at = std::time::Instant::now();
+    let runner = AgentRunner::new(store.clone(), config.clone(), model_router.clone(), tools.clone());
+    let runner = if extras.memory_service.is_none() && memory_plugin_available {
+        match extras.memory_repository.clone() {
+            Some(repository) => runner.with_memory_repository(repository),
+            None => runner,
+        }
+    } else {
+        runner
+    };
+    let runner = match extras.conversation_repository.clone() {
+        Some(repository) => runner.with_conversation_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.cross_session_repository.clone() {
+        Some(repository) => runner.with_cross_session_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.context_window_repository.clone() {
+        Some(repository) => runner.with_context_window_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.run_repository.clone() {
+        Some(repository) => runner.with_run_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.routing_repository.clone() {
+        Some(repository) => runner.with_routing_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.bot_repository.clone() {
+        Some(repository) => runner.with_bot_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.task_repository.clone() {
+        Some(repository) => runner.with_task_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.goal_repository.clone() {
+        Some(repository) => runner.with_goal_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.tool_ledger_repository.clone() {
+        Some(repository) => runner.with_tool_ledger_repository(repository),
+        None => runner,
+    };
+    let runner = runner.with_approval_repository(approval_repository.clone());
+    let runner = match extras.estop_repository.clone() {
+        Some(repository) => runner.with_estop_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.audit_repository.clone() {
+        Some(repository) => runner.with_audit_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.scorecard_repository.clone() {
+        Some(repository) => runner.with_scorecard_repository(repository),
+        None => runner,
+    };
+    let runner = match extras.letta.clone() {
+        Some(service) => runner.with_letta(service),
+        None => runner,
+    };
+    if let (Some(conversations), Some(runs)) = (
+        extras.conversation_repository.clone(),
+        extras.run_repository.clone(),
+    ) {
+        if let Some(service) = tools.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
+        {
+            service.set_notification_runtime(std::sync::Arc::new(
+                routes::mcp_tasks::McpTaskAgentNotifier::new(runner.clone(), conversations, runs),
+            ));
+        }
+    }
+    tracing::info!(
+        elapsed_ms = agent_runner_started_at.elapsed().as_millis() as u64,
+        "API startup phase: agent runner built"
+    );
+    let state_build_started_at = std::time::Instant::now();
     let app_state = AppState {
         store: store.clone(),
         background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
@@ -614,88 +705,7 @@ pub fn router_with_extras(
         capability_ledger: extras.capability_ledger.clone(),
         config: config.clone(),
         autopilot: extras.autopilot,
-        agent: {
-            let runner =
-                AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
-            let runner = if extras.memory_service.is_none() && memory_plugin_available {
-                match extras.memory_repository.clone() {
-                    Some(repository) => runner.with_memory_repository(repository),
-                    None => runner,
-                }
-            } else {
-                runner
-            };
-            let runner = match extras.conversation_repository.clone() {
-                Some(repository) => runner.with_conversation_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.cross_session_repository.clone() {
-                Some(repository) => runner.with_cross_session_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.context_window_repository.clone() {
-                Some(repository) => runner.with_context_window_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.run_repository.clone() {
-                Some(repository) => runner.with_run_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.routing_repository.clone() {
-                Some(repository) => runner.with_routing_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.bot_repository.clone() {
-                Some(repository) => runner.with_bot_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.task_repository.clone() {
-                Some(repository) => runner.with_task_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.goal_repository.clone() {
-                Some(repository) => runner.with_goal_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.tool_ledger_repository.clone() {
-                Some(repository) => runner.with_tool_ledger_repository(repository),
-                None => runner,
-            };
-            let runner = runner.with_approval_repository(approval_repository.clone());
-            let runner = match extras.estop_repository.clone() {
-                Some(repository) => runner.with_estop_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.audit_repository.clone() {
-                Some(repository) => runner.with_audit_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.scorecard_repository.clone() {
-                Some(repository) => runner.with_scorecard_repository(repository),
-                None => runner,
-            };
-            let runner = match extras.letta.clone() {
-                Some(service) => runner.with_letta(service),
-                None => runner,
-            };
-            if let (Some(conversations), Some(runs)) = (
-                extras.conversation_repository.clone(),
-                extras.run_repository.clone(),
-            ) {
-                if let Some(service) =
-                    tools.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
-                {
-                    service.set_notification_runtime(std::sync::Arc::new(
-                        routes::mcp_tasks::McpTaskAgentNotifier::new(
-                            runner.clone(),
-                            conversations,
-                            runs,
-                        ),
-                    ));
-                }
-            }
-            runner
-        },
+        agent: runner,
         tools,
         voice_tickets,
         vitals_sampler: std::sync::Arc::new(
@@ -775,11 +785,24 @@ pub fn router_with_extras(
         graph: extras.graph,
         workflow_executor: extras.workflow_executor.clone(),
     };
+    tracing::info!(
+        elapsed_ms = state_build_started_at.elapsed().as_millis() as u64,
+        "API startup phase: application state constructed"
+    );
     // `from_fn` middlewares cannot extract `State<T>`; publish the resolved
     // state as a request extension so route-layer RBAC guards can read it.
-    let app = app
-        .with_state(app_state.clone())
-        .layer(axum::Extension(app_state.clone()));
+    let state_attach_started_at = std::time::Instant::now();
+    let app = app.with_state(app_state.clone());
+    tracing::info!(
+        elapsed_ms = state_attach_started_at.elapsed().as_millis() as u64,
+        "API startup phase: application state cloned into router"
+    );
+    let app = app.layer(axum::Extension(app_state.clone()));
+    tracing::info!(
+        elapsed_ms = state_attach_started_at.elapsed().as_millis() as u64,
+        "API startup phase: application state attached"
+    );
+    tracing::info!("API startup phase: application state attached");
     routes::parity::peer_discovery::start_responder(app_state.clone());
     routes::parity::peer_discovery::start_mdns(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
@@ -792,6 +815,7 @@ pub fn router_with_extras(
         });
     }
 
+    let plugin_routes_started_at = std::time::Instant::now();
     let app = plugin_routes.into_iter().fold(app, |app, contribution| {
         let surface = contribution
             .router
@@ -802,6 +826,10 @@ pub fn router_with_extras(
     let app = self_authed_routes
         .into_iter()
         .fold(app, |app, contribution| app.merge(contribution.router));
+    tracing::info!(
+        elapsed_ms = plugin_routes_started_at.elapsed().as_millis() as u64,
+        "API startup phase: plugin routes merged"
+    );
     app.layer(cors)
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
@@ -3835,7 +3863,7 @@ fn default_worker_lease() -> u64 {
 }
 
 async fn claim_worker_task(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Json(input): Json<WorkerClaimRequest>,
 ) -> Response {
@@ -3874,7 +3902,7 @@ async fn claim_worker_task(
 }
 
 async fn renew_worker_lease(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Path(raw_task_id): Path<String>,
     Json(input): Json<WorkerLeaseRenewRequest>,
@@ -3931,7 +3959,7 @@ struct WorkerTaskResultRequest {
 }
 
 async fn complete_worker_task(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Path(raw_task_id): Path<String>,
     Json(input): Json<WorkerTaskResultRequest>,
@@ -3979,7 +4007,7 @@ struct WorkerTaskFailureRequest {
 }
 
 async fn fail_worker_task(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Path(raw_task_id): Path<String>,
     Json(input): Json<WorkerTaskFailureRequest>,
@@ -4024,7 +4052,7 @@ struct WorkerCancellationQuery {
 }
 
 async fn worker_cancellation_status(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Path(raw_task_id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<WorkerCancellationQuery>,
@@ -4057,7 +4085,7 @@ async fn worker_cancellation_status(
 }
 
 async fn acknowledge_worker_cancellation(
-    state: ScopedAppState,
+    ScopedAppState(state): ScopedAppState,
     principal: Principal,
     Path(raw_task_id): Path<String>,
     Json(query): Json<WorkerCancellationQuery>,

@@ -40,7 +40,9 @@ use phoenix_memory::MemoryService;
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
 pub use phoenix_security::identity::Principal;
-use phoenix_storage_surrealdb::{Store, TaskRoute, TaskRouteCondition, TaskRow};
+use phoenix_storage_surrealdb::{
+    StorageHealthRepository, Store, TaskRoute, TaskRouteCondition, TaskRow,
+};
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -274,9 +276,12 @@ impl AppState {
     }
 
     pub async fn database_health(&self) -> phoenix_core::Result<()> {
+        let timeout = std::time::Duration::from_secs(
+            self.config.service.health_check_timeout_seconds.max(1),
+        );
         match self.health_repository.as_ref() {
-            Some(repository) => repository.health_check().await,
-            None => self.store.health_check().await,
+            Some(repository) => repository.health_check_with_timeout(timeout).await,
+            None => self.store.health_check_with_timeout(timeout).await,
         }
     }
 
