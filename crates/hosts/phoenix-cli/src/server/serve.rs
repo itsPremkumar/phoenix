@@ -30,6 +30,48 @@ fn configured_auto_review(config: &Config) -> phoenix_orchestrator::AutoReviewCo
     }
 }
 
+/// Resolve optional evolution model overrides against the same canonical
+/// catalog as the main agent. A stale legacy pointer must not prevent the
+/// entire server from starting; use the already validated configured default
+/// and keep the fallback visible in diagnostics.
+fn resolve_evolution_models(
+    evolution: &mut phoenix_evolution::EvolutionConfig,
+    configured_models: &[String],
+    default_model: &str,
+) -> Result<(), String> {
+    let is_configured = |model: &str| configured_models.iter().any(|id| id == model);
+    if !is_configured(default_model) {
+        return Err(format!(
+            "the configured default model `{default_model}` is missing from the model catalog"
+        ));
+    }
+
+    for (role, model, inherits_eval) in [
+        ("eval", &mut evolution.eval_model, false),
+        ("optimizer", &mut evolution.optimizer_model, true),
+        ("judge", &mut evolution.judge_model, true),
+    ] {
+        if inherits_eval && model.trim().is_empty() {
+            continue;
+        }
+        if is_configured(model) {
+            continue;
+        }
+
+        tracing::warn!(
+            role,
+            requested_model = %model,
+            fallback_model = default_model,
+            "evolution model is empty or unavailable; using the configured default"
+        );
+        *model = default_model.to_owned();
+    }
+
+    evolution
+        .validate_model_ids(configured_models)
+        .map_err(|error| error.to_string())
+}
+
 async fn health_signal_layer(
     State(engine): State<Option<Arc<phoenix_orchestrator::goal_engine::GoalEngine>>>,
     request: axum::extract::Request,
@@ -561,7 +603,20 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // AUTO-16: bind a real service to the plugin-namespaced evolution router.
     // Without it the plugin intentionally answers generations/summary with 501
     // rather than inventing zero counts.
-    let evolution_config = phoenix_evolution::EvolutionConfig::from(&config.evolution);
+    let mut evolution_config = phoenix_evolution::EvolutionConfig::from(&config.evolution);
+    let configured_model_ids = config
+        .models
+        .iter()
+        .map(|model| model.id.clone())
+        .collect::<Vec<_>>();
+    let default_model_id = config
+        .default_model_id()
+        .ok_or("no configured default model is available for the evolution plugin")?;
+    resolve_evolution_models(
+        &mut evolution_config,
+        &configured_model_ids,
+        default_model_id,
+    )?;
     tracing::info!(
         default_model = ?config.default_model_id(),
         eval_model = %evolution_config.eval_model,
@@ -3229,6 +3284,37 @@ mod auto_review_wiring_tests {
         let mut invalid = Config::default();
         invalid.orchestrator.auto_review_max_attempts = 11;
         assert!(configured_auto_review(&invalid).validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod evolution_model_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn stale_evolution_model_uses_the_configured_default() {
+        let configured = vec!["provider/model-a".to_owned()];
+        let mut evolution = phoenix_evolution::EvolutionConfig {
+            eval_model: "default-chat".into(),
+            ..Default::default()
+        };
+
+        resolve_evolution_models(&mut evolution, &configured, "provider/model-a")
+            .expect("configured default resolves stale optional model setting");
+
+        assert_eq!(evolution.eval_model, "provider/model-a");
+        assert_eq!(evolution.optimizer_model(), "provider/model-a");
+        assert_eq!(evolution.judge_model(), "provider/model-a");
+    }
+
+    #[test]
+    fn unavailable_default_is_reported_instead_of_inventing_a_model_id() {
+        let mut evolution = phoenix_evolution::EvolutionConfig::default();
+
+        let error = resolve_evolution_models(&mut evolution, &[], "provider/model-a")
+            .expect_err("an absent default must not be fabricated");
+
+        assert!(error.contains("missing from the model catalog"));
     }
 }
 
