@@ -178,7 +178,7 @@ mod tests {
     const OVERRIDE_TOML: &str = r#"
 [defaults]
 peer_agent_turn_limit = 12
-service_startup_grace_seconds = 99
+service_startup_grace_seconds = 120
 harness_split = "custom"
 harness_modes = ["agg", "deep"]
 python_enabled = false
@@ -237,7 +237,7 @@ memory_retrieval_limit = 9
         );
         assert_eq!(
             lookup::<u64>(&values, "defaults.service_startup_grace_seconds"),
-            Some(99)
+            Some(120)
         );
         assert_eq!(
             lookup::<u32>(&values, "defaults.autonomy_tick_seconds"),

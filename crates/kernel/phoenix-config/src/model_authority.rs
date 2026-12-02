@@ -62,6 +62,34 @@ fn wire_to_kind(protocol: WireProtocol) -> phoenix_core::ProviderKind {
     }
 }
 
+fn repair_dangling_model(
+    current: &str,
+    preferred: Option<&str>,
+    default_model: Option<&str>,
+    is_configured: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if is_configured(current) {
+        return None;
+    }
+
+    preferred
+        .filter(|model| is_configured(model))
+        .or_else(|| default_model.filter(|model| is_configured(model)))
+        .map(str::to_owned)
+}
+
+fn effective_repair_default<'a>(
+    operator_default: Option<&'a str>,
+    legacy_default: Option<&'a str>,
+    operator_is_real: bool,
+) -> Option<&'a str> {
+    if operator_is_real {
+        operator_default.or(legacy_default)
+    } else {
+        legacy_default.or(operator_default)
+    }
+}
+
 /// Bridges the authority into `config`. Called from every `Config::load`
 /// path after parsing and before validation.
 pub(crate) fn apply_authority(config: &mut Config) {
@@ -112,7 +140,7 @@ pub(crate) fn apply_authority(config: &mut Config) {
         }
     }
 
-    match (operator_default, operator_is_real) {
+    match (operator_default.clone(), operator_is_real) {
         (Some(canonical), true) => {
             let overriding = config.default_model.as_deref().is_some_and(|current| {
                 config.resolve_model_id(current).as_deref() != Some(canonical.as_str())
@@ -223,8 +251,12 @@ pub(crate) fn apply_authority(config: &mut Config) {
             model: entry.upstream_name.clone(),
             display_name: entry.display_name.clone(),
             aliases,
-            context_window: u32::try_from(entry.context_window).ok(),
-            max_output_tokens: u32::try_from(entry.max_output_tokens).ok(),
+            context_window: (entry.context_window > 0)
+                .then(|| u32::try_from(entry.context_window).ok())
+                .flatten(),
+            max_output_tokens: (entry.max_output_tokens > 0)
+                .then(|| u32::try_from(entry.max_output_tokens).ok())
+                .flatten(),
             capabilities: None,
             supports_thinking: false,
             when_thinking_enabled: None,
@@ -237,32 +269,55 @@ pub(crate) fn apply_authority(config: &mut Config) {
     }
 
     // ---- dangling eval/judge repair ----------------------------------------
-    if let Some(profile) = active {
-        for (slot, value) in [
-            (&profile.eval_model, &mut config.evolution.eval_model),
-            (&profile.judge_model, &mut config.evolution.judge_model),
-            (&profile.judge_model, &mut config.harness.judge_model),
-        ] {
-            let Some(operator_choice) = slot.as_deref().map(str::trim).filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let Some(operator_canonical) = catalog.resolve_alias(operator_choice) else {
-                continue;
-            };
-            let dangling = !value.is_empty()
-                && !config
-                    .models
-                    .iter()
-                    .any(|legacy| legacy.id == *value || legacy.aliases.iter().any(|a| a == value));
-            if dangling {
-                tracing::warn!(
-                    from = %value,
-                    to = %operator_canonical,
-                    "a legacy eval/judge pointer does not resolve; repaired from the operator profile"
-                );
-                *value = operator_canonical.to_owned();
-            }
+    // Keep specialized operator eval/judge choices when they resolve. Legacy
+    // placeholders or stale IDs fall back to the effective configured default
+    // so optional subsystems cannot prevent the main agent from starting.
+    let legacy_default_model = config
+        .default_model
+        .as_deref()
+        .and_then(|model| config.resolve_model_id(model));
+    // A real operator profile is authoritative for the effective default.
+    // The legacy file can still contain an obsolete placeholder (for example
+    // `default-chat`) and must not poison eval/judge repair after the operator
+    // default has already been resolved and installed above.
+    let default_model = effective_repair_default(
+        operator_default.as_deref(),
+        legacy_default_model.as_deref(),
+        operator_is_real,
+    );
+    let configured_models: BTreeSet<String> = config
+        .models
+        .iter()
+        .flat_map(|model| {
+            std::iter::once(model.id.as_str()).chain(model.aliases.iter().map(String::as_str))
+        })
+        .map(str::to_owned)
+        .collect();
+    let (eval_slot, judge_slot) = active
+        .map(|profile| (profile.eval_model.as_deref(), profile.judge_model.as_deref()))
+        .unwrap_or((None, None));
+
+    for (slot, value) in [
+        (eval_slot, &mut config.evolution.eval_model),
+        (judge_slot, &mut config.evolution.judge_model),
+        (judge_slot, &mut config.harness.judge_model),
+    ] {
+        let preferred = slot
+            .map(str::trim)
+            .filter(|choice| !choice.is_empty())
+            .and_then(|choice| catalog.resolve_alias(choice));
+        if let Some(repaired) = repair_dangling_model(
+            value,
+            preferred,
+            default_model,
+            |model| configured_models.contains(model),
+        ) {
+            tracing::warn!(
+                from = %value,
+                to = %repaired,
+                "a legacy eval/judge pointer does not resolve; repaired from configured model policy"
+            );
+            *value = repaired;
         }
     }
 }
@@ -306,5 +361,55 @@ mod tests {
             wire_to_kind(WireProtocol::Ollama),
             phoenix_core::ProviderKind::Ollama
         ));
+    }
+
+    #[test]
+    fn dangling_eval_and_judge_models_fall_back_to_the_configured_default() {
+        let configured = BTreeSet::from(["openrouter/model-a".to_string()]);
+        let repair = |model: &str| configured.contains(model);
+
+        assert_eq!(
+            repair_dangling_model("default-chat", None, Some("openrouter/model-a"), repair),
+            Some("openrouter/model-a".into())
+        );
+        assert_eq!(
+            repair_dangling_model(
+                "missing-model",
+                Some("openrouter/model-a"),
+                Some("openrouter/model-b"),
+                repair
+            ),
+            Some("openrouter/model-a".into())
+        );
+        assert_eq!(
+            repair_dangling_model(
+                "openrouter/model-a",
+                Some("openrouter/model-b"),
+                Some("openrouter/model-b"),
+                repair
+            ),
+            None
+        );
+        assert_eq!(
+            repair_dangling_model("missing-model", None, None, repair),
+            None
+        );
+    }
+
+    #[test]
+    fn real_operator_default_takes_precedence_over_a_stale_legacy_default() {
+        assert_eq!(
+            effective_repair_default(Some("openrouter/model-a"), Some("default-chat"), true,),
+            Some("openrouter/model-a")
+        );
+        // Bundled templates do not override an explicit legacy policy.
+        assert_eq!(
+            effective_repair_default(
+                Some("openrouter/model-a"),
+                Some("openrouter/model-b"),
+                false,
+            ),
+            Some("openrouter/model-b")
+        );
     }
 }

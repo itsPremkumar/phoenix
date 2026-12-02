@@ -24,7 +24,7 @@ service_enabled = true
 service_scope = "system"
 
 # u64
-service_store_startup_seconds = 30
+service_store_startup_seconds = 120
 
 # u64
 service_store_check_interval_seconds = 15
@@ -56,8 +56,9 @@ service_health_timeout_seconds = 5
 # u32
 service_health_failure_threshold = 3
 
-# u64
-service_startup_grace_seconds = 30
+# u64 — allow the complete API router and plugin graph to finish before the
+# supervisor begins counting failed health probes on a cold Windows startup.
+service_startup_grace_seconds = 120
 
 # u64
 service_shutdown_grace_seconds = 30

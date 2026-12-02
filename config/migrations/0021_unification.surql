@@ -130,7 +130,9 @@
     DEFINE FIELD IF NOT EXISTS kind       ON TABLE unification_audit TYPE string;
     DEFINE FIELD IF NOT EXISTS target_id  ON TABLE unification_audit TYPE string;
     DEFINE FIELD IF NOT EXISTS event_name ON TABLE unification_audit TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE unification_audit TYPE string;
+    -- Older audit rows may predate owner scoping; preserve them as unowned
+    -- instead of rejecting the entire schema migration when type is tightened.
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE unification_audit TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS at         ON TABLE unification_audit TYPE datetime DEFAULT time::now();
     DEFINE INDEX IF NOT EXISTS unification_audit_at_idx ON TABLE unification_audit FIELDS kind, at;
     DEFINE INDEX IF NOT EXISTS unification_audit_owner_at_idx ON TABLE unification_audit FIELDS owner_id, at;

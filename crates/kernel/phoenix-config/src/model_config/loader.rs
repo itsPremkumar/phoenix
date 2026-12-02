@@ -310,6 +310,32 @@ mod tests {
         assert_eq!(loaded.stamp.sha256, sha256_hex(&loaded.bytes));
     }
 
+    #[test]
+    fn typed_parser_accepts_tracked_models_authority_capability_mappings() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/models.toml");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let models: ModelsConfig = toml::from_str(&text)
+            .unwrap_or_else(|error| panic!("typed parser rejected {}: {error}", path.display()));
+
+        assert_eq!(models.schema_version, 1);
+        assert_eq!(models.models.len(), 8_874);
+        let first = models.models.first().expect("tracked model catalog is non-empty");
+        assert_eq!(
+            first.capabilities.text_input,
+            phoenix_model_config::schema::CapabilityLevel::Supported
+        );
+        assert_eq!(
+            first.capabilities.tool_calling,
+            phoenix_model_config::schema::CapabilityLevel::Supported
+        );
+        let issues = phoenix_model_config::validate::validate_models(&models);
+        assert!(
+            issues.is_empty(),
+            "tracked model authority must pass the typed model validator: {issues:?}"
+        );
+    }
+
     /// The cap must leave documented headroom over both on-disk authorities
     /// named in audit 01, not merely equal the larger one.
     #[test]

@@ -23,6 +23,8 @@ pub(crate) struct StoreServer {
     args: Vec<String>,
     password: Option<PasswordSource>,
     health_url: String,
+    startup_timeout: Duration,
+    check_interval: Duration,
     launcher: PathBuf,
     /// Handoff marker for the supervisor's orphan reaper. The sidecar writes
     /// its PID here on spawn and removes it on graceful shutdown (SL-12).
@@ -61,6 +63,8 @@ impl StoreServer {
             args,
             password,
             health_url: format!("http://{}/health", store.bind.trim()),
+            startup_timeout: Duration::from_secs(store.startup_seconds),
+            check_interval: Duration::from_secs(store.check_interval_seconds),
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
             pid_marker: paths
                 .service_dir
@@ -184,7 +188,21 @@ impl StoreServer {
         self.clear_stale_sidecar_marker();
         self.write_launcher()?;
         crate::server::service::run_tool("schtasks", &["/Run", "/TN", STORE_TASK])?;
-        Ok(false)
+        let deadline = tokio::time::Instant::now() + self.startup_timeout;
+        loop {
+            if self.is_healthy().await {
+                return Ok(false);
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                anyhow::bail!(
+                    "SurrealDB did not become healthy at {} within {} seconds",
+                    self.health_url,
+                    self.startup_timeout.as_secs()
+                );
+            }
+            tokio::time::sleep(self.check_interval.min(deadline - now)).await;
+        }
     }
 
     pub(crate) fn remove_task(&self) -> Result<()> {
@@ -289,6 +307,18 @@ mod tests {
     }
 
     #[test]
+    fn store_startup_and_probe_intervals_follow_configuration() {
+        let mut config = config_with_store("");
+        config.service.store.startup_seconds = 120;
+        config.service.store.check_interval_seconds = 7;
+        let store = StoreServer::from_config(&config, Path::new("."))
+            .expect("the store builds")
+            .expect("the store exists");
+        assert_eq!(store.startup_timeout, Duration::from_secs(120));
+        assert_eq!(store.check_interval, Duration::from_secs(7));
+    }
+
+    #[test]
     fn a_stale_sidecar_marker_is_cleared_but_a_live_one_is_kept() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let store = StoreServer {
@@ -296,6 +326,8 @@ mod tests {
             args: Vec::new(),
             password: None,
             health_url: String::new(),
+            startup_timeout: Duration::from_secs(30),
+            check_interval: Duration::from_secs(1),
             launcher: dir.path().join("store.cmd"),
             pid_marker: dir.path().join("sidecar.pid"),
         };

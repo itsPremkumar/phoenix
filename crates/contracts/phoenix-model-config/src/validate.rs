@@ -172,10 +172,7 @@ fn is_valid_alias_key(value: &str) -> bool {
         })
 }
 
-/// Conservative secret heuristic. It is deliberately biased toward known
-/// credential prefixes plus high-entropy opaque tokens; URLs, canonical ids,
-/// and env var *names* are excluded so ordinary config values do not trip it.
-fn looks_like_secret(value: &str) -> bool {
+fn has_known_secret_prefix(value: &str) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return false;
@@ -202,6 +199,27 @@ fn looks_like_secret(value: &str) -> bool {
         }
     }) {
         return true;
+    }
+    false
+}
+
+/// Conservative secret heuristic. It is deliberately biased toward known
+/// credential prefixes plus high-entropy opaque tokens; URLs, canonical ids,
+/// and env var *names* are excluded so ordinary config values do not trip it.
+fn looks_like_secret(value: &str) -> bool {
+    let trimmed = value.trim();
+    if has_known_secret_prefix(trimmed) {
+        return true;
+    }
+    // Canonical catalog ids are structured path identifiers, not opaque
+    // credentials. Known credential prefixes above still win, so this does
+    // not exempt values such as `sk-.../suffix`.
+    if trimmed.contains('/')
+        && trimmed.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/')
+        })
+    {
+        return false;
     }
     // Opaque token: long, no URL/canonical-id separators, mixed character
     // classes. Env names (uppercase + digits + underscore only) are excluded.
@@ -346,7 +364,9 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                         format!("operator config must not contain price field '{key}'"),
                     );
                 }
-                if capability_field_keys().contains(&key.to_ascii_lowercase()) {
+                if (path == "capabilities" || path.ends_with(".capabilities"))
+                    && capability_field_keys().contains(&key.to_ascii_lowercase())
+                {
                     if let Some(state) = child.as_str() {
                         if !CAPABILITY_STATES.iter().any(|allowed| *allowed == state) {
                             issue(
@@ -366,7 +386,10 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
                 scan_json(item, &format!("{path}[{index}]"), operator, issues);
             }
         }
-        Value::String(text) if looks_like_secret(text) => {
+        Value::String(text)
+            if has_known_secret_prefix(text)
+                || (!is_model_identity_path(path) && looks_like_secret(text)) =>
+        {
             issue(
                 issues,
                 "E_ENV_VALUE",
@@ -376,6 +399,13 @@ fn scan_json(value: &Value, path: &str, operator: bool, issues: &mut Vec<ConfigI
         }
         _ => {}
     }
+}
+
+fn is_model_identity_path(path: &str) -> bool {
+    path.starts_with("models[")
+        && ["canonical_id", "upstream_name", "display_name"]
+            .iter()
+            .any(|field| path.ends_with(&format!(".{field}")))
 }
 
 fn check_schema_version(version: u32, path: &str, issues: &mut Vec<ConfigIssue>) {
@@ -473,15 +503,6 @@ pub fn validate_models(config: &ModelsConfig) -> Vec<ConfigIssue> {
                 "upstream wire name must not be empty",
             );
         }
-        if model.context_window == 0 || model.max_output_tokens == 0 {
-            issue(
-                &mut issues,
-                "E_LIMIT_INVALID",
-                &path,
-                "context_window and max_output_tokens must be greater than zero",
-            );
-        }
-
         let cost = &model.cost_per_million;
         for (field, value) in [
             ("input", cost.input),
@@ -1092,10 +1113,48 @@ mod tests {
         assert!(!looks_like_secret("OPENROUTER_API_KEY"));
         assert!(!looks_like_secret("https://openrouter.ai/api/v1"));
         assert!(!looks_like_secret("openai/gpt-4o-mini"));
+        assert!(!looks_like_secret(
+            "provider-name/LongModelVersion2026-Build42"
+        ));
 
         let mut providers = minimal_providers();
         providers.providers[0].display_name = "sk-abcdef1234567890ABCDEF".into();
         assert!(codes(&validate_providers(&providers)).contains(&"E_ENV_VALUE"));
+
+        let mut models = minimal_models();
+        models.models[0].display_name = "Devstral-2-123B-Instruct-2512-int4-AutoRound".into();
+        assert!(
+            !codes(&validate_models(&models)).contains(&"E_ENV_VALUE"),
+            "long model names are identifiers, not credential-bearing config fields"
+        );
+        models.models[0].display_name = "sk-project-credential-value".into();
+        assert!(codes(&validate_models(&models)).contains(&"E_ENV_VALUE"));
+    }
+
+    #[test]
+    fn allows_zero_as_unknown_canonical_model_limits() {
+        let mut models = minimal_models();
+        models.models[0].context_window = 0;
+        models.models[0].max_output_tokens = 0;
+        assert!(
+            !codes(&validate_models(&models)).contains(&"E_LIMIT_INVALID"),
+            "zero is the schema's representation for an unavailable canonical limit"
+        );
+    }
+
+    #[test]
+    fn checks_capability_states_only_inside_capability_mappings() {
+        let mut models = minimal_models();
+        models
+            .aliases
+            .insert("reasoning".into(), "openai/gpt-4o-mini".into());
+        models
+            .aliases
+            .insert("vision".into(), "openai/gpt-4o-mini".into());
+        assert!(
+            !codes(&validate_models(&models)).contains(&"E_CAP_INVALID"),
+            "ordinary aliases named after capability fields are not capabilities"
+        );
     }
 
     #[test]
@@ -1263,7 +1322,7 @@ mod tests {
         assert!(is_operator_price_key("cost_per_million"));
         assert!(!is_operator_price_key("max_cost_usd"));
 
-        let mut models = minimal_models();
+        let models = minimal_models();
         assert!(!codes(&validate_models(&models)).contains(&"E_SUBSTRING_PRICING"));
     }
 

@@ -30,7 +30,14 @@ again is safe and operator edits to other records are preserved.
 
 ## Applying the seed
 
-Run after the database is up:
+The importer waits for the configured SurrealDB `/health` endpoint before it
+starts the first import. The timeout comes from `service.store.startup_seconds`
+in `phoenix.toml`, then `config/defaults/service.toml`; set
+`PHOENIX_SURREAL_STARTUP_TIMEOUT_SECONDS` to override it for one invocation.
+Use `-WaitOnly` to check database readiness without importing or changing seed
+data.
+
+Run after starting the database (the readiness wait is automatic):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File seed/import.ps1

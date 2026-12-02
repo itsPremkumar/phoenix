@@ -1004,6 +1004,16 @@ mod tests {
     }
 
     #[test]
+    fn unification_audit_owner_remains_optional_for_legacy_rows() {
+        let unification = statements_for_version(21);
+        assert!(unification.iter().any(|statement| {
+            statement.contains(
+                "DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE unification_audit TYPE option<string>",
+            )
+        }));
+    }
+
+    #[test]
     fn migration_statement_groups_are_not_empty() {
         for (index, statement) in migration_statements().iter().enumerate() {
             assert!(

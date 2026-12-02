@@ -857,7 +857,7 @@ fn default_service_store_bind() -> String {
 }
 
 fn default_service_store_startup_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_store_startup_seconds", 30)
+    crate::defaults::configured("defaults.service_store_startup_seconds", 120)
 }
 
 fn default_service_store_check_interval_seconds() -> u64 {
@@ -901,7 +901,7 @@ fn default_service_health_failure_threshold() -> u32 {
 }
 
 fn default_service_startup_grace_seconds() -> u64 {
-    crate::defaults::configured("defaults.service_startup_grace_seconds", 30)
+    crate::defaults::configured("defaults.service_startup_grace_seconds", 120)
 }
 
 fn default_service_shutdown_grace_seconds() -> u64 {
@@ -1098,13 +1098,13 @@ impl ServiceConfig {
                     message: "must name the address the datastore server binds to".into(),
                 });
             }
-            if self.store.startup_seconds > 600 {
+            if !(1..=600).contains(&self.store.startup_seconds) {
                 errors.push(ValidationError {
                     path: "service.store.startup_seconds".into(),
-                    message: "must be between 0 and 600 seconds".into(),
+                    message: "must be between 1 and 600 seconds".into(),
                 });
             }
-            if self.store.check_interval_seconds > 3_600 {
+            if !(1..=3_600).contains(&self.store.check_interval_seconds) {
                 errors.push(ValidationError {
                     path: "service.store.check_interval_seconds".into(),
                     message: "must be between 1 and 3600 seconds".into(),

@@ -6,7 +6,9 @@ param(
   [string]$Database = "phoenix",
   [string]$User = "root",
   [string]$Cli = "",
-  [string]$PassFile = ""
+  [string]$PassFile = "",
+  [int]$StartupTimeoutSeconds = 0,
+  [switch]$WaitOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,8 +37,84 @@ foreach ($ownerId in @($localOwner, $legacyOwner)) {
 $seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
 
-# Resolve operator-specific locations at runtime rather than baking in one
-# machine's paths. Explicit parameters and environment overrides win.
+# Seeds are unconditional UPSERTs. Re-applying them on every launcher start
+# overwrites operator edits to bundled skills/prompts (S-17). Import once per
+# datastore; operators can force a re-import explicitly.
+$seedStateDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' } else { Join-Path $HOME '.config/phoenix' }
+$seedMarker = Join-Path $seedStateDir 'seed-import.done'
+if ((Test-Path -LiteralPath $seedMarker) -and -not $env:PHOENIX_SEED_FORCE -and -not $WaitOnly) {
+  Write-Host "Seeds already imported ($seedMarker); set PHOENIX_SEED_FORCE=1 to re-apply."
+  exit 0
+}
+
+# A scheduled launcher can start SurrealDB well before it finishes opening a
+# large SurrealKV store. Do not race the first import against a guessed sleep;
+# wait for the configured endpoint's health check instead.
+if ($StartupTimeoutSeconds -le 0 -and $env:PHOENIX_SURREAL_STARTUP_TIMEOUT_SECONDS) {
+  $parsedTimeout = 0
+  if (-not [int]::TryParse($env:PHOENIX_SURREAL_STARTUP_TIMEOUT_SECONDS, [ref]$parsedTimeout)) {
+    throw "PHOENIX_SURREAL_STARTUP_TIMEOUT_SECONDS must be an integer."
+  }
+  $StartupTimeoutSeconds = $parsedTimeout
+}
+if ($StartupTimeoutSeconds -le 0) {
+  $configPath = if ($env:PHOENIX_CONFIG) { $env:PHOENIX_CONFIG } else { Join-Path $script:RepoRoot 'phoenix.toml' }
+  if (Test-Path -LiteralPath $configPath) {
+    $configText = Get-Content -LiteralPath $configPath -Raw
+    $storeSection = [regex]::Match($configText, '(?ms)^\[service\.store\]\s*(.*?)(?=^\[|\z)')
+    if ($storeSection.Success) {
+      $timeoutMatch = [regex]::Match($storeSection.Groups[1].Value, '(?m)^\s*startup_seconds\s*=\s*(\d+)\s*(?:#.*)?$')
+      if ($timeoutMatch.Success) { $StartupTimeoutSeconds = [int]$timeoutMatch.Groups[1].Value }
+    }
+  }
+}
+if ($StartupTimeoutSeconds -le 0) {
+  $defaultsPath = Join-Path $script:RepoRoot 'config/defaults/service.toml'
+  $defaultsText = Get-Content -LiteralPath $defaultsPath -Raw
+  $timeoutMatch = [regex]::Match($defaultsText, '(?m)^service_store_startup_seconds\s*=\s*(\d+)\s*(?:#.*)?$')
+  if (-not $timeoutMatch.Success) { throw "service-store startup timeout is missing from $defaultsPath." }
+  $StartupTimeoutSeconds = [int]$timeoutMatch.Groups[1].Value
+}
+if ($StartupTimeoutSeconds -lt 1 -or $StartupTimeoutSeconds -gt 600) {
+  throw "SurrealDB startup timeout must be between 1 and 600 seconds; received $StartupTimeoutSeconds."
+}
+
+$endpointUri = [Uri]$Endpoint
+$healthUriBuilder = [UriBuilder]$endpointUri
+$healthUriBuilder.Scheme = if ($endpointUri.Scheme -eq 'wss') { 'https' } else { 'http' }
+$healthUriBuilder.Path = '/health'
+$healthUriBuilder.Query = ''
+$healthUriBuilder.Fragment = ''
+$healthUrl = $healthUriBuilder.Uri.AbsoluteUri
+$deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
+$retryDelayMs = 250
+$isReady = $false
+while ([DateTime]::UtcNow -lt $deadline) {
+  try {
+    $remainingSeconds = [Math]::Max(1, [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds))
+    $requestTimeout = [Math]::Min(3, $remainingSeconds)
+    $health = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec $requestTimeout -ErrorAction Stop
+    if ($health.StatusCode -ge 200 -and $health.StatusCode -lt 300) {
+      $isReady = $true
+      break
+    }
+  } catch {
+    # The database is not healthy yet. The bounded loop below reports timeout.
+  }
+  $remainingMilliseconds = [int][Math]::Max(1, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+  Start-Sleep -Milliseconds ([Math]::Min($retryDelayMs, $remainingMilliseconds))
+  $retryDelayMs = [Math]::Min(2000, [int]($retryDelayMs * 1.5))
+}
+if (-not $isReady) {
+  throw "SurrealDB health endpoint $healthUrl did not become ready within $StartupTimeoutSeconds seconds; no seed files were imported."
+}
+if ($WaitOnly) {
+  Write-Host "SurrealDB health check passed at $healthUrl."
+  exit 0
+}
+
+# Resolve operator-specific locations only when imports are actually needed.
+# Explicit parameters and environment overrides win over the discovered paths.
 if ([string]::IsNullOrWhiteSpace($PassFile)) {
   if ($env:APPDATA) {
     $PassFile = Join-Path $env:APPDATA "phoenix\store.pass"
@@ -44,7 +122,6 @@ if ([string]::IsNullOrWhiteSpace($PassFile)) {
     $PassFile = Join-Path $HOME ".config\phoenix\store.pass"
   }
 }
-
 if ([string]::IsNullOrWhiteSpace($Cli)) {
   if ($env:SURREAL_CLI) {
     $Cli = $env:SURREAL_CLI
@@ -58,21 +135,13 @@ if ([string]::IsNullOrWhiteSpace($Cli)) {
         Select-Object -First 1
       if ($found) { $Cli = $found }
     }
-    if (-not $Cli) { $Cli = "surreal" }  # fall back to a binary on PATH
+    if (-not $Cli) { $Cli = "surreal" }
   }
 }
-
-$pass = (Get-Content $PassFile -Raw).Trim()
-
-# Seeds are unconditional UPSERTs. Re-applying them on every launcher start
-# overwrites operator edits to bundled skills/prompts (S-17). Import once per
-# datastore; operators can force a re-import explicitly.
-$seedStateDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' } else { Join-Path $HOME '.config/phoenix' }
-$seedMarker = Join-Path $seedStateDir 'seed-import.done'
-if ((Test-Path -LiteralPath $seedMarker) -and -not $env:PHOENIX_SEED_FORCE) {
-  Write-Host "Seeds already imported ($seedMarker); set PHOENIX_SEED_FORCE=1 to re-apply."
-  exit 0
+if ([string]::IsNullOrWhiteSpace($PassFile) -or -not (Test-Path -LiteralPath $PassFile)) {
+  throw "SurrealDB credentials file was not found at $PassFile."
 }
+$pass = (Get-Content -LiteralPath $PassFile -Raw).Trim()
 
 Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
   Write-Host "Importing $($_.Name)"

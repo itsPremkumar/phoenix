@@ -540,6 +540,13 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Without it the plugin intentionally answers generations/summary with 501
     // rather than inventing zero counts.
     let evolution_config = phoenix_evolution::EvolutionConfig::from(&config.evolution);
+    tracing::info!(
+        default_model = ?config.default_model_id(),
+        eval_model = %evolution_config.eval_model,
+        judge_model = %evolution_config.judge_model,
+        optimizer_model = %evolution_config.optimizer_model,
+        "resolved model policy for the evolution plugin"
+    );
     evolution_config
         .validate()
         .map_err(|error| format!("evolution configuration is invalid: {error}"))?;
@@ -1502,6 +1509,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         })
     };
     tracing::info!("startup checkpoint 5b: control plane supervisor spawned");
+    let router_started_at = std::time::Instant::now();
     tracing::info!("startup checkpoint 6: building router");
     let router = phoenix_api::router_with_extras(
         store.clone(),
@@ -1524,7 +1532,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let router = router.merge(setup::model_config_plugin::canonical_router(
         model_config_handle.clone(),
     ));
-    tracing::info!("startup checkpoint 7: router built");
+    tracing::info!(
+        elapsed_ms = router_started_at.elapsed().as_millis() as u64,
+        "startup checkpoint 7: router built"
+    );
     // Phoenix Link: announce the agent's profile so peers can find it by
     // handle without a manual command. One-shot and non-blocking — relay
     // latency must never delay startup; a failure still leaves the agent

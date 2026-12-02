@@ -748,7 +748,10 @@ async fn start() -> Result<i32> {
     let (spec, registration) = registration_for(&config, system, program.clone())?;
     write_task_launcher(&spec)?;
     if let Some(store) = store_server(&config)? {
-        let _ = store.ensure_running().await;
+        store
+            .ensure_running()
+            .await
+            .context("the datastore did not become healthy before service startup")?;
     }
     if let Err(error) = activate(&registration, true) {
         if !system {

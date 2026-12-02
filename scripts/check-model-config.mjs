@@ -464,8 +464,16 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
           `${model.canonical_id}.provider must be its canonical prefix (${prefix})`,
         );
       }
-      for (const capability of model.capabilities ?? []) {
-        for (const [name, state] of Object.entries(capability)) {
+      for (const field of ["context_window", "max_output_tokens"]) {
+        if (!Number.isSafeInteger(model[field]) || model[field] < 0) {
+          add("E_SCHEMA", PATHS.models, `${model.canonical_id}.${field} must be a non-negative integer`);
+        }
+      }
+      const capabilities = model.capabilities ?? {};
+      if (typeof capabilities !== "object" || capabilities === null || Array.isArray(capabilities)) {
+        add("E_SCHEMA", PATHS.models, `${model.canonical_id}.capabilities must be a mapping`);
+      } else {
+        for (const [name, state] of Object.entries(capabilities)) {
           if (!CAPABILITY_STATE.has(state)) {
             add("E_CAP_OVER_CAP", PATHS.models, `${model.canonical_id}.${name} has invalid state ${state}`);
           }
