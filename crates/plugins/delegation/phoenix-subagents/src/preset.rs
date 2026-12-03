@@ -51,7 +51,7 @@ impl SubagentPresetSpec {
 
 impl Named for SubagentPresetSpec {
     fn name(&self) -> &str {
-        &self.id
+        &self.name
     }
 }
 

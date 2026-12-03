@@ -282,12 +282,7 @@ mod tests {
         let endpoint = settings
             .endpoint_with(Some("ws://other.example:9600"))
             .expect("explicit url");
-        assert_eq!(
-            endpoint,
-            SurrealEndpoint::Remote {
-                url: "ws://surreal.example:9500".into()
-            }
-        );
+        assert_eq!(endpoint.as_url(), "ws://surreal.example:9500");
     }
 
     #[test]
@@ -296,12 +291,7 @@ mod tests {
         let endpoint = settings
             .endpoint_with(Some("ws://surreal.example:9500"))
             .expect("configured endpoint");
-        assert_eq!(
-            endpoint,
-            SurrealEndpoint::Remote {
-                url: "ws://surreal.example:9500".into()
-            }
-        );
+        assert_eq!(endpoint.as_url(), "ws://surreal.example:9500");
     }
 
     #[test]

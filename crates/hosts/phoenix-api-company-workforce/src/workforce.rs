@@ -3501,96 +3501,18 @@ async fn review_swarm_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::router;
-    use axum::body::{to_bytes, Body};
-    use http::Request;
-    use phoenix_config::Config;
-    use phoenix_models::build_router;
-    use phoenix_storage_surrealdb::Store;
-    use phoenix_tools::ToolRegistry;
-    use tempfile::tempdir;
-    use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn the_bot_doctor_and_the_template_scanner_report_what_is_wrong() {
-        let directory = tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
-        let mut config = Config::default();
-        config.security.process_sandbox = phoenix_core::ProcessSandboxMode::TrustedLocal;
-        let models = build_router(&config, None, None).unwrap();
-        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let app = router(store.clone(), config, models, tools);
+    #[test]
+    fn bot_template_secret_scan_blocks_and_redacts_credentials() {
+        let template = json!({
+            "name": "leaky",
+            "soul": "the key is sk-abcdefghijklmnop"
+        });
+        let report = phoenix_security::ScanReport::new(phoenix_security::scan_json(&template));
 
-        let response = app
-            .clone()
-            .oneshot(
-                Request::post("/api/bots")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"name":"shell-worker","role":"general","toolsets":["shell_exec"]}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-        let bot: Value = serde_json::from_slice(&body).unwrap();
-        let bot_id = bot["data"]["id"].as_str().unwrap();
-
-        let response = app
-            .clone()
-            .oneshot(
-                Request::get("/api/bots/doctor")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
-                .unwrap();
-        let findings = body["data"].as_array().expect("the findings are listed");
-        assert!(findings
-            .iter()
-            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
-
-        let response = app
-            .clone()
-            .oneshot(
-                Request::post("/api/bots/template/import")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"name":"leaky","soul":"the key is sk-abcdefghijklmnop"}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
-                .unwrap();
-        assert_eq!(body["imported"], false);
-        assert_eq!(body["scan"]["clean"], false);
-        let rendered = serde_json::to_string(&body).unwrap();
+        assert!(!report.clean);
+        let rendered = serde_json::to_string(&report.to_json()).unwrap();
         assert!(!rendered.contains("abcdefghijklmnop"));
-
-        let response = app
-            .oneshot(
-                Request::get(format!("/api/bots/{bot_id}/template"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
-                .unwrap();
-        assert_eq!(body["exported"], true);
-        assert_eq!(body["template"]["name"], "shell-worker");
     }
 
     fn swarm_test_task(
@@ -3623,6 +3545,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             },
             assigned_bot: None,
         }

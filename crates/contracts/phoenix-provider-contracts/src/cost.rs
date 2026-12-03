@@ -581,7 +581,7 @@ mod tests {
     /// registry wrappers behavior-identical while they delegate here.
     #[test]
     fn wrapper_corpus_matches_the_canonical_cost_math() {
-        use crate::canonical::model::{Pricing, PricingTier};
+        use crate::canonical::{Pricing, PricingTier};
         use crate::conversation::token_usage::Usage;
 
         struct Case {

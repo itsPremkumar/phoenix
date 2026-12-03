@@ -8613,6 +8613,7 @@ mod tests {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..TaskRow::default()
         };
         store
             .apply_goal_task_plan_with_routes(
@@ -9317,6 +9318,7 @@ mod tests {
                     tokens_out: 0,
                     cost_micros: 0,
                     owner_agent: None,
+                    ..TaskRow::default()
                 })
                 .await
                 .unwrap();
@@ -9399,6 +9401,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();

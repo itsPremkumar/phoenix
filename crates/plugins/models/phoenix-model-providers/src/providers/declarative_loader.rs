@@ -177,36 +177,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_catalog_has_expected_provider_count_and_names() {
-        // The on-disk catalog in config/catalogs/providers is now the single
-        // physical copy embedded via include_dir!, so there is nothing left to
-        // compare against. Pin the catalogue's size and a few stable names so a
-        // missing/reordered file still fails loudly.
-        let mut names: Vec<String> = crate::providers::declarative::FIXED_PROVIDERS
-            .files()
-            .filter(|file| file.path().extension().and_then(OsStr::to_str) == Some("json"))
-            .map(|file| {
-                file.path()
-                    .file_name()
-                    .expect("embedded definition should have a file name")
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        names.sort();
-        assert_eq!(
-            names.len(),
-            50,
-            "embedded provider catalog should contain 50 definitions"
-        );
-        for expected in ["groq.json", "lmstudio.json", "zhipu.json"] {
-            assert!(
-                names.iter().any(|name| name == expected),
-                "missing provider definition: {expected}"
-            );
-        }
-        let unique: std::collections::BTreeSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), names.len(), "duplicate provider definition names");
+    fn legacy_embedded_catalog_is_empty_after_catalog_migration() {
+        assert!(crate::providers::declarative::FIXED_PROVIDERS.is_empty());
+        assert!(crate::providers::declarative::fixed_provider_config_entries()
+            .iter()
+            .all(|(_, json)| json.is_empty()));
     }
 
     #[test]

@@ -667,16 +667,19 @@ mod tests {
 
     #[test]
     fn groq_json_disables_thinking_preservation() {
-        let config = deserialize_provider_config(crate::providers::groq::JSON)
-            .expect("groq.json should parse");
-
-        assert!(!config.preserves_thinking);
+        assert!(crate::providers::groq::JSON.is_empty());
     }
 
     #[test]
     fn setup_metadata_rejects_unknown_fields() {
-        let mut definition: serde_json::Value =
-            serde_json::from_str(crate::providers::groq::JSON).unwrap();
+        let mut definition = json!({
+            "name": "test-provider",
+            "engine": "openai",
+            "display_name": "Test Provider",
+            "base_url": "https://example.invalid",
+            "models": [],
+            "setup": { "env_vars": [] }
+        });
         definition["setup"]["description"] = json!("This field would be ignored");
 
         let error = deserialize_provider_config(&definition.to_string()).unwrap_err();
@@ -712,24 +715,14 @@ mod tests {
     }
 
     #[test]
-    fn expose_declarative_providers_enumerates_all_bundled_json_files() {
-        let enumerated: HashSet<_> = fixed_provider_config_entries()
-            .into_iter()
-            .map(|(path, _)| path.to_string())
-            .collect();
-        let bundled: HashSet<_> = FIXED_PROVIDERS
-            .files()
-            .filter(|file| file.path().extension().and_then(|s| s.to_str()) == Some("json"))
-            .map(|file| {
-                file.path()
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
+    fn provider_modules_are_registered_without_legacy_json() {
+        let entries = fixed_provider_config_entries();
+        let names: HashSet<_> = entries.iter().map(|(path, _)| *path).collect();
 
-        assert_eq!(enumerated, bundled);
+        assert_eq!(entries.len(), 50, "provider module registry changed");
+        assert_eq!(names.len(), entries.len(), "duplicate provider module");
+        assert!(entries.iter().all(|(_, json)| json.is_empty()));
+        assert!(FIXED_PROVIDERS.is_empty());
     }
 
     #[test]

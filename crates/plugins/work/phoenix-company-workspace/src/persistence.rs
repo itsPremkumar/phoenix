@@ -496,7 +496,8 @@ mod tests {
     #[tokio::test]
     async fn a_permanent_write_conflict_is_an_error_not_a_panic() {
         let store = Arc::new(AlwaysConflict::default());
-        let error = put_with_retry(&store, "key", "value")
+        let store_dyn: Arc<dyn SnapshotStore> = store.clone();
+        let error = put_with_retry(&store_dyn, "key", "value")
             .await
             .expect_err("a permanent conflict must surface as an error");
         assert!(error.contains("Transaction write conflict"));

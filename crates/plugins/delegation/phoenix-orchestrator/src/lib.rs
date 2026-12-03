@@ -1858,6 +1858,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -1940,6 +1941,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2026,6 +2028,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2159,6 +2162,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2253,6 +2257,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2336,6 +2341,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2432,6 +2438,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2460,6 +2467,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();
@@ -2609,6 +2617,7 @@ mod tests {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..TaskRow::default()
         };
         let prerequisite = TaskId::new();
         let dependent = TaskId::new();
@@ -2746,6 +2755,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..TaskRow::default()
             })
             .await
             .unwrap();

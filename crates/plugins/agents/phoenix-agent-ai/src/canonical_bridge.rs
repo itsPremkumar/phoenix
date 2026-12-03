@@ -465,6 +465,7 @@ mod tests {
     use super::*;
     use crate::event_stream::AssistantMessageEventExt as _;
     use crate::types::UsageCost;
+    use phoenix_provider_contracts::events::AssistantMessageEventExt as _;
     use serde_json::json;
 
     fn message(usage: Usage) -> AssistantMessage {
@@ -476,8 +477,8 @@ mod tests {
                     rest: Map::new(),
                 }),
                 AssistantContent::ToolCall(ToolCall::new(
-                    "call-1".into(),
-                    "search".into(),
+                    "call-1",
+                    "search",
                     json!({"q": "x"}).as_object().cloned().unwrap(),
                 )),
             ],
@@ -509,8 +510,8 @@ mod tests {
         };
         let base = message(reported);
         let tool_call = ToolCall::new(
-            "call-1".into(),
-            "search".into(),
+            "call-1",
+            "search",
             json!({"q": "x"}).as_object().cloned().unwrap(),
         );
         let events = [
@@ -588,7 +589,7 @@ mod tests {
         let unreported = Usage::zero();
         let canonical = usage_to_canonical(&unreported);
         assert!(!canonical.was_reported());
-        assert_eq!(usage_from_canonical(&canonical).usage_reported, false);
+        assert!(!usage_from_canonical(&canonical).usage_reported);
 
         let explicit_zero = usage_to_canonical(&Usage {
             cost: UsageCost::default(),
@@ -605,6 +606,7 @@ mod tests {
             input: 100,
             output: 20,
             cache_read: 30,
+            cache_write: 0,
             total_tokens: 150,
             cost: UsageCost::default(),
             usage_reported: true,

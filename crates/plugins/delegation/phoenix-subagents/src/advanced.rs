@@ -2883,7 +2883,7 @@ pub struct Scenario {
 
 impl crate::registry::Named for Scenario {
     fn name(&self) -> &str {
-        &self.id
+        &self.name
     }
 }
 

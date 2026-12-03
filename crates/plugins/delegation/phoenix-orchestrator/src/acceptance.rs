@@ -1044,6 +1044,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: Some("worker".into()),
+                ..TaskRow::default()
             },
             lease_expires_at: "2099-01-01T00:00:00Z".into(),
         }

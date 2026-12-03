@@ -225,7 +225,9 @@ mod tests {
         let mut writer = RotatingWriter::open(log.clone()).expect("open");
         writer.write_all(b"0123456789").expect("write");
         writer.flush().expect("flush");
-        writer.write_all(&"y".repeat(64)).expect("write past the cap");
+        writer
+            .write_all("y".repeat(64).as_bytes())
+            .expect("write past the cap");
         writer.flush().expect("flush");
         writer.write_all(b"z").expect("a write after the cap rotates");
         writer.flush().expect("flush");

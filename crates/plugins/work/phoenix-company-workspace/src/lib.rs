@@ -4161,8 +4161,7 @@ mod tests {
             .unwrap()
             .get_card(&created.id)
             .await
-            .unwrap()
-            .expect("the card exists in the canonical store");
+            .unwrap();
         assert_eq!(persisted.id, created.id);
     }
 

@@ -24,5 +24,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+phoenix-config.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

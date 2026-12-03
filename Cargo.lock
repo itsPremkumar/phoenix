@@ -6700,6 +6700,7 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "url",
 ]
@@ -8308,6 +8309,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "phoenix-browser",
+ "phoenix-config",
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugin-sdk",
