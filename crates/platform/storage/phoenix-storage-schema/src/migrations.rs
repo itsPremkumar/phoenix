@@ -101,6 +101,8 @@ pub const REBASELINE_ENV: &str = "PHOENIX_MIGRATION_REBASELINE";
 /// the new checksums cannot be transcribed incorrectly.
 pub const REBASELINE_MIGRATION_VERSION: u32 = 25;
 pub const REBASELINE_MIGRATION_NAME: &str = "0025_checksum_rebaseline";
+const OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM: &str =
+    "4a945c8e7bd5f4df71cd9fd808c271bbcfbe08d0b81928e73ebc83f604604bff";
 
 /// Explicit opt-ins for the W2 consolidation/dual-write window. The two legacy
 /// flags require the exact value `1`; anything else (including unset) leaves
@@ -419,6 +421,10 @@ fn legacy_token_checksum(version: u32, content: &str, current_checksum: &str) ->
     let (_, pinned) = LEGACY_TOKEN_CHECKSUMS
         .iter()
         .find(|(pinned_version, _)| *pinned_version == version)?;
+    if version == 21 {
+        return (current_checksum == OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM)
+            .then(|| (*pinned).to_string());
+    }
     if !content.contains(OWNER_TOKEN) && !content.contains(LEGACY_OWNER_TOKEN) {
         return None;
     }
@@ -888,7 +894,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 217 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 218 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition) plus one server-permissions
     /// group. The generated re-baseline adds eight narrow
@@ -899,7 +905,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 217);
+        assert_eq!(migration_statements().len(), 218);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1120,6 +1126,7 @@ mod tests {
                     .expect("embedded migration has source content")
             };
             let expected_source = match &migration.legacy_checksum {
+                Some(_) if migration.version == 21 => content.to_string(),
                 Some(legacy) => {
                     let restored = replace_once(
                         content,
