@@ -235,12 +235,22 @@ impl EvolutionConfig {
 
 impl From<&phoenix_config::EvolutionSettings> for EvolutionConfig {
     fn from(settings: &phoenix_config::EvolutionSettings) -> Self {
+        // Old Phoenix profiles used `default-chat` as a placeholder here.
+        // It is a conversation id, not a model catalog id. Empty role models
+        // intentionally inherit the active model policy at the host boundary.
+        let configured_model = |model: &str| {
+            if model.trim() == "default-chat" {
+                String::new()
+            } else {
+                model.to_owned()
+            }
+        };
         Self {
             iterations: settings.iterations,
             population_size: settings.population_size,
-            optimizer_model: settings.optimizer_model.clone(),
-            eval_model: settings.eval_model.clone(),
-            judge_model: settings.judge_model.clone(),
+            optimizer_model: configured_model(&settings.optimizer_model),
+            eval_model: configured_model(&settings.eval_model),
+            judge_model: configured_model(&settings.judge_model),
             max_skill_size: settings.max_skill_size,
             max_tool_desc_size: settings.max_tool_desc_size,
             max_param_desc_size: 200,

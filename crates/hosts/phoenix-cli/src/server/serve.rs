@@ -51,6 +51,19 @@ fn resolve_evolution_models(
         ("optimizer", &mut evolution.optimizer_model, true),
         ("judge", &mut evolution.judge_model, true),
     ] {
+        // The retired `default-chat` placeholder appeared in older profiles
+        // as an eval model and was then inherited by optimizer/judge. Resolve
+        // that legacy sentinel to the configured model before validating ids.
+        if model.trim() == "default-chat" {
+            tracing::warn!(
+                role,
+                requested_model = %model,
+                fallback_model = default_model,
+                "legacy evolution model placeholder resolved to the configured default"
+            );
+            *model = default_model.to_owned();
+            continue;
+        }
         if inherits_eval && model.trim().is_empty() {
             continue;
         }
@@ -204,8 +217,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
-    let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await?;
     startup_phase!("SurrealDB repositories opened");
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
@@ -223,7 +239,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(skill_docs) = store
         .repositories()
         .unification
-        .list_skill_docs(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE, Some("bundled"), 200)
+        .list_skill_docs(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            Some("bundled"),
+            200,
+        )
         .await
     {
         let docs = skill_docs
@@ -506,16 +526,17 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // state, backed by the operator_pref table so months of feedback survive
     // restarts. "local-user" is the default operator owner in this install.
     let proactive_state_unification = store.repositories().unification.clone();
-    let proactive_state_store: phoenix_proactive::StateStore = Arc::new(move |key: &str, value: serde_json::Value| {
-        let repo = proactive_state_unification.clone();
-        let key = key.to_string();
-        Box::pin(async move {
-            repo.upsert_operator_pref(phoenix_config::local_owner_scope(), &key, value)
-                .await
-                .map(|_| ())
-                .map_err(|error| anyhow::anyhow!(error.to_string()))
-        })
-    });
+    let proactive_state_store: phoenix_proactive::StateStore =
+        Arc::new(move |key: &str, value: serde_json::Value| {
+            let repo = proactive_state_unification.clone();
+            let key = key.to_string();
+            Box::pin(async move {
+                repo.upsert_operator_pref(phoenix_config::local_owner_scope(), &key, value)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| anyhow::anyhow!(error.to_string()))
+            })
+        });
     let proactive_state_unification_load = store.repositories().unification.clone();
     let proactive_state_loader: phoenix_proactive::StateLoader = Arc::new(move |key: &str| {
         let repo = proactive_state_unification_load.clone();
@@ -570,8 +591,12 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     startup_phase!("Superagent composed");
     let superagent_plugin = superagent_composition.plugin.clone();
 
-    host_plugins.push(Arc::new(phoenix_storage_surrealdb::continuity::ContinuityPlugin::new()));
-    host_plugins.push(Arc::new(phoenix_utils::concurrency::ConcurrencyPlugin::new()));
+    host_plugins.push(Arc::new(
+        phoenix_storage_surrealdb::continuity::ContinuityPlugin::new(),
+    ));
+    host_plugins.push(Arc::new(
+        phoenix_utils::concurrency::ConcurrencyPlugin::new(),
+    ));
     host_plugins.push(proactive_plugin.clone());
     host_plugins.push(superagent_plugin.clone());
     {
@@ -595,7 +620,9 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ));
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
     host_plugins.push(company_plugin);
-    host_plugins.push(Arc::new(phoenix_graph_engine::codeintel::CodeIntelPlugin::new()));
+    host_plugins.push(Arc::new(
+        phoenix_graph_engine::codeintel::CodeIntelPlugin::new(),
+    ));
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
     host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
@@ -688,9 +715,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get(phoenix_memory::letta::LettaPlugin::ID)
             .is_none_or(|activation| activation.enabled);
         if config.letta.enabled && letta_plugin_enabled {
-            if let Some(service) =
-                phoenix_memory::letta::service_from_shared_db(&config, repositories.engine.db().clone())
-                    .await?
+            if let Some(service) = phoenix_memory::letta::service_from_shared_db(
+                &config,
+                repositories.engine.db().clone(),
+            )
+            .await?
             {
                 host_plugins.push(Arc::new(phoenix_memory::letta::LettaPlugin::new(service)));
             }
@@ -710,9 +739,9 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 config.memory.type_retrieval_enabled.clone(),
             )?
             .with_embedder(Some(phoenix_memory::embedder_for(&config)));
-            host_plugins.extend(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
-                cognition,
-            )?);
+            host_plugins.extend(
+                phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(cognition)?,
+            );
         }
     }
     let durable_plugin = if config
@@ -752,30 +781,30 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 == phoenix_memory::cognition_engine::CognitionPlugin::ID
         })
     {
-        let service = phoenix_memory::cognition_engine::service_from_config(&config, "local", "default")
-            .await?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "memory.cognition.enabled is true but no cognition service was configured"
-                )
-            })?;
-        host_plugins.extend(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
-            service,
-        )?);
+        let service =
+            phoenix_memory::cognition_engine::service_from_config(&config, "local", "default")
+                .await?
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "memory.cognition.enabled is true but no cognition service was configured"
+                    )
+                })?;
+        host_plugins
+            .extend(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(service)?);
     }
     let automation_service = Arc::new(
         phoenix_scheduler::automations::AutomationService::new(repos.automations())
             .with_preflight(phoenix_scheduler::automations::local_endpoints(&config)),
     );
-    let automation_plugin = Arc::new(phoenix_scheduler::automations::plugin::AutomationPlugin::new(
-        automation_service.clone(),
-    ));
+    let automation_plugin = Arc::new(
+        phoenix_scheduler::automations::plugin::AutomationPlugin::new(automation_service.clone()),
+    );
     host_plugins.push(automation_plugin);
     startup_phase!("plugin declarations built");
     let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with_model_config(
         &config,
         store.clone(),
-         false,
+        false,
         host_plugins,
         model_config_handle.clone(),
     )
@@ -950,8 +979,9 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None
     } else {
         Some(
-            (*plugin_host
-                .service::<phoenix_memory::letta::LettaService>(phoenix_memory::letta::LettaPlugin::SERVICE)?)
+            (*plugin_host.service::<phoenix_memory::letta::LettaService>(
+                phoenix_memory::letta::LettaPlugin::SERVICE,
+            )?)
             .clone(),
         )
     };
@@ -974,24 +1004,28 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let task_lease_recovery_worker = if config.database.engine == DatabaseEngine::Surreal {
         let repository = task_repository.clone();
         let shutdown = cancellation.clone();
-        Some(spawn_supervised("task-lease-recovery", shutdown.clone(), move || {
-            let repository = repository.clone();
-            let shutdown = shutdown.clone();
-            Box::pin(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(15));
-                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tokio::select! {
-                        _ = shutdown.cancelled() => break,
-                        _ = interval.tick() => match repository.recover_expired_task_leases().await {
-                            Ok(count) if count > 0 => tracing::warn!(count, "reclaimed expired task leases"),
-                            Ok(_) => {},
-                            Err(error) => tracing::error!(%error, "could not reclaim expired task leases"),
+        Some(spawn_supervised(
+            "task-lease-recovery",
+            shutdown.clone(),
+            move || {
+                let repository = repository.clone();
+                let shutdown = shutdown.clone();
+                Box::pin(async move {
+                    let mut interval = tokio::time::interval(Duration::from_secs(15));
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tokio::select! {
+                            _ = shutdown.cancelled() => break,
+                            _ = interval.tick() => match repository.recover_expired_task_leases().await {
+                                Ok(count) if count > 0 => tracing::warn!(count, "reclaimed expired task leases"),
+                                Ok(_) => {},
+                                Err(error) => tracing::error!(%error, "could not reclaim expired task leases"),
+                            }
                         }
                     }
-                }
-            })
-        }))
+                })
+            },
+        ))
     } else {
         None
     };
@@ -1628,20 +1662,23 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         });
         match link_key {
             Some(key) => {
-                let client = phoenix_link::PhoenixLinkClient::new(phoenix_link::PhoenixLinkConfig {
-                    enabled: true,
-                    relays: config.phoenix_link.relays.clone(),
-                    private_key: Some(key),
-                    name: config.phoenix_link.name.clone(),
-                    board_topic: config.phoenix_link.board_topic.clone(),
-                });
+                let client =
+                    phoenix_link::PhoenixLinkClient::new(phoenix_link::PhoenixLinkConfig {
+                        enabled: true,
+                        relays: config.phoenix_link.relays.clone(),
+                        private_key: Some(key),
+                        name: config.phoenix_link.name.clone(),
+                        board_topic: config.phoenix_link.board_topic.clone(),
+                    });
                 tokio::spawn(async move {
                     match client.announce().await {
                         Ok(value) => {
-                            let accepted =
-                                value.get("profile_relays_accepted").and_then(serde_json::Value::as_u64);
-                            let failed =
-                                value.get("profile_relays_failed").and_then(serde_json::Value::as_u64);
+                            let accepted = value
+                                .get("profile_relays_accepted")
+                                .and_then(serde_json::Value::as_u64);
+                            let failed = value
+                                .get("profile_relays_failed")
+                                .and_then(serde_json::Value::as_u64);
                             tracing::info!(
                                 accepted = accepted.unwrap_or(0),
                                 failed = failed.unwrap_or(0),
@@ -1946,12 +1983,14 @@ fn spawn_cron_scheduler(
             Duration::from_secs(3600)
         },
     };
-    let scheduler = std::sync::Arc::new(phoenix_orchestrator::scheduler::CronScheduler::with_repository(
-        store,
-        cron_repository,
-        std::sync::Arc::new(agent),
-        settings,
-    ));
+    let scheduler = std::sync::Arc::new(
+        phoenix_orchestrator::scheduler::CronScheduler::with_repository(
+            store,
+            cron_repository,
+            std::sync::Arc::new(agent),
+            settings,
+        ),
+    );
     Some(spawn_supervised(
         "cron-scheduler",
         shutdown.clone(),
@@ -2323,7 +2362,10 @@ fn spawn_proactive_ticket_worker(
                 });
                 let verifier = phoenix_bot::ticket_worker::DurableReceiptTicketReportVerifier::new(
                     phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-                    Arc::new(HostRunReceiptStore { runs, conversations }),
+                    Arc::new(HostRunReceiptStore {
+                        runs,
+                        conversations,
+                    }),
                 );
                 let worker = phoenix_bot::ticket_worker::TicketWorker::new(
                     kanban,
@@ -3236,10 +3278,7 @@ mod health_signal_tests {
         let value: serde_json::Value =
             serde_json::from_slice(&bytes).expect("health payload stays JSON");
         assert_eq!(value["status"], "ok");
-        assert_eq!(
-            value["autopilot_suppressed"],
-            serde_json::Value::Bool(true)
-        );
+        assert_eq!(value["autopilot_suppressed"], serde_json::Value::Bool(true));
     }
 
     #[tokio::test]
