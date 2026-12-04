@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Read tool versions from config/versions.json
         id: versions
         shell: pwsh
@@ -59,11 +61,11 @@ jobs:
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           rustup default $env:RUSTUP_TOOLCHAIN
-          rustup component add clippy
+          rustup component add clippy rustfmt
       - name: Install Rust verification tools
         uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest,cargo-deny
       - name: Native Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -75,6 +77,11 @@ jobs:
       - name: Check endpoint drift (no hardcoded topology ports)
         shell: pwsh
         run: ./scripts/check-endpoint-drift.ps1
+
+      - name: Validate Cargo workspace metadata
+        run: cargo metadata --locked --format-version 1 --no-deps
+      - name: Check dependency policy
+        run: cargo deny check
 
       - name: Plugin reachability — registered plugins must have consumers (blocking)
         # PA-14: byte-hash duplicate scans cannot see a registered plugin whose
@@ -121,6 +128,8 @@ jobs:
         run: cargo nextest run --profile ci --workspace --locked -j 1
       - name: Complete declared workspace documentation tests
         run: cargo test --workspace --doc --locked -j 1
+      - name: Build workspace API documentation
+        run: cargo doc --workspace --no-deps --locked -j 1
       - name: All frontend checks including the nested relay suite
         working-directory: frontend
         run: pnpm verify
@@ -155,6 +164,41 @@ jobs:
           tool: cargo-audit
       - name: Audit the locked dependency graph
         run: cargo audit
+
+  rust-format:
+    name: Rust formatting checks
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install the tested Rust toolchain and rustfmt
+        env:
+          RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          rustup default $env:RUSTUP_TOOLCHAIN
+          rustup component add rustfmt
+      - name: Enforce formatting for changed Rust files
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            ./scripts/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.pull_request.base.sha }}'
+          } elseif ('${{ github.event.before }}' -ne '' -and '${{ github.event.before }}' -ne '0000000000000000000000000000000000000000') {
+            ./scripts/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.before }}'
+          } else {
+            ./scripts/check-rust-format.ps1 -Changed
+          }
+      - name: Report legacy workspace formatting drift without changing files
+        shell: pwsh
+        run: |
+          ./scripts/check-rust-format.ps1 -All *> $env:TEMP\phoenix-rustfmt.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Workspace formatting needs follow-up; see the full diff below."
+            Get-Content $env:TEMP\phoenix-rustfmt.log
+            exit 0
+          }
 
   windows-package:
     name: Windows release package

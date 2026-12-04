@@ -19,6 +19,7 @@ required-features = ["verification-runtime"]
 
 [features]
 verification-runtime = []
+tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 # Feature-gated subsystems. Keep the toolkit defaults: source modules for
 # code-mode/computer/multimodal are not yet fully cfg-gated, so turning these
 # off breaks compilation. Lean-build work is tracked as PA-10.
@@ -29,6 +30,7 @@ multimodal = ["phoenix-host-composition/multimodal", "phoenix-tools/multimodal"]
 
 [dependencies]
 phoenix-host-composition = { workspace = true, default-features = false }
+console-subscriber = { workspace = true, optional = true }
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
 tracing-subscriber.workspace = true

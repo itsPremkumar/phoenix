@@ -880,6 +880,39 @@ fn init_tracing(cli: &cli::Cli) {
         Some(cli::Command::Service(_)) => {
             tracing_subscriber::fmt()
                 .with_env_filter(filter)
+    #[cfg(feature = "tokio-console")]
+    {
+        use tracing_subscriber::prelude::*;
+        let filter = filter
+            .add_directive("tokio=trace".parse().expect("static tracing directive"))
+            .expect("valid Tokio tracing directive")
+            .add_directive("runtime=trace".parse().expect("static tracing directive"))
+            .expect("valid runtime tracing directive");
+        let console_layer = console_subscriber::ConsoleLayer::builder()
+            .with_default_env()
+            .spawn();
+        match &cli.command {
+            Some(cli::Command::Service(_)) => {
+                tracing_subscriber::registry()
+                    .with(filter)
+                    .with(console_layer)
+                    .with(
+                        tracing_subscriber::fmt::layer()
+                            .with_writer(service::TeeWriter::with_file(&supervisor_log_path())),
+                    )
+                    .init();
+            }
+            _ => {
+                tracing_subscriber::registry()
+                    .with(filter)
+                    .with(console_layer)
+                    .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+                    .init();
+            }
+        }
+        return;
+    }
+    #[cfg(not(feature = "tokio-console"))]
                 .with_writer(service::TeeWriter::with_file(&supervisor_log_path()))
                 .init();
         }

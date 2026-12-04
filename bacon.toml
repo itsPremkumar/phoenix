@@ -1,0 +1,36 @@
+# Fast local feedback. All Cargo commands stay serial on Phoenix's low-memory
+# development machines. Run `bacon` and select a job, or use `bacon clippy`.
+default_job = "check"
+env.CARGO_BUILD_JOBS = "1"
+
+[jobs.fmt]
+command = ["cargo", "fmt", "--all", "--", "--check"]
+need_stdout = false
+
+[jobs.fmt_changed]
+command = ["pwsh", "-NoProfile", "-File", "scripts/check-rust-format.ps1", "-Changed"]
+need_stdout = false
+
+[jobs.check]
+command = ["cargo", "check", "--workspace", "--locked", "-j", "1"]
+need_stdout = false
+
+[jobs.clippy]
+command = ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "-j", "1"]
+need_stdout = false
+
+[jobs.test]
+command = ["cargo", "nextest", "run", "--profile", "ci", "--workspace", "--locked", "-j", "1"]
+need_stdout = false
+
+[jobs.doc]
+command = ["cargo", "doc", "--workspace", "--no-deps", "--locked", "-j", "1"]
+need_stdout = false
+
+[jobs.audit]
+command = ["cargo", "audit"]
+need_stdout = false
+
+[jobs.deny]
+command = ["cargo", "deny", "check"]
+need_stdout = false

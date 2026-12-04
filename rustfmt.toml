@@ -1,0 +1,6 @@
+# Keep formatting consistent with the pinned stable toolchain. Do not enable
+# nightly-only rustfmt options: local and CI tooling use the stable channel.
+edition = "2021"
+style_edition = "2021"
+use_field_init_shorthand = true
+use_try_shorthand = true
