@@ -322,6 +322,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../../../../../config/migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 24, name: "0024_durability", content: include_str!("../../../../../config/migrations/0024_durability.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 100, name: "0100_usage_cost_micros_optional", content: include_str!("../../../../../config/migrations/0100_usage_cost_micros_optional.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 101, name: "0101_task_legacy_defaults", content: include_str!("../../../../../config/migrations/0101_task_legacy_defaults.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -468,8 +469,8 @@ fn rebaseline_migration(base: &[Migration]) -> Migration {
 }
 
 /// Load every embedded migration, computing checksums and substituting owner
-/// values. Sorted by version: 99 is the server-permissions file and 100 is an
-/// additive base field redefinition that does not touch table permissions.
+/// values. Sorted by version: 99 is the server-permissions file; 100 and later
+/// are additive base migrations that do not touch table permissions.
 ///
 /// Includes the generated [`REBASELINE_MIGRATION_VERSION`] entry so an opt-in
 /// upgrade can persist the corrected checksums instead of skipping drift.
@@ -969,7 +970,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100])
+                .chain([99, 100, 101])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {

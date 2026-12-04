@@ -927,13 +927,63 @@ impl SurrealUnificationRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_surreal_engine::config::DatabaseSettings;
+    use phoenix_surreal_engine::SurrealConfig;
+    use std::path::Path;
+    use uuid::Uuid;
+
+    async fn isolated_engine() -> (SurrealEngine, String) {
+        let mut settings = DatabaseSettings::default();
+        settings.database = format!("phoenix_test_{}", Uuid::new_v4().simple());
+        if settings.endpoint.is_none() && settings.path.is_none() {
+            settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
+            if settings.endpoint.is_none() {
+                let endpoints =
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../config/endpoints.json");
+                if let Ok(content) = std::fs::read_to_string(endpoints) {
+                    let value: serde_json::Value = serde_json::from_str(&content)
+                        .expect("repository endpoints config is valid JSON");
+                    let host = value["host"].as_str().expect("endpoint host is configured");
+                    let port = value["surreal"]
+                        .as_u64()
+                        .expect("SurrealDB port is configured");
+                    settings.endpoint = Some(format!("ws://{host}:{port}"));
+                }
+            }
+        }
+        settings
+            .apply_env_overrides()
+            .expect("resolve external database settings");
+        settings
+            .resolve_credentials()
+            .expect("resolve database credentials");
+        let config =
+            SurrealConfig::from_settings(&settings).expect("configured external SurrealDB");
+        assert!(
+            matches!(
+                config.endpoint,
+                phoenix_surreal_engine::config::SurrealEndpoint::Remote { .. }
+            ),
+            "storage integration tests require the configured external SurrealDB service"
+        );
+        let database = settings.database.clone();
+        let engine = SurrealEngine::open(&config)
+            .await
+            .expect("open isolated external database");
+        (engine, database)
+    }
+
+    async fn cleanup(engine: &SurrealEngine, database: &str) {
+        engine
+            .remove_database(database)
+            .await
+            .expect("remove isolated test database");
+    }
 
     #[tokio::test]
     async fn unification_tables_round_trip_and_bm25_search() {
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("open in-memory engine");
-        let repo = SurrealUnificationRepository::new(engine);
+        let (engine, database) = isolated_engine().await;
+        let repo = SurrealUnificationRepository::new(engine.clone());
 
         let s1 = repo
             .upsert_skill_doc(
@@ -976,7 +1026,12 @@ mod tests {
             .expect("upsert soul");
         assert_eq!(soul1.version, 1);
         let soul2 = repo
-            .upsert_soul_doc("owner1", "soul", "default", "Be concise, direct, and accurate.")
+            .upsert_soul_doc(
+                "owner1",
+                "soul",
+                "default",
+                "Be concise, direct, and accurate.",
+            )
             .await
             .expect("update soul");
         assert_eq!(soul2.version, 2);
@@ -1003,6 +1058,7 @@ mod tests {
             .expect("get pref")
             .expect("pref exists");
         assert_eq!(pref.payload["submit"], "Enter");
+        cleanup(&engine, &database).await;
     }
 
     #[test]
@@ -1020,9 +1076,7 @@ mod tests {
 
     #[tokio::test]
     async fn audit_events_are_isolated_per_owner() {
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("open in-memory engine");
+        let (engine, database) = isolated_engine().await;
         // Migration 0021 predates owner scoping on this table; the production
         // DDL must be updated separately (reported to the parent). Declaring
         // the field here lets the test exercise the owner predicate today.
@@ -1051,7 +1105,7 @@ mod tests {
                 .check()
                 .expect("audit row created");
         }
-        let repo = SurrealUnificationRepository::new(engine);
+        let repo = SurrealUnificationRepository::new(engine.clone());
 
         let rows_a = repo
             .list_audit_events("owner-a")
@@ -1068,11 +1122,11 @@ mod tests {
         assert_eq!(rows_b.len(), 1);
         assert_eq!(rows_b[0]["target_id"], serde_json::json!("beta"));
 
-        assert!(
-            repo.list_audit_events("unknown-owner")
-                .await
-                .expect("list unknown owner audit")
-                .is_empty()
-        );
+        assert!(repo
+            .list_audit_events("unknown-owner")
+            .await
+            .expect("list unknown owner audit")
+            .is_empty());
+        cleanup(&engine, &database).await;
     }
 }

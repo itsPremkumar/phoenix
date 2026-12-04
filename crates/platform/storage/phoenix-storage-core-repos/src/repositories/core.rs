@@ -183,7 +183,7 @@ pub struct TaskRecord {
     pub description: Option<String>,
     pub state: String,
     pub role: Option<String>,
-    // SurrealDB's SurrealValue decoder does not apply Serde field adapters.
+    // SurrealDB's SurrealValue decoder does not apply Serde defaults.
     // Legacy rows are normalized in task listing projections below.
     pub priority: i64,
     pub acceptance: Option<String>,
@@ -960,7 +960,7 @@ impl SurrealCoreStore {
                 if active.first().is_some_and(|count| count.total >= max_concurrency as i64) { return Ok(None); }
 
                 let mut candidates_response = transaction.query(
-                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts ORDER BY priority DESC, created_at ASC LIMIT 64;"
+                    "SELECT *, priority ?? 0 AS priority, attempt ?? 0 AS attempt, max_attempts ?? 1 AS max_attempts, cancel_requested ?? false AS cancel_requested, tokens_in ?? 0 AS tokens_in, tokens_out ?? 0 AS tokens_out, cost_micros ?? 0 AS cost_micros FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND (cancel_requested ?? false) = false AND (attempt ?? 0) < (max_attempts ?? 1) ORDER BY priority DESC, created_at ASC LIMIT 64;"
                 ).bind(("owner", value(owner_id.clone()))).await
                     .map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
@@ -3147,7 +3147,10 @@ impl SurrealCoreStore {
     ) -> SurrealResult<Vec<TaskRecord>> {
         self.engine
             .query_with(
-                "SELECT *, priority ?? 0 AS priority FROM task WHERE owner_id = $owner AND board_id = $board \
+                "SELECT *, priority ?? 0 AS priority, attempt ?? 0 AS attempt, max_attempts ?? 3 AS max_attempts, \
+                    tokens_in ?? 0 AS tokens_in, tokens_out ?? 0 AS tokens_out, cost_micros ?? 0 AS cost_micros, \
+                    cancel_requested ?? false AS cancel_requested \
+             FROM task WHERE owner_id = $owner AND board_id = $board \
              ORDER BY priority DESC, created_at ASC LIMIT $limit;",
                 vec![
                     ("owner", value(owner_id)),
@@ -5140,10 +5143,7 @@ impl SurrealCoreStore {
             .engine
             .query_with::<GoalLoopRecord>(
                 "SELECT * FROM $id WHERE owner_id = $owner;",
-                vec![
-                    ("id", value(goal_id)),
-                    ("owner", value(owner_id)),
-                ],
+                vec![("id", value(goal_id)), ("owner", value(owner_id))],
             )
             .await?;
         let Some(mut goal) = response.into_iter().next() else {
