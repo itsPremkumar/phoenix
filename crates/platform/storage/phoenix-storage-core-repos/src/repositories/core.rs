@@ -183,6 +183,8 @@ pub struct TaskRecord {
     pub description: Option<String>,
     pub state: String,
     pub role: Option<String>,
+    // SurrealDB's SurrealValue decoder does not apply Serde field adapters.
+    // Legacy rows are normalized in task listing projections below.
     pub priority: i64,
     pub acceptance: Option<String>,
     pub lease_owner: Option<String>,
@@ -3143,15 +3145,17 @@ impl SurrealCoreStore {
         board_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<TaskRecord>> {
-        self.engine.query_with(
-            "SELECT * FROM task WHERE owner_id = $owner AND board_id = $board \
+        self.engine
+            .query_with(
+                "SELECT *, priority ?? 0 AS priority FROM task WHERE owner_id = $owner AND board_id = $board \
              ORDER BY priority DESC, created_at ASC LIMIT $limit;",
-            vec![
-                ("owner", value(owner_id)),
-                ("board", value(board_id)),
-                ("limit", value(limit.clamp(1, 500) as i64)),
-            ],
-        ).await
+                vec![
+                    ("owner", value(owner_id)),
+                    ("board", value(board_id)),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            )
+            .await
     }
 
     pub async fn create_task(&self, task: &TaskRecord) -> SurrealResult<()> {
