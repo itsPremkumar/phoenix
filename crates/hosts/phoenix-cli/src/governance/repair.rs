@@ -7,8 +7,11 @@ use std::sync::Arc;
 async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(phoenix_core::PhoenixError::Config)?;
-    let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await?;
     Ok(repositories.repair)
 }
 

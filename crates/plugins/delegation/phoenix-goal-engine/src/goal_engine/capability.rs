@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use phoenix_config::Config;
-use phoenix_storage_surrealdb::BotRepository;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoleCapacity {

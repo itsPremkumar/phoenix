@@ -10,17 +10,16 @@ pub mod service;
 pub mod watch;
 
 pub use loader::{
-    load, load_from, sha256_hex, LoadError, LoadStatus, ModelConfig, ReloadReport,
-    MAX_CONFIG_BYTES,
+    load, load_from, sha256_hex, LoadError, LoadStatus, ModelConfig, ReloadReport, MAX_CONFIG_BYTES,
 };
 pub use locator::{
-    discover, discover_with, bundled_config_dir, phoenix_home_dir, LocatorError, SourceKind,
+    bundled_config_dir, discover, discover_with, phoenix_home_dir, LocatorError, SourceKind,
     SourceSet, SourceStamp, ENV_MODELS, ENV_OPERATOR, ENV_PROVIDERS,
 };
 pub use service::{
     HealthStatus, ModelConfigHandle, MODEL_CONFIG_SERVICE, MODEL_CONFIG_SERVICE_NAME,
 };
 pub use watch::{
-    spawn_watcher, signature, ReloadSink, Signature, WatchHandle, WatchParams, FileMeta,
+    signature, spawn_watcher, FileMeta, ReloadSink, Signature, WatchHandle, WatchParams,
     DEFAULT_DEBOUNCE, DEFAULT_POLL_INTERVAL,
 };

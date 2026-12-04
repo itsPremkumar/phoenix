@@ -75,16 +75,17 @@ impl GoalObservation {
                 if dependencies.is_empty() {
                     continue;
                 }
-                let every_edge_dead_or_blocked = dependencies.iter().all(|dependency| {
-                    match self.task(dependency) {
-                        Some(dependency) => {
-                            dependency.state == TaskState::Failed
-                                || dependency.state == TaskState::Cancelled
-                                || blocked.contains(dependency.id.as_str())
-                        }
-                        None => true,
-                    }
-                });
+                let every_edge_dead_or_blocked =
+                    dependencies
+                        .iter()
+                        .all(|dependency| match self.task(dependency) {
+                            Some(dependency) => {
+                                dependency.state == TaskState::Failed
+                                    || dependency.state == TaskState::Cancelled
+                                    || blocked.contains(dependency.id.as_str())
+                            }
+                            None => true,
+                        });
                 if every_edge_dead_or_blocked {
                     blocked.insert(task.id.as_str());
                     changed = true;
@@ -113,7 +114,9 @@ pub enum SupervisionAction {
         failed_task_ids: Vec<String>,
         reason: String,
     },
-    Fail { reason: String },
+    Fail {
+        reason: String,
+    },
 }
 
 pub fn decide_actions(

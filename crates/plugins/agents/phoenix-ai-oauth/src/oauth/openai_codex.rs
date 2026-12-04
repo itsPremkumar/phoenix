@@ -3,7 +3,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use base64::Engine as _;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -11,8 +10,8 @@ use url::Url;
 use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
 
 use super::callback::CodexCallbackServer;
-use super::CodexHttp;
 use super::pkce::base64url;
+use super::CodexHttp;
 
 pub const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
@@ -193,7 +192,6 @@ fn random_bytes(len: usize) -> Vec<u8> {
     rand::thread_rng().fill(&mut bytes[..]);
     bytes
 }
-
 
 fn authorization_url(challenge: &str, state: &str, originator: &str) -> String {
     let mut url = Url::parse(AUTHORIZE_URL).expect("the authorize url parses");

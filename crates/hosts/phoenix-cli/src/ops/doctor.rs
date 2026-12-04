@@ -455,14 +455,20 @@ async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
                 CheckStatus::Warning,
                 "the providers did not answer the catalogue read within 20s",
             )
-            .remediation("Rerun doctor when the catalogue read completes; inference is not probed.");
+            .remediation(
+                "Rerun doctor when the catalogue read completes; inference is not probed.",
+            );
         }
     };
     let mut reachable = Vec::new();
     let mut unreachable = Vec::new();
     for entry in &discovery {
         if entry.ok {
-            reachable.push(format!("{} ({} models)", entry.provider, entry.models.len()));
+            reachable.push(format!(
+                "{} ({} models)",
+                entry.provider,
+                entry.models.len()
+            ));
         } else {
             unreachable.push(format!(
                 "{}: {}",

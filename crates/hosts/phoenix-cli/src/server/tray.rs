@@ -463,7 +463,9 @@ fn ensure_frontend(url: &str) -> Result<()> {
     if !matches!(address.host_str(), Some(value) if value == host || value == "localhost") {
         return Ok(());
     }
-    let port = address.port_or_known_default().unwrap_or_else(phoenix_config::ports::dev_ui_port);
+    let port = address
+        .port_or_known_default()
+        .unwrap_or_else(phoenix_config::ports::dev_ui_port);
     if probe_address(port)
         .and_then(|address| {
             std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1)).ok()

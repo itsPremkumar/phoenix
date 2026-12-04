@@ -9,13 +9,14 @@
 
 // Byte-identical helpers live canonically in phoenix-ai-providers::stream;
 // imported here so call sites are unchanged.
-pub(crate) use phoenix_ai_providers::stream::{clamp_output_budget, estimated_input_tokens};
+pub(crate) use phoenix_ai_providers::stream::clamp_output_budget;
+#[cfg(test)]
+use phoenix_ai_providers::stream::estimated_input_tokens;
 
 use std::sync::Arc;
 
 use crate::canonical_bridge;
 use crate::event_stream::AssistantMessageEventStream;
-use crate::providers::simple_options::default_request_max_tokens;
 use crate::registry::{ensure_builtins, get_api_provider};
 use crate::types::{AssistantMessage, Context, Model, SimpleStreamOptions, StreamOptions};
 use crate::utils_inner::ProviderError;
@@ -25,21 +26,6 @@ fn resolve_provider(api: &str) -> Result<Arc<dyn crate::registry::Provider>, Pro
     get_api_provider(api)
         .ok_or_else(|| ProviderError::Message(format!("No API provider registered for api: {api}")))
 }
-
-
-fn user_content_block_chars(blocks: &[crate::types::UserOrToolContent]) -> u64 {
-    blocks
-        .iter()
-        .map(|block| match block {
-            crate::types::UserOrToolContent::Text(text) => text.text.chars().count() as u64,
-            crate::types::UserOrToolContent::Image(_) => 4_800,
-            crate::types::UserOrToolContent::Raw(value) => {
-                serde_json::to_string(value).map_or(0, |json| json.chars().count() as u64)
-            }
-        })
-        .sum()
-}
-
 
 pub fn stream(
     model: &Model,
@@ -89,7 +75,9 @@ pub fn stream_canonical(
     context: &Context,
     options: Option<StreamOptions>,
 ) -> Result<crate::canonical_events::AssistantMessageEventStream, ProviderError> {
-    Ok(canonical_bridge::upgrade_stream(stream(model, context, options)?))
+    Ok(canonical_bridge::upgrade_stream(stream(
+        model, context, options,
+    )?))
 }
 
 /// Canonical-version of [`complete`].

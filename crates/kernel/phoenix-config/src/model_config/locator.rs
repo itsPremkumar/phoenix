@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::env;
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -146,13 +147,9 @@ fn env_path(key: &str) -> Option<PathBuf> {
 pub fn phoenix_home_dir() -> Option<PathBuf> {
     env_path("PHOENIX_HOME")
         .or_else(|| env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("phoenix")))
+        .or_else(|| env::var_os("XDG_CONFIG_HOME").map(|xdg| PathBuf::from(xdg).join("phoenix")))
         .or_else(|| {
-            env::var_os("XDG_CONFIG_HOME")
-                .map(|xdg| PathBuf::from(xdg).join("phoenix"))
-        })
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".config").join("phoenix"))
+            env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("phoenix"))
         })
 }
 
@@ -329,7 +326,10 @@ mod tests {
             .expect_err("a missing authoritative override must not fall through");
         assert!(matches!(
             error,
-            LocatorError::EnvOverrideMissing { env: ENV_MODELS, .. }
+            LocatorError::EnvOverrideMissing {
+                env: ENV_MODELS,
+                ..
+            }
         ));
     }
 
@@ -350,8 +350,8 @@ mod tests {
             _ => None,
         };
 
-        let found = discover_with(&env, None, Some(home), Some(bundled))
-            .expect("discover with overrides");
+        let found =
+            discover_with(&env, None, Some(home), Some(bundled)).expect("discover with overrides");
         assert_eq!(found.models, overrides.join(MODELS_FILE));
         assert_eq!(found.providers, overrides.join(PROVIDERS_FILE));
         assert_eq!(found.operator, overrides.join(OPERATOR_FILE));

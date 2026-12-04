@@ -31,7 +31,12 @@ impl CardStatus {
     }
 
     pub fn of_column(column: &str) -> Self {
-        match column.trim().to_lowercase().replace(['-', ' '], "_").as_str() {
+        match column
+            .trim()
+            .to_lowercase()
+            .replace(['-', ' '], "_")
+            .as_str()
+        {
             "backlog" | "cancelled" | "skipped" => Self::Backlog,
             "todo" | "pending" => Self::Todo,
             "ready" => Self::Ready,
@@ -77,10 +82,11 @@ impl std::fmt::Display for CardStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CardPriority {
     Low,
+    #[default]
     Medium,
     High,
     Urgent,
@@ -121,12 +127,6 @@ impl CardPriority {
             Self::High => 2,
             Self::Urgent => 3,
         }
-    }
-}
-
-impl Default for CardPriority {
-    fn default() -> Self {
-        Self::Medium
     }
 }
 
@@ -312,8 +312,7 @@ impl KanbanCard {
         self.work_sessions.push(WorkSession {
             id: format!("ws-{}", uuid::Uuid::new_v4()),
             who: who.into(),
-            started_at: now
-                - chrono::Duration::seconds(seconds.min(i64::MAX as u64) as i64),
+            started_at: now - chrono::Duration::seconds(seconds.min(i64::MAX as u64) as i64),
             ended_at: Some(now),
             seconds,
             note,
@@ -340,7 +339,10 @@ impl KanbanCard {
         closed
     }
 
-    pub fn blocked_by_open_dependencies(&self, dependency_done: &dyn Fn(&str) -> bool) -> Vec<String> {
+    pub fn blocked_by_open_dependencies(
+        &self,
+        dependency_done: &dyn Fn(&str) -> bool,
+    ) -> Vec<String> {
         self.dependencies
             .iter()
             .filter(|id| !dependency_done(id))

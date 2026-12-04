@@ -6,9 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::domain::{
-    BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
-};
+use crate::domain::{BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard};
 use crate::policy_hooks::{
     dependency_blocks, dependency_satisfied, event_kind, wip_allows, StorePolicyHooks,
 };
@@ -65,9 +63,8 @@ pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 /// a standalone project (no company); `Some(Some(id))` means it belongs to a
 /// company. The service uses this to derive a card's company from its project
 /// so the relationship cannot drift between UI and API clients.
-pub type ProjectCompanyResolver = Arc<
-    dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<Option<String>>> + Send>> + Send + Sync,
->;
+pub type ProjectCompanyResolver =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<Option<String>>> + Send>> + Send + Sync>;
 
 pub struct KanbanService {
     repository: Arc<dyn KanbanRepository>,
@@ -129,9 +126,10 @@ impl KanbanService {
         let moving_is_self = match moving_card_id {
             Some(id) => {
                 self.policy_hooks.wip_exclude_self
-                    && board.cards.iter().any(|card| {
-                        card.id == id && card.status.as_str() == status.as_str()
-                    })
+                    && board
+                        .cards
+                        .iter()
+                        .any(|card| card.id == id && card.status.as_str() == status.as_str())
             }
             None => false,
         };
@@ -151,7 +149,11 @@ impl KanbanService {
 
     /// Derive a company from a project, falling back to the caller's explicit
     /// value when there is no project, no resolver, or the project is unknown.
-    async fn derived_company(&self, project_id: Option<&str>, fallback: Option<String>) -> Option<String> {
+    async fn derived_company(
+        &self,
+        project_id: Option<&str>,
+        fallback: Option<String>,
+    ) -> Option<String> {
         let Some(project_id) = project_id.filter(|id| !id.trim().is_empty()) else {
             return fallback;
         };
@@ -197,7 +199,10 @@ impl KanbanService {
         status: Option<&str>,
         assignee: Option<&str>,
     ) -> Result<Vec<KanbanCard>> {
-        let cards = self.repository.list_cards(board_id, status, assignee).await?;
+        let cards = self
+            .repository
+            .list_cards(board_id, status, assignee)
+            .await?;
         let mut backfilled = 0usize;
         let mut out = Vec::with_capacity(cards.len());
         for mut card in cards {
@@ -222,7 +227,11 @@ impl KanbanService {
             out.push(card);
         }
         if backfilled > 0 {
-            tracing::info!(count = backfilled, board = board_id, "backfilled Kanban card companies from projects");
+            tracing::info!(
+                count = backfilled,
+                board = board_id,
+                "backfilled Kanban card companies from projects"
+            );
         }
         Ok(out)
     }
@@ -232,7 +241,7 @@ impl KanbanService {
             .get_card(card_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
-                entity: "KanbanCard".into(),
+                entity: "KanbanCard",
                 id: card_id.to_string(),
             })
     }
@@ -340,8 +349,7 @@ impl KanbanService {
     ) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
         if dependency_blocks(self.policy_hooks.dependency_gate_sets, new_status.as_str()) {
-            let mut dependency_done: std::collections::HashMap<String, bool> =
-                Default::default();
+            let mut dependency_done: std::collections::HashMap<String, bool> = Default::default();
             for dep_id in &card.dependencies {
                 let is_done = match self.get_card(dep_id).await {
                     Ok(dep) => Some(dep.status == CardStatus::Done),
@@ -546,12 +554,7 @@ impl KanbanService {
         Ok(count)
     }
 
-    pub async fn start_work(
-        &self,
-        board_id: &str,
-        card_id: &str,
-        who: &str,
-    ) -> Result<KanbanCard> {
+    pub async fn start_work(&self, board_id: &str, card_id: &str, who: &str) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
         card.start_work(who);
         self.repository.save_card(board_id, &card).await?;
@@ -640,7 +643,14 @@ impl KanbanService {
         card.dependencies = cleaned.clone();
         card.history.push(crate::domain::HistoryEntry {
             at: Utc::now(),
-            text: format!("Dependencies set: {}", if cleaned.is_empty() { "none".to_string() } else { cleaned.join(", ") }),
+            text: format!(
+                "Dependencies set: {}",
+                if cleaned.is_empty() {
+                    "none".to_string()
+                } else {
+                    cleaned.join(", ")
+                }
+            ),
         });
         card.updated_at = Utc::now();
         self.repository.save_card(board_id, &card).await?;
@@ -654,7 +664,11 @@ impl KanbanService {
             format!(
                 "Dependencies set on '{}': {}",
                 card.title,
-                if cleaned.is_empty() { "none".to_string() } else { cleaned.join(", ") }
+                if cleaned.is_empty() {
+                    "none".to_string()
+                } else {
+                    cleaned.join(", ")
+                }
             ),
         );
         let _ = self.repository.log_event(&event).await;
@@ -777,13 +791,13 @@ impl KanbanService {
         actor: &str,
     ) -> Result<KanbanCard> {
         let defs = self.repository.list_recurring(board_id).await?;
-        let def = defs
-            .iter()
-            .find(|def| def.id == def_id)
-            .ok_or_else(|| PhoenixError::NotFound {
-                entity: "RecurringCardDef".into(),
-                id: def_id.to_string(),
-            })?;
+        let def =
+            defs.iter()
+                .find(|def| def.id == def_id)
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "RecurringCardDef",
+                    id: def_id.to_string(),
+                })?;
         let (due, reason) = Self::recurring_is_due(def, chrono::Utc::now());
         if !due {
             return Err(PhoenixError::Invalid(format!(
@@ -837,7 +851,11 @@ impl KanbanService {
             taken_at: Utc::now(),
             counts,
         };
-        if let Err(error) = self.repository.record_metrics_snapshot(board_id, &snapshot).await {
+        if let Err(error) = self
+            .repository
+            .record_metrics_snapshot(board_id, &snapshot)
+            .await
+        {
             tracing::warn!(%error, board = board_id, "kanban metrics snapshot failed");
         }
     }
@@ -1126,10 +1144,7 @@ mod scope_tests {
         let mut legacy = created.clone();
         legacy.project_id = Some("p1".into());
         legacy.company_id = None;
-        repo.cards
-            .lock()
-            .unwrap()
-            .insert(legacy.id.clone(), legacy);
+        repo.cards.lock().unwrap().insert(legacy.id.clone(), legacy);
 
         let cards = service.list_cards("default", None, None).await.unwrap();
         assert_eq!(cards.len(), 1);
@@ -1158,8 +1173,8 @@ mod scope_tests {
         )
         .await
         .unwrap();
-        let service = KanbanService::new(repo.clone())
-            .with_policy_hooks(StorePolicyHooks::default());
+        let service =
+            KanbanService::new(repo.clone()).with_policy_hooks(StorePolicyHooks::default());
         assert_eq!(service.policy_hooks(), &StorePolicyHooks::default());
 
         service
@@ -1180,8 +1195,8 @@ mod scope_tests {
             .lock()
             .unwrap()
             .insert(card.id.clone(), card.clone());
-        let service = KanbanService::new(repo.clone())
-            .with_policy_hooks(StorePolicyHooks::default());
+        let service =
+            KanbanService::new(repo.clone()).with_policy_hooks(StorePolicyHooks::default());
 
         let moved = service
             .move_card("default", "card-test", CardStatus::Review, None, "operator")
@@ -1204,22 +1219,28 @@ mod scope_tests {
             cards.insert(blocker.id.clone(), blocker.clone());
             cards.insert(card.id.clone(), card.clone());
         }
-        let service = KanbanService::new(repo.clone())
-            .with_policy_hooks(StorePolicyHooks::default());
+        let service =
+            KanbanService::new(repo.clone()).with_policy_hooks(StorePolicyHooks::default());
 
-        assert!(service
-            .move_card("default", "card-test", CardStatus::Todo, None, "operator")
-            .await
-            .is_ok(), "Todo is outside the canonical four-status gate");
+        assert!(
+            service
+                .move_card("default", "card-test", CardStatus::Todo, None, "operator")
+                .await
+                .is_ok(),
+            "Todo is outside the canonical four-status gate"
+        );
         blocker.status = CardStatus::InProgress;
         repo.cards
             .lock()
             .unwrap()
             .insert(blocker.id.clone(), blocker.clone());
-        assert!(service
-            .move_card("default", "card-test", CardStatus::Review, None, "operator")
-            .await
-            .is_err(), "an open dependency still blocks Review");
+        assert!(
+            service
+                .move_card("default", "card-test", CardStatus::Review, None, "operator")
+                .await
+                .is_err(),
+            "an open dependency still blocks Review"
+        );
     }
 
     #[tokio::test]
@@ -1247,12 +1268,14 @@ mod scope_tests {
             .create_card("default", "First", None, None, None, None, "operator")
             .await
             .is_ok());
-        let workspace = KanbanService::new(repo)
-            .with_policy_hooks(StorePolicyHooks::workspace_compatible());
-        assert!(workspace
-            .create_card("default", "Second", None, None, None, None, "operator")
-            .await
-            .is_err(), "the opt-in profile enforces the configured WIP limit");
+        let workspace =
+            KanbanService::new(repo).with_policy_hooks(StorePolicyHooks::workspace_compatible());
+        assert!(
+            workspace
+                .create_card("default", "Second", None, None, None, None, "operator")
+                .await
+                .is_err(),
+            "the opt-in profile enforces the configured WIP limit"
+        );
     }
 }
-

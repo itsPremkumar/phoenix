@@ -15,7 +15,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dependencies.calamine]
-version = "0.38"
+version = "0.39"
 default-features = false
 features = ["dates"]
 

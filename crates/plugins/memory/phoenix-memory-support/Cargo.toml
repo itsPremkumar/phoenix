@@ -36,3 +36,7 @@ phoenix-memory-service = { workspace = true }
 phoenix-memory-cognition-engine = { workspace = true }
 phoenix-memory-cognition = { workspace = true }
 phoenix-memory-retrieval = { workspace = true }
+
+[dev-dependencies]
+phoenix-memory-service = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

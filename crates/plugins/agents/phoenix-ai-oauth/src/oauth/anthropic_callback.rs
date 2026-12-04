@@ -1,8 +1,6 @@
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 pub(crate) const CALLBACK_HOST_ENV: &str = "PI_OAUTH_CALLBACK_HOST";
 
 pub(crate) const CALLBACK_PORT: u16 = 53_692;
@@ -213,6 +211,7 @@ fn query_param(query: &str, name: &str) -> Option<String> {
     super::http_util::query_param(query, name)
 }
 
+#[cfg(test)]
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -297,9 +296,9 @@ mod tests {
         (server, port)
     }
 
-async fn request(port: u16, target: &str) -> String {
-    super::super::http_util::http_test_util::request(port, target).await
-}
+    async fn request(port: u16, target: &str) -> String {
+        super::super::http_util::http_test_util::request(port, target).await
+    }
 
     #[tokio::test]
     async fn a_matching_redirect_settles_the_code_and_state() {

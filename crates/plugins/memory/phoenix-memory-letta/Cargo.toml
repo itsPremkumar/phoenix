@@ -29,4 +29,7 @@ uuid.workspace = true
 phoenix-storage-surrealdb = { workspace = true }
 serde_json.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 

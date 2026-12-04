@@ -35,7 +35,10 @@ colliding with generated record ids or writing to obsolete table layouts.
 ## Applying the seed
 
 The importer waits for the configured SurrealDB `/health` endpoint before it
-starts the first import. The timeout comes from `service.store.startup_seconds`
+starts the first import, and retries an individual seed only when SurrealDB
+reports a transient connection failure. Seed writes are idempotent UPSERTs;
+the completion marker is written only after every file succeeds. The timeout
+comes from `service.store.startup_seconds`
 in `phoenix.toml`, then `config/defaults/service.toml`; set
 `PHOENIX_SURREAL_STARTUP_TIMEOUT_SECONDS` to override it for one invocation.
 Use `-WaitOnly` to check database readiness without importing or changing seed

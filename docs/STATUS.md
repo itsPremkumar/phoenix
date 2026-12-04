@@ -2,8 +2,8 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-01T13:45:15.616Z
-Commit: adbc6f820a0a4c256d5af669ebddca683f54260d
+Generated: 2026-12-03T17:51:09.994Z
+Commit: 89658eef7d889c46298d795583948e0eef087e15
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
@@ -26,8 +26,8 @@ Commit: adbc6f820a0a4c256d5af669ebddca683f54260d
 
 ## Source hashes
 
-- rust_source_fingerprint: b4568951811caf390cef7e6441ba2fdfb272511eb89de4196c0ce180c271a9a8
-- verification_input_fingerprint: 23306afabeb60cc55785dc42eee6b02b32758d3628ef72b3e8ea5023bad929c2
+- rust_source_fingerprint: 478f5ca090d6aff2490fb5249d9c1792b070886b227907c2eb5875e7b3531562
+- verification_input_fingerprint: 9e51bee2aefff26379f6fbbbb6f5855a7bbac3b7d34a97f4502b161ec4b27a1b
 
 ## Machine reports
 

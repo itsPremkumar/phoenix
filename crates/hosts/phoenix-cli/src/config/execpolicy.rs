@@ -17,7 +17,7 @@ fn check_json(args: &ExecPolicyCheckArgs) -> Result<String> {
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let matched_rules = policy.matches_for_command_with_options(
         &args.command,
-         None,
+        None,
         &phoenix_security::execpolicy::MatchOptions {
             resolve_host_executables: args.resolve_host_executables,
         },

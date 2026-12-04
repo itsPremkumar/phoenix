@@ -69,7 +69,9 @@ pub fn validate_endpoints_json(raw: &str) -> Result<(), String> {
                 || (c == ':' && !bracketed_ipv6)
         })
     {
-        return Err("`host` must be a hostname, IPv4 address or bracketed IPv6 address".to_string());
+        return Err(
+            "`host` must be a hostname, IPv4 address or bracketed IPv6 address".to_string(),
+        );
     }
 
     for key in PORT_KEYS {
@@ -125,7 +127,9 @@ pub fn validate_owner_json(raw: &str) -> Result<(), String> {
         // Cookie names and role names are not DDL-interpolated, but control
         // characters and whitespace still break HTTP headers and log lines.
         if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(format!("owner key `{key}` must not contain whitespace or control characters"));
+            return Err(format!(
+                "owner key `{key}` must not contain whitespace or control characters"
+            ));
         }
     }
     if object["local_owner_scope"] == object["legacy_owner"] {

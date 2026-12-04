@@ -67,7 +67,10 @@ impl ModelConfigHandle {
 
     /// Read-side access. The read lock is held only for the duration of `f`.
     pub fn with<R>(&self, f: impl FnOnce(&ModelConfig) -> R) -> R {
-        let guard = self.config.read().unwrap_or_else(|error| error.into_inner());
+        let guard = self
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         f(&guard)
     }
 
@@ -108,7 +111,10 @@ impl ModelConfigHandle {
                 let status = LoadStatus::NoConfig {
                     reason: error.to_string(),
                 };
-                *self.status.write().unwrap_or_else(|error| error.into_inner()) = status.clone();
+                *self
+                    .status
+                    .write()
+                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
                 return ReloadReport::new(status, Vec::new(), started_at);
             }
         };
@@ -118,9 +124,15 @@ impl ModelConfigHandle {
         match load_from(&sources, kept_generation.saturating_add(1)) {
             Ok(candidate) => {
                 let generation = candidate.generation;
-                *self.config.write().unwrap_or_else(|error| error.into_inner()) = candidate;
+                *self
+                    .config
+                    .write()
+                    .unwrap_or_else(|error| error.into_inner()) = candidate;
                 let status = LoadStatus::Applied { generation };
-                *self.status.write().unwrap_or_else(|error| error.into_inner()) = status.clone();
+                *self
+                    .status
+                    .write()
+                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
                 ReloadReport::new(status, changed_paths, started_at)
             }
             Err(error) => {
@@ -128,7 +140,10 @@ impl ModelConfigHandle {
                     issues: vec![error.to_string()],
                     kept_generation,
                 };
-                *self.status.write().unwrap_or_else(|error| error.into_inner()) = status.clone();
+                *self
+                    .status
+                    .write()
+                    .unwrap_or_else(|error| error.into_inner()) = status.clone();
                 ReloadReport::new(status, changed_paths, started_at)
             }
         }

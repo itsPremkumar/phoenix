@@ -10,6 +10,7 @@ publish = false
 [features]
 default = []
 rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
+native-tls = ["reqwest13/native-tls"]
 live-websocket = ["dep:reqwest-websocket"]
 local-inference = []
 

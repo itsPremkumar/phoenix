@@ -66,9 +66,7 @@ impl StoreServer {
             startup_timeout: Duration::from_secs(store.startup_seconds),
             check_interval: Duration::from_secs(store.check_interval_seconds),
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
-            pid_marker: paths
-                .service_dir
-                .join(phoenix_supervisor::SIDECAR_PID_FILE),
+            pid_marker: paths.service_dir.join(phoenix_supervisor::SIDECAR_PID_FILE),
         }))
     }
     pub(crate) async fn is_healthy(&self) -> bool {
@@ -103,9 +101,7 @@ impl StoreServer {
         match &self.password {
             Some(PasswordSource::Environment(name)) => {
                 let name = name.trim().replace('%', "%%");
-                script.push_str(&format!(
-                    "set \"{SERVER_PASSWORD_VARIABLE}=%{name}%\"\r\n"
-                ));
+                script.push_str(&format!("set \"{SERVER_PASSWORD_VARIABLE}=%{name}%\"\r\n"));
             }
             Some(PasswordSource::File(path)) => {
                 script.push_str(&format!(
@@ -333,7 +329,10 @@ mod tests {
         };
         std::fs::write(&store.pid_marker, "0\n").expect("stale marker");
         store.clear_stale_sidecar_marker();
-        assert!(!store.pid_marker.exists(), "a dead sidecar marker is removed");
+        assert!(
+            !store.pid_marker.exists(),
+            "a dead sidecar marker is removed"
+        );
 
         std::fs::write(&store.pid_marker, std::process::id().to_string()).expect("live marker");
         store.clear_stale_sidecar_marker();

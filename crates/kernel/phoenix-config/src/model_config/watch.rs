@@ -71,7 +71,7 @@ pub fn signature(paths: &[PathBuf]) -> Signature {
 }
 
 fn read_bounded(path: &Path) -> Option<Vec<u8>> {
-    let mut file = File::open(path).ok()?;
+    let file = File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -260,9 +260,16 @@ mod tests {
         thread::sleep(Duration::from_millis(40));
         std::fs::write(&paths[0], "schema_version = 2\n").expect("change file");
         thread::sleep(Duration::from_millis(60));
-        assert_eq!(calls.load(Ordering::SeqCst), 0, "debounce must not be bypassed");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "debounce must not be bypassed"
+        );
         thread::sleep(Duration::from_millis(350));
-        assert!(calls.load(Ordering::SeqCst) >= 1, "stable change must reload");
+        assert!(
+            calls.load(Ordering::SeqCst) >= 1,
+            "stable change must reload"
+        );
         handle.cancel();
     }
 
@@ -300,7 +307,11 @@ mod tests {
         thread::sleep(Duration::from_millis(40));
         std::fs::write(&paths[0], &contents).expect("rewrite identical bytes");
         thread::sleep(Duration::from_millis(350));
-        assert_eq!(calls.load(Ordering::SeqCst), 0, "hash gate must block no-op rewrite");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "hash gate must block no-op rewrite"
+        );
         handle.cancel();
     }
 

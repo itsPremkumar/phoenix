@@ -75,10 +75,18 @@ pub fn run(options: Options) -> Result<()> {
     if let Some(role) = options.role.as_deref().filter(|role| !role.is_empty()) {
         crates.retain(|entry| entry.role == role);
     }
-    if let Some(status) = options.status.as_deref().filter(|status| !status.is_empty()) {
+    if let Some(status) = options
+        .status
+        .as_deref()
+        .filter(|status| !status.is_empty())
+    {
         crates.retain(|entry| entry.status == status);
     }
-    if let Some(concern) = options.concern.as_deref().filter(|concern| !concern.is_empty()) {
+    if let Some(concern) = options
+        .concern
+        .as_deref()
+        .filter(|concern| !concern.is_empty())
+    {
         crates.retain(|entry| entry.concern == concern);
     }
     if options.shadows_only {

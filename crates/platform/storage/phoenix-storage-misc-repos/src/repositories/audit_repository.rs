@@ -84,10 +84,7 @@ impl SurrealAuditRepository {
         if text.chars().count() <= Self::MAX_EXPOSED_DETAIL_CHARS {
             return Some(text);
         }
-        let mut prefix: String = text
-            .chars()
-            .take(Self::MAX_EXPOSED_DETAIL_CHARS)
-            .collect();
+        let mut prefix: String = text.chars().take(Self::MAX_EXPOSED_DETAIL_CHARS).collect();
         prefix.push_str("…[truncated]");
         Some(prefix)
     }
@@ -442,8 +439,20 @@ mod tests {
             let seq = repo.append(owner, &event).await.expect("append succeeds");
             assert!(seq > 0);
         }
-        assert_eq!(repo.list_recent_for_owner("owner-a", 10).await.unwrap().len(), 1);
-        assert_eq!(repo.list_recent_for_owner("owner-b", 10).await.unwrap().len(), 1);
+        assert_eq!(
+            repo.list_recent_for_owner("owner-a", 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            repo.list_recent_for_owner("owner-b", 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
 
         let rows = repo.list_recent_for_owner("owner-a", 10).await.unwrap();
         assert_eq!(rows[0].source_sequence, 1);
@@ -453,9 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_owners_replay_the_same_source_key_without_sharing_sequences() {
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let event_a = AuditEvent::new(
             AuditKind::AgentRun,
@@ -495,8 +502,14 @@ mod tests {
         assert_eq!(rows_b[0].source_sequence, 7);
         assert_eq!(rows_b[0].summary, "owner-b copy");
         assert_eq!(repo.latest_cursor().await.unwrap(), seq_b);
-        assert_eq!(repo.latest_cursor_for_owner("owner-a").await.unwrap(), seq_a);
-        assert_eq!(repo.latest_cursor_for_owner("owner-b").await.unwrap(), seq_b);
+        assert_eq!(
+            repo.latest_cursor_for_owner("owner-a").await.unwrap(),
+            seq_a
+        );
+        assert_eq!(
+            repo.latest_cursor_for_owner("owner-b").await.unwrap(),
+            seq_b
+        );
     }
 
     #[tokio::test]
@@ -507,9 +520,7 @@ mod tests {
             created_at: Datetime,
         }
 
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let mut event = AuditEvent::new(
             AuditKind::ToolAction,
@@ -519,7 +530,10 @@ mod tests {
             1,
         );
         event.at = "2026-01-02T03:04:05Z".into();
-        let expected_at = event.at.parse::<Datetime>().expect("valid caller timestamp");
+        let expected_at = event
+            .at
+            .parse::<Datetime>()
+            .expect("valid caller timestamp");
         let detail = value(serde_json::json!({"tool": "search", "hits": 3}));
         repo.append_with_detail("owner-a", &event, Some(detail.clone()))
             .await
@@ -528,10 +542,7 @@ mod tests {
         let rows: Vec<StoredAuditRow> = engine
             .query_with(
                 "SELECT detail, created_at FROM $id;",
-                vec![(
-                    "id",
-                    value(RecordId::new("audit_event", event.id.as_str())),
-                )],
+                vec![("id", value(RecordId::new("audit_event", event.id.as_str())))],
             )
             .await
             .expect("stored row is readable");
@@ -547,9 +558,7 @@ mod tests {
             detail: Option<Value>,
         }
 
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let detail = serde_json::json!({"tool": "search", "hits": 3});
         let event = AuditEvent::new(
@@ -568,10 +577,7 @@ mod tests {
         let stored: Vec<StoredDetail> = engine
             .query_with(
                 "SELECT detail FROM $id;",
-                vec![(
-                    "id",
-                    value(RecordId::new("audit_event", event.id.as_str())),
-                )],
+                vec![("id", value(RecordId::new("audit_event", event.id.as_str())))],
             )
             .await
             .expect("stored row is readable");
@@ -589,9 +595,7 @@ mod tests {
             detail: Option<Value>,
         }
 
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let event = AuditEvent::new(
             AuditKind::AgentRun,
@@ -609,10 +613,7 @@ mod tests {
         let stored: Vec<StoredDetail> = engine
             .query_with(
                 "SELECT detail FROM $id;",
-                vec![(
-                    "id",
-                    value(RecordId::new("audit_event", event.id.as_str())),
-                )],
+                vec![("id", value(RecordId::new("audit_event", event.id.as_str())))],
             )
             .await
             .expect("stored row is readable");
@@ -656,7 +657,10 @@ mod tests {
         };
 
         let row = SurrealAuditRepository::row(stored);
-        let exposed = row.detail.expect("the read path returns stored detail");
+        let exposed = row
+            .detail
+            .as_ref()
+            .expect("the read path returns stored detail");
         assert!(exposed.contains("\"tool\":\"search\""), "got: {exposed}");
         assert!(exposed.contains("\"hits\":3"), "got: {exposed}");
         assert!(
@@ -681,9 +685,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_scoped_replay_still_works_with_detail() {
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .expect("engine opens");
+        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine));
         let event = AuditEvent::new(
             AuditKind::ToolAction,
@@ -715,12 +717,18 @@ mod tests {
         assert!(other > first, "the global cursor stays monotonic");
 
         assert_eq!(
-            repo.list_recent_for_owner("owner-a", 10).await.unwrap().len(),
+            repo.list_recent_for_owner("owner-a", 10)
+                .await
+                .unwrap()
+                .len(),
             1,
             "replay did not create a second row"
         );
         assert_eq!(
-            repo.list_recent_for_owner("owner-b", 10).await.unwrap().len(),
+            repo.list_recent_for_owner("owner-b", 10)
+                .await
+                .unwrap()
+                .len(),
             1
         );
     }

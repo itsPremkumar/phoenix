@@ -267,8 +267,11 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
     };
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
-    let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await?;
     let records = repositories
         .usage
         .list_usage_records(args.run.clone(), args.limit.clamp(1, 500))

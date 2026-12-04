@@ -233,7 +233,8 @@ mod tests {
             serde_json::from_str(&versions_text).expect("parse config/versions.json");
         let rust = versions["rust"].as_str().expect("versions.json rust");
         assert_eq!(
-            rust, fallback::RUST,
+            rust,
+            fallback::RUST,
             "versions.rs fallback drifted from config/versions.json"
         );
 
@@ -264,7 +265,10 @@ mod tests {
             version_tuple(floor) <= version_tuple(rust),
             "MSRV floor {floor} must not exceed the pinned toolchain {rust}"
         );
-        assert!(version_tuple(floor).is_some(), "MSRV floor must be a version");
+        assert!(
+            version_tuple(floor).is_some(),
+            "MSRV floor must be a version"
+        );
     }
 
     #[test]

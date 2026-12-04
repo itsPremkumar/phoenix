@@ -83,10 +83,7 @@ fn legacy_config_path_candidates() -> Vec<PathBuf> {
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            paths.extend(
-                dir.ancestors()
-                    .map(|dir| dir.join("config/endpoints.json")),
-            );
+            paths.extend(dir.ancestors().map(|dir| dir.join("config/endpoints.json")));
         }
     }
     if let Ok(home) = env::var("PHOENIX_HOME") {
@@ -229,9 +226,18 @@ mod tests {
             ollama: 9200,
             ..Endpoints::default()
         };
-        assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.phoenix), "http://example.test:9000");
-        assert_eq!(format!("ws://{}:{}", endpoints.host, endpoints.surreal), "ws://example.test:9100");
-        assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.ollama), "http://example.test:9200");
+        assert_eq!(
+            format!("http://{}:{}", endpoints.host, endpoints.phoenix),
+            "http://example.test:9000"
+        );
+        assert_eq!(
+            format!("ws://{}:{}", endpoints.host, endpoints.surreal),
+            "ws://example.test:9100"
+        );
+        assert_eq!(
+            format!("http://{}:{}", endpoints.host, endpoints.ollama),
+            "http://example.test:9200"
+        );
     }
 
     #[test]

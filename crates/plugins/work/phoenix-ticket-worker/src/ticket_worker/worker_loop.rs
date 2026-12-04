@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn a_claim_is_only_ours_when_the_store_names_our_bot() {
-        let mut card = KanbanCard::new("card-1".into(), "task".into(), CardStatus::InProgress);
+        let mut card = KanbanCard::new("card-1", "task", CardStatus::InProgress);
         assert!(!TicketWorker::claim_is_ours(&card, "phoenix-worker"));
         card.assignee = Some("phoenix-worker".into());
         assert!(TicketWorker::claim_is_ours(&card, "phoenix-worker"));

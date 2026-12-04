@@ -1125,8 +1125,9 @@ impl MemorySubstrate {
         at_rfc3339: &str,
         limit: usize,
     ) -> SurrealResult<Vec<RecallHit>> {
-        let at = chrono::DateTime::parse_from_rfc3339(at_rfc3339)
-            .map_err(|e| SurrealError::Query(format!("invalid RFC3339 timestamp `{at_rfc3339}`: {e}")))?;
+        let at = chrono::DateTime::parse_from_rfc3339(at_rfc3339).map_err(|e| {
+            SurrealError::Query(format!("invalid RFC3339 timestamp `{at_rfc3339}`: {e}"))
+        })?;
         let at_dt = surrealdb::types::Datetime::from(at.with_timezone(&chrono::Utc));
         let capped = limit.clamp(1, 100) as u32;
 
@@ -1173,24 +1174,23 @@ impl MemorySubstrate {
 
         let rows = match versioned {
             Ok(rows) => rows,
-            Err(_) => {
-                self.engine
-                    .query_with(
-                        "SELECT record_id, content, pillar, category, confidence, trust, salience, \
+            Err(_) => self
+                .engine
+                .query_with(
+                    "SELECT record_id, content, pillar, category, confidence, trust, salience, \
                                 source_kind, <string> created_at AS created_at, about, covers \
                          FROM memory_item \
                          WHERE owner_id = $owner AND scope = $scope AND state != 'forgotten' \
                            AND (asserted_at = NONE OR asserted_at <= $at) \
                          ORDER BY created_at DESC LIMIT $limit;",
-                        vec![
-                            ("owner", value(owner_id.to_string())),
-                            ("scope", value(scope.to_string())),
-                            ("at", value(at_dt)),
-                            ("limit", value(capped)),
-                        ],
-                    )
-                    .await?
-            }
+                    vec![
+                        ("owner", value(owner_id.to_string())),
+                        ("scope", value(scope.to_string())),
+                        ("at", value(at_dt)),
+                        ("limit", value(capped)),
+                    ],
+                )
+                .await?,
         };
 
         Ok(rows
@@ -1224,7 +1224,8 @@ impl MemorySubstrate {
     ) -> SurrealResult<Vec<String>> {
         let depth = max_depth.clamp(1, 5);
         let root = memory_id(record_id_str);
-        let active_filter = "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
+        let active_filter =
+            "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
         let sql = format!(
             "SELECT VALUE ->linked_to{{1..{depth}}}->(memory_item WHERE owner_id = $owner AND {active_filter}).content \
              FROM $root WHERE owner_id = $owner AND {active_filter};"
@@ -1250,7 +1251,8 @@ impl MemorySubstrate {
     ) -> SurrealResult<Vec<String>> {
         let start = memory_id(from_record_id);
         let target = memory_id(to_record_id);
-        let active_filter = "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
+        let active_filter =
+            "state = 'active' AND (valid_until IS NONE OR valid_until > time::now())";
         let statement = format!(
             "SELECT VALUE ->linked_to{{..+shortest=$target}}->(memory_item WHERE owner_id = $owner AND {active_filter}).record_id \
              FROM $start WHERE owner_id = $owner AND {active_filter};"
@@ -1632,7 +1634,7 @@ impl MemorySubstrate {
             existing.pillar == "authoritative" && new.pillar == "experiential";
         if authoritative_vs_experiential {
             let new_record_id = self.remember(new).await?;
-            let mut link_request = RememberRequest {
+            let link_request = RememberRequest {
                 owner: new.owner.clone(),
                 content: format!(
                     "uncertainty: `{}` conflicts with the authoritative record `{}`",
@@ -3371,8 +3373,12 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
     // plugin re-sorts for presentation after this point, so truncating by
     // score first would silently drop the top Recency/SuccessRatio rows.
     hits.sort_by(|a, b| {
-        compare_by(query.order, &recall_hit_sort_key(a), &recall_hit_sort_key(b))
-            .then_with(|| a.record_id.cmp(&b.record_id))
+        compare_by(
+            query.order,
+            &recall_hit_sort_key(a),
+            &recall_hit_sort_key(b),
+        )
+        .then_with(|| a.record_id.cmp(&b.record_id))
     });
     hits.truncate(limit);
     hits

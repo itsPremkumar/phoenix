@@ -715,11 +715,22 @@ impl ServerSuperagentAssignmentExecutor {
             if self.config.execution.completion_policy
                 == phoenix_superagent::config::CompletionPolicy::Measured
             {
-                return Ok(AssignmentReport { status: ReportStatus::Blocked,
-                    summary: "Measured completion is configured but no acceptance checks are available.".into(),
-                    pull_request_url: None, details: Some(json!({"run_id":run_id.to_string(), "completion_policy":"measured"}).to_string()), reported_at: chrono::Utc::now() });
+                return Ok(AssignmentReport {
+                    status: ReportStatus::Blocked,
+                    summary:
+                        "Measured completion is configured but no acceptance checks are available."
+                            .into(),
+                    pull_request_url: None,
+                    details: Some(
+                        json!({"run_id":run_id.to_string(), "completion_policy":"measured"})
+                            .to_string(),
+                    ),
+                    reported_at: chrono::Utc::now(),
+                });
             }
-            use phoenix_orchestrator::acceptance::{evaluate_trusted_acceptance, EvidenceKind, EvidenceRecord};
+            use phoenix_orchestrator::acceptance::{
+                evaluate_trusted_acceptance, EvidenceKind, EvidenceRecord,
+            };
             let criterion = "agent attested completion".to_string();
             let evidence = EvidenceRecord {
                 criterion: criterion.clone(),
@@ -735,22 +746,26 @@ impl ServerSuperagentAssignmentExecutor {
                 ),
                 recorded_at: chrono::Utc::now().timestamp(),
             };
-            let accepted = evaluate_trusted_acceptance(
-                &[criterion],
-                &[evidence],
-                "phoenix.superagent.host",
-            );
+            let accepted =
+                evaluate_trusted_acceptance(&[criterion], &[evidence], "phoenix.superagent.host");
             return Ok(AssignmentReport {
-                status: if accepted.passed() { ReportStatus::Ready } else { ReportStatus::Blocked },
+                status: if accepted.passed() {
+                    ReportStatus::Ready
+                } else {
+                    ReportStatus::Blocked
+                },
                 summary: bounded_text(&summary, 4000),
                 pull_request_url: None,
-                details: Some(json!({
-                    "run_id": run_id.to_string(),
-                    "message_id": output.message_id,
-                    "completion_policy": "attested",
-                    "acceptance": accepted.to_value(),
-                    "draft": bounded_text(&summary, 4000),
-                }).to_string()),
+                details: Some(
+                    json!({
+                        "run_id": run_id.to_string(),
+                        "message_id": output.message_id,
+                        "completion_policy": "attested",
+                        "acceptance": accepted.to_value(),
+                        "draft": bounded_text(&summary, 4000),
+                    })
+                    .to_string(),
+                ),
                 reported_at: chrono::Utc::now(),
             });
         }
@@ -1759,11 +1774,15 @@ mod tests {
     #[tokio::test]
     async fn multi_project_composition_uses_existing_project_owners_and_distinct_execution_roots() {
         let root = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let projects = phoenix_projects::ProjectService::new(Arc::new(
-            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)),
+            phoenix_projects::SurrealProjectStore::new(
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            ),
         ));
         let canonical = projects
             .create_project(
@@ -1819,11 +1838,15 @@ mod tests {
     #[tokio::test]
     async fn missing_or_foreign_projects_fail_before_runtime_activation() {
         let root = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let projects = phoenix_projects::ProjectService::new(Arc::new(
-            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)),
+            phoenix_projects::SurrealProjectStore::new(
+                repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            ),
         ));
         let canonical = projects
             .create_project("local", "Existing project", "", None)

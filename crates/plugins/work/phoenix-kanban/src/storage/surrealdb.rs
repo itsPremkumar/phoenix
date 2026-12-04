@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::{Store, TaskRepository, TaskRow};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -62,25 +62,25 @@ impl SurrealKanbanStore {
     }
 
     async fn migrate_legacy_cards(&self) -> Result<()> {
-        if self.store.kv_get(Self::MIGRATED_KEY).await.ok().flatten().is_some() {
+        if self.store.kv_get(Self::MIGRATED_KEY).await?.is_some() {
             return Ok(());
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::LEGACY_CARDS_KEY).await {
-            if let Ok(cards) = serde_json::from_str::<Vec<KanbanCard>>(&raw) {
-                for card in &cards {
-                    let _ = self
-                        .tasks
-                        .insert_task(&Self::row(DEFAULT_BOARD, card))
-                        .await;
-                }
+        if let Some(raw) = self.store.kv_get(Self::LEGACY_CARDS_KEY).await? {
+            let cards = serde_json::from_str::<Vec<KanbanCard>>(&raw).map_err(|error| {
+                PhoenixError::Storage(format!("legacy kanban cards could not be decoded: {error}"))
+            })?;
+            for card in &cards {
+                self.tasks
+                    .insert_task(&Self::row(DEFAULT_BOARD, card))
+                    .await?;
             }
         }
-        let _ = self.store.kv_set(Self::MIGRATED_KEY, "1").await;
+        self.store.kv_set(Self::MIGRATED_KEY, "1").await?;
         Ok(())
     }
 
-
     async fn board_cards(&self, board_id: &str) -> Result<Vec<KanbanCard>> {
+        self.migrate_legacy_cards().await?;
         let rows = self.tasks.list_tasks_by_board(board_id, 500).await?;
         Ok(rows.into_iter().map(Self::card).collect())
     }
@@ -252,6 +252,7 @@ impl KanbanRepository for SurrealKanbanStore {
     }
 
     async fn get_card(&self, card_id: &str) -> Result<Option<KanbanCard>> {
+        self.migrate_legacy_cards().await?;
         Ok(self
             .tasks
             .get_task_by_record_id(card_id)
@@ -260,10 +261,12 @@ impl KanbanRepository for SurrealKanbanStore {
     }
 
     async fn save_card(&self, board_id: &str, card: &KanbanCard) -> Result<()> {
+        self.migrate_legacy_cards().await?;
         self.tasks.insert_task(&Self::row(board_id, card)).await
     }
 
     async fn delete_card(&self, card_id: &str) -> Result<()> {
+        self.migrate_legacy_cards().await?;
         self.tasks.delete_task(card_id).await?;
         Ok(())
     }
@@ -272,10 +275,7 @@ impl KanbanRepository for SurrealKanbanStore {
         &self,
         board_id: &str,
     ) -> Result<std::collections::BTreeMap<String, usize>> {
-        let raw = self
-            .store
-            .kv_get(&Self::wip_key(board_id))
-            .await?;
+        let raw = self.store.kv_get(&Self::wip_key(board_id)).await?;
         Ok(raw
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default())
@@ -290,9 +290,8 @@ impl KanbanRepository for SurrealKanbanStore {
             let _ = self.store.kv_del(&Self::wip_key(board_id)).await;
             return Ok(());
         }
-        let serialized = serde_json::to_string(limits).map_err(|error| {
-            phoenix_core::PhoenixError::Storage(error.to_string())
-        })?;
+        let serialized = serde_json::to_string(limits)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
         self.store
             .kv_set(&Self::wip_key(board_id), &serialized)
             .await?;
@@ -304,10 +303,7 @@ impl KanbanRepository for SurrealKanbanStore {
         board_id: &str,
         limit: usize,
     ) -> Result<Vec<crate::domain::MetricsSnapshot>> {
-        let raw = self
-            .store
-            .kv_get(&Self::metrics_key(board_id))
-            .await?;
+        let raw = self.store.kv_get(&Self::metrics_key(board_id)).await?;
         let all: Vec<crate::domain::MetricsSnapshot> = raw
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
@@ -320,10 +316,7 @@ impl KanbanRepository for SurrealKanbanStore {
         board_id: &str,
         snapshot: &crate::domain::MetricsSnapshot,
     ) -> Result<()> {
-        let raw = self
-            .store
-            .kv_get(&Self::metrics_key(board_id))
-            .await?;
+        let raw = self.store.kv_get(&Self::metrics_key(board_id)).await?;
         let mut all: Vec<crate::domain::MetricsSnapshot> = raw
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
@@ -332,23 +325,16 @@ impl KanbanRepository for SurrealKanbanStore {
             let drop = all.len() - Self::METRICS_HISTORY_CAP;
             all.drain(0..drop);
         }
-        let serialized = serde_json::to_string(&all).map_err(|error| {
-            phoenix_core::PhoenixError::Storage(error.to_string())
-        })?;
+        let serialized = serde_json::to_string(&all)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
         self.store
             .kv_set(&Self::metrics_key(board_id), &serialized)
             .await?;
         Ok(())
     }
 
-    async fn list_recurring(
-        &self,
-        board_id: &str,
-    ) -> Result<Vec<crate::domain::RecurringCardDef>> {
-        let raw = self
-            .store
-            .kv_get(&Self::recurring_key(board_id))
-            .await?;
+    async fn list_recurring(&self, board_id: &str) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        let raw = self.store.kv_get(&Self::recurring_key(board_id)).await?;
         Ok(raw
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default())

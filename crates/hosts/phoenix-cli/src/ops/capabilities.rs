@@ -142,10 +142,16 @@ const API_PROBES: &[&str] = &[
 ];
 
 const DELIBERATE_OFF: &[(&str, &str)] = &[
-    ("image_generation", "reaches a paid provider; deliberately off"),
+    (
+        "image_generation",
+        "reaches a paid provider; deliberately off",
+    ),
     ("tts", "sends audio to a provider; deliberately off"),
     ("stt", "sends audio to a provider; deliberately off"),
-    ("otel", "no collector endpoint configured; enable when traces are wanted"),
+    (
+        "otel",
+        "no collector endpoint configured; enable when traces are wanted",
+    ),
     ("channels", "messaging channels were not ported, by request"),
 ];
 
@@ -190,13 +196,14 @@ async fn live_service(config: &Config) -> Option<Service> {
 }
 
 async fn newest_thread_from_store(config: &Config) -> Option<String> {
-    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(
-        &config.database.surreal,
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal).ok()?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
+    .await
     .ok()?;
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-        .await
-        .ok()?;
     let threads = repositories.conversations.list_threads(1).await.ok()?;
     threads.into_iter().next().map(|thread| thread.id)
 }
@@ -265,11 +272,7 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
     Ok(if failed > 0 { 1 } else { 0 })
 }
 
-async fn probe_cli_surfaces(
-    config: &Config,
-    probe_thread: Option<&str>,
-    rows: &mut Vec<Row>,
-) {
+async fn probe_cli_surfaces(config: &Config, probe_thread: Option<&str>, rows: &mut Vec<Row>) {
     let program = match std::env::current_exe() {
         Ok(program) => program,
         Err(error) => {
@@ -320,10 +323,7 @@ async fn probe_cli_surfaces(
 
 const QUEUE_PROBE_ARGS: &[&str] = &["queue"];
 
-async fn run_cli_probe(
-    program: &std::path::Path,
-    arguments: &[String],
-) -> (Status, String) {
+async fn run_cli_probe(program: &std::path::Path, arguments: &[String]) -> (Status, String) {
     let mut command = Command::new(program);
     command
         .args(arguments)
@@ -356,7 +356,10 @@ async fn run_cli_probe(
     );
     let lowered = text.to_lowercase();
     if lowered.contains("unrecognized subcommand") || lowered.contains("unexpected argument") {
-        return (Status::Fail, format!("no such surface: {}", first_line(&text)));
+        return (
+            Status::Fail,
+            format!("no such surface: {}", first_line(&text)),
+        );
     }
     if lowered.contains("the local datastore is in use by another process") {
         return (
@@ -451,7 +454,9 @@ async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
                             format!("{bytes} bytes; ready"),
                             elapsed,
                         )),
-                        Some(reason) => rows.push(Row::new("api", path, Status::Fail, reason, elapsed)),
+                        Some(reason) => {
+                            rows.push(Row::new("api", path, Status::Fail, reason, elapsed))
+                        }
                     }
                 } else {
                     rows.push(Row::new(
@@ -497,7 +502,10 @@ const TOOL_FAMILIES: &[(&str, &[&str])] = &[
     ("browser", &["browser_navigate"]),
     ("code", &["code_index"]),
     ("view", &["view_image"]),
-    ("workspace", &["fs_stat", "fs_move", "text_hash", "time_now"]),
+    (
+        "workspace",
+        &["fs_stat", "fs_move", "text_hash", "time_now"],
+    ),
     ("session", &["session_search", "update_plan"]),
     ("skills", &["skill", "cronjob_manage"]),
     ("agents", &["list_agents", "message_agent"]),
@@ -576,7 +584,13 @@ async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<
     for (family, names) in TOOL_FAMILIES {
         let (enabled, reason) = tool_family_switch(config, family);
         if !enabled {
-            rows.push(Row::new("tools", family, Status::Off, reason, Duration::ZERO));
+            rows.push(Row::new(
+                "tools",
+                family,
+                Status::Off,
+                reason,
+                Duration::ZERO,
+            ));
             continue;
         }
         let missing = names
@@ -651,10 +665,7 @@ async fn probe_feature_report(service: &Service, config: &Config, rows: &mut Vec
                 "the service reports it available",
                 elapsed,
             ));
-        } else if let Some((_, reason)) = DELIBERATE_OFF
-            .iter()
-            .find(|(known, _)| *known == name)
-        {
+        } else if let Some((_, reason)) = DELIBERATE_OFF.iter().find(|(known, _)| *known == name) {
             rows.push(Row::new("feature", name, Status::Off, *reason, elapsed));
         } else if config_is_off(config, name) {
             rows.push(Row::new(
@@ -720,7 +731,10 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                 "probe",
                 "memory-roundtrip",
                 Status::Fail,
-                format!("the write was refused: HTTP {status}: {}", first_line(&body)),
+                format!(
+                    "the write was refused: HTTP {status}: {}",
+                    first_line(&body)
+                ),
                 elapsed,
             ));
             return;
@@ -753,9 +767,9 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
             body.get("data")
                 .and_then(|data| data.as_array())
                 .map(|records| {
-                    records
-                        .iter()
-                        .any(|record| record.get("id").and_then(|value| value.as_str()) == Some(id.as_str()))
+                    records.iter().any(|record| {
+                        record.get("id").and_then(|value| value.as_str()) == Some(id.as_str())
+                    })
                 })
         })
         .unwrap_or(false);
@@ -818,7 +832,10 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
                     records
                         .iter()
                         .filter_map(|record| {
-                            record.get("id").and_then(|value| value.as_str()).map(str::to_owned)
+                            record
+                                .get("id")
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned)
                         })
                         .collect::<Vec<String>>()
                 })
@@ -860,7 +877,11 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
             }
         }
     }
-    rows.push(reinforcement_outcome(ids.len(), reinforced, started.elapsed()));
+    rows.push(reinforcement_outcome(
+        ids.len(),
+        reinforced,
+        started.elapsed(),
+    ));
 }
 
 async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
@@ -876,7 +897,11 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
             .json::<serde_json::Value>()
             .await
             .ok()
-            .and_then(|body| body.get("id").and_then(|value| value.as_str()).map(str::to_owned)),
+            .and_then(|body| {
+                body.get("id")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            }),
         _ => None,
     };
     let Some(thread_id) = thread_id else {
@@ -905,7 +930,9 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                 .map(|messages| {
                     messages.iter().any(|message| {
                         serde_json::to_string(message)
-                            .map(|text| text.contains("The capabilities probe appended this message."))
+                            .map(|text| {
+                                text.contains("The capabilities probe appended this message.")
+                            })
                             .unwrap_or(false)
                     })
                 })
@@ -957,7 +984,11 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     let automation_id = match created {
         Ok(response) if response.status().is_success() => {
             let body = response.json::<serde_json::Value>().await.ok();
-            body.and_then(|body| body.get("id").and_then(|value| value.as_str()).map(str::to_owned))
+            body.and_then(|body| {
+                body.get("id")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
         }
         _ => None,
     };
@@ -974,7 +1005,10 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     };
     let deadline = Instant::now() + AUTOMATION_WINDOW;
     let mut outcome = Status::Fail;
-    let mut detail = format!("the automation never fired within {}s", AUTOMATION_WINDOW.as_secs());
+    let mut detail = format!(
+        "the automation never fired within {}s",
+        AUTOMATION_WINDOW.as_secs()
+    );
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let Some(runs) = service
@@ -1035,7 +1069,11 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
             .json::<serde_json::Value>()
             .await
             .ok()
-            .and_then(|body| body.get("id").and_then(|value| value.as_str()).map(str::to_owned)),
+            .and_then(|body| {
+                body.get("id")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            }),
         _ => None,
     };
     let Some(thread_id) = thread_id else {
@@ -1066,7 +1104,9 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
             let detail = response.text().await.unwrap_or_default();
             Turn::Refused(format!("HTTP {status}: {}", first_line(&detail)))
         }
-        Err(error) => Turn::Refused(format!("the service did not answer the wait request: {error}")),
+        Err(error) => Turn::Refused(format!(
+            "the service did not answer the wait request: {error}"
+        )),
         Ok(response) => match response.json::<serde_json::Value>().await {
             Ok(body) => Turn::Completed(body),
             Err(error) => Turn::Refused(format!("the run answer was unreadable: {error}")),
@@ -1128,21 +1168,20 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
 
 async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
     let started = Instant::now();
-    let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_settings(
-        &config.database.surreal,
-    ) {
-        Ok(surreal) => surreal,
-        Err(error) => {
-            rows.push(Row::new(
-                "store",
-                "datastore",
-                Status::Fail,
-                format!("the datastore configuration is invalid: {error}"),
-                started.elapsed(),
-            ));
-            return;
-        }
-    };
+    let surreal =
+        match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal) {
+            Ok(surreal) => surreal,
+            Err(error) => {
+                rows.push(Row::new(
+                    "store",
+                    "datastore",
+                    Status::Fail,
+                    format!("the datastore configuration is invalid: {error}"),
+                    started.elapsed(),
+                ));
+                return;
+            }
+        };
     let engine = match phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await {
         Ok(engine) => engine,
         Err(error) => {
@@ -1288,7 +1327,11 @@ mod tests {
     fn reinforcement_without_records_is_not_working() {
         let row = reinforcement_outcome(0, 0, Duration::ZERO);
         assert_eq!(row.status, Status::Off);
-        assert!(row.detail.contains("no records available"), "{}", row.detail);
+        assert!(
+            row.detail.contains("no records available"),
+            "{}",
+            row.detail
+        );
 
         let row = reinforcement_outcome(2, 2, Duration::ZERO);
         assert_eq!(row.status, Status::Ok);

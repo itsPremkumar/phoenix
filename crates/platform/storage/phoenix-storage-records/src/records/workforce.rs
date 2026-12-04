@@ -1,7 +1,6 @@
 use crate::records::core_records::TaskRow;
 use phoenix_core::Budget;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const MAX_SWARM_MEMBERS: usize = 4_096;
 

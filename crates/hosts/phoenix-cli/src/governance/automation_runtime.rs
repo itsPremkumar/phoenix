@@ -1,7 +1,7 @@
+use phoenix_core::{MessageId, ThreadId};
 use phoenix_scheduler::automations::{
     AutomationExecutor, AutomationJob, ExecutionOutcome, Payload, SessionTarget,
 };
-use phoenix_core::{MessageId, ThreadId};
 use phoenix_storage_surrealdb::{ConversationRepository, MessageRow, Store};
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
@@ -56,7 +56,9 @@ impl RuntimeExecutor {
                 .as_deref()
                 .and_then(|value| value.parse::<ThreadId>().ok())
                 .or_else(|| Some(deterministic_thread_id(name))),
-            SessionTarget::Isolated => Some(phoenix_scheduler::automations::service::isolated_thread_id(job)),
+            SessionTarget::Isolated => Some(
+                phoenix_scheduler::automations::service::isolated_thread_id(job),
+            ),
         };
         let id = id.unwrap_or_else(|| deterministic_thread_id(&job.id));
         let existing = match self.conversation_repository.as_ref() {

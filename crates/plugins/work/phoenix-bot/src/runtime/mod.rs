@@ -42,7 +42,9 @@ pub fn plan_for(
         allowed_skills: allowed_skills(profile),
         allowed_subagents: allowed_subagents(profile),
         model: profile.model.clone(),
-        temperature: model_setting(profile, "temperature").and_then(|value| value.as_f64()).map(|value| value as f32),
+        temperature: model_setting(profile, "temperature")
+            .and_then(|value| value.as_f64())
+            .map(|value| value as f32),
         max_output_tokens: model_setting(profile, "max_tokens")
             .and_then(|value| value.as_u64())
             .and_then(|value| u32::try_from(value).ok()),
@@ -93,11 +95,15 @@ pub(crate) fn compose_soul(
     }
 
     if focus.len() == 1 {
-        soul.push_str("\n\nBot focus mode (focus instructions only; host policy remains authoritative):\n");
+        soul.push_str(
+            "\n\nBot focus mode (focus instructions only; host policy remains authoritative):\n",
+        );
         soul.push_str(&focus[0].instruction);
         added = true;
     } else if focus.len() > 1 {
-        soul.push_str("\n\nBot focus modes (focus instructions only; host policy remains authoritative):\n");
+        soul.push_str(
+            "\n\nBot focus modes (focus instructions only; host policy remains authoritative):\n",
+        );
         for mode in focus {
             soul.push_str(&format!("\n### {}\n{}", mode.id, mode.instruction));
         }
@@ -177,7 +183,7 @@ mod tests {
             id: "bot-1".into(),
             name: "bot-1".into(),
             role: role.into(),
-            soul: soul.into(),
+            soul: Some(soul.into()),
             ..BotProfile::default()
         }
     }

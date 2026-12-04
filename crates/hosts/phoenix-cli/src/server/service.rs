@@ -50,7 +50,11 @@ fn activation_allowed(config: &Config, command: &str) -> bool {
 /// SL-07: boot-time persistence is the out-of-box default, but a per-user tray
 /// install is inherently interactive. An explicit `--system` still wins over
 /// `--with-tray`.
-fn effective_install_system(explicit_system: bool, with_tray: bool, configured: ServiceScope) -> bool {
+fn effective_install_system(
+    explicit_system: bool,
+    with_tray: bool,
+    configured: ServiceScope,
+) -> bool {
     explicit_system || (!with_tray && configured == ServiceScope::System)
 }
 
@@ -94,7 +98,16 @@ pub async fn run(args: ServiceArgs) -> Result<i32> {
 }
 
 pub fn service_paths(config: &Config) -> ServicePaths {
-    let home = phoenix_supervisor::state::state_home();
+    let configured_home = phoenix_supervisor::state::state_home();
+    let explicit_home = std::env::var_os("PHOENIX_HOME").is_some();
+    let scope =
+        load_scope(&ServicePaths::new(configured_home.clone())).unwrap_or(config.service.scope);
+    let home = service_state_home(
+        configured_home,
+        explicit_home,
+        scope,
+        phoenix_supervisor::service::system_state_home(),
+    );
     let log_dir = if config.service.log_dir.trim().is_empty() {
         home.join("logs")
     } else {
@@ -103,8 +116,23 @@ pub fn service_paths(config: &Config) -> ServicePaths {
     ServicePaths::with_log_dir(home, log_dir)
 }
 
+fn service_state_home(
+    configured_home: PathBuf,
+    explicit_home: bool,
+    scope: ServiceScope,
+    system_home: Option<PathBuf>,
+) -> PathBuf {
+    if !explicit_home && scope == ServiceScope::System {
+        if let Some(system_home) = system_home {
+            return system_home;
+        }
+    }
+    configured_home
+}
+
 async fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
     let environment = config_environment();
+    let state_home = service_paths(config).home;
     let token = config
         .server
         .api_token
@@ -136,7 +164,7 @@ async fn supervisor_config(config: &Config, program: PathBuf) -> Result<Supervis
         } else {
             PathBuf::from(&config.database.url)
         },
-        state_home: phoenix_supervisor::state::state_home(),
+        state_home,
         // The supervisor escalates through the datastore when the gateway is
         // dying: open the store best-effort here so crash-loop and health
         // escalations land in the operator's inbox instead of vanishing into
@@ -267,13 +295,25 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
 }
 
 fn config_environment() -> Vec<(String, String)> {
-    match phoenix_config::Config::discover_path() {
-        Ok(path) => {
-            let absolute = std::path::absolute(&path).unwrap_or(path);
-            vec![("PHOENIX_CONFIG".to_string(), absolute.display().to_string())]
-        }
-        Err(_) => Vec::new(),
+    let mut environment = Vec::new();
+    if let Ok(value) = std::env::var("PHOENIX_SERVICE_STARTUP_GRACE_SECONDS") {
+        environment.push(("PHOENIX_SERVICE_STARTUP_GRACE_SECONDS".to_string(), value));
     }
+    if let Ok(path) = phoenix_config::Config::discover_path() {
+        let absolute = std::path::absolute(&path).unwrap_or(path);
+        environment.push(("PHOENIX_CONFIG".to_string(), absolute.display().to_string()));
+    }
+    // A system-scope task runs as SYSTEM, whose APPDATA is not the operator's
+    // profile directory. Pass the model profile path, never its contents, so
+    // startup and the CLI resolve the same model and evaluation selections.
+    if let Ok(sources) = phoenix_config::model_config::discover() {
+        let absolute = std::path::absolute(&sources.operator).unwrap_or(sources.operator);
+        environment.push((
+            phoenix_config::model_config::ENV_OPERATOR.to_string(),
+            absolute.display().to_string(),
+        ));
+    }
+    environment
 }
 
 fn installed_path(paths: &ServicePaths) -> PathBuf {
@@ -287,6 +327,19 @@ fn installed_path(paths: &ServicePaths) -> PathBuf {
 fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
     let source = std::env::current_exe().context("the Phoenix program could not be located")?;
     install_binary(&source, &installed_path(paths))
+}
+
+fn program_for_start(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    supervisor_running: bool,
+) -> Result<PathBuf> {
+    if source != target && target.is_file() && supervisor_running {
+        // A live service may have the target executable mapped. Keep `start`
+        // idempotent; `restart` stops it first and then deploys the new binary.
+        return Ok(target.to_path_buf());
+    }
+    install_binary(source, target)
 }
 
 fn install_binary(source: &std::path::Path, target: &std::path::Path) -> Result<PathBuf> {
@@ -349,7 +402,17 @@ fn scope_of(system: bool) -> ServiceScope {
 }
 
 fn persisted_system(config: &Config, paths: &ServicePaths) -> bool {
-    load_scope(paths).unwrap_or(config.service.scope) == ServiceScope::System
+    let user_scope = if std::env::var_os("PHOENIX_HOME").is_none()
+        && paths.home != phoenix_supervisor::state::state_home()
+    {
+        load_scope(&ServicePaths::new(phoenix_supervisor::state::state_home()))
+    } else {
+        None
+    };
+    load_scope(paths)
+        .or(user_scope)
+        .unwrap_or(config.service.scope)
+        == ServiceScope::System
 }
 
 fn registration(config: &Config, system: bool) -> Result<Registration> {
@@ -472,7 +535,12 @@ fn configuration_directory() -> std::path::PathBuf {
     }
 }
 
-fn install(explicit_system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
+fn install(
+    explicit_system: bool,
+    no_start: bool,
+    print_only: bool,
+    with_tray: bool,
+) -> Result<i32> {
     let config = Config::load()?;
     let paths = service_paths(&config);
     // SL-11: `enabled` is a real gate now. `--print-only` stays available so an
@@ -612,7 +680,8 @@ fn install(explicit_system: bool, no_start: bool, print_only: bool, with_tray: b
             )
         })?;
         write_task_launcher(&fallback_spec)?;
-        save_scope(&paths, scope_of(system)).context("the fallback service scope could not be persisted")?;
+        save_scope(&paths, scope_of(system))
+            .context("the fallback service scope could not be persisted")?;
         let (fallback_watchdog_spec, _) =
             watchdog_registration_for(&config, program.clone(), system);
         if cfg!(windows) {
@@ -739,11 +808,13 @@ async fn start() -> Result<i32> {
         return Ok(1);
     }
     let paths = service_paths(&config);
-    let program = if installed_path(&paths).is_file() {
-        installed_path(&paths)
-    } else {
-        install_program(&paths)?
-    };
+    let source = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let target = installed_path(&paths);
+    let (record, _) = PidRecord::load(&paths.pid_file);
+    let supervisor_running = record
+        .as_ref()
+        .is_some_and(|record| process_is_alive(record.pid));
+    let program = program_for_start(&source, &target, supervisor_running)?;
     let mut system = persisted_system(&config, &paths);
     let (spec, registration) = registration_for(&config, system, program.clone())?;
     write_task_launcher(&spec)?;
@@ -767,14 +838,16 @@ async fn start() -> Result<i32> {
         system = false;
         let (fallback_spec, fallback_registration) = registration_for(&config, system, program)?;
         write_task_launcher(&fallback_spec)?;
-        save_scope(&paths, scope_of(system)).context("the fallback service scope could not be persisted")?;
+        save_scope(&paths, scope_of(system))
+            .context("the fallback service scope could not be persisted")?;
         activate(&fallback_registration, true)?;
     }
     if cfg!(windows) {
-        if !watchdog_registered() {
-            if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path(), system) {
-                eprintln!("warning: the watchdog task could not be registered: {error}");
-            }
+        // Refresh existing launchers too: their environment captures state and
+        // operator-config paths. Otherwise watchdog repair can start Phoenix
+        // with an older profile than the service start command just selected.
+        if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path(), system) {
+            eprintln!("warning: the watchdog task could not be registered: {error}");
         }
     }
     println!("{}", activation_summary(registration.manager));
@@ -785,23 +858,33 @@ async fn stop() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
     let (record, _) = PidRecord::load(&paths.pid_file);
-    let Some(record) = record else {
-        println!("the service is not running");
+    // The PID record and lock file are published independently. A failed
+    // restart can leave a stale PID record beside a live lock; stopping from
+    // the record alone then strands the lock holder and its server child.
+    let supervisor_pid = select_live_supervisor_pid(
+        record.as_ref().map(|record| record.pid),
+        std::fs::read_to_string(&paths.lock_file)
+            .ok()
+            .and_then(|contents| contents.trim().parse::<u32>().ok()),
+        |pid| !process_is_stale(pid),
+    );
+    let Some(supervisor_pid) = supervisor_pid else {
+        if record.is_some() {
+            println!("the service is not running; the stale pid file was left alone");
+            PidRecord::remove(&paths.pid_file);
+        } else {
+            println!("the service is not running");
+        }
         return Ok(0);
     };
-    if process_is_stale(record.pid) {
-        println!("the service is not running; the stale pid file was left alone");
-        PidRecord::remove(&paths.pid_file);
-        return Ok(0);
-    }
     // SL-15: the request names the supervisor that wrote it and carries a
     // timestamp, so a died-mid-stop supervisor cannot latch a permanent stop.
-    request_stop(&paths, Some(record.pid)).context("the stop request could not be written")?;
+    request_stop(&paths, Some(supervisor_pid)).context("the stop request could not be written")?;
     let registration = registration(&config, persisted_system(&config, &paths))?;
     stop_registration(&registration);
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     while std::time::Instant::now() < deadline {
-        if process_is_stale(record.pid) {
+        if process_is_stale(supervisor_pid) {
             println!("the service stopped");
             return Ok(0);
         }
@@ -809,18 +892,28 @@ async fn stop() -> Result<i32> {
     }
     eprintln!("the service did not stop in time; asking the operating system to stop it");
     stop_registration(&registration);
-    if process_is_phoenix(record.pid)
-        && phoenix_supervisor::process::force_kill_pid(record.pid).is_ok()
-        && wait_for_exit(record.pid, Duration::from_secs(10)).await
+    if process_is_phoenix(supervisor_pid)
+        && phoenix_supervisor::process::force_kill_pid(supervisor_pid).is_ok()
+        && wait_for_exit(supervisor_pid, Duration::from_secs(10)).await
     {
         println!("the service was force-stopped after its grace period");
         return Ok(0);
     }
     eprintln!(
         "the service at pid {} is still running; its state is unknown",
-        record.pid
+        supervisor_pid
     );
     Ok(1)
+}
+
+fn select_live_supervisor_pid(
+    record_pid: Option<u32>,
+    lock_pid: Option<u32>,
+    is_alive: impl Fn(u32) -> bool,
+) -> Option<u32> {
+    record_pid
+        .filter(|pid| is_alive(*pid))
+        .or_else(|| lock_pid.filter(|pid| is_alive(*pid)))
 }
 
 async fn status(json: bool) -> Result<i32> {
@@ -940,8 +1033,7 @@ async fn ensure() -> Result<i32> {
     // off it stands down; it never silently repairs a service the operator
     // disabled. Explicit `service start` (or the env override) remains the
     // way back.
-    if !config.service.enabled
-        && !force_requested(std::env::var(SERVICE_FORCE_ENV).ok().as_deref())
+    if !config.service.enabled && !force_requested(std::env::var(SERVICE_FORCE_ENV).ok().as_deref())
     {
         tracing::info!(
             "service.enabled is false; the watchdog is standing down (set service.enabled=true or PHOENIX_SERVICE_FORCE=1 to resume)"
@@ -974,7 +1066,9 @@ async fn ensure() -> Result<i32> {
         // SL-04/05: both sides read the same persisted deadline. A healthy
         // probe may mark `recovered_at`, but it must not shorten this window.
         let deadline = crash_loop.cooldown_deadline(crash_loop_cooldown(&config).as_secs());
-        let remaining = deadline.signed_duration_since(chrono::Utc::now()).num_seconds();
+        let remaining = deadline
+            .signed_duration_since(chrono::Utc::now())
+            .num_seconds();
         if remaining > 0 {
             tracing::info!(
                 remaining_seconds = remaining,
@@ -1352,9 +1446,7 @@ pub(crate) fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
 pub struct TeeWriter {
     /// SL-02: the supervisor log goes through a size-gated rotating writer so
     /// it cannot grow without bound across months of unattended operation.
-    file: Option<
-        std::sync::Arc<parking_lot::Mutex<phoenix_supervisor::logs::RotatingWriter>>,
-    >,
+    file: Option<std::sync::Arc<parking_lot::Mutex<phoenix_supervisor::logs::RotatingWriter>>>,
 }
 
 impl TeeWriter {
@@ -1365,11 +1457,8 @@ impl TeeWriter {
                 let defaults = phoenix_config::ServiceConfig::default();
                 (defaults.log_max_bytes, defaults.log_max_files)
             });
-        let log = phoenix_supervisor::logs::RotatingLog::new(
-            path.to_path_buf(),
-            max_bytes,
-            max_files,
-        );
+        let log =
+            phoenix_supervisor::logs::RotatingLog::new(path.to_path_buf(), max_bytes, max_files);
         let file = match phoenix_supervisor::logs::RotatingWriter::open(log) {
             Ok(writer) => Some(std::sync::Arc::new(parking_lot::Mutex::new(writer))),
             Err(error) => {
@@ -1417,6 +1506,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn system_scope_uses_shared_state_home_but_explicit_home_wins() {
+        let user_home = PathBuf::from("operator-home");
+        let system_home = PathBuf::from("shared-system-home");
+        assert_eq!(
+            service_state_home(
+                user_home.clone(),
+                false,
+                ServiceScope::System,
+                Some(system_home.clone()),
+            ),
+            system_home
+        );
+        assert_eq!(
+            service_state_home(
+                user_home.clone(),
+                true,
+                ServiceScope::System,
+                Some(PathBuf::from("ignored")),
+            ),
+            user_home
+        );
+        assert_eq!(
+            service_state_home(
+                user_home.clone(),
+                false,
+                ServiceScope::User,
+                Some(system_home)
+            ),
+            user_home
+        );
+    }
+
+    #[test]
+    fn stopping_falls_back_to_the_live_lock_owner_when_the_pid_record_is_stale() {
+        assert_eq!(
+            select_live_supervisor_pid(Some(10), Some(20), |pid| pid == 20),
+            Some(20)
+        );
+    }
+
+    #[test]
+    fn stopping_prefers_a_live_pid_record_over_a_different_lock_owner() {
+        assert_eq!(
+            select_live_supervisor_pid(Some(10), Some(20), |pid| pid == 10 || pid == 20),
+            Some(10)
+        );
+    }
+
+    #[test]
+    fn stopping_does_not_target_a_stale_record_or_lock_owner() {
+        assert_eq!(
+            select_live_supervisor_pid(Some(10), Some(20), |_| false),
+            None
+        );
+    }
+
+    #[test]
     fn the_registry_path_is_read_by_shape() {
         let output = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    C:\\Python312\\;C:\\Tools\\with space\\;C:\\Python312\\\r\n\r\n";
         assert_eq!(
@@ -1449,7 +1595,11 @@ mod tests {
         std::fs::write(&extra, "unrelated").expect("unrelated binary");
 
         let installed = install_binary(&source, &target).expect("install");
-        assert_eq!(installed.as_path(), target.as_path(), "tasks must keep pointing at one path");
+        assert_eq!(
+            installed.as_path(),
+            target.as_path(),
+            "tasks must keep pointing at one path"
+        );
         assert_eq!(std::fs::read_to_string(&target).expect("read"), "new");
         assert_eq!(
             std::fs::read_to_string(bin.join("phoenix.previous")).expect("previous"),
@@ -1462,6 +1612,39 @@ mod tests {
                 .flatten()
                 .all(|entry| !entry.file_name().to_string_lossy().starts_with("phoenix-")),
             "the staged copy was renamed, not left behind"
+        );
+    }
+
+    #[test]
+    fn start_does_not_replace_a_binary_used_by_a_running_service() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let source = dir.path().join("new-phoenix.exe");
+        let target = dir.path().join("phoenix.exe");
+        std::fs::write(&source, "new").expect("source binary");
+        std::fs::write(&target, "running").expect("installed binary");
+
+        let selected = program_for_start(&source, &target, true).expect("select binary");
+
+        assert_eq!(selected, target);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "running");
+        assert!(!dir.path().join("phoenix.previous.exe").exists());
+    }
+
+    #[test]
+    fn start_refreshes_the_installed_binary_after_the_service_stops() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let source = dir.path().join("new-phoenix.exe");
+        let target = dir.path().join("phoenix.exe");
+        std::fs::write(&source, "new").expect("source binary");
+        std::fs::write(&target, "old").expect("installed binary");
+
+        let selected = program_for_start(&source, &target, false).expect("install binary");
+
+        assert_eq!(selected, target);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("phoenix.previous.exe")).unwrap(),
+            "old"
         );
     }
 

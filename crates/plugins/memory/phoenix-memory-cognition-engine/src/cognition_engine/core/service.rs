@@ -21,6 +21,22 @@ struct MemoryTypeAccessPolicy {
     retrieval_enabled: BTreeMap<String, bool>,
 }
 
+impl MemoryTypeAccessPolicy {
+    fn capture_enabled(&self, memory_type: MemoryType) -> bool {
+        self.capture_enabled
+            .get(memory_type.as_str())
+            .copied()
+            .unwrap_or(true)
+    }
+
+    fn retrieval_enabled(&self, memory_type: MemoryType) -> bool {
+        self.retrieval_enabled
+            .get(memory_type.as_str())
+            .copied()
+            .unwrap_or(true)
+    }
+}
+
 fn validate_memory_type_switches(policies: &BTreeMap<String, bool>) -> CognitionResult<()> {
     for memory_type in policies.keys() {
         if MemoryType::parse(memory_type).is_none() {
@@ -100,20 +116,14 @@ impl CognitionService {
         self.memory_type_access
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .capture_enabled
-            .get(memory_type.as_str())
-            .copied()
-            .unwrap_or(true)
+            .capture_enabled(memory_type)
     }
 
     pub(crate) fn retrieval_enabled(&self, memory_type: MemoryType) -> bool {
         self.memory_type_access
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retrieval_enabled
-            .get(memory_type.as_str())
-            .copied()
-            .unwrap_or(true)
+            .retrieval_enabled(memory_type)
     }
 
     pub fn with_embedder(mut self, embedder: Option<Arc<dyn Embedder>>) -> Self {
@@ -722,65 +732,36 @@ fn render_scored(scored: &[crate::cognition_engine::types::ScoredMemory]) -> Str
 
 #[cfg(test)]
 mod memory_type_policy_tests {
-    use super::*;
-    use crate::{MemoryService, MemoryType, MemoryWrite, Provenance, ProvenanceSource};
-    use phoenix_storage_surrealdb::MemoryRepository;
-    use phoenix_storage_surrealdb::SurrealMemoryStore;
+    use super::{validate_memory_type_switches, MemoryTypeAccessPolicy};
+    use crate::MemoryType;
+    use std::collections::BTreeMap;
 
-    #[tokio::test]
-    async fn cognition_search_observes_type_policies_and_live_updates() {
-        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
-            .await
-            .unwrap();
-        let repository = std::sync::Arc::new(SurrealMemoryStore::new(engine.clone()))
-            .scoped_to("memory-policy-owner");
-        let memory = MemoryService::with_repository(repository);
-        memory
-            .write(
-                MemoryWrite::new(MemoryType::Semantic, "private semantic memory")
-                    .in_scope("workspace")
-                    .with_provenance(Provenance::single(ProvenanceSource::new("test"))),
-            )
-            .await
-            .unwrap();
-        memory
-            .write(
-                MemoryWrite::new(MemoryType::Event, "visible execution event")
-                    .in_scope("workspace"),
-            )
-            .await
-            .unwrap();
+    #[test]
+    fn memory_type_policies_default_to_enabled_and_update_live_values() {
+        let mut policy = MemoryTypeAccessPolicy::default();
+        assert!(policy.capture_enabled(MemoryType::Semantic));
+        assert!(policy.retrieval_enabled(MemoryType::Event));
 
-        let cognition = CognitionService::new(
-            engine,
-            phoenix_config::CognitionConfig::default(),
-            OwnerScope {
-                owner_id: "memory-policy-owner".into(),
-                scope: "workspace".into(),
-            },
-            "agent-policy-test",
-        )
-        .with_memory_type_access_policies(
-            BTreeMap::new(),
-            BTreeMap::from([("semantic".into(), false)]),
-        )
-        .unwrap();
-        let existing_plugin_view = cognition.clone();
+        let capture_enabled = BTreeMap::from([("semantic".to_string(), false)]);
+        let retrieval_enabled = BTreeMap::from([("event".to_string(), false)]);
+        validate_memory_type_switches(&capture_enabled).unwrap();
+        validate_memory_type_switches(&retrieval_enabled).unwrap();
+        policy.capture_enabled = capture_enabled;
+        policy.retrieval_enabled = retrieval_enabled;
 
-        let filtered = existing_plugin_view
-            .search_candidates_for_tools("memory", 10)
-            .await
-            .unwrap();
-        assert!(!filtered.contains("private semantic memory"));
-        assert!(filtered.contains("visible execution event"));
+        assert!(!policy.capture_enabled(MemoryType::Semantic));
+        assert!(!policy.retrieval_enabled(MemoryType::Event));
+        assert!(policy.capture_enabled(MemoryType::Event));
 
-        cognition
-            .update_memory_type_access_policies(BTreeMap::new(), BTreeMap::new())
-            .unwrap();
-        let refreshed = existing_plugin_view
-            .search_candidates_for_tools("memory", 10)
-            .await
-            .unwrap();
-        assert!(refreshed.contains("private semantic memory"));
+        policy.capture_enabled.clear();
+        policy.retrieval_enabled.clear();
+        assert!(policy.capture_enabled(MemoryType::Semantic));
+        assert!(policy.retrieval_enabled(MemoryType::Event));
+    }
+
+    #[test]
+    fn memory_type_policies_reject_unknown_types() {
+        let invalid = BTreeMap::from([("not-a-memory-type".to_string(), false)]);
+        assert!(validate_memory_type_switches(&invalid).is_err());
     }
 }

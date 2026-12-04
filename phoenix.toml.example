@@ -1002,7 +1002,9 @@ health_check_timeout_seconds = 5
 health_check_failure_threshold = 3
 # How long the server may take to become ready, and how long it may take to stop
 # before it is killed.
-startup_grace_seconds = 30
+# If startup is slower on this machine, PHOENIX_SERVICE_STARTUP_GRACE_SECONDS
+# overrides this value for service install/start/restart (0..=3600 seconds).
+startup_grace_seconds = 120
 shutdown_grace_seconds = 30
 # The free disk the service insists on. A database that cannot be written is a
 # service that cannot answer.

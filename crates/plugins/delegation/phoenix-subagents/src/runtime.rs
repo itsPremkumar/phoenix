@@ -1668,7 +1668,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl crate::verifier::SubagentVerifier for FailingVerifier {
-        async fn verify(&self, _input: &VerifyInput<'_>) -> SubagentResult<crate::verifier::Verdict> {
+        async fn verify(
+            &self,
+            _input: &VerifyInput<'_>,
+        ) -> SubagentResult<crate::verifier::Verdict> {
             Err(SubagentError::Store("verifier backend is down".into()))
         }
 
@@ -1928,12 +1931,13 @@ mod tests {
             next: SubagentState,
             error: Option<&str>,
         ) -> SubagentResult<SubagentRunRecord> {
-            let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-            if *failures > 0 {
-                *failures -= 1;
-                return Err(SubagentError::Store("the store is temporarily down".into()));
+            {
+                let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+                if *failures > 0 {
+                    *failures -= 1;
+                    return Err(SubagentError::Store("the store is temporarily down".into()));
+                }
             }
-            drop(failures);
             self.inner.transition(run_id, next, error).await
         }
         async fn complete(
@@ -2034,7 +2038,10 @@ mod tests {
     async fn cancel_fails_loudly_when_the_store_cannot_seal() {
         let store = Arc::new(FlakyStore::new());
         let runtime = flaky_runtime(store.clone());
-        let handle = runtime.spawn(SpawnRequest::new("dead store")).await.unwrap();
+        let handle = runtime
+            .spawn(SpawnRequest::new("dead store"))
+            .await
+            .unwrap();
         let run_id = handle.run_id.to_string();
         *store.failures.lock().unwrap() = usize::MAX;
         assert!(
@@ -2057,19 +2064,23 @@ mod tests {
     async fn close_fails_loudly_when_live_runs_cannot_be_sealed() {
         let store = Arc::new(FlakyStore::new());
         let runtime = flaky_runtime(store.clone());
-        let handle = runtime.spawn(SpawnRequest::new("unsealable")).await.unwrap();
+        let handle = runtime
+            .spawn(SpawnRequest::new("unsealable"))
+            .await
+            .unwrap();
         let run_id = handle.run_id.to_string();
         *store.failures.lock().unwrap() = usize::MAX;
-        let error = runtime.close(false).await.expect_err("close must fail loudly");
+        let error = runtime
+            .close(false)
+            .await
+            .expect_err("close must fail loudly");
         assert!(error.to_string().contains("could not seal"), "{error}");
-        assert!(
-            store
-                .get(&run_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .state
-                .holds_budget()
-        );
+        assert!(store
+            .get(&run_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
+            .holds_budget());
     }
 }

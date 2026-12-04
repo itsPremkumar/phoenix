@@ -121,7 +121,10 @@ async fn health(service: &BotService, args: crate::cli::BotsHealthArgs) -> Resul
     println!("score     {:.2}", overview.fleet_health_score);
     println!("killswitch {}", overview.kill_switch);
     if !overview.bots.is_empty() {
-        println!("\n{:<28} {:<12} {:<10} {}", "NAME", "LIVENESS", "RESPONDS", "LAST HEARTBEAT");
+        println!(
+            "\n{:<28} {:<12} {:<10} {}",
+            "NAME", "LIVENESS", "RESPONDS", "LAST HEARTBEAT"
+        );
         for bot in &overview.bots {
             println!(
                 "{:<28} {:<12} {:<10} {}",
@@ -147,7 +150,14 @@ async fn capabilities(service: &BotService, args: crate::cli::BotsCapabilitiesAr
         return Ok(());
     }
     println!("bot         {}", scope.bot);
-    println!("model       {}", scope.declared.model.clone().unwrap_or_else(|| "inherit".into()));
+    println!(
+        "model       {}",
+        scope
+            .declared
+            .model
+            .clone()
+            .unwrap_or_else(|| "inherit".into())
+    );
     println!("memory      {}", scope.declared.memory_scope);
     println!("capabilities {}", scope.capabilities.join(", "));
     println!("toolsets    {}", scope.toolsets.join(", "));
@@ -172,11 +182,17 @@ async fn performance(service: &BotService, args: crate::cli::BotsPerformanceArgs
         return Ok(());
     }
     println!("bot          {}", performance.bot_name);
-    println!("reputation   {} ({})", performance.reputation_score, performance.reputation_tier);
+    println!(
+        "reputation   {} ({})",
+        performance.reputation_score, performance.reputation_tier
+    );
     println!("success      {:.1}%", performance.success_rate_percent);
     println!("runs         {}", performance.total_runs);
     println!("basis        {}", performance.basis);
-    println!("tokens       {} in, {} out", performance.usage.input_tokens, performance.usage.output_tokens);
+    println!(
+        "tokens       {} in, {} out",
+        performance.usage.input_tokens, performance.usage.output_tokens
+    );
     println!("cost         {} micro", performance.usage.cost_micros);
     Ok(())
 }
@@ -198,7 +214,10 @@ async fn inbox(service: &BotService, args: crate::cli::BotsInboxArgs) -> Result<
     for message in &inbox.messages {
         println!(
             "\n[{}] from {} ({})\n{}",
-            message.status, message.from_bot, message.created_at.to_rfc3339(), message.content
+            message.status,
+            message.from_bot,
+            message.created_at.to_rfc3339(),
+            message.content
         );
     }
     Ok(())

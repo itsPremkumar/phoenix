@@ -92,6 +92,14 @@ node --test scripts/*.test.mjs      # packaging/verification contract tests
 cargo check --workspace --locked
 ```
 
+Rust-specific tools, their stable and nightly support matrix, and local
+diagnostic commands are documented in [`docs/RUST_DEVELOPER_TOOLING.md`](docs/RUST_DEVELOPER_TOOLING.md).
+On Windows, install the pinned toolchain plus core quality tools with
+`./scripts/install-rust-tools.ps1`; pass `-IncludeAdvanced` to install the
+optional coverage, mutation, fuzzing, Miri, and Tokio Console client too. Tokio
+Console instrumentation requires a separate unstable diagnostics build; see
+the tooling guide before enabling it.
+
 Governance rules that CI enforces: no plugin surface is removed without a
 `docs/PLUGIN_MIGRATIONS.md` row; no deletion without a signed delete-gate packet;
 `docs/STATUS.md` must be the generated document.

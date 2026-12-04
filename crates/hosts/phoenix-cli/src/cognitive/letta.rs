@@ -1,7 +1,9 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 
-use phoenix_memory::letta::{Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery};
+use phoenix_memory::letta::{
+    Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery,
+};
 
 use crate::cli::{LettaArgs, LettaDecideArgs, LettaExpandArgs, LettaSearchArgs, LettaSubcommand};
 
@@ -106,7 +108,8 @@ pub async fn run(args: LettaArgs) -> Result<()> {
         LettaSubcommand::Sync(args) => {
             let scope = scope_of(&args.scope);
             let blocks = service.blocks().list(LOCAL_OWNER, &scope).await?;
-            let revision = phoenix_memory::letta::git::head(service.memory_root()).unwrap_or_default();
+            let revision =
+                phoenix_memory::letta::git::head(service.memory_root()).unwrap_or_default();
             let files = service
                 .memfs()
                 .sync(
@@ -236,8 +239,10 @@ pub async fn run(args: LettaArgs) -> Result<()> {
 
 async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
     let _ = service;
-    let catalogue =
-        phoenix_memory::letta::commands::discover(Some(std::path::Path::new(".")), user_home().as_deref());
+    let catalogue = phoenix_memory::letta::commands::discover(
+        Some(std::path::Path::new(".")),
+        user_home().as_deref(),
+    );
     let Some(command) = catalogue.get(&args.name) else {
         bail!("no custom command named `{}`", args.name);
     };

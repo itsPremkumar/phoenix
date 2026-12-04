@@ -17,8 +17,7 @@ pub(crate) fn parse_authorization_input(input: &str) -> (Option<String>, Option<
     if value.is_empty() {
         return (None, None);
     }
-    let non_empty =
-        |value: Option<String>| value.filter(|value| !value.is_empty());
+    let non_empty = |value: Option<String>| value.filter(|value| !value.is_empty());
     if let Ok(url) = url::Url::parse(value) {
         let get = |name: &str| {
             non_empty(
@@ -72,9 +71,7 @@ pub(crate) async fn cancel_aware_sleep(
 }
 
 /// Reads until the end of an HTTP request head (or buffer exhaustion).
-pub(crate) async fn read_request_head(
-    stream: &mut tokio::net::TcpStream,
-) -> Option<String> {
+pub(crate) async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
     let mut head = Vec::with_capacity(1024);
     let mut buffer = [0u8; 8192];
     loop {
@@ -176,22 +173,14 @@ pub(crate) fn redact_token_fields(value: &serde_json::Value) -> String {
     if let Some(map) = redacted.as_object_mut() {
         for field in SECRET_FIELDS {
             if map.contains_key(*field) {
-                map.insert((*field).to_string(), serde_json::Value::String("[redacted]".into()));
+                map.insert(
+                    (*field).to_string(),
+                    serde_json::Value::String("[redacted]".into()),
+                );
             }
         }
     }
     serde_json::to_string(&redacted).unwrap_or_else(|_| "[unserializable response]".into())
-}
-
-/// The ephemeral cache-control JSON shape shared by the Anthropic and
-/// OpenAI-compatible providers (both previously hand-built it).
-pub(crate) fn cache_control_json(ttl: Option<&'static str>) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    map.insert("type".into(), serde_json::json!("ephemeral"));
-    if let Some(ttl) = ttl {
-        map.insert("ttl".into(), serde_json::json!(ttl));
-    }
-    serde_json::Value::Object(map)
 }
 
 #[cfg(test)]

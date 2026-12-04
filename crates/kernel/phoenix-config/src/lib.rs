@@ -14,8 +14,8 @@ pub mod catalog_loader;
 pub mod config_schema;
 pub mod defaults;
 pub mod discovery;
-pub mod model_config;
 pub(crate) mod model_authority;
+pub mod model_config;
 pub mod owner;
 pub mod ports;
 pub mod profile;
@@ -23,11 +23,11 @@ pub mod validate;
 pub mod versions;
 
 pub use catalog_loader::{model_catalog_text, provider_profiles_text};
+pub use owner::{legacy_owner, local_owner_scope, migration_owner_values, owner_config};
 pub use profile::{
     apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
     ProviderProfileRegistry, BUILTIN_PROFILES,
 };
-pub use owner::{local_owner_scope, migration_owner_values, owner_config, legacy_owner};
 pub use validate::{validate_endpoints_json, validate_owner_json};
 pub use versions::{node_version, pnpm_version, rust_version, surrealdb_version};
 
@@ -444,7 +444,10 @@ fn default_peer_github_branch() -> String {
 }
 
 fn default_peer_github_directory() -> String {
-    crate::defaults::configured("defaults.peer_github_directory", ".alpha-network/peers".into())
+    crate::defaults::configured(
+        "defaults.peer_github_directory",
+        ".alpha-network/peers".into(),
+    )
 }
 
 fn default_peer_github_timeout() -> u64 {
@@ -904,6 +907,23 @@ fn default_service_startup_grace_seconds() -> u64 {
     crate::defaults::configured("defaults.service_startup_grace_seconds", 120)
 }
 
+fn parse_service_startup_grace(value: &str) -> Result<u64, ConfigError> {
+    let parsed = value.parse::<u64>().map_err(|_| {
+        ConfigError::Validation(vec![ValidationError {
+            path: "service.startup_grace_seconds".into(),
+            message: "PHOENIX_SERVICE_STARTUP_GRACE_SECONDS must be an integer between 0 and 3600"
+                .into(),
+        }])
+    })?;
+    if parsed > 3_600 {
+        return Err(ConfigError::Validation(vec![ValidationError {
+            path: "service.startup_grace_seconds".into(),
+            message: "PHOENIX_SERVICE_STARTUP_GRACE_SECONDS must be between 0 and 3600".into(),
+        }]));
+    }
+    Ok(parsed)
+}
+
 fn default_service_shutdown_grace_seconds() -> u64 {
     crate::defaults::configured("defaults.service_shutdown_grace_seconds", 30)
 }
@@ -1288,13 +1308,22 @@ fn default_harness_runs_dir() -> String {
     crate::defaults::configured("defaults.harness_runs_dir", "runs/harness".to_string())
 }
 fn default_harness_library_dir() -> String {
-    crate::defaults::configured("defaults.harness_library_dir", "runs/harness/library".to_string())
+    crate::defaults::configured(
+        "defaults.harness_library_dir",
+        "runs/harness/library".to_string(),
+    )
 }
 fn default_harness_base_harness_dir() -> String {
-    crate::defaults::configured("defaults.harness_base_harness_dir", "harness/base".to_string())
+    crate::defaults::configured(
+        "defaults.harness_base_harness_dir",
+        "harness/base".to_string(),
+    )
 }
 fn default_harness_tasks_file() -> String {
-    crate::defaults::configured("defaults.harness_tasks_file", "harness/tasks.json".to_string())
+    crate::defaults::configured(
+        "defaults.harness_tasks_file",
+        "harness/tasks.json".to_string(),
+    )
 }
 fn default_harness_substrate() -> String {
     crate::defaults::configured("defaults.harness_substrate", "phoenix".to_string())
@@ -1303,7 +1332,10 @@ fn default_harness_channel() -> String {
     crate::defaults::configured("defaults.harness_channel", "phoenix".to_string())
 }
 fn default_harness_opencode_dir() -> String {
-    crate::defaults::configured("defaults.harness_opencode_dir", "vendor/opencode".to_string())
+    crate::defaults::configured(
+        "defaults.harness_opencode_dir",
+        "vendor/opencode".to_string(),
+    )
 }
 fn default_harness_bun_path() -> String {
     crate::defaults::configured("defaults.harness_bun_path", "bun".to_string())
@@ -1576,6 +1608,7 @@ impl Config {
         // selection; authority providers/models fill gaps in the legacy
         // tables. Runs before validation so bridged entries pass it.
         model_authority::apply_authority(&mut config);
+        config.apply_service_startup_grace_env_override()?;
         config.providers.retain(|p| p.enabled);
         let errs = config.validate();
         if !errs.is_empty() {
@@ -1588,6 +1621,7 @@ impl Config {
     /// Shared by file-based loads and the env-only (no TOML) path so both
     /// behave identically for external SurrealDB deployments.
     fn finalize_env_overrides(&mut self, base: &std::path::Path) -> Result<(), ConfigError> {
+        self.apply_service_startup_grace_env_override()?;
         self.database
             .surreal
             .apply_env_overrides()
@@ -1610,6 +1644,14 @@ impl Config {
         // No hidden alias -> id rewrite here. `Config::default_model_id()` is the
         // only resolver; the operator's configured value (id or alias) is kept
         // verbatim so every reader sees the same source of truth.
+        Ok(())
+    }
+
+    fn apply_service_startup_grace_env_override(&mut self) -> Result<(), ConfigError> {
+        let Some(value) = std::env::var_os("PHOENIX_SERVICE_STARTUP_GRACE_SECONDS") else {
+            return Ok(());
+        };
+        self.service.startup_grace_seconds = parse_service_startup_grace(&value.to_string_lossy())?;
         Ok(())
     }
 
@@ -1711,9 +1753,8 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        config.finalize_env_overrides(
-            path.parent().unwrap_or_else(|| std::path::Path::new(".")),
-        )?;
+        config
+            .finalize_env_overrides(path.parent().unwrap_or_else(|| std::path::Path::new(".")))?;
         Ok(config)
     }
 
@@ -2287,7 +2328,11 @@ impl Config {
             });
         }
         if self.server.bind.trim().is_empty()
-            || self.server.bind.chars().any(|c| c.is_whitespace() || c.is_control())
+            || self
+                .server
+                .bind
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
         {
             errs.push(ValidationError {
                 path: "server.bind".into(),
@@ -2825,17 +2870,25 @@ fn apply_topology_env_overrides(
     if let Some(raw) = host {
         let host = raw.trim();
         if host.is_empty() {
-            return Err(invalid("server.bind", "PHOENIX_HOST must not be empty".into()));
+            return Err(invalid(
+                "server.bind",
+                "PHOENIX_HOST must not be empty".into(),
+            ));
         }
         server.insert("bind".into(), toml::Value::String(host.to_string()));
     }
     if let Some(raw) = port {
-        let port = raw
-            .trim()
-            .parse::<u16>()
-            .map_err(|_| invalid("server.port", "PHOENIX_PORT must be a TCP port in 1..=65535".into()))?;
+        let port = raw.trim().parse::<u16>().map_err(|_| {
+            invalid(
+                "server.port",
+                "PHOENIX_PORT must be a TCP port in 1..=65535".into(),
+            )
+        })?;
         if port == 0 {
-            return Err(invalid("server.port", "PHOENIX_PORT must be a TCP port in 1..=65535".into()));
+            return Err(invalid(
+                "server.port",
+                "PHOENIX_PORT must be a TCP port in 1..=65535".into(),
+            ));
         }
         server.insert("port".into(), toml::Value::Integer(i64::from(port)));
     }
@@ -3272,8 +3325,7 @@ struct RuntimePresetIndex {
     by_id: BTreeMap<String, ProviderPreset>,
 }
 
-static PRESETS_FROM_AUTHORITY: std::sync::OnceLock<RuntimePresetIndex> =
-    std::sync::OnceLock::new();
+static PRESETS_FROM_AUTHORITY: std::sync::OnceLock<RuntimePresetIndex> = std::sync::OnceLock::new();
 
 /// Resolves `name` against the runtime provider authority first. Only when the
 /// authority has no record for the id/alias does the historical literal table
@@ -3625,7 +3677,10 @@ fn normalize_providers(
                 object.insert("kind".into(), JsonValue::String(preset.kind.into()));
             }
             if !object.contains_key("base_url") && !preset.base_url.is_empty() {
-                object.insert("base_url".into(), JsonValue::String(preset.base_url.clone()));
+                object.insert(
+                    "base_url".into(),
+                    JsonValue::String(preset.base_url.clone()),
+                );
             }
         }
 
@@ -4602,10 +4657,14 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     Ok(())
 }
 pub const OLLAMA_ID: &str = "ollama";
-pub fn ollama_base_url() -> String { crate::ports::ollama_base_url() }
+pub fn ollama_base_url() -> String {
+    crate::ports::ollama_base_url()
+}
 pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
 pub const LMSTUDIO_ID: &str = "lmstudio";
-pub fn lm_studio_base_url() -> String { crate::ports::lm_studio_base_url() }
+pub fn lm_studio_base_url() -> String {
+    crate::ports::lm_studio_base_url()
+}
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
@@ -4619,9 +4678,8 @@ impl Config {
 
     pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
         let entries = if self.model_catalog.is_empty() {
-            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(model_catalog_text()).map_err(
-                |error| format!("the model provider catalog is invalid: {error}"),
-            )?
+            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(model_catalog_text())
+                .map_err(|error| format!("the model provider catalog is invalid: {error}"))?
         } else {
             self.model_catalog.clone()
         };
@@ -6555,23 +6613,29 @@ fn default_brain_root() -> PathBuf {
     crate::defaults::configured("defaults.brain_root", PathBuf::from("brain"))
 }
 fn default_brain_core_files() -> Vec<String> {
-    crate::defaults::configured("defaults.brain_core_files", ["SOUL.md", "USER.md", "AGENTS.md"]
-        .into_iter()
-        .map(str::to_string)
-        .collect())
+    crate::defaults::configured(
+        "defaults.brain_core_files",
+        ["SOUL.md", "USER.md", "AGENTS.md"]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    )
 }
 fn default_brain_contextual_files() -> Vec<String> {
-    crate::defaults::configured("defaults.brain_contextual_files", [
-        "CODE.md",
-        "TOOLS.md",
-        "SECURITY.md",
-        "MEMORY.md",
-        "BOOT.md",
-        "HEARTBEAT.md",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect())
+    crate::defaults::configured(
+        "defaults.brain_contextual_files",
+        [
+            "CODE.md",
+            "TOOLS.md",
+            "SECURITY.md",
+            "MEMORY.md",
+            "BOOT.md",
+            "HEARTBEAT.md",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect(),
+    )
 }
 fn default_brain_preamble() -> String {
     crate::defaults::configured("defaults.brain_preamble", "default".into())
@@ -6634,7 +6698,10 @@ fn default_memory_consolidation_interval_hours() -> u64 {
     crate::defaults::configured("defaults.memory_consolidation_interval_hours", 24)
 }
 fn default_memory_maintenance_owners() -> Vec<String> {
-    crate::defaults::configured("defaults.memory_maintenance_owners", vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()])
+    crate::defaults::configured(
+        "defaults.memory_maintenance_owners",
+        vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()],
+    )
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
     crate::defaults::configured("defaults.memory_embedding_timeout_ms", 30_000)
@@ -7206,17 +7273,25 @@ mod tests {
         .unwrap();
         apply_topology_env_overrides(&mut table, Some("example.test"), Some("9443")).unwrap();
         let server = table.get("server").unwrap().as_table().unwrap();
-        assert_eq!(server.get("bind").and_then(toml::Value::as_str), Some("example.test"));
-        assert_eq!(server.get("port").and_then(toml::Value::as_integer), Some(9443));
+        assert_eq!(
+            server.get("bind").and_then(toml::Value::as_str),
+            Some("example.test")
+        );
+        assert_eq!(
+            server.get("port").and_then(toml::Value::as_integer),
+            Some(9443)
+        );
 
         // A CLI `--set` is applied after the environment layer, so it remains
         // the highest-precedence source.
         apply_override(&mut table, "server.port=9555").unwrap();
         let server = table.get("server").unwrap().as_table().unwrap();
-        assert_eq!(server.get("port").and_then(toml::Value::as_integer), Some(9555));
+        assert_eq!(
+            server.get("port").and_then(toml::Value::as_integer),
+            Some(9555)
+        );
 
-        let error =
-            apply_topology_env_overrides(&mut table, None, Some("0")).unwrap_err();
+        let error = apply_topology_env_overrides(&mut table, None, Some("0")).unwrap_err();
         assert!(error.to_string().contains("server.port"), "{error}");
     }
 
@@ -8248,6 +8323,15 @@ profiles:
     }
 
     #[test]
+    fn service_startup_grace_environment_override_is_bounded() {
+        assert_eq!(parse_service_startup_grace("180").unwrap(), 180);
+        assert_eq!(parse_service_startup_grace("0").unwrap(), 0);
+        let error = parse_service_startup_grace("3601").unwrap_err();
+        assert!(error.to_string().contains("between 0 and 3600"));
+        assert!(parse_service_startup_grace("never").is_err());
+    }
+
+    #[test]
     fn an_unresolvable_default_model_is_rejected_by_validation() {
         let mut config = configured_host();
         config.default_model = Some("does-not-exist".into());
@@ -8471,10 +8555,20 @@ models:
     #[test]
     fn the_out_of_box_service_defaults_to_enabled_system_scope() {
         let service = ServiceConfig::default();
-        assert!(service.enabled, "SL-11: the lifecycle gate must not be off by default");
-        assert_eq!(service.scope, ServiceScope::System, "SL-07: boot persistence must be the default");
+        assert!(
+            service.enabled,
+            "SL-11: the lifecycle gate must not be off by default"
+        );
+        assert_eq!(
+            service.scope,
+            ServiceScope::System,
+            "SL-07: boot persistence must be the default"
+        );
         assert_eq!(ServiceScope::default(), ServiceScope::System);
-        assert!(service.validate().is_empty(), "the defaults must be a valid combination");
+        assert!(
+            service.validate().is_empty(),
+            "the defaults must be a valid combination"
+        );
     }
 
     #[test]

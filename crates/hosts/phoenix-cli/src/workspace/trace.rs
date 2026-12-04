@@ -12,8 +12,11 @@ pub async fn run(thread_id: &str, json: bool) -> Result<()> {
     };
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
-    let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+        &surreal,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await?;
     let repository: Arc<dyn RunRepository> = Arc::clone(&repositories.runs);
     let thread: ThreadId = thread_id
         .parse()

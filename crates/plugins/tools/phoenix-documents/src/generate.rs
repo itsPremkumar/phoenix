@@ -33,9 +33,15 @@ impl OutputFormat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Section {
-    Heading { text: String },
-    Paragraph { text: String },
-    Bullets { items: Vec<String> },
+    Heading {
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+    Bullets {
+        items: Vec<String>,
+    },
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
@@ -138,7 +144,7 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
             Section::Bullets { items } => {
                 for item in items {
                     worksheet
-                        .write_with_format(row, 0, &format!("• {item}"), &body_format)
+                        .write_with_format(row, 0, format!("• {item}"), &body_format)
                         .map_err(|error| GenerateError::Io(error.to_string()))?;
                     row += 1;
                 }

@@ -104,13 +104,15 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             features::run(args.json)?;
             Ok(())
         }
-        Some(cli::Command::Capabilities(args)) => match ops::capabilities::run(args.json, args.deep).await {
-            Ok(0) => Ok(()),
-            Ok(code) => std::process::exit(code),
-            Err(error) => {
-                report(error);
+        Some(cli::Command::Capabilities(args)) => {
+            match ops::capabilities::run(args.json, args.deep).await {
+                Ok(0) => Ok(()),
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    report(error);
+                }
             }
-        },
+        }
         Some(cli::Command::Crates(args)) => {
             ops::crates::run(ops::crates::Options {
                 role: args.role,
@@ -803,12 +805,14 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 report(error);
             }
         },
-        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path, args.activate).await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                report(error);
+        Some(cli::Command::Restore(args)) => {
+            match backup::run_restore(args.path, args.activate).await {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    report(error);
+                }
             }
-        },
+        }
         Some(cli::Command::Insights(args)) => match insights::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -876,10 +880,6 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
 fn init_tracing(cli: &cli::Cli) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "phoenix=info,tower_http=info".into());
-    match &cli.command {
-        Some(cli::Command::Service(_)) => {
-            tracing_subscriber::fmt()
-                .with_env_filter(filter)
     #[cfg(feature = "tokio-console")]
     {
         use tracing_subscriber::prelude::*;
@@ -913,6 +913,10 @@ fn init_tracing(cli: &cli::Cli) {
         return;
     }
     #[cfg(not(feature = "tokio-console"))]
+    match &cli.command {
+        Some(cli::Command::Service(_)) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
                 .with_writer(service::TeeWriter::with_file(&supervisor_log_path()))
                 .init();
         }

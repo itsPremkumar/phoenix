@@ -456,14 +456,16 @@ mod tests {
 
     #[test]
     fn media_messages_are_refused_before_any_http_call() {
-        let error = relay_text(&OutboundMessage::File {
+        let file_message = OutboundMessage::File {
             path: "/tmp/report.pdf".to_string(),
             caption: Some("report".to_string()),
-        });
+        };
+        let error = relay_text(&file_message);
         assert!(error.is_err());
-        let text = relay_text(&OutboundMessage::Text {
+        let text_message = OutboundMessage::Text {
             text: "hello".to_string(),
-        });
+        };
+        let text = relay_text(&text_message);
         assert_eq!(text.expect("text"), "hello");
     }
 

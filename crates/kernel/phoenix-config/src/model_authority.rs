@@ -126,7 +126,10 @@ pub(crate) fn apply_authority(config: &mut Config) {
                     }
                 }
             }
-            for slot in [&profile.eval_model, &profile.judge_model].into_iter().flatten() {
+            for slot in [&profile.eval_model, &profile.judge_model]
+                .into_iter()
+                .flatten()
+            {
                 if let Some(canonical) = catalog.resolve_alias(slot) {
                     wanted_models.insert(canonical.to_owned());
                     if let Some(entry) = catalog.model_by_id(canonical) {
@@ -297,7 +300,12 @@ pub(crate) fn apply_authority(config: &mut Config) {
         .map(str::to_owned)
         .collect();
     let (eval_slot, judge_slot) = active
-        .map(|profile| (profile.eval_model.as_deref(), profile.judge_model.as_deref()))
+        .map(|profile| {
+            (
+                profile.eval_model.as_deref(),
+                profile.judge_model.as_deref(),
+            )
+        })
         .unwrap_or((None, None));
 
     for (slot, value) in [
@@ -309,12 +317,9 @@ pub(crate) fn apply_authority(config: &mut Config) {
             .map(str::trim)
             .filter(|choice| !choice.is_empty())
             .and_then(|choice| catalog.resolve_alias(choice));
-        if let Some(repaired) = repair_dangling_model(
-            value,
-            preferred,
-            default_model,
-            |model| configured_models.contains(model),
-        ) {
+        if let Some(repaired) = repair_dangling_model(value, preferred, default_model, |model| {
+            configured_models.contains(model)
+        }) {
             tracing::warn!(
                 from = %value,
                 to = %repaired,

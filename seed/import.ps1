@@ -86,6 +86,25 @@ $healthUriBuilder.Path = '/health'
 $healthUriBuilder.Query = ''
 $healthUriBuilder.Fragment = ''
 $healthUrl = $healthUriBuilder.Uri.AbsoluteUri
+
+function Wait-ForSurrealHealth([string]$Url, [DateTime]$Deadline) {
+  $delayMs = 250
+  while ([DateTime]::UtcNow -lt $Deadline) {
+    try {
+      $remainingSeconds = [Math]::Max(1, [int][Math]::Ceiling(($Deadline - [DateTime]::UtcNow).TotalSeconds))
+      $requestTimeout = [Math]::Min(3, $remainingSeconds)
+      $health = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $requestTimeout -ErrorAction Stop
+      if ($health.StatusCode -ge 200 -and $health.StatusCode -lt 300) { return $true }
+    } catch {
+      # Keep polling until the bounded deadline; transient startup failures are expected.
+    }
+    $remainingMilliseconds = [int][Math]::Max(1, ($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+    Start-Sleep -Milliseconds ([Math]::Min($delayMs, $remainingMilliseconds))
+    $delayMs = [Math]::Min(2000, [int]($delayMs * 1.5))
+  }
+  return $false
+}
+
 # SurrealDB's CLI `import` operation uses the HTTP `/import` endpoint. Phoenix
 # storage clients use ws(s):// for RPC, but passing that scheme to `surreal
 # import` selects an RPC path that cannot run imports against SurrealKV.
@@ -100,25 +119,7 @@ $importUriBuilder.Query = ''
 $importUriBuilder.Fragment = ''
 $importEndpoint = $importUriBuilder.Uri.AbsoluteUri.TrimEnd('/')
 $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
-$retryDelayMs = 250
-$isReady = $false
-while ([DateTime]::UtcNow -lt $deadline) {
-  try {
-    $remainingSeconds = [Math]::Max(1, [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds))
-    $requestTimeout = [Math]::Min(3, $remainingSeconds)
-    $health = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec $requestTimeout -ErrorAction Stop
-    if ($health.StatusCode -ge 200 -and $health.StatusCode -lt 300) {
-      $isReady = $true
-      break
-    }
-  } catch {
-    # The database is not healthy yet. The bounded loop below reports timeout.
-  }
-  $remainingMilliseconds = [int][Math]::Max(1, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-  Start-Sleep -Milliseconds ([Math]::Min($retryDelayMs, $remainingMilliseconds))
-  $retryDelayMs = [Math]::Min(2000, [int]($retryDelayMs * 1.5))
-}
-if (-not $isReady) {
+if (-not (Wait-ForSurrealHealth -Url $healthUrl -Deadline $deadline)) {
   throw "SurrealDB health endpoint $healthUrl did not become ready within $StartupTimeoutSeconds seconds; no seed files were imported."
 }
 if ($WaitOnly) {
@@ -165,8 +166,35 @@ Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEac
   $tempSeed = Join-Path $env:TEMP "phoenix-seed-$($_.Name)"
   try {
     [System.IO.File]::WriteAllText($tempSeed, $resolvedText, [System.Text.UTF8Encoding]::new($false))
-    & $Cli import --endpoint $importEndpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed
-    if ($LASTEXITCODE -ne 0) { throw "Failed to import $($_.Name)" }
+    $attempt = 0
+    $retryDelayMs = 250
+    $retryDeadline = [DateTime]::UtcNow.AddSeconds([Math]::Min($StartupTimeoutSeconds, 120))
+    while ($true) {
+      $attempt++
+      $importOutput = & $Cli import --endpoint $importEndpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed 2>&1
+      $exitCode = $LASTEXITCODE
+      if ($exitCode -eq 0) {
+        $importOutput | ForEach-Object { Write-Output $_ }
+        break
+      }
+
+      $diagnostic = ($importOutput | ForEach-Object { [string]$_ }) -join "`n"
+      $transientConnectionFailure = $diagnostic -match '(?i)(10061|actively refused|connection refused|connection reset|timed out|websocket.*(?:connect|error)|could not connect)'
+      if (-not $transientConnectionFailure) {
+        $safeDiagnostic = $diagnostic.Replace($pass, '<redacted>')
+        throw "Failed to import $($_.Name) (exit code $exitCode): $safeDiagnostic"
+      }
+      if ([DateTime]::UtcNow -ge $retryDeadline) {
+        throw "Failed to import $($_.Name) after $attempt attempts because SurrealDB kept refusing or closing the connection. Health endpoint: $healthUrl."
+      }
+
+      Write-Warning "SurrealDB connection dropped while importing $($_.Name); waiting for health and retrying (attempt $attempt)."
+      Start-Sleep -Milliseconds $retryDelayMs
+      if (-not (Wait-ForSurrealHealth -Url $healthUrl -Deadline $retryDeadline)) {
+        throw "SurrealDB health endpoint $healthUrl did not recover while importing $($_.Name); no completion marker was written."
+      }
+      $retryDelayMs = [Math]::Min(2000, [int]($retryDelayMs * 1.5))
+    }
   } finally {
     if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }
   }

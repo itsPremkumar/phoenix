@@ -165,11 +165,7 @@ fn apply_env_overrides(owner: &mut OwnerConfig) {
             // Never lay down a value that cannot be validated later: an
             // override with whitespace/control characters would otherwise
             // discard the whole (valid) file config on the final validate().
-            if value.len() > 128
-                || value
-                    .chars()
-                    .any(|c| c.is_control() || c.is_whitespace())
-            {
+            if value.len() > 128 || value.chars().any(|c| c.is_control() || c.is_whitespace()) {
                 tracing::warn!(%name, "ignoring invalid owner environment override");
                 return;
             }

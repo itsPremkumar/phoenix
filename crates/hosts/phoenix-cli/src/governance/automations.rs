@@ -1,10 +1,10 @@
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
+pub use phoenix_config::DatabaseEngine;
+use phoenix_config::{Config, ConfigError};
 use phoenix_scheduler::automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
-pub use phoenix_config::DatabaseEngine;
-use phoenix_config::{Config, ConfigError};
 
 use crate::cli::{AutomationAddArgs, AutomationsArgs, AutomationsSubcommand};
 

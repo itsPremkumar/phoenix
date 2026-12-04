@@ -1,4 +1,4 @@
-pub(crate) mod ids;
+pub mod ids;
 pub(crate) mod stage;
 
 pub mod ci;

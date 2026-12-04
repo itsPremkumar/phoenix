@@ -22,7 +22,6 @@ use phoenix_storage_surrealdb::autopilot::{stage_is_terminal, AutopilotGoalRow};
 use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObservation};
 
 const MAX_INTAKE_ATTEMPTS: i64 = 4;
-const MAX_STAFFING_ATTEMPTS: i64 = 3;
 
 /// The store's KV table is owner-scoped (`Store::kv_get`/`kv_set` delegate to
 /// the scoped identity repository), so it is a safe place to persist which
@@ -44,11 +43,7 @@ async fn load_repaired_ids(store: &Store, goal_id: &str) -> Result<HashSet<Strin
     Ok(ids.into_iter().collect())
 }
 
-async fn persist_repaired_ids(
-    store: &Store,
-    goal_id: &str,
-    ids: &HashSet<String>,
-) -> Result<()> {
+async fn persist_repaired_ids(store: &Store, goal_id: &str, ids: &HashSet<String>) -> Result<()> {
     let mut ordered: Vec<&String> = ids.iter().collect();
     ordered.sort();
     let raw = serde_json::to_string(&ordered)
@@ -199,10 +194,12 @@ impl GoalEngine {
         });
         status.stale = status.running
             && match last {
-                Some(at) => chrono::Utc::now().signed_duration_since(at)
-                    > chrono::Duration::from_std(self.staleness_window()).unwrap_or_else(|_| {
-                        chrono::Duration::seconds(self.staleness_window().as_secs() as i64)
-                    }),
+                Some(at) => {
+                    chrono::Utc::now().signed_duration_since(at)
+                        > chrono::Duration::from_std(self.staleness_window()).unwrap_or_else(|_| {
+                            chrono::Duration::seconds(self.staleness_window().as_secs() as i64)
+                        })
+                }
                 None => true,
             };
         match self.store.autopilot_list(200).await {
@@ -1116,7 +1113,9 @@ mod tests {
 
         // Fresh process: new Store, new (empty) `repaired` map, same data file.
         let store = Store::new(&db).expect("the reopened store");
-        let loaded = load_repaired_ids(&store, goal_id).await.expect("a durable read");
+        let loaded = load_repaired_ids(&store, goal_id)
+            .await
+            .expect("a durable read");
         assert_eq!(loaded, attempted);
         assert!(
             loaded.contains("task-a"),

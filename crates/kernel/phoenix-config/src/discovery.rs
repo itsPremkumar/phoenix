@@ -215,14 +215,7 @@ pub fn policy_for(kind: DiscoveryKind) -> DiscoveryPolicy {
             DiscoveryPolicy {
                 env_file_key,
                 relative_path,
-                tiers: vec![
-                    EnvFile,
-                    CwdAncestors,
-                    PhoenixHome,
-                    AppData,
-                    Home,
-                    ExeDir,
-                ],
+                tiers: vec![EnvFile, CwdAncestors, PhoenixHome, AppData, Home, ExeDir],
                 require_is_file: true,
                 env_authoritative: false,
             }
@@ -303,7 +296,10 @@ pub fn apply_env_overrides(
         while let Some(part) = parts.next() {
             if parts.peek().is_none() {
                 if let Some(object) = target.as_object_mut() {
-                    object.insert(part.to_string(), serde_json::Value::String(value.to_string()));
+                    object.insert(
+                        part.to_string(),
+                        serde_json::Value::String(value.to_string()),
+                    );
                 }
                 break;
             }
@@ -388,14 +384,7 @@ pub(crate) mod tests {
         use Tier::*;
 
         // Mirrors the candidate builders that shipped before the delegation.
-        let expected_shared = vec![
-            EnvFile,
-            CwdAncestors,
-            PhoenixHome,
-            AppData,
-            Home,
-            ExeDir,
-        ];
+        let expected_shared = vec![EnvFile, CwdAncestors, PhoenixHome, AppData, Home, ExeDir];
         assert_eq!(policy_for(DiscoveryKind::Versions).tiers, expected_shared);
         assert_eq!(policy_for(DiscoveryKind::Owner).tiers, expected_shared);
         assert_eq!(
@@ -554,7 +543,10 @@ pub(crate) mod tests {
         fs::create_dir_all(&nested).expect("create nested dir");
         let _cwd = CwdGuard::change_to(&nested);
         assert_eq!(resolve(&policy), Some(cwd_file.clone()));
-        assert_eq!(legacy_redact_find_config_file(&manifest_dir), Some(cwd_file));
+        assert_eq!(
+            legacy_redact_find_config_file(&manifest_dir),
+            Some(cwd_file)
+        );
     }
 
     #[test]
@@ -566,11 +558,7 @@ pub(crate) mod tests {
             _ => None,
         };
         let mut base = serde_json::json!({ "host": "old", "port": "old" });
-        apply_env_overrides(
-            &env,
-            &mut base,
-            &["host", "port", "missing", "server.host"],
-        );
+        apply_env_overrides(&env, &mut base, &["host", "port", "missing", "server.host"]);
 
         assert_eq!(base["host"], "127.0.0.1");
         assert_eq!(base["port"], "old");

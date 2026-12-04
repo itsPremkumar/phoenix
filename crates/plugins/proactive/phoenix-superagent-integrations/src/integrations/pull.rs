@@ -49,9 +49,7 @@ pub enum NotOwnerReason {
 pub enum ClaimDecision {
     OriginPull,
     AgentPullOnTicketBranch,
-    NotOwner {
-        reason: NotOwnerReason,
-    },
+    NotOwner { reason: NotOwnerReason },
 }
 
 pub fn branch_matches(branch: &str, ticket_short_name: &str) -> bool {

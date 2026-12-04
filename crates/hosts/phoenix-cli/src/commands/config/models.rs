@@ -20,7 +20,7 @@ use std::time::Duration;
 // `Check` and `record` are inherited from the parent module
 // (`commands::config`); the former copies were identical mirrors and
 // importing them keeps the reporter style in exactly one place.
-use super::{Check, record};
+use super::{record, Check};
 
 use anyhow::{Context, Result};
 use phoenix_model_config::rules_generated::CODES;
@@ -177,15 +177,12 @@ fn validate(args: ConfigModelsValidateArgs) -> Result<i32> {
     // neither is wired into any validator, so accepting them would silently
     // claim a check that never ran. Never report [SKIP] for a requested check.
     if args.strict || args.check_env {
-        let flags = [
-            ("--strict", args.strict),
-            ("--check-env", args.check_env),
-        ]
-        .into_iter()
-        .filter(|(_, enabled)| *enabled)
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>()
-        .join(", ");
+        let flags = [("--strict", args.strict), ("--check-env", args.check_env)]
+            .into_iter()
+            .filter(|(_, enabled)| *enabled)
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+            .join(", ");
         anyhow::bail!("unsupported flags: {flags} are not implemented; they are rejected instead of being silently skipped");
     }
     // `--json` switches to the pure Rust validator, which does honour --file.
@@ -602,9 +599,7 @@ fn load_catalog_with_file(light: bool, file: Option<&Path>) -> Result<Catalog> {
 
 /// Re-type the existing authority projection into the typed contracts so the
 /// shared `validate_all` can run without re-reading or re-parsing any file.
-fn authority_configs(
-    catalog: &Catalog,
-) -> Result<(ModelsConfig, ProvidersConfig, OperatorConfig)> {
+fn authority_configs(catalog: &Catalog) -> Result<(ModelsConfig, ProvidersConfig, OperatorConfig)> {
     let model_rows: Vec<Value> = catalog
         .models
         .iter()
@@ -881,9 +876,13 @@ fn profile_canonical_ids(catalog: &Catalog, profile: &str) -> Option<BTreeSet<St
         .values()
         .map(|model| model.canonical_id.clone())
         .collect();
-    for target in [&profile.default_model, &profile.eval_model, &profile.judge_model]
-        .into_iter()
-        .flatten()
+    for target in [
+        &profile.default_model,
+        &profile.eval_model,
+        &profile.judge_model,
+    ]
+    .into_iter()
+    .flatten()
     {
         let canonical = catalog.aliases.get(target.as_str()).unwrap_or(target);
         if catalog
@@ -928,17 +927,15 @@ fn list_rows(
                     &catalog.model_lines,
                     &model.canonical_id
                 ));
-                row["alias_sources"] = json!(
-                    catalog
-                        .aliases
-                        .iter()
-                        .filter(|(_, target)| target.as_str() == model.canonical_id.as_str())
-                        .map(|(alias, _)| json!({
-                            "alias": alias,
-                            "source": source_line(MODELS_FILE, &catalog.alias_lines, alias),
-                        }))
-                        .collect::<Vec<_>>()
-                );
+                row["alias_sources"] = json!(catalog
+                    .aliases
+                    .iter()
+                    .filter(|(_, target)| target.as_str() == model.canonical_id.as_str())
+                    .map(|(alias, _)| json!({
+                        "alias": alias,
+                        "source": source_line(MODELS_FILE, &catalog.alias_lines, alias),
+                    }))
+                    .collect::<Vec<_>>());
             }
             row
         })
@@ -950,7 +947,11 @@ fn list_text(catalog: &Catalog, profile: &str, json: bool, include_source: bool)
     let models: Vec<&ModelFact> = catalog
         .models
         .iter()
-        .filter(|model| allowed.as_ref().map_or(true, |ids| ids.contains(&model.canonical_id)))
+        .filter(|model| {
+            allowed
+                .as_ref()
+                .map_or(true, |ids| ids.contains(&model.canonical_id))
+        })
         .collect();
     let alias_count = catalog
         .aliases
@@ -1070,8 +1071,7 @@ fn show_text(catalog: &Catalog, target: &str, explain: bool, json: bool) -> Resu
     let base_url = provider.map(|provider| provider.base_url.clone());
     let api_key_env = provider.and_then(|provider| provider.api_key_env.clone());
     let model_source = source_line(MODELS_FILE, &catalog.model_lines, &model.canonical_id);
-    let alias_source = alias
-        .map(|alias| source_line(MODELS_FILE, &catalog.alias_lines, alias));
+    let alias_source = alias.map(|alias| source_line(MODELS_FILE, &catalog.alias_lines, alias));
     let provider_source = provider.and_then(|provider| catalog.provider_lines.get(&provider.id));
     let provider_line = provider_source.and_then(|lines| lines.base_url);
     let env_line = provider_source.and_then(|lines| lines.api_key_env);
@@ -1107,7 +1107,10 @@ fn show_text(catalog: &Catalog, target: &str, explain: bool, json: bool) -> Resu
         .unwrap_or_else(|_| "{}".to_string()));
     }
 
-    let mut out = format!("Phoenix model config: {}\n", if explain { "explain" } else { "show" });
+    let mut out = format!(
+        "Phoenix model config: {}\n",
+        if explain { "explain" } else { "show" }
+    );
     out.push_str(&format!("Resolution trace for \"{target}\":\n"));
     if let Some(alias) = alias {
         out.push_str(&format!(
@@ -1271,9 +1274,7 @@ fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option
         match stream.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => raw.extend_from_slice(&buffer[..n]),
-            Err(error)
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 break;
             }
             Err(_) => return None,
@@ -1287,18 +1288,20 @@ fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())?;
     let mut payload = &raw[split + 4..];
-    if head
-        .lines()
-        .skip(1)
-        .any(|line| line.to_ascii_lowercase().contains("transfer-encoding: chunked"))
-    {
+    if head.lines().skip(1).any(|line| {
+        line.to_ascii_lowercase()
+            .contains("transfer-encoding: chunked")
+    }) {
         let decoded = decode_chunked(payload);
         // Keep the decoded bytes alive for the borrow below.
         return serde_json::from_slice(&decoded)
             .ok()
             .map(|value| (status, value));
     }
-    if let Some(start) = payload.iter().position(|byte| *byte != b' ' && *byte != b'\r' && *byte != b'\n') {
+    if let Some(start) = payload
+        .iter()
+        .position(|byte| *byte != b' ' && *byte != b'\r' && *byte != b'\n')
+    {
         payload = &payload[start..];
     }
     let value = serde_json::from_slice(payload).ok()?;
@@ -1367,7 +1370,10 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
             let status = field_text(&report, &["status", "state", "health", "load_status"])
                 .unwrap_or_else(|| "unknown".to_string());
             let generation = field_u64(&report, &["generation", "config_generation"]);
-            let sha = field_text(&report, &["sha256", "hash", "source_sha256", "config_sha256"]);
+            let sha = field_text(
+                &report,
+                &["sha256", "hash", "source_sha256", "config_sha256"],
+            );
             let last_good = field_u64(&report, &["last_good_generation", "last_good"]);
             let last_error = field_text(&report, &["last_error", "error", "last_rejection"]);
             if args.json {
@@ -1389,15 +1395,25 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
                 println!("Phoenix model config: status");
                 println!("  live host: {base} ({route})");
                 println!("  status: {}", status_label(&status));
-                println!("  generation: {}", generation.map_or_else(|| "n/a".to_string(), |g| g.to_string()));
+                println!(
+                    "  generation: {}",
+                    generation.map_or_else(|| "n/a".to_string(), |g| g.to_string())
+                );
                 println!("  sha256: {}", sha.unwrap_or_else(|| "n/a".to_string()));
                 println!(
                     "  last good generation: {}",
                     last_good.map_or_else(|| "n/a".to_string(), |g| g.to_string())
                 );
-                println!("  last error: {}", last_error.unwrap_or_else(|| "none".to_string()));
+                println!(
+                    "  last error: {}",
+                    last_error.unwrap_or_else(|| "none".to_string())
+                );
             }
-            Ok(if status.eq_ignore_ascii_case("rejected") { 1 } else { 0 })
+            Ok(if status.eq_ignore_ascii_case("rejected") {
+                1
+            } else {
+                0
+            })
         }
         None => {
             // Under `--json` the machine-readable object must be the only thing
@@ -1412,18 +1428,26 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
             if let Some(catalog) = catalog.as_ref() {
                 for rel in [MODELS_FILE, PROVIDERS_FILE, OPERATOR_FILE] {
                     let result = match catalog.sources.get(rel) {
-                        Some(file) if file.exists => Check::Pass(format!(
-                            "{} bytes, sha256 {}",
-                            file.bytes, file.sha256
-                        )),
+                        Some(file) if file.exists => {
+                            Check::Pass(format!("{} bytes, sha256 {}", file.bytes, file.sha256))
+                        }
                         _ => Check::Fail("file not found".into()),
                     };
                     emit_check(rel, result, args.json, &mut counts);
                 }
                 if catalog.cache_drift.is_empty() && catalog.manifest_drift.is_empty() {
-                    emit_check("generated cache", Check::Pass("fresh".into()), args.json, &mut counts);
+                    emit_check(
+                        "generated cache",
+                        Check::Pass("fresh".into()),
+                        args.json,
+                        &mut counts,
+                    );
                 } else {
-                    for drift in catalog.cache_drift.iter().chain(catalog.manifest_drift.iter()) {
+                    for drift in catalog
+                        .cache_drift
+                        .iter()
+                        .chain(catalog.manifest_drift.iter())
+                    {
                         emit_check(
                             "generated cache",
                             Check::Fail(drift.clone()),
@@ -1527,9 +1551,15 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
         add(
             &format!("env NAME {name}"),
             if present {
-                Check::Pass(format!("set in process environment (used by {})", users.join(", ")))
+                Check::Pass(format!(
+                    "set in process environment (used by {})",
+                    users.join(", ")
+                ))
             } else {
-                Check::Fail(format!("not set in process environment (used by {})", users.join(", ")))
+                Check::Fail(format!(
+                    "not set in process environment (used by {})",
+                    users.join(", ")
+                ))
             },
             &mut json_rows,
         );
@@ -1556,7 +1586,10 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
     } else {
         add(
             "env template drift",
-            Check::Fail(format!("missing from tracked templates: {}", missing.join(", "))),
+            Check::Fail(format!(
+                "missing from tracked templates: {}",
+                missing.join(", ")
+            )),
             &mut json_rows,
         );
     }
@@ -1591,7 +1624,9 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
         let detail = if !canonical.contains(target.as_str()) {
             Check::Fail(format!("alias {alias} -> unknown canonical id {target}"))
         } else if canonical.contains(alias.as_str()) || provider_ids.contains(alias.as_str()) {
-            Check::Fail(format!("alias {alias} collides with a canonical id or provider id"))
+            Check::Fail(format!(
+                "alias {alias} collides with a canonical id or provider id"
+            ))
         } else {
             Check::Pass(format!("{alias} -> {target}"))
         };
@@ -1607,7 +1642,8 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
             };
             if let Some(value) = value {
                 let local = profile.local_models.contains_key(value);
-                let resolves = canonical.contains(value) || catalog.aliases.contains_key(value) || local;
+                let resolves =
+                    canonical.contains(value) || catalog.aliases.contains_key(value) || local;
                 add(
                     &format!("profile {name}.{field}"),
                     if resolves {
@@ -1661,7 +1697,11 @@ fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
                     }
                 }
             };
-            add(&format!("profile {name}.models.{local_id}"), detail, &mut json_rows);
+            add(
+                &format!("profile {name}.models.{local_id}"),
+                detail,
+                &mut json_rows,
+            );
         }
     }
 
@@ -1789,14 +1829,7 @@ mod tests {
 
     #[test]
     fn target_validate_reload_and_build_flags_parse() {
-        let args = parse_models(&[
-            "phoenix",
-            "config",
-            "models",
-            "show",
-            "chat",
-            "--json",
-        ]);
+        let args = parse_models(&["phoenix", "config", "models", "show", "chat", "--json"]);
         match args.command {
             ConfigModelsSubcommand::Show(show) => {
                 assert_eq!(show.target, "chat");
@@ -1824,14 +1857,7 @@ mod tests {
             _ => panic!("expected validate"),
         }
 
-        let args = parse_models(&[
-            "phoenix",
-            "config",
-            "models",
-            "reload",
-            "--wait-ms",
-            "750",
-        ]);
+        let args = parse_models(&["phoenix", "config", "models", "reload", "--wait-ms", "750"]);
         match args.command {
             ConfigModelsSubcommand::Reload(reload) => assert_eq!(reload.wait_ms, 750),
             _ => panic!("expected reload"),
@@ -1959,9 +1985,13 @@ default_model = "chat"
         let config = root.join("config");
         std::fs::create_dir_all(config.join("operator")).expect("operator directory");
         std::fs::write(config.join("models.toml"), CLEAN_MODELS).expect("models authority");
-        std::fs::write(config.join("providers.toml"), CLEAN_PROVIDERS).expect("providers authority");
-        std::fs::write(config.join("operator").join("models.example.toml"), CLEAN_OPERATOR)
-            .expect("operator authority");
+        std::fs::write(config.join("providers.toml"), CLEAN_PROVIDERS)
+            .expect("providers authority");
+        std::fs::write(
+            config.join("operator").join("models.example.toml"),
+            CLEAN_OPERATOR,
+        )
+        .expect("operator authority");
     }
 
     fn flagged_providers() -> String {
@@ -2007,7 +2037,9 @@ default_model = "chat"
 
     #[test]
     fn validate_json_honors_the_file_override() {
-        let _lock = ENV_ROOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _lock = ENV_ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let root = tempfile::tempdir().expect("temporary authority root");
         write_clean_authority(root.path());
         let _guard = EnvRootGuard::set(root.path());
@@ -2043,7 +2075,9 @@ default_model = "chat"
 
     #[test]
     fn validate_json_detects_file_override_by_parsed_shape_not_filename() {
-        let _lock = ENV_ROOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _lock = ENV_ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // A provider candidate may be named anything; its [[providers]] shape,
         // not the basename, decides which authority it replaces.
         let root = tempfile::tempdir().expect("temporary authority root");
@@ -2058,8 +2092,7 @@ default_model = "chat"
         let rows = validation_rows_for_file(Some(&candidate));
         assert!(
             rows.iter().any(|row| {
-                row["code"] == "E_ENV_VALUE"
-                    && row["path"] == "providers[0].display_name"
+                row["code"] == "E_ENV_VALUE" && row["path"] == "providers[0].display_name"
             }),
             "the candidate's provider shape must be honored; got {rows:?}"
         );
@@ -2082,7 +2115,10 @@ default_model = "chat"
         assert_eq!(row["path"], "models[0].provider");
         assert_eq!(row["line"], 129);
         for row in &rows {
-            assert!(row.get("file").is_none(), "shape must stay exactly five fields");
+            assert!(
+                row.get("file").is_none(),
+                "shape must stay exactly five fields"
+            );
         }
     }
 

@@ -390,9 +390,7 @@ memory_retrieval_limit = 9
             toml::Value::Float(value) => Canon::Float(value.to_string()),
             toml::Value::Boolean(value) => Canon::Bool(*value),
             toml::Value::String(value) => Canon::Str(value.clone()),
-            toml::Value::Array(values) => {
-                Canon::Array(values.iter().map(canon_toml).collect())
-            }
+            toml::Value::Array(values) => Canon::Array(values.iter().map(canon_toml).collect()),
             other => Canon::Unknown(format!("{other:?}")),
         }
     }
@@ -593,7 +591,9 @@ memory_retrieval_limit = 9
             let Some(end) = after.find('"') else { break };
             let key = &after[..end];
             let after_key = &after[end + 1..];
-            let Some(comma) = after_key.find(',') else { break };
+            let Some(comma) = after_key.find(',') else {
+                break;
+            };
             if !key.starts_with("defaults.") {
                 rest = &after_key[comma + 1..];
                 continue;

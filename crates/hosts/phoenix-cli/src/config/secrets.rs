@@ -6,7 +6,9 @@ use crate::cli::{SecretsArgs, SecretsSubcommand};
 
 /// Describe one apply outcome for the operator. Skipped outcomes carry a reason
 /// that must be shown; they are never collapsed into a silent success.
-fn outcome_label(outcome: &phoenix_security::secrets::ApplyOutcome) -> (&'static str, Option<&str>) {
+fn outcome_label(
+    outcome: &phoenix_security::secrets::ApplyOutcome,
+) -> (&'static str, Option<&str>) {
     use phoenix_security::secrets::ApplyOutcome;
     match outcome {
         ApplyOutcome::Written => ("written", None),

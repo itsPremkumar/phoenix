@@ -239,7 +239,8 @@ fn validate(args: ConfigValidateArgs) -> Result<i32> {
 }
 
 fn validate_owner_json(raw: &str) -> Result<String, String> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
     let object = parsed
         .as_object()
         .ok_or_else(|| "owner config must be a JSON object".to_string())?;
@@ -258,7 +259,8 @@ fn validate_owner_json(raw: &str) -> Result<String, String> {
 }
 
 fn validate_quota_claims_json(raw: &str) -> Result<String, String> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
     let object = parsed
         .as_object()
         .ok_or_else(|| "quota-claims catalog must be a JSON object".to_string())?;
@@ -330,7 +332,8 @@ fn validate_defaults_toml(raw: &str) -> Result<String, String> {
 /// Provider catalog files declare an OpenAI/Anthropic-compatible engine and a
 /// (possibly empty) static model list; URLs may contain `${ENV_VAR}` tokens.
 fn validate_provider_json(raw: &str) -> Result<String, String> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|error| format!("invalid JSON: {error}"))?;
     let object = parsed
         .as_object()
         .ok_or_else(|| "provider catalog must be a JSON object".to_string())?;
@@ -561,10 +564,9 @@ fn dump(args: ConfigDumpArgs) -> Result<i32> {
                 "# {} is not a JSON object; owner settings unavailable.\n",
                 owner.display()
             )),
-            Err(error) => doc.push_str(&format!(
-                "# {} is invalid JSON: {error}\n",
-                owner.display()
-            )),
+            Err(error) => {
+                doc.push_str(&format!("# {} is invalid JSON: {error}\n", owner.display()))
+            }
         },
         Err(_) => doc.push_str("# owner.json not found; owner identity is supplied at runtime.\n"),
     }
@@ -602,8 +604,7 @@ fn dump(args: ConfigDumpArgs) -> Result<i32> {
                     .with_context(|| format!("cannot create `{}`", parent.display()))?;
             }
         }
-        fs::write(&output, &doc)
-            .with_context(|| format!("cannot write `{}`", output.display()))?;
+        fs::write(&output, &doc).with_context(|| format!("cannot write `{}`", output.display()))?;
         eprintln!("Wrote effective configuration to `{}`.", output.display());
     }
 

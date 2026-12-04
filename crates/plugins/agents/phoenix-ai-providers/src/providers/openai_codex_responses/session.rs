@@ -13,8 +13,8 @@ use crate::providers::openai_codex_responses::websocket::{
 
 pub use crate::providers::openai_codex_responses::websocket::WebSocketDebugStats;
 
-pub struct CachedConnection {
-    pub worker: mpsc::Sender<WorkerCommand>,
+pub(crate) struct CachedConnection {
+    pub(crate) worker: mpsc::Sender<WorkerCommand>,
     pub busy: bool,
     pub continuation: Option<ContinuationState>,
     pub expiry_generation: u64,
@@ -22,13 +22,13 @@ pub struct CachedConnection {
 }
 
 #[derive(Default)]
-pub struct SessionState {
-    pub connections: HashMap<String, CachedConnection>,
-    pub stats: HashMap<String, WebSocketDebugStats>,
-    pub sse_fallback_sessions: HashSet<String>,
+pub(crate) struct SessionState {
+    pub(crate) connections: HashMap<String, CachedConnection>,
+    pub(crate) stats: HashMap<String, WebSocketDebugStats>,
+    pub(crate) sse_fallback_sessions: HashSet<String>,
 }
 
-pub fn session_state() -> &'static Mutex<SessionState> {
+pub(crate) fn session_state() -> &'static Mutex<SessionState> {
     static STATE: OnceLock<Mutex<SessionState>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(SessionState::default()))
 }

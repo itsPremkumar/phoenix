@@ -503,12 +503,17 @@ mod tests {
             .unwrap()
             .with_runtime_service(modes)
             .unwrap();
-        let runner = AgentRunner::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE), config, models, tools)
-            .with_conversation_repository(repositories.conversations.clone())
-            .with_run_repository(repositories.runs.clone())
-            .with_bot_repository(repositories.bots.clone())
-            .with_cross_session_repository(repositories.cross_session.clone())
-            .with_tool_ledger_repository(repositories.tool_ledger.clone());
+        let runner = AgentRunner::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+            config,
+            models,
+            tools,
+        )
+        .with_conversation_repository(repositories.conversations.clone())
+        .with_run_repository(repositories.runs.clone())
+        .with_bot_repository(repositories.bots.clone())
+        .with_cross_session_repository(repositories.cross_session.clone())
+        .with_tool_ledger_repository(repositories.tool_ledger.clone());
         (runner, provider, repositories)
     }
 
@@ -543,12 +548,13 @@ mod tests {
         let run_id = request.run_id;
         let output = runner.execute_host_scoped_turn(request).await.unwrap();
         assert_eq!(output.run_id.as_deref(), Some(run_id.to_string().as_str()));
-        let requests = provider.seen.lock().unwrap();
-        assert!(format!("{:?}", requests[0].messages)
-            .contains("Do not push, deploy, or connect channels"));
-        assert!(format!("{:?}", requests[1].messages).contains("worker-only proof"));
-        assert!(!format!("{:?}", requests[1].messages).contains("host-only proof"));
-        drop(requests);
+        {
+            let requests = provider.seen.lock().unwrap();
+            assert!(format!("{:?}", requests[0].messages)
+                .contains("Do not push, deploy, or connect channels"));
+            assert!(format!("{:?}", requests[1].messages).contains("worker-only proof"));
+            assert!(!format!("{:?}", requests[1].messages).contains("host-only proof"));
+        }
         assert!(repositories
             .runs
             .latest_event_kind(run_id, "host.execution_scope")
@@ -708,7 +714,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn zero_budget_and_unknown_models_do_not_reach_the_provider() {        let directory = tempfile::tempdir().unwrap();
+    async fn zero_budget_and_unknown_models_do_not_reach_the_provider() {
+        let directory = tempfile::tempdir().unwrap();
         let (runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
         let mut limited = request(&repositories, directory.path()).await;
         limited.budget.max_total_tokens = Some(0);

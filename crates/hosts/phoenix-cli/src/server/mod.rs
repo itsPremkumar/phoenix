@@ -7,8 +7,8 @@ pub mod setup;
 pub mod store;
 pub mod superagent_intelligence;
 pub mod superagent_runtime;
-pub mod tray;
 pub mod surreal_sidecar;
+pub mod tray;
 
 pub mod tui {
     pub use crate::commands::tui::*;

@@ -4,7 +4,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::{
@@ -13,7 +13,7 @@ use phoenix_core::{
 use phoenix_runtime::review::ReviewTarget;
 use phoenix_storage_surrealdb::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::cli::{
     ColorChoice, ExecArgs, ExecSubcommand, ForkArgs, ResumeArgs, ReviewArgs, SandboxMode,
@@ -2402,10 +2402,9 @@ mod tests {
         let fork = store.list_messages(target, 10).await.unwrap();
         assert_eq!(original.len(), 2);
         assert_eq!(fork.len(), 2);
-        assert!(
-            fork.iter()
-                .all(|message| original.iter().all(|original| original.id != message.id))
-        );
+        assert!(fork
+            .iter()
+            .all(|message| original.iter().all(|original| original.id != message.id)));
         assert_eq!(message_text(&fork[0]), "hello");
         assert_eq!(message_text(&fork[1]), "hi");
         assert!(fork.iter().all(|message| message.run_id.is_none()));
@@ -2446,11 +2445,9 @@ mod tests {
 
         assert!(resolve_thread(&store, None, true, false).await.is_err());
 
-        assert!(
-            resolve_thread(&store, Some("missing"), false, true)
-                .await
-                .is_err()
-        );
+        assert!(resolve_thread(&store, Some("missing"), false, true)
+            .await
+            .is_err());
         assert!(resolve_thread(&store, None, false, false).await.is_err());
     }
 }

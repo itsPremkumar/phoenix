@@ -290,15 +290,18 @@ mod tests {
     fn stream_fails_closed_when_output_budget_is_exhausted() {
         let model = test_model(1_000, 40_000);
         let context = text_context(4_400); // no room left in the context window
-        let error = stream(
+        let result = stream(
             &model,
             &context,
             Some(StreamOptions {
                 max_tokens: Some(400),
                 ..Default::default()
             }),
-        )
-        .expect_err("a zero output budget must not be sent to a provider");
+        );
+        let error = match result {
+            Ok(_) => panic!("a zero output budget must not be sent to a provider"),
+            Err(error) => error,
+        };
         assert!(
             matches!(error, ProviderError::ContextLengthExceeded(_)),
             "unexpected error: {error:?}"

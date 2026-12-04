@@ -78,7 +78,7 @@ fn read_source(path: &Path) -> Result<LoadedFile, LoadError> {
             path: path.to_path_buf(),
         });
     }
-    let mut file = File::open(path).map_err(|source| LoadError::Io {
+    let file = File::open(path).map_err(|source| LoadError::Io {
         path: path.to_path_buf(),
         source,
     })?;
@@ -101,11 +101,7 @@ fn read_source(path: &Path) -> Result<LoadedFile, LoadError> {
         bytes,
         stamp: SourceStamp {
             len,
-            mtime_ms: unix_millis(
-                metadata
-                    .modified()
-                    .unwrap_or(SystemTime::UNIX_EPOCH),
-            ),
+            mtime_ms: unix_millis(metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
             sha256,
         },
     })
@@ -132,12 +128,16 @@ pub struct ModelConfig {
 /// Outcome of a load or reload attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadStatus {
-    Applied { generation: u64 },
+    Applied {
+        generation: u64,
+    },
     Rejected {
         issues: Vec<String>,
         kept_generation: u64,
     },
-    NoConfig { reason: String },
+    NoConfig {
+        reason: String,
+    },
 }
 
 impl LoadStatus {
@@ -151,9 +151,11 @@ impl LoadStatus {
 
     pub fn generation(&self) -> u64 {
         match self {
-            Self::Applied { generation } | Self::Rejected { kept_generation: generation, .. } => {
-                *generation
-            }
+            Self::Applied { generation }
+            | Self::Rejected {
+                kept_generation: generation,
+                ..
+            } => *generation,
             Self::NoConfig { .. } => 0,
         }
     }
@@ -174,11 +176,7 @@ pub struct ReloadReport {
 }
 
 impl ReloadReport {
-    pub fn new(
-        status: LoadStatus,
-        changed_paths: Vec<PathBuf>,
-        started_at: SystemTime,
-    ) -> Self {
+    pub fn new(status: LoadStatus, changed_paths: Vec<PathBuf>, started_at: SystemTime) -> Self {
         let generation = status.generation();
         Self {
             status,
@@ -203,10 +201,11 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
     let providers_file = read_source(&sources.providers)?;
     let operator_file = read_source(&sources.operator)?;
 
-    let models_text = std::str::from_utf8(&models_file.bytes).map_err(|source| LoadError::Utf8 {
-        path: models_file.path.clone(),
-        source,
-    })?;
+    let models_text =
+        std::str::from_utf8(&models_file.bytes).map_err(|source| LoadError::Utf8 {
+            path: models_file.path.clone(),
+            source,
+        })?;
     let providers_text =
         std::str::from_utf8(&providers_file.bytes).map_err(|source| LoadError::Utf8 {
             path: providers_file.path.clone(),
@@ -320,7 +319,10 @@ mod tests {
 
         assert_eq!(models.schema_version, 1);
         assert_eq!(models.models.len(), 8_874);
-        let first = models.models.first().expect("tracked model catalog is non-empty");
+        let first = models
+            .models
+            .first()
+            .expect("tracked model catalog is non-empty");
         assert_eq!(
             first.capabilities.text_input,
             phoenix_model_config::schema::CapabilityLevel::Supported
@@ -408,7 +410,10 @@ CLOUDFLARE_API_KEY = ["cloudflare-ai-gateway", "cloudflare-workers-ai"]
             vec!["cloudflare-ai-gateway", "cloudflare-workers-ai"]
         );
         let value = serde_json::to_value(&providers).unwrap();
-        assert_eq!(value["providers"][0]["extra_env"][0], "CLOUDFLARE_ACCOUNT_ID");
+        assert_eq!(
+            value["providers"][0]["extra_env"][0],
+            "CLOUDFLARE_ACCOUNT_ID"
+        );
         assert_eq!(
             value["shared_env"]["CLOUDFLARE_API_KEY"][1],
             "cloudflare-workers-ai"

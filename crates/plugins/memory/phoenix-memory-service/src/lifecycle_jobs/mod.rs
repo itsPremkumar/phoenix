@@ -461,7 +461,6 @@ fn instant_le(a: &str, b: &str) -> bool {
 
 #[async_trait]
 pub trait SubstrateApi: Send + Sync {
-
     async fn remember(&self, req: &RememberRequest) -> JobResult<String>;
 
     async fn reconcile(
@@ -694,7 +693,6 @@ pub mod bridge {
 
     #[async_trait]
     impl SubstrateApi for EngineSubstrate {
-
         async fn remember(&self, req: &RememberRequest) -> JobResult<String> {
             self.inner
                 .remember(&Self::to_engine(req))
@@ -1080,8 +1078,8 @@ pub mod bridge {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod mock {
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock {
     use std::collections::HashMap;
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -1254,7 +1252,6 @@ pub(crate) mod mock {
 
     #[async_trait]
     impl SubstrateApi for MockSubstrate {
-
         async fn remember(&self, req: &RememberRequest) -> JobResult<String> {
             let mut state = self.lock();
             Ok(state.write_from_request(req, "remember"))

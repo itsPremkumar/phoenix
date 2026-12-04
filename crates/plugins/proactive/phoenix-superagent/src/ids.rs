@@ -1,39 +1,20 @@
-use sha2::{Digest, Sha256};
-
-const PART_SEPARATOR: &str = "\u{1f}";
-
-pub fn key(parts: &[&str]) -> String {
-    let mut hasher = Sha256::new();
-    for (index, part) in parts.iter().enumerate() {
-        if index > 0 {
-            hasher.update(PART_SEPARATOR.as_bytes());
-        }
-        hasher.update(part.as_bytes());
-    }
-    let digest = hasher.finalize();
-    hex(&digest[..16])
-}
-
-pub fn effect_key(kind: &str, native_key: &str) -> String {
-    key(&["effect", kind, native_key])
-}
-
-pub fn receipt_key(domain: &str, kind: &str, native_id: &str) -> String {
-    key(&["outbox-receipt", domain, kind, native_id])
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(char::from_digit((byte >> 4) as u32, 16).expect("high nibble is a hex digit"));
-        out.push(char::from_digit((byte & 0x0f) as u32, 16).expect("low nibble is a hex digit"));
-    }
-    out
-}
+// Keep the historical public path while sharing one implementation with the
+// extracted integrations crate.
+pub use phoenix_superagent_integrations::integrations::ids::{effect_key, key, receipt_key};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn hex(bytes: &[u8]) -> String {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            out.push(char::from_digit((byte >> 4) as u32, 16).unwrap());
+            out.push(char::from_digit((byte & 0x0f) as u32, 16).unwrap());
+        }
+        out
+    }
 
     #[test]
     fn key_is_32_lowercase_hex() {

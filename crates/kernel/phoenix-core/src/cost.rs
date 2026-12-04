@@ -22,7 +22,14 @@ struct PricingCatalog {
 /// the empty legacy catalog can still recognise a truly free model while an
 /// unlisted paid model has no price at all.
 const FREE_MODEL_MARKERS: &[&str] = &[
-    "ollama", "llama.cpp", "lmstudio", "lm-studio", ":free", "/free", "-local", "local-",
+    "ollama",
+    "llama.cpp",
+    "lmstudio",
+    "lm-studio",
+    ":free",
+    "/free",
+    "-local",
+    "local-",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +38,7 @@ struct ModelFamily {
     cost: ModelCost,
 }
 
+#[cfg(test)]
 fn parse_catalog(raw: &str) -> Result<PricingCatalog, String> {
     serde_json::from_str(raw).map_err(|error| format!("invalid model pricing catalog: {error}"))
 }
@@ -307,8 +315,8 @@ impl GeneratedPricingHandle {
     /// Parses the `{ "canonical/id": { input, output, cache_read, cache_write } }`
     /// artifact. Keys are used verbatim — no aliases, no substring matching.
     pub fn from_json(json: &str) -> Result<Self, String> {
-        let raw: serde_json::Value =
-            serde_json::from_str(json).map_err(|error| format!("invalid generated pricing: {error}"))?;
+        let raw: serde_json::Value = serde_json::from_str(json)
+            .map_err(|error| format!("invalid generated pricing: {error}"))?;
         let object = raw
             .as_object()
             .ok_or("generated pricing must be a JSON object")?;
@@ -719,9 +727,8 @@ mod tests {
             output_tokens: 1_000_000,
             ..Default::default()
         };
-        let priced =
-            price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, true)
-                .expect("exact price");
+        let priced = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, true)
+            .expect("exact price");
         assert!(
             (priced - 0.75).abs() < 1e-9,
             "0.15 input + 0.60 output, never the 2.5/10 gpt-4o family rate: {priced}"
@@ -737,7 +744,10 @@ mod tests {
         let handle = GeneratedPricingHandle::from_json(json).expect("valid generated pricing");
         assert_eq!(handle.len(), 2);
         assert_eq!(
-            handle.exact_cost("openai/gpt-4o-mini").expect("exact").input_per_million,
+            handle
+                .exact_cost("openai/gpt-4o-mini")
+                .expect("exact")
+                .input_per_million,
             0.15
         );
         assert!(
@@ -767,7 +777,10 @@ mod tests {
             ..Default::default()
         };
         let off = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-mini", &handle, false);
-        assert!(off.is_none(), "V2 off has no fabricated legacy rate: {off:?}");
+        assert!(
+            off.is_none(),
+            "V2 off has no fabricated legacy rate: {off:?}"
+        );
         let absent = price_usage_runtime_with_flag(&usage, "openai/gpt-4o-nano", &handle, true);
         assert!(
             absent.is_none(),

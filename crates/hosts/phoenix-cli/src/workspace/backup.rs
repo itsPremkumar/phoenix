@@ -47,9 +47,7 @@ async fn backup_surreal(config: &Config, target: &Path) -> Result<()> {
         "backed up SurrealDB `{}` ({} bytes, schema revision {}) to `{}`",
         surreal.endpoint.as_url(),
         backup.bytes,
-        revision_label(
-            phoenix_storage_surrealdb::schema::migrations::consolidation_boot_enabled()
-        ),
+        revision_label(phoenix_storage_surrealdb::schema::migrations::consolidation_boot_enabled()),
         backup.snapshot.display()
     );
     println!("manifest: {}", backup.manifest.display());
@@ -109,10 +107,11 @@ async fn restore_surreal(config: &Config, backup: &Path, activate: bool) -> Resu
                 ));
             }
         };
-        let switched =
-            phoenix_storage_surrealdb::backup::restore_backup_and_activate(backup, &surreal, &active)
-                .await
-                .map_err(anyhow::Error::from)?;
+        let switched = phoenix_storage_surrealdb::backup::restore_backup_and_activate(
+            backup, &surreal, &active,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
         println!(
             "restored and activated SurrealDB from `{}`; old datastore quarantined at `{}`",
             backup.display(),
