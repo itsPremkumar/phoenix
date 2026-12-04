@@ -148,9 +148,10 @@ const LEGACY_TOKEN_CHECKSUMS: &[(u32, &str)] = &[
     (4, "c04f65d1f51801aebe242e3630cde8a99bf70a5472b20edbe21f1641c6e3d721"),
     (14, "7eecf54aac8da93f66cdab505eb2990e97a8e8dc003c34c7641ff100dee5e5d7"),
     (20, "d242d844919f5954909a619d17bb1bdf49cda733d9e23f2d7224cb795571fec0"),
-    (21, "b74ee081faad524b2e391211add6ccad12595ddceeaeae6c9277906f4ec2125f"),
     (22, "4ce1cbfa86e275c30fd2b9646b08119b7cc8c93d6bb138dd9061bfb537bf470e"),
 ];
+const LEGACY_AUDIT_DDL_CHECKSUM: &str =
+    "b74ee081faad524b2e391211add6ccad12595ddceeaeae6c9277906f4ec2125f";
 
 /// Line that separates statement groups inside a migration file.
 ///
@@ -418,13 +419,13 @@ fn migration_for_file(file: &MigrationFile, owners: OwnerConfig<'_>) -> Migratio
 /// re-baseline only when they match the audited SHA-256 pin. A file with any
 /// *other* change never gets a free pass, even with the env opt-in set.
 fn legacy_token_checksum(version: u32, content: &str, current_checksum: &str) -> Option<String> {
+    if version == 21 {
+        return (current_checksum == OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM)
+            .then(|| LEGACY_AUDIT_DDL_CHECKSUM.to_string());
+    }
     let (_, pinned) = LEGACY_TOKEN_CHECKSUMS
         .iter()
         .find(|(pinned_version, _)| *pinned_version == version)?;
-    if version == 21 {
-        return (current_checksum == OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM)
-            .then(|| (*pinned).to_string());
-    }
     if !content.contains(OWNER_TOKEN) && !content.contains(LEGACY_OWNER_TOKEN) {
         return None;
     }
@@ -448,7 +449,13 @@ fn legacy_token_checksum(version: u32, content: &str, current_checksum: &str) ->
 /// and the migration name, so no data row and no other migration can change.
 fn rebaseline_migration(base: &[Migration]) -> Migration {
     let mut statements = Vec::new();
-    for migration in base.iter().filter(|m| m.legacy_checksum.is_some()) {
+    // Version 21's audit-scope DDL is handled by additive migration 101. Keep
+    // this synthetic migration byte-for-byte stable: deployed databases have
+    // already recorded its seven owner-token checksum rewrites.
+    for migration in base
+        .iter()
+        .filter(|migration| migration.legacy_checksum.is_some() && migration.version != 21)
+    {
         let legacy = migration.legacy_checksum.as_ref().expect("filtered above");
         statements.push(format!(
             "-- audited owner-token checksum re-baseline for version {} ({})\n\
@@ -693,6 +700,17 @@ pub fn verify_applied_migrations_with_policy(
         if row.checksum.eq_ignore_ascii_case(&migration.checksum) {
             continue;
         }
+        if migration.version == 21
+            && migration
+                .legacy_checksum
+                .as_ref()
+                .is_some_and(|legacy| row.checksum.eq_ignore_ascii_case(legacy))
+        {
+            // The owner-scoped audit DDL was added after migration 25 had
+            // shipped. Migration 101 updates this exact ledger row; never add
+            // it to migration 25, whose checksum is already persisted.
+            continue;
+        }
         if available {
             if let Some(legacy) = &migration.legacy_checksum {
                 if row.checksum.eq_ignore_ascii_case(legacy) {
@@ -748,6 +766,9 @@ pub fn rebaseline_plan(
     embedded
         .iter()
         .filter_map(|migration| {
+            if migration.version == 21 {
+                return None;
+            }
             let legacy = migration.legacy_checksum.as_ref()?;
             let row = applied.iter().find(|row| row.version == migration.version)?;
             if row.name == migration.name
@@ -1246,7 +1267,7 @@ mod tests {
         let all = migrations(OwnerConfig::defaults());
         let token_migrations: Vec<&Migration> = all
             .iter()
-            .filter(|migration| migration.legacy_checksum.is_some())
+            .filter(|migration| migration.legacy_checksum.is_some() && migration.version != 21)
             .collect();
         assert_eq!(token_migrations.len(), LEGACY_TOKEN_CHECKSUMS.len());
         for migration in token_migrations {
@@ -1266,6 +1287,7 @@ mod tests {
             .find(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
             .expect("generated re-baseline migration exists");
         assert_eq!(rebaseline.statements.len(), LEGACY_TOKEN_CHECKSUMS.len());
+        assert_eq!(rebaseline.checksum, "2cdbe727878e6451823bfd7cd288f6b98d7c991d7d451e9ccd5433063445c8b0");
         for statement in &rebaseline.statements {
             assert!(statement.starts_with("-- audited owner-token checksum re-baseline"));
             assert!(statement.contains("UPDATE schema_version SET checksum = "));
@@ -1276,6 +1298,52 @@ mod tests {
             assert!(!statement.contains("REMOVE"));
         }
         assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
+    }
+
+    #[test]
+    fn additive_task_migration_preserves_the_applied_rebaseline_and_repairs_audit_checksum() {
+        let all = migrations(OwnerConfig::defaults());
+        let audit = all
+            .iter()
+            .find(|migration| migration.version == 21)
+            .expect("unification migration exists");
+        assert_eq!(audit.checksum, OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM);
+        assert_eq!(audit.legacy_checksum.as_deref(), Some(LEGACY_AUDIT_DDL_CHECKSUM));
+
+        let rebaseline = all
+            .iter()
+            .find(|migration| migration.version == REBASELINE_MIGRATION_VERSION)
+            .expect("rebaseline migration exists");
+        assert_eq!(
+            rebaseline.checksum,
+            "2cdbe727878e6451823bfd7cd288f6b98d7c991d7d451e9ccd5433063445c8b0"
+        );
+
+        let applied: Vec<AppliedMigration> = all
+            .iter()
+            .filter(|migration| migration.version != 101)
+            .map(|migration| AppliedMigration {
+                version: migration.version,
+                name: migration.name.to_string(),
+                checksum: if migration.version == 21 {
+                    LEGACY_AUDIT_DDL_CHECKSUM.to_string()
+                } else {
+                    migration.checksum.clone()
+                },
+            })
+            .collect();
+        assert!(verify_applied_migrations_with_policy(&applied, &all, false).is_ok());
+        assert!(pending_migrations(&applied, &all)
+            .iter()
+            .any(|migration| migration.version == 101));
+
+        let task_defaults = all
+            .iter()
+            .find(|migration| migration.version == 101)
+            .expect("task defaults migration exists");
+        assert!(task_defaults.statements[0].contains("UPDATE schema_version SET checksum ="));
+        assert!(task_defaults.statements[0].contains(LEGACY_AUDIT_DDL_CHECKSUM));
+        assert!(task_defaults.statements[0].contains(OWNER_SCOPED_AUDIT_MIGRATION_CHECKSUM));
     }
 
     #[test]
@@ -1302,7 +1370,7 @@ mod tests {
         ));
         assert!(rebaseline_plan(&applied, &all, false).is_empty());
 
-        // With the opt-in, only the seven audited rows are tolerated and the
+        // With the opt-in, only the seven owner-token rows are tolerated and the
         // re-baseline migration remains pending so it can persist them.
         assert!(verify_applied_migrations_with_policy(&applied, &all, true).is_ok());
         assert!(pending_migrations(&applied, &all)
