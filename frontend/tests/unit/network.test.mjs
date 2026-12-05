@@ -17,46 +17,19 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
-const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-const transpile = (src) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 
 /* ── The transport stub: one shared instance, so every caller sees the handler ── */
 
 const calls = [];
-const STUB_URL = dataUrl(`
-  let handler = () => { throw new Error("no stub configured"); };
-  export function setHttpHandler(fn) { handler = fn; }
-  export async function get(path) { return handler(path, "GET", undefined); }
-  export async function send(path, method, payload) { return handler(path, method, payload); }
-  export class ApiError extends Error {}
-  export function errMsg(e) { return e instanceof Error ? e.message : String(e); }
-  export const DEFAULT_TIMEOUT_MS = 60000;
-  export function pick(obj, keys, fallback) {
-    if (obj && typeof obj === "object") for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
-    return fallback;
-  }
-  export function asList(body, keys) {
-    if (Array.isArray(body)) return body;
-    if (body && typeof body === "object") for (const k of keys) if (Array.isArray(body[k])) return body[k];
-    return [];
-  }
-`);
+const STUB_URL = controllableHttpStubUrl();
 
-const code = transpile(read("../../src/lib/network.ts")).replace(/from\s+"\.\/http"/, `from "${STUB_URL}"`);
-const { CONNECTIVITY_STATES, toConnectivity, fetchConnectivity, recheckConnectivity, connectivityView } = await load(code);
+const { CONNECTIVITY_STATES, toConnectivity, fetchConnectivity, recheckConnectivity, connectivityView } =
+  await import(moduleUrl("network", { stubs: { "./http": STUB_URL } }));
 
 const { setHttpHandler } = await import(STUB_URL);
 
