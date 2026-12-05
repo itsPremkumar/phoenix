@@ -1,0 +1,142 @@
+# Phoenix Duplication Register
+
+Last updated: 2026-12-05
+
+This is the single register of duplicate implementations, duplicate data, duplicate
+surfaces, and stale copies found in the current Phoenix tree. It is the map used by
+the consolidation plans. An item is listed here until its gate passes; moving an
+item to "Resolved" requires the evidence named in its row.
+
+Detailed evidence already lives in:
+
+- `docs/consolidation/model-config-baseline.md`
+- `docs/consolidation/provider-parity.md`
+- `docs/consolidation/provider-shim-retirement.md`
+- `docs/consolidation/legacy-model-loader-callers.md`
+- `docs/consolidation/scheduling-decision.md`
+- `docs/consolidation/operator-config-patch.md`
+- `docs/consolidation/pricing-collision-proposal.md`
+
+## How to read this register
+
+| Column | Meaning |
+|---|---|
+| Status | `active` = duplicate exists today; `in progress` = a fix is being implemented; `resolved` = gate evidence exists; `audit` = subagent audit in flight |
+| Type | `logic` = two implementations; `data` = the same fact stored twice; `surface` = two user/API entry points; `shim` = compatibility re-export; `copy` = generated/deployed copy |
+| Canonical target | The one implementation/fact that must survive |
+| Gate | The test or command that proves removal was safe |
+
+Risk: **H** = can change billing, execution, persistence or startup; **M** = can change
+behavior in one subsystem; **L** = documentation/tooling noise only.
+
+---
+
+## A. Model configuration, providers and catalogues
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-01 | Model-config validation logic implemented twice (Rust and JS), even though patterns now generate from one spec | `crates/contracts/phoenix-model-config/src/validate.rs`; `scripts/check-model-config.mjs` | logic | H | `config/spec/model-config-invariants.json` + parity corpus | in progress — R1.3 parity fixtures |
+| DUP-02 | Generated rule constants existed only for Rust | `rules_generated.rs` had no JS consumer before commit `061a3543` | copy | M | `scripts/generate-model-rules.mjs` emitting both modules | resolved (`061a3543`) |
+| DUP-03 | Two model artifact generator entry points | `generate-model-config.mjs`, `generate-model-rules.mjs` called separately in CI | surface | L | `node scripts/model-config.mjs check` | resolved (`b3aeff75`) |
+| DUP-04 | `config models doctor` cannot deserialize the authority projection: Rust expects capability blocks, authority has one table per model | `crates/hosts/phoenix-cli/src/commands/config/models.rs` (`ModelFact.capabilities`); 8,874 `[models.capabilities]` tables, 0 array-of-tables | logic | M | Single capabilities table per model | in progress — patch + targeted test in working tree, Cargo verification pending |
+| DUP-05 | Legacy model loader plus packaged catalogue blobs | `crates/kernel/phoenix-config/src/catalog_loader.rs`; `include_str!` blobs in `lib.rs`/`profile.rs` | logic + copy | H | `phoenix-config/src/model_config/` over the TOML authorities | active — caller map committed; deletion after loader parity test |
+| DUP-06 | `PHOENIX_MODEL_CONFIG_V2=off` rollback branches in several crates | `phoenix-core/src/cost.rs`; `phoenix-provider-contracts/src/canonical/registry.rs`; `phoenix-models/src/model_catalog/{transports,chain,bundled}.rs`; `phoenix-model-providers/src/providers/declarative.rs` | logic | M | V2 authority path only | active — delete branch-by-branch |
+| DUP-07 | Three operator/model surfaces: `operator.toml`, `phoenix.toml` inline tables/pointers, disabled `[llm]` surface | `phoenix.toml` (`default_model`, `[[models]]`, `[[providers]]`, evolution pointers); no `llm.yaml` on disk | surface + data | H | `operator.toml` for selections; TOML authorities for facts | active — cutover patch proposed, not applied by tooling |
+| DUP-08 | Legacy eval/judge/default pointer repair repeated on every load | `phoenix-config/src/model_authority.rs`; thousands of identical warnings in service logs | logic | M | Resolve once and cache per pointer | in progress by consolidation executor |
+| DUP-09 | Authority snapshot re-read/re-parsed on every `Config::load` | `phoenix-config/src/model_config/loader.rs::load()` has no cache; `apply_authority` runs from every load path | logic | M | Metadata-keyed cached snapshot (`SourceStamp`: len+mtime) | active, deferred until measured (R1.5) |
+| DUP-10 | Case-only duplicate model ids with different prices/limits | `moark/deepseek-v4-flash` vs `moark/DeepSeek-V4-Flash`; `nano-gpt/.../kimi-k2-instruct` vs `.../Kimi-K2-Instruct` | data | H | Exact-case canonical ids; operator-approved reconciliation | active — proposal written, needs sign-off |
+| DUP-11 | `providers.toml` header count (205) disagrees with file/spec (232) | `config/providers.toml` header; spec counts | data | L | Actual block count (232) | active — fix in catalogue cleanup |
+| DUP-12 | Zero limits are a deliberate unknown sentinel, historically also reported as errors | Rust test `allows_zero_as_unknown_canonical_model_limits`; 401 zero fields in shipped catalogue | data | M | Zero = unknown; negative/non-integer/missing = `E_LIMIT_INVALID` | resolved by ruling + commit `82acd894` |
+
+## B. AI provider stack
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-13 | Two provider stacks: old `phoenix-agent-ai`/`phoenix-ai-providers` and new `phoenix-model-providers`/`phoenix-provider-formats` | Both crate trees exist; manifests still edge into the old facade | logic | H | New contracts/formats/model-providers | active — retirement order committed (`c0d9e6f8`) |
+| DUP-14 | Cost math appears under old and new names (but one engine) | `phoenix_agent_ai::canonical_cost` re-exports `phoenix_provider_contracts::cost::CostMath`; ai-types delegates too | shim | H | `phoenix-provider-contracts::cost` | active shim — fixtures pin it; move callers, then delete re-export |
+| DUP-15 | Generated model catalogue consumed from the old stack by the new path | `phoenix-models/src/model_catalog/transports.rs` imports `phoenix_agent_ai::models_generated` | shim + data | H | `phoenix_ai_types::models_generated` interim, then the model-providers loader | active — transportable now |
+| DUP-16 | Two TLS client builders with different roots/timeouts | Old `tls_certs_only` (native + `NODE_EXTRA_CA_CERTS`, once-per-process) vs new `ApiClient` (default roots + additive CAs, connect 30s/read 600s) | logic | H | One builder with an explicit semantics decision | blocked — `ApiClient` builder is `pub(crate)`; interim exact transport to ai-utils |
+| DUP-17 | Incompatible provider payload/trait APIs | Old sync `Provider::stream(&Model,&Context,...)` vs contracts async `stream(&ModelConfig,&str,&[Message],&[Tool])`; old `pub(crate)` builders vs pub formats builders | logic | H | Contracts + formats, per-provider port | blocked — needs Tier-2 wiremock parity |
+| DUP-18 | Unused manifest dependency on the old facade | `phoenix-model-providers/Cargo.toml:25` depends on `phoenix-agent-ai`, zero source references | copy | L | No edge | active — first safe deletion (Step 1) |
+| DUP-19 | `close_websocket_sessions` exists only in the old stack | `phoenix-ai-providers` Codex session module; zero hits in new crates | logic | M | New homes or formal coverage drop | blocked — port or record decision |
+
+## C. Scheduling
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-20 | Three cron parsers | Canonical `CronSchedule` (`phoenix-scheduler-cron`); `phoenix-scheduler/src/schedule.rs`; terminal heartbeat picker `schedule.rs` | logic | H | `CronSchedule` with timezone support | in progress by consolidation executor |
+| DUP-21 | Many tick/dispatch loops with separate due/catch-up rules | Orchestrator (15 interval sites), superagent, scheduler, control-plane, proactive | logic | H | One `decide()` dispatch policy | in progress — `dispatch_policy.rs` drafted by executor |
+| DUP-22 | Scheduling semantics can diverge on DST, Feb 29, day-of-week 7, missed windows | Parser tests exist per crate but not against one table | data | H | Golden next-fire table shared by all callers | active until R3.1 pins it |
+
+## D. Tasks, cards and orchestrator execution
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-23 | Card operations exposed by both kanban and company-workspace | Kanban `list/get/create/move/update/delete/sync_cards`; workspace `create_card/move_card/assign_card/link_cards/cards_for_bot/sync_card_row` | surface | M | Kanban repository as the only write path (workspace keeps its public API) | active — storage already routes through kanban; boundary extraction remains |
+| DUP-24 | Two orchestrator execution semantics | `execution_hooks.rs`: canonical `execute_verified_claim_inner` vs legacy `execute_claimed_task`, selected by `ExecutionHooks` profile | logic | H | One `ClaimedTaskExecution` contract with Canonical and LegacyDirect adapters | active — characterization exists; contract extraction planned |
+| DUP-25 | Lease/cancel/retry semantics can drift between the two execution paths | Same evidence as DUP-24 | logic | H | One transition table tested for both adapters | active |
+
+## E. Storage and repositories
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-26 | `TaskRecord` defined in two crates | `phoenix-storage-core-repos/src/repositories/core.rs`; `phoenix-durable-core/src/task.rs` | data | M | One record type (verify fields/order first) | audit — storage audit in flight |
+| DUP-27 | Many repository crates plus a Store facade with compat stubs | `crates/platform/storage/*` (core/work/memory/governance/evolution/company/swarm repos); facade `unavailable()` stubs reported historically (~163 stubs, ~10 on live paths) | logic + shim | H | Typed repositories per family; stubs either implemented or deleted with their callers | audit — storage audit in flight; do not delete on report alone |
+| DUP-28 | Schema bootstrap DDL in more than one place | `phoenix-surreal-engine` `SCHEMA_VERSION_DDL` + `schema::all_statements()`; `config/migrations/*.surql` | copy | H | Versioned migration files (append-only) | audit — verify generated vs hand-written copies before touching |
+
+## F. API routes and plugins
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-29 | Core, parity and plugin route groups can expose overlapping endpoints | `phoenix-api` route composition; `docs/STATUS.md`: 839 endpoints | surface | M | One handler per endpoint; parity routes become adapters | audit — API/plugin audit in flight |
+| DUP-30 | 86 plugin definitions vs 36 reachable, 47 library-only, 12 unresolved | `docs/STATUS.md` generated inventory; `config/qa/plugin-reachability.json` | copy | M | Reachability gate: every definition either reachable or explicitly library-only | audit — do not delete "unreachable" plugins without the reachability report |
+| DUP-31 | 573 mirrored files, 10 at risk | `config/qa/mirror-manifest.json` | copy | L | Generated mirrors regenerated, never hand-edited | audit |
+
+## G. Frontend
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-32 | Raw `fetch` surfaces outside the central relay wrapper | `phoenixFetch` is central; multimodal/quota/bot helpers have direct-fetch fallbacks (noted by the API-logging subagent) | surface | M | `phoenixFetch` for logging/transport consistency | active — instrument only where behavior is preserved |
+| DUP-33 | Two deployed copies of the web build | Repo `frontend/dist` and `%APPDATA%\phoenix\frontend\dist` (currently byte-identical: same `index.html` hash, same 57 assets) | copy | M | One deployed copy via `PHOENIX_FRONTEND_DIR`, or atomic deploy of both | active — deployment decision, not code deletion |
+| DUP-34 | Further component/view duplication | Not yet verified | surface | M | Shared components in `frontend/src/lib` / `components` | audit — frontend audit in flight |
+
+## H. Build, config, scripts and deployment
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-35 | Multiple setup/install entry points with overlapping logic | `setup.ps1`, `setup.cmd`, `setup.sh`, `install.ps1`, `install.sh`, `package-windows.ps1`, `start.ps1`, `dev-backend.ps1` | logic | M | One script per platform with shared `scripts/config.ps1` | audit — build/config audit in flight |
+| DUP-36 | TOML/config reading re-implemented in PowerShell helpers | `setup.ps1` `Get-TomlString*` vs `scripts/config.ps1` vs Rust loaders | logic | M | `scripts/config.ps1` for scripts; Rust loaders for runtime | audit |
+| DUP-37 | Two installed binary copies plus rollback copies | `C:\ProgramData\phoenix\bin` and `%APPDATA%\phoenix\bin` (+ `.previous.exe`) | copy | H | One release artifact, atomically installed to both, one rollback | active by design — hashes must match (`4D4D13EA...` verified 2026-12-05) |
+| DUP-38 | Two service homes (system + per-user) historically ran two supervisors | `C:\ProgramData\phoenix\service` and `%APPDATA%\phoenix\service` | surface | H | One registration (`com.phoenix.agent` SYSTEM task) | resolved for running processes; tray/install guards now prevent a second spawn |
+| DUP-39 | Duplicate gate steps in CI workflows | `hardcode-check.yml`, `production-verification.yml`, `release.yml` | logic | L | Shared steps / unified commands (model-config already unified) | audit |
+
+## I. Logging and observability duplication
+
+| ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
+|---|---|---|---|---|---|---|
+| DUP-40 | Same warning repeated per load/call (pointer repair; embedder fallback) | `model_authority` repair warnings; `memory_types::embedder` fallback per construction | logic | M | Resolve/cache once; state the configured local embedder once | active — R1.7 + embedder message fix queued |
+| DUP-41 | SurrealDB server output discarded | Store task used `start /B` with no redirection | surface | M | `surrealdb.out.log` / `surrealdb.err.log` in the logs dir | active — fix in the store-script generator, then re-register |
+
+## Already removed (do not re-add)
+
+| Item | Evidence |
+|---|---|
+| JS rule constants hand-maintained separately from Rust | `061a3543` generates both from one spec |
+| Two ad-hoc model generator invocations in CI | `b3aeff75` unified `scripts/model-config.mjs check` |
+| Non-deterministic generated artifacts risk | `c21d552c` pins byte-identical regeneration + price round-trip |
+| Duplicate rollback binary in ProgramData | byte-identical copy removed; 105.8 GB free after cleanup |
+| Stale build trees | repo `target/` (18.3 GB), `C:\phoenix-target` (546 MB), `.npm-cache`, `.pnpm-store` removed |
+| Stale worktree and nested data dirs | `wt/clippy-full` removed (branch kept); repo data dirs archived to `%APPDATA%\phoenix\backups\` |
+| pnpm toolchain references | Frontend migrated to Bun (`bun.lock`, `packageManager: bun@1.4.4`); remaining pnpm mentions are historical docs/glob exclusions |
+
+## Deletion order (safest first)
+
+1. Unused manifest edge DUP-18, then transportable imports DUP-14/DUP-15 behind parity tests.
+2. Legacy-pointer caching DUP-08 and embedder warning DUP-40 (behavior-identical).
+3. Scheduling delegation DUP-20/DUP-21 behind golden next-fire tests.
+4. Legacy loader branches DUP-06, then the loader/blobs DUP-05 after loader parity.
+5. Provider shims DUP-13/DUP-14 in the `provider-shim-retirement.md` step order; TLS/payload blockers last.
+6. Card/execution boundary DUP-23/DUP-24 behind transition tests.
+7. Storage/API/frontend/build audits: only items their reports classify as true duplicates with a named canonical target.
+
+Never delete by filename similarity. Every deletion needs its gate green in the same commit series.
