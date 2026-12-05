@@ -167,6 +167,10 @@ Highest-priority frontend items:
   Resolved 2026-12-06 (`33f7ca39`): `useFloatingMenu` in `lib/use-floating-menu.ts`; all 8 menus migrated.
 - **Envelope/formatting helpers reinvented:** `asRecord`/`rows`/`optStr` variants, byte/duration/
   count formatters with different units, and 104 inline error ternaries bypassing `errMsg`.
+  Status 2026-12-06: errMsg exact-equivalence slice done (`53b8dcb8`, 6 sites in chat-shell/bots
+  where the ApiClientError domain cannot produce http ApiError paraphrases); sampled remainder
+  classified intentional verbatim ApiError detail — not a sweep target. `asRecord`/formatter
+  variants still open.
 - **DTO mirrors with drift:** project and group-activity type families copied between lib files
   with different nullability; workspace-plugin types shadow canonical names.
 - **Same-screen panel pairs:** vitals/system screens and two company directories render overlapping
