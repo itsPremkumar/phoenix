@@ -233,17 +233,24 @@ test("the panel is portalled and repositioned, not clipped by an ancestor", () =
   // renders into `document.body` and is placed against the real viewport by the
   // shared pure geometry helper.
   assert.match(menuSource, /createPortal\(/);
-  assert.match(menuSource, /placeFloatingPanel\(/);
   assert.match(menuSource, /position: "fixed"/);
+  // Placement, re-placement and dismissal now live in the shared hook (the
+  // behaviour was copied identically into eight menus); this component
+  // delegates with its pinned width, and the hook source is where the
+  // listeners are pinned — `use-floating-menu.test.mjs` drives the helpers.
+  assert.match(menuSource, /useFloatingMenu\(triggerRef, panelRef, \{/);
+  assert.match(menuSource, /panelWidth: PANEL_WIDTH/);
+  const hookSource = read("../../src/lib/use-floating-menu.ts");
+  assert.match(hookSource, /placeFloatingPanel\(/);
   // Repositioned on the events that move a fixed element out from under it.
-  assert.match(menuSource, /addEventListener\("resize", placePanel\)/);
-  assert.match(menuSource, /addEventListener\("scroll", placePanel, true\)/);
+  assert.match(hookSource, /addEventListener\("resize", placePanel\)/);
+  assert.match(hookSource, /addEventListener\("scroll", placePanel, true\)/);
   // Escape and an outside click both dismiss, and neither unmounts the row
   // before its own click lands — hence both refs, not just the trigger's.
-  assert.match(menuSource, /event\.key === "Escape"/);
+  assert.match(hookSource, /decideFloatingMenuEscape\(event\.key/);
   assert.match(
-    menuSource,
-    /triggerRef\.current\?\.contains\(target\) \|\| panelRef\.current\?\.contains\(target\)/,
+    hookSource,
+    /isOutsideFloatingMenu\(event\.target[^)]*triggerRef\.current, panelRef\.current\)/,
   );
 });
 

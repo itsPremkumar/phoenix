@@ -33,10 +33,10 @@
  *   fastest possible round-trip; `null` means nothing was measured.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
@@ -59,9 +59,6 @@ const MENU_ID = "free-catalog-menu";
 /** Wider than the nav menu's 256: model IDs do not wrap legibly at that width. */
 const PANEL_WIDTH = 420;
 
-/** Measured in a layout effect before paint, so no flash at the top-left. */
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
 export interface FreeCatalogMenuProps {
   providers: FreeProviderHealth[];
   /** The header sentence, carried through so the trigger wording cannot drift. */
@@ -82,7 +79,6 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const [open, setOpen] = useState(false);
   // `document.body` does not exist during server rendering.
   const [portalReady, setPortalReady] = useState(false);
-  const [panel, setPanel] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // The user asked for the *healthy* models, so that is the default view — but
   // hiding the failing and unmeasured providers would hide the reason the count
@@ -130,58 +126,16 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
     if (open) void readRouter();
   }, [open, readRouter]);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    setPanel(null);
-  }, []);
-
-  // Escape returns focus to the trigger so keyboard users are not stranded.
-  useEffect(() => {
-    if (!open) return;
-    triggerRef.current?.focus();
-  }, [open]);
-
-  const placePanel = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = panelRef.current;
-    if (!trigger || !content) return;
-    const rect = trigger.getBoundingClientRect();
-    const box = placeFloatingPanel({
-      trigger: { top: rect.top, bottom: rect.bottom, left: rect.left },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      naturalHeight: content.scrollHeight,
-      panelWidth: PANEL_WIDTH,
-    });
-    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    if (!open) return;
-    placePanel();
-
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      // Both refs, because the panel is portalled out of the trigger's wrapper.
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", placePanel);
-    window.addEventListener("scroll", placePanel, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", placePanel);
-      window.removeEventListener("scroll", placePanel, true);
-    };
-  }, [open, placePanel]);
+  // Placement, re-placement, outside-click and Escape are the shared
+  // floating-menu behaviour. This menu focuses the trigger on open and
+  // returns focus to it on Escape, so keyboard users are not stranded.
+  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
+    open,
+    setOpen,
+    panelWidth: PANEL_WIDTH,
+    focusTriggerOnOpen: true,
+    focusTriggerOnEscape: true,
+  });
 
   const summary = freeCatalogSummary(providers);
 

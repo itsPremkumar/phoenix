@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -23,6 +23,7 @@ import { Project } from "@/lib/projects";
 import { projectOptionLabel } from "@/lib/project-labels";
 import { projectStatusText } from "@/lib/chat-shell";
 import { threadTitle } from "@/lib/threads-ext";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import type { Thread } from "@/types/chat";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
@@ -95,23 +96,10 @@ export function ProjectDropdownMenu({
   const [switchOpen, setSwitchOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Outside-click and Escape dismissal, shared with every floating menu.
+  // In-place (no portal), so the one root is both refs and no width is
+  // passed: dismissal only, no placement listeners.
+  useFloatingMenu(rootRef, rootRef, { open, setOpen });
 
   const projectName = project
     ? projectOptionLabel(project, projects)

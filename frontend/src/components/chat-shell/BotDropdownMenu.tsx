@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Bot,
   ChevronDown,
@@ -23,6 +23,7 @@ import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { botPresence, PresenceView } from "@/lib/chat-shell";
 import { PresenceDot } from "./Honest";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
 export interface BotDropdownMenuProps {
@@ -53,23 +54,10 @@ export function BotDropdownMenu({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Outside-click and Escape dismissal, shared with every floating menu.
+  // In-place (no portal), so the one root is both refs and no width is
+  // passed: dismissal only, no placement listeners.
+  useFloatingMenu(rootRef, rootRef, { open, setOpen });
 
   const presence: PresenceView = activeBot
     ? botPresence(activeBot)

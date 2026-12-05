@@ -42,7 +42,7 @@
  * a cosmetic preference.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Rocket } from "lucide-react";
 import {
@@ -57,13 +57,10 @@ import {
 } from "@/lib/apex";
 import { errMsg } from "@/lib/http";
 import { APEX_DOT_TONE as DOT_TONE, APEX_STATE_TONE as STATE_TONE } from "@/lib/ui-catalog";
-import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /** `w-72`. Pinned so the width and the geometry cap agree, as `PANEL_WIDTH` is. */
 const PANEL_WIDTH = 288;
-
-/** `document.body` does not exist during server rendering. */
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export function ApexModePicker() {
   const [mode, setMode] = useState<ApexMode | null>(null);
@@ -72,7 +69,6 @@ export function ApexModePicker() {
   const [pending, setPending] = useState<ApexProfile | null>(null);
   const [open, setOpen] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
-  const [panel, setPanel] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -96,61 +92,21 @@ export function ApexModePicker() {
     void load();
   }, [load]);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    setPanel(null);
-  }, []);
-
-  const placePanel = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = panelRef.current;
-    if (!trigger || !content) return;
-    const rect = trigger.getBoundingClientRect();
-    // `scrollHeight` is the content box only, so feeding it straight in left a
-    // cap short of the panel's own borders and the menu opened with a scrollbar
-    // nobody asked for. The borders are *fractional* here (Tailwind's 0.8px
-    // `border-border`), and `placeFloatingPanel` floors, so the sum is rounded
-    // up: an under-estimate by a fraction of a pixel is still an under-estimate.
-    const borders = content.getBoundingClientRect().height - content.clientHeight;
-    const box = placeFloatingPanel({
-      trigger: { top: rect.top, bottom: rect.bottom, left: rect.left },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      naturalHeight: Math.ceil(content.scrollHeight + borders),
-      panelWidth: PANEL_WIDTH,
-    });
-    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
-  }, []);
-
-  // Repositioned whenever the menu's own contents change height: a refusal
-  // appends a reason and the cap has to be re-measured against the new body,
-  // not left at the height the menu had before it appeared.
-  useIsomorphicLayoutEffect(() => {
-    if (open) placePanel();
-  }, [open, placePanel, mode, readError, writeError, pending]);
-
-  useIsomorphicLayoutEffect(() => {
-    if (!open) return;
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      // Both refs: the panel is portalled out of the trigger's wrapper, so a
-      // check against the trigger alone would close it on its own first click.
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      close();
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") close();
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", placePanel);
-    window.addEventListener("scroll", placePanel, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", placePanel);
-      window.removeEventListener("scroll", placePanel, true);
-    };
-  }, [open, close, placePanel]);
+  // Placement, re-placement on resize/scroll, outside-click and Escape are
+  // the shared floating-menu behaviour. This menu's own variations: its
+  // borders are measured into the natural height (`includeBorders` — feeding
+  // `scrollHeight` straight in left a cap short of the panel's own borders
+  // and the menu opened with a scrollbar nobody asked for), and it
+  // re-measures whenever its contents change height: a refusal appends a
+  // reason and the cap has to be re-measured against the new body, not left
+  // at the height the menu had before it appeared.
+  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
+    open,
+    setOpen,
+    panelWidth: PANEL_WIDTH,
+    includeBorders: true,
+    remeasureDeps: [mode, readError, writeError, pending],
+  });
 
   const apply = useCallback(
     async (value: ApexProfile) => {

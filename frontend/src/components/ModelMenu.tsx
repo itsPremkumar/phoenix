@@ -36,10 +36,10 @@
  *   alone and shows the server's own reason.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check, ChevronDown, Key, RefreshCw, Settings } from "lucide-react";
-import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
@@ -60,9 +60,6 @@ import {
 
 const MENU_ID = "composer-model-menu";
 const PANEL_WIDTH = 400;
-
-/** Measured in a layout effect before paint, so no flash at the top-left. */
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** Re-exported so a caller wiring the menu does not need a second import path. */
 export type { KeyProviderOption };
@@ -94,7 +91,6 @@ export function ModelMenu(props: ModelMenuProps) {
 
   const [open, setOpen] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
-  const [panel, setPanel] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [quickProvider, setQuickProvider] = useState(keyProviders[0]?.id ?? "");
   const [quickApiKey, setQuickApiKey] = useState("");
@@ -107,58 +103,16 @@ export function ModelMenu(props: ModelMenuProps) {
     setPortalReady(true);
   }, []);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    setPanel(null);
-  }, []);
-
-  // Escape returns focus to the trigger so keyboard users are not stranded.
-  useEffect(() => {
-    if (!open) return;
-    triggerRef.current?.focus();
-  }, [open]);
-
-  const placePanel = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = panelRef.current;
-    if (!trigger || !content) return;
-    const rect = trigger.getBoundingClientRect();
-    const box = placeFloatingPanel({
-      trigger: { top: rect.top, bottom: rect.bottom, left: rect.left },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      naturalHeight: content.scrollHeight,
-      panelWidth: PANEL_WIDTH,
-    });
-    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    if (!open) return;
-    placePanel();
-
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      // Both refs, because the panel is portalled out of the trigger's wrapper.
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", placePanel);
-    window.addEventListener("scroll", placePanel, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", placePanel);
-      window.removeEventListener("scroll", placePanel, true);
-    };
-  }, [open, placePanel]);
+  // Placement, re-placement, outside-click and Escape are the shared
+  // floating-menu behaviour. This menu focuses the trigger on open and
+  // returns focus to it on Escape, so keyboard users are not stranded.
+  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
+    open,
+    setOpen,
+    panelWidth: PANEL_WIDTH,
+    focusTriggerOnOpen: true,
+    focusTriggerOnEscape: true,
+  });
 
   const groups = groupModels(models);
   const triggerLabel = selectedModelLabel(models, selectedModel);

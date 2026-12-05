@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /**
  * A small dropdown used by the bot header and by every project row.
@@ -25,21 +26,10 @@ export function Menu(props: {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Outside-click and Escape dismissal, shared with every floating menu.
+  // In-place (no portal), so the one root is both refs and no width is
+  // passed: dismissal only, no placement listeners.
+  useFloatingMenu(rootRef, rootRef, { open, setOpen });
 
   return (
     <div ref={rootRef} className="relative">

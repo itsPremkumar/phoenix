@@ -207,10 +207,20 @@ test("InsertMenu resets the input so picking the same file twice still fires", (
 
 test("InsertMenu closes before opening the OS dialog, and returns focus on Escape", () => {
   assert.match(menu, /close\(\);\s*\(action\.key === "upload-image"[\s\S]*?\.click\(\)/);
-  assert.match(menu, /event\.key === "Escape"/);
-  assert.match(menu, /triggerRef\.current\?\.focus\(\)/);
+  // Escape/focus/outside-click now live in the shared hook; this menu opts
+  // into its focus behaviour and delegates the rest (the hook source and
+  // its helpers are pinned by `use-floating-menu.test.mjs`).
+  assert.match(menu, /useFloatingMenu\(triggerRef, panelRef, \{/);
+  assert.match(menu, /focusTriggerOnEscape: true/, "Escape returns focus to the trigger");
+  assert.match(menu, /focusTriggerOnOpen: true/, "opening focuses the trigger, as before");
+  const hook = read("../../src/lib/use-floating-menu.ts");
+  assert.match(hook, /decideFloatingMenuEscape\(event\.key/, "the hook owns Escape dismissal");
   // Both refs, because the panel is portalled out of the trigger's wrapper.
-  assert.match(menu, /triggerRef\.current\?\.contains\(target\) \|\| panelRef\.current\?\.contains\(target\)/);
+  assert.match(
+    hook,
+    /isOutsideFloatingMenu\(event\.target[^)]*triggerRef\.current, panelRef\.current\)/,
+    "both refs take part in the outside-click check",
+  );
 });
 
 test("Composer renders one InsertMenu instead of the three duplicated controls", () => {

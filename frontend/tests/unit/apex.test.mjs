@@ -1989,10 +1989,21 @@ test("the menu is portalled and placed, not left as an absolute child", () => {
     /createPortal\(/,
     "the panel must escape the overflow-hidden ancestors",
   );
+  // Placement/outside-click now live in the shared hook (the behaviour was
+  // copied identically into eight menus); this component delegates with its
+  // pinned width, and the hook is where the geometry and both-refs check
+  // are pinned — `use-floating-menu.test.mjs` drives the helpers directly.
   assert.match(
     source,
+    /useFloatingMenu\(triggerRef, panelRef, \{/,
+    "placement and dismissal are delegated to the shared hook",
+  );
+  assert.match(source, /panelWidth: PANEL_WIDTH/, "its pinned width goes to the hook");
+  const hook = read("../../src/lib/use-floating-menu.ts");
+  assert.match(
+    hook,
     /placeFloatingPanel\(/,
-    "it must be positioned by the shared geometry",
+    "it must be positioned by the shared geometry (via the hook)",
   );
   assert.match(
     source,
@@ -2002,8 +2013,8 @@ test("the menu is portalled and placed, not left as an absolute child", () => {
   // With the panel portalled out of the trigger's wrapper, an outside-click
   // check against the trigger alone would close it on its own first click.
   assert.match(
-    source,
-    /panelRef\.current\?\.contains\(target\)/,
+    hook,
+    /isOutsideFloatingMenu\(event\.target[^)]*triggerRef\.current, panelRef\.current\)/,
     "both refs take part in the outside-click check",
   );
 });

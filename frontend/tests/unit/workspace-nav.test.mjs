@@ -240,7 +240,15 @@ test("Escape clears the query before it closes the panel", () => {
   // operator back at the top of the list they were narrowing.
   assert.match(SRC, /if \(query\.trim\(\)\)/, "an active query is cleared first");
   assert.match(SRC, /setQuery\(""\)/, "by clearing it, not by closing");
-  assert.match(SRC, /\}, \[dropdownOpen, placePanel, query\]\);/, "the handler must see the current query");
+  // The Escape wiring now lives in the shared hook: NavTabs intercepts the
+  // press via `onEscape`, and the hook reads the latest options at event
+  // time, so the interceptor sees the current query without a deps list
+  // (the stale-closure trap the old inline handler needed `query` in deps
+  // for). The panel also re-measures as the query narrows the list.
+  assert.match(SRC, /onEscape: \(\) => \{/, "the query-clear is the hook's Escape interceptor");
+  assert.match(SRC, /remeasureDeps: \[query\]/, "the panel re-measures as the filtered list changes height");
+  const hook = readFileSync(new URL("../../src/lib/use-floating-menu.ts", import.meta.url), "utf8");
+  assert.match(hook, /decideFloatingMenuEscape\(event\.key/, "the hook owns Escape dismissal");
 });
 
 test("the finder takes focus when the panel opens", () => {
@@ -267,8 +275,12 @@ test("the finder takes focus when the panel opens", () => {
 
 test("closing the panel clears the query", () => {
   // Reopening the menu must not show a stale filter that still hides most of
-  // the views, which reads as a navigation that lost views.
-  assert.match(SRC, /setPanel\(null\);\s*setQuery\(""\)/, "close resets both the panel and the query");
+  // the views, which reads as a navigation that lost views. The panel half
+  // of the old `setPanel(null); setQuery("")` pair is the hook's close; the
+  // query half is still this menu's own, run right after it.
+  assert.match(SRC, /closeFloatingPanel\(\);\s*setQuery\(""\)/, "close resets both the panel and the query");
+  const hook = readFileSync(new URL("../../src/lib/use-floating-menu.ts", import.meta.url), "utf8");
+  assert.match(hook, /setPanel\(null\)/, "the hook's close clears the placed panel");
 });
 
 test("the finder's derivation runs after the list it reads", () => {  // THE REGRESSION THIS PINS. The match block was written above

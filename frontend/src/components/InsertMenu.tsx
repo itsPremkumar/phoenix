@@ -32,10 +32,10 @@
  *   up both doing everything.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
-import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import {
   acceptForActionKey,
   insertActionTitle,
@@ -46,9 +46,6 @@ import {
 
 const MENU_ID = "composer-insert-menu";
 const PANEL_WIDTH = 300;
-
-/** Measured in a layout effect before paint, so no flash at the top-left. */
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const ACTION_ICONS: Record<InsertActionKey, React.ReactNode> = {
   "upload-image": <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />,
@@ -71,7 +68,6 @@ export function InsertMenu(props: InsertMenuProps) {
 
   const [open, setOpen] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
-  const [panel, setPanel] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   /** One input per file class — sharing one is what made the old pair identical. */
@@ -82,56 +78,16 @@ export function InsertMenu(props: InsertMenuProps) {
     setPortalReady(true);
   }, []);
 
-  const close = useCallback(() => {
-    setOpen(false);
-    setPanel(null);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    triggerRef.current?.focus();
-  }, [open]);
-
-  const placePanel = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = panelRef.current;
-    if (!trigger || !content) return;
-    const rect = trigger.getBoundingClientRect();
-    const box = placeFloatingPanel({
-      trigger: { top: rect.top, bottom: rect.bottom, left: rect.left },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      naturalHeight: content.scrollHeight,
-      panelWidth: PANEL_WIDTH,
-    });
-    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    if (!open) return;
-    placePanel();
-
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", placePanel);
-    window.addEventListener("scroll", placePanel, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", placePanel);
-      window.removeEventListener("scroll", placePanel, true);
-    };
-  }, [open, placePanel]);
+  // Placement, re-placement, outside-click and Escape are the shared
+  // floating-menu behaviour. This menu focuses the trigger on open and
+  // returns focus to it on Escape.
+  const { panel, close } = useFloatingMenu(triggerRef, panelRef, {
+    open,
+    setOpen,
+    panelWidth: PANEL_WIDTH,
+    focusTriggerOnOpen: true,
+    focusTriggerOnEscape: true,
+  });
 
   /** A row that opens a picker closes the menu first, so it is not left floating behind the OS dialog. */
   const runAction = useCallback(

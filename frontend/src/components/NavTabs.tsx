@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { PANEL_WIDTH, placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { PANEL_WIDTH } from "@/lib/workspace-menu-geometry";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { VIEW_REGISTRY, workspaceViewUrl, type TabCategory, type WorkspaceView } from "@/lib/workspace-view";
 import { ChevronDown, LayoutGrid, Search, type LucideIcon } from "lucide-react";
 
@@ -62,14 +63,6 @@ const SECONDARY_GROUPS: { category: TabCategory; heading: string }[] = [
 
 const MENU_ID = "workspace-more-views-menu";
 
-/**
- * `useLayoutEffect` measures the portalled panel before the browser paints it,
- * so the menu never flashes at the top-left corner for a frame. Server rendering
- * has no layout, so it gets the no-op version — and the portal only mounts on the
- * client anyway, via `portalReady`.
- */
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
 export function NavTabs(props: {
   view: WorkspaceView;
   onChange: (v: WorkspaceView) => void;
@@ -79,7 +72,6 @@ export function NavTabs(props: {
   // The panel is portalled to `document.body`, which does not exist during
   // server rendering.
   const [portalReady, setPortalReady] = useState(false);
-  const [panel, setPanel] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -93,11 +85,39 @@ export function NavTabs(props: {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Placement, re-placement, outside-click and Escape are the shared
+  // floating-menu behaviour. This menu's variations stay its own:
+  //
+  // - Dismissal (outside click, unintercepted Escape) only flips the open
+  //   flag — it does not clear the query or the placed panel. Only this
+  //   menu's own close paths (`closeDropdown` below) clear those.
+  // - The first Escape with an active query clears the query and refocuses
+  //   the finder instead of closing: closing on the first press would throw
+  //   away a half-typed query and land the operator back at the top of the
+  //   list they were trying to narrow. The hook reads the latest options at
+  //   event time, so this interceptor always sees the current query — the
+  //   stale-closure trap the inline handler chased with a `query` dep.
+  // - The panel re-measures as the query narrows the list (`remeasureDeps`).
+  const { panel, close: closeFloatingPanel } = useFloatingMenu(triggerRef, panelRef, {
+    open: dropdownOpen,
+    setOpen: setDropdownOpen,
+    panelWidth: PANEL_WIDTH,
+    onClose: () => setDropdownOpen(false),
+    onEscape: () => {
+      if (query.trim()) {
+        setQuery("");
+        searchRef.current?.focus();
+        return true;
+      }
+      return false;
+    },
+    remeasureDeps: [query],
+  });
+
   const closeDropdown = useCallback(() => {
-    setDropdownOpen(false);
-    setPanel(null);
+    closeFloatingPanel();
     setQuery("");
-  }, []);
+  }, [closeFloatingPanel]);
 
   // A view change from outside this component (the thread sidebar's
   // `onOpenView`, or a restored view) must not leave the menu open over a header
@@ -106,70 +126,13 @@ export function NavTabs(props: {
     closeDropdown();
   }, [props.view, closeDropdown]);
 
-  const placePanel = useCallback(() => {
-    const trigger = triggerRef.current;
-    const content = panelRef.current;
-    if (!trigger || !content) return;
-    const rect = trigger.getBoundingClientRect();
-    const box = placeFloatingPanel({
-      trigger: { top: rect.top, bottom: rect.bottom, left: rect.left },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      naturalHeight: content.scrollHeight,
-      panelWidth: PANEL_WIDTH,
-    });
-    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    if (!dropdownOpen) return;
-    placePanel();
-
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      // Both refs, because the panel is portalled out of the trigger's wrapper.
-      // Testing only the trigger closes the menu on the panel's own `mousedown`
-      // and unmounts the clicked row before its `click` can land.
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      setDropdownOpen(false);
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        // Escape clears an active search before it closes the panel. Closing
-        // on the first press would throw away a half-typed query and land the
-        // operator back at the top of the list they were trying to narrow.
-        if (query.trim()) {
-          setQuery("");
-          searchRef.current?.focus();
-          return;
-        }
-        setDropdownOpen(false);
-      }
-    }
-
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", placePanel);
-    // Capture phase, so scrolling an ancestor container (the nav is wrapped in
-    // `overflow-x-auto`) keeps the panel under its trigger.
-    window.addEventListener("scroll", placePanel, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", placePanel);
-      window.removeEventListener("scroll", placePanel, true);
-    };
-    // `query` is read inside the key handler, so it belongs in deps: leaving it
-    // out would close the keydown over a stale closure and Escape would always
-    // close, never clear.
-  }, [dropdownOpen, placePanel, query]);
-
   // Opening the panel focuses the finder, so the operator can type immediately
   // rather than reaching for the mouse and hunting through 25 rows.
   //
   // The `panel` dependency is load-bearing, not tidy-up. The portalled panel
-  // renders with `visibility: hidden` on its FIRST commit, because
-  // `placePanel` has not measured it yet; it only becomes visible once
-  // `placePanel`'s `setPanel` lands in a second commit. An effect keyed on
+  // renders with `visibility: hidden` on its FIRST commit, because the
+  // floating-menu hook has not measured it yet; it only becomes visible once
+  // the placed panel lands in a second commit. An effect keyed on
   // `dropdownOpen` alone runs in that first commit, so `.focus()` is called on
   // a `visibility: hidden` element and does nothing — and because deps never
   // changed, it never ran again. Keyed on `panel` too, it re-runs once the
