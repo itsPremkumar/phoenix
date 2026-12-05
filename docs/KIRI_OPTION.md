@@ -49,16 +49,16 @@ containers from Docker Desktop.
 
 ## 2. Use either engine
 
-`scripts/container-engine.ps1` is the project wrapper:
+`powershell/runtime/container-engine.ps1` is the project wrapper:
 
 ```powershell
-./scripts/container-engine.ps1 status                 # both engines + WSL state
-./scripts/container-engine.ps1 use    -Engine kiri     # opt into Kiri
-./scripts/container-engine.ps1 doctor -Engine kiri     # pull + run smoke test
-./scripts/container-engine.ps1 build  -Engine kiri
-./scripts/container-engine.ps1 up     -Engine kiri
-./scripts/container-engine.ps1 down   -Engine kiri
-./scripts/container-engine.ps1 use    -Engine docker   # back to Docker Desktop
+./powershell/runtime/container-engine.ps1 status                 # both engines + WSL state
+./powershell/runtime/container-engine.ps1 use    -Engine kiri     # opt into Kiri
+./powershell/runtime/container-engine.ps1 doctor -Engine kiri     # pull + run smoke test
+./powershell/runtime/container-engine.ps1 build  -Engine kiri
+./powershell/runtime/container-engine.ps1 up     -Engine kiri
+./powershell/runtime/container-engine.ps1 down   -Engine kiri
+./powershell/runtime/container-engine.ps1 use    -Engine docker   # back to Docker Desktop
 ```
 
 Equivalent raw commands, if you prefer not to use the wrapper:

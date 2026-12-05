@@ -26,7 +26,13 @@ One home for every Phoenix `.ps1` file. Plan:
   `Phoenix.Frontend.ps1`, and `Phoenix.Repo.ps1` extracted; entry points dot-source them.
 - Wave 3 done: all six Tier 1 entry points live in `entrypoints/`; root copies are
   forwarding shims (one release), and `setup.cmd` works through the `setup.ps1` shim.
-- Waves 4–5 next: Tier 2 helpers/runtime, then QA scripts (already moved in `qa/` with shims).
+- Wave 4 done: Tier 2 helpers live in `build/` (`build-fast.ps1`,
+  `build-production.ps1`, `deploy-production.ps1`, `install-rust-tools.ps1`,
+  `generate-endpoint-env.ps1`), `dev-web.ps1` in `dev/`, and `tray.ps1`,
+  `backup-db.ps1`, `container-engine.ps1` in `runtime/`; `scripts/` copies are
+  forwarding shims (one release), and the tray Rust host embeds
+  `runtime/tray.ps1` via `include_str!`.
+- Wave 5 next: QA scripts (already moved in `qa/` with shims).
 
 ## Verify
 

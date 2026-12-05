@@ -18,7 +18,7 @@ Configuration references these with `file:` / `env:` indirection. `${VAR}` place
 ## Back up the datastore
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\backup-db.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\powershell\runtime\backup-db.ps1
 ```
 
 This resolves the SurrealDB CLI and password file the same way `seed/import.ps1` does, then writes `backups/phoenix-<timestamp>.surql`. Override with `-Cli`, `-PassFile`, `-Endpoint`, `-Namespace`, `-Database`, or `-OutputDir` if needed. The output directory is gitignored.
