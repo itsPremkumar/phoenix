@@ -21,7 +21,12 @@ One home for every Phoenix `.ps1` file. Plan:
 
 - Wave 0/1 done: `scripts/config.ps1` moved to `shared/Phoenix.Config.ps1`;
   the old path remains as a forwarding shim.
-- Entry points and QA scripts move in Waves 3–5 with root/`scripts/` shims.
+- Wave 2 done: `shared/Phoenix.Console.ps1`, `Phoenix.Build.ps1`,
+  `Phoenix.Process.ps1`, `Phoenix.Toml.ps1`, `Phoenix.DotEnv.ps1`,
+  `Phoenix.Frontend.ps1`, and `Phoenix.Repo.ps1` extracted; entry points dot-source them.
+- Wave 3 done: all six Tier 1 entry points live in `entrypoints/`; root copies are
+  forwarding shims (one release), and `setup.cmd` works through the `setup.ps1` shim.
+- Waves 4–5 next: Tier 2 helpers/runtime, then QA scripts (already moved in `qa/` with shims).
 
 ## Verify
 
