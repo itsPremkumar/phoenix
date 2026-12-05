@@ -248,7 +248,7 @@ Special checks:
 1. On a >=16 GB machine: `cargo build -p phoenix-cli -j 1` (or `-j 2` if memory allows).
 2. Install binary to `%APPDATA%\phoenix\bin\phoenix.exe` (keep backup), restart service + tray.
 3. Re-run sections 2 and 3 against the **new** binary — the source fixes are only live then.
-4. Release build: `.\start.ps1` (WMI-launched, release profile); verify `phoenix.exe --version`.
+4. Release build: `.\powershell\entrypoints\start.ps1` (WMI-launched, release profile); verify `phoenix.exe --version`.
 5. Frontend: `bun --cwd frontend run build`; verify served `frontend/dist`.
 6. Package scripts: `scripts/package-production.test.mjs`, `production-build.test.mjs`,
    `production-inventory.test.mjs`, `verification-binary.test.mjs`.
