@@ -1,4 +1,7 @@
+pub mod capture;
 pub mod dashboard;
+
+pub use capture::{capture, CapturedEvent};
 
 pub use dashboard::{
     cache_efficiency, classify, CategoryUsage, DailyUsage, ModelUsage, SessionCategory,
