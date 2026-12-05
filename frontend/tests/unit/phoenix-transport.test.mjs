@@ -25,7 +25,16 @@ function moduleUrl(relative) {
 
 const { phoenixFetch } = await import(moduleUrl("phoenix/client.ts"));
 const { createApiClient, ApiClientError } = await import(moduleUrl("api-client.ts"));
+const { debugLog } = await import(moduleUrl("debug-log.ts"));
 const config = await import(moduleUrl("phoenix/config.ts"));
+
+const SECRET_CANARY = "SECRET-CANARY-DO-NOT-LOG";
+const PROMPT_CANARY = "PROMPT-CANARY-DO-NOT-LOG";
+
+/** The failure summaries recorded since the last clear, newest first. */
+function failureEntries() {
+  return debugLog.recent().filter((entry) => entry.level === "warn" || entry.level === "error");
+}
 
 function browser(t, handler) {
   const original = { window: globalThis.window, fetch: globalThis.fetch,
@@ -123,4 +132,111 @@ test("invalid or cross-origin request paths cannot reach the runtime fetch", asy
     await assert.rejects(phoenixFetch(path), (error) => error.kind === "route");
   }
   assert.equal(calls.length, 0);
+});
+
+/* ── Debug-log wiring: phoenixFetch reports failures as summaries only ──── */
+
+test("a successful relayed request logs no failure", async (t) => {
+  debugLog.clear();
+  browser(t, () => Response.json({ data: [] }));
+  const response = await phoenixFetch("/api/threads");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { threads: [] });
+  assert.deepEqual(failureEntries(), [], "success stays silent in the debug log");
+  debugLog.clear();
+});
+
+test("a 500 logs an error summary with status and envelope request_id, and the body stays readable", async (t) => {
+  debugLog.clear();
+  browser(t, () => Response.json(
+    { detail: "Storage unavailable", request_id: "req-500-1" },
+    { status: 500 },
+  ));
+  const response = await phoenixFetch("/api/threads?limit=5");
+  assert.equal(response.status, 500, "the status handling is unchanged");
+  assert.deepEqual(
+    await response.json(),
+    { detail: "Storage unavailable", request_id: "req-500-1" },
+    "reading the id from a clone must not consume the caller's body",
+  );
+  const entries = failureEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, "error");
+  assert.equal(entries[0].message, "API request failed");
+  assert.deepEqual(JSON.parse(entries[0].data), {
+    method: "GET",
+    path: "http://phoenix-relay.local/api/threads",
+    status: 500,
+    request_id: "req-500-1",
+  });
+  debugLog.clear();
+});
+
+test("a request_id carried by a response header is logged for pass-through failures", async (t) => {
+  debugLog.clear();
+  // The message-page rule returns the runtime's probe response verbatim, so
+  // its x-request-id header reaches phoenixFetch unstripped.
+  browser(t, () => Response.json(
+    { detail: "page unavailable" },
+    { status: 503, headers: { "x-request-id": "req-header-1" } },
+  ));
+  const response = await phoenixFetch("/api/threads/thr_1/messages/page?limit=50");
+  assert.equal(response.status, 503);
+  const entries = failureEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, "error");
+  assert.deepEqual(JSON.parse(entries[0].data), {
+    method: "GET",
+    path: "http://phoenix-relay.local/api/threads/thr_1/messages/page",
+    status: 503,
+    request_id: "req-header-1",
+  });
+  debugLog.clear();
+});
+
+test("a network failure logs an error summary with status 0 and no request_id", async (t) => {
+  debugLog.clear();
+  browser(t, () => { throw new Error(`socket gone token=${SECRET_CANARY}`); });
+  await assert.rejects(
+    phoenixFetch("/api/models"),
+    (error) => error.message.includes("socket gone"),
+    "the original transport error still propagates unchanged",
+  );
+  const entries = failureEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, "error");
+  assert.deepEqual(JSON.parse(entries[0].data), {
+    method: "GET",
+    path: "http://phoenix-relay.local/api/models",
+    status: 0,
+  });
+  assert.equal(JSON.stringify(entries[0]).includes(SECRET_CANARY), false);
+  debugLog.clear();
+});
+
+test("secrets in the URL, request body, auth header and error body never reach the log", async (t) => {
+  debugLog.clear();
+  browser(t, () => Response.json(
+    { detail: `refused: Bearer ${SECRET_CANARY}`, prompt: PROMPT_CANARY, token: SECRET_CANARY },
+    { status: 403 },
+  ));
+  const response = await phoenixFetch("/api/threads?api_key=query-secret&token=query-token", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${SECRET_CANARY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ content: PROMPT_CANARY, api_key: SECRET_CANARY }),
+  });
+  assert.equal(response.status, 403, "the 4xx status handling is unchanged");
+  const entries = failureEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, "warn", "a sub-500 failure is a warning, not an error");
+  const serialised = JSON.stringify(entries[0]);
+  for (const canary of [SECRET_CANARY, PROMPT_CANARY, "query-secret", "query-token", "Bearer"]) {
+    assert.equal(serialised.includes(canary), false, `${canary} must not appear in the log`);
+  }
+  assert.deepEqual(JSON.parse(entries[0].data), {
+    method: "POST",
+    path: "http://phoenix-relay.local/api/threads",
+    status: 403,
+  });
+  debugLog.clear();
 });
