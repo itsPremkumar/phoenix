@@ -15,7 +15,7 @@ try {
 pre_section_key = "not-in-a-section"
 
 [database.surreal]
-endpoint = "ws://127.0.0.1:8000"
+endpoint = "ws://example.invalid:9000"
 username = 'root'
 empty_value = ""
 
@@ -24,7 +24,7 @@ workspace_roots = ["/work/one", 'C:\work\two', "relative/three"]
 '@
     [System.IO.File]::WriteAllText($path, $fixture, (New-Object System.Text.UTF8Encoding($false)))
 
-    Assert-Equal (Get-TomlString -Path $path -Section 'database.surreal' -Key 'endpoint') 'ws://127.0.0.1:8000' "double-quoted scalar in section"
+    Assert-Equal (Get-TomlString -Path $path -Section 'database.surreal' -Key 'endpoint') 'ws://example.invalid:9000' "double-quoted scalar in section"
     Assert-Equal (Get-TomlString -Path $path -Section 'database.surreal' -Key 'username') 'root' "single-quoted scalar in section"
     Assert-Equal (Get-TomlString -Path $path -Section 'database.surreal' -Key 'empty_value' -Default 'fallback') '' "empty quoted scalar returns empty, not the default"
     Assert-Equal (Get-TomlString -Path $path -Section 'database.surreal' -Key 'missing' -Default 'fallback') 'fallback' "missing key returns the default"
