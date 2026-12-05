@@ -36,7 +36,7 @@
 
 .NOTES
     This is a BUILD-ONLY launcher. It does not install the binary or start the
-    service. For the full setup use .\setup.ps1; for a Vite-like dev loop use
+    service. For the full setup use .\powershell\entrypoints\setup.ps1; for a Vite-like dev loop use
     .\powershell\entrypoints\dev-backend.ps1; to run the built server use the phoenix.exe under the
     configured CARGO_TARGET_DIR's release folder.
 #>

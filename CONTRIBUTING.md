@@ -5,7 +5,7 @@
 ```powershell
 git clone https://github.com/itsPremkumar/phoenix
 cd phoenix
-./setup.ps1 -NoLaunch     # everything except the always-on service
+./powershell/entrypoints/setup.ps1 -NoLaunch     # everything except the always-on service
 ```
 
 Prerequisites and versions: [`config/versions.json`](config/versions.json)

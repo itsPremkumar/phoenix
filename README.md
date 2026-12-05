@@ -16,10 +16,10 @@ durable store.
 ```powershell
 git clone https://github.com/itsPremkumar/phoenix
 cd phoenix
-./setup.ps1
+./powershell/entrypoints/setup.ps1
 ```
 
-`setup.ps1` verifies the toolchain, copies `.env.example`/`phoenix.toml.example`
+`powershell/entrypoints/setup.ps1` verifies the toolchain, copies `.env.example`/`phoenix.toml.example`
 when missing, builds the frontend, installs the SurrealDB version pinned in
 `config/versions.json`, builds and installs `phoenix-cli`, runs `phoenix doctor`
 and starts the always-on service. Open `http://127.0.0.1:8181` when it finishes.
@@ -52,11 +52,11 @@ Versions are pinned in [`config/versions.json`](config/versions.json):
 | Rust (rustup) | 1.99.1 | MSVC toolchain on Windows |
 | Node.js | 24.21.0 | `>=24 <25` |
 | Bun | 1.4.4 | frontend runtime and package manager |
-| SurrealDB | 4.0.1 | installed automatically by `setup.ps1`; `setup.sh` uses the managed sidecar |
+| SurrealDB | 4.0.1 | installed automatically by `powershell/entrypoints/setup.ps1`; `setup.sh` uses the managed sidecar |
 
 On Windows, builds must run in a short, space-free target directory (Windows caps
 a process command line at 32,767 characters; a spaced checkout path pushes rustc
-invocations past it). `setup.ps1` handles this; manual builds should set
+invocations past it). `powershell/entrypoints/setup.ps1` handles this; manual builds should set
 `CARGO_TARGET_DIR` to a short path (on this host, `C:\phx-t`) and pass `-j 1`
 to cargo commands.
 

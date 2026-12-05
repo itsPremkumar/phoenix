@@ -144,7 +144,7 @@ try {
         }
     }
 
-    # No GitHub Release published yet: use local phoenix.exe if installed, or download main branch & run setup.ps1
+    # No GitHub Release published yet: use local phoenix.exe if installed, or download main branch & run powershell/entrypoints/setup.ps1
     $cliBin = Get-Command phoenix -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
     if (-not $cliBin) {
         $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin\phoenix.exe'
@@ -161,11 +161,11 @@ try {
 
     $exeDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
     $localCandidates = @(
-        (Join-Path $exeDir 'setup.ps1'),
-        (Join-Path (Get-Location) 'setup.ps1'),
-        (Join-Path $env:USERPROFILE 'Videos\phoenix\setup.ps1'),
-        (Join-Path $env:USERPROFILE 'phoenix\setup.ps1'),
-        (Join-Path $env:USERPROFILE 'source\repos\phoenix\setup.ps1')
+        (Join-Path $exeDir 'powershell\entrypoints\setup.ps1'),
+        (Join-Path (Get-Location) 'powershell\entrypoints\setup.ps1'),
+        (Join-Path $env:USERPROFILE 'Videos\phoenix\powershell\entrypoints\setup.ps1'),
+        (Join-Path $env:USERPROFILE 'phoenix\powershell\entrypoints\setup.ps1'),
+        (Join-Path $env:USERPROFILE 'source\repos\phoenix\powershell\entrypoints\setup.ps1')
     )
     $localSetup = $localCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($localSetup) {
@@ -190,7 +190,7 @@ try {
     }
     Expand-Archive -Path $srcZip -DestinationPath $srcRoot -Force
     Remove-Item $srcZip -Force -ErrorAction SilentlyContinue
-    $extracted = Join-Path $srcRoot 'phoenix-main\setup.ps1'
+    $extracted = Join-Path $srcRoot 'phoenix-main\powershell\entrypoints\setup.ps1'
     if (Test-Path $extracted) {
         Set-Status 'Running Phoenix setup (this may take a few minutes)...'
         $form.Hide()
@@ -201,7 +201,7 @@ try {
         $form.Close()
         exit 0
     }
-    throw 'Could not locate setup.ps1 after downloading repository archive.'
+    throw 'Could not locate powershell/entrypoints/setup.ps1 after downloading repository archive.'
 } catch {
     $form.Close()
     [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Phoenix Downloader', 'OK', 'Error') | Out-Null

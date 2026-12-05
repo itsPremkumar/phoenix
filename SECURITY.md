@@ -16,7 +16,7 @@ a fix timeline and credit if you want it.
 
 - Rust workspace crates (`crates/**`) and their HTTP/tool/plugin surfaces.
 - The gateway, service supervision and store (SurrealDB) configuration.
-- Installers and packaging scripts (`setup.ps1`, `setup.sh`, `scripts/*`).
+- Installers and packaging scripts (`powershell/entrypoints/setup.ps1`, `setup.sh`, `scripts/*`).
 - CI workflows (`.github/workflows/**`) — supply chain is in scope.
 
 ## Non-scope
