@@ -1,10 +1,10 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-11-29T02:50:46.9091788Z",
+    "generated_utc":  "2026-12-05T19:34:27.1605943Z",
     "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage",
     "summary":  {
-                    "rust_files_scanned":  2225,
+                    "rust_files_scanned":  2232,
                     "plugin_definitions":  86,
                     "registered_plugins":  19,
                     "reachable_plugins":  36,
@@ -77,17 +77,17 @@
                          ],
     "unresolved_registration_sites":  [
                                           "crates/hosts/phoenix-cli/src/cognitive/memory.rs:37",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:825",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1063",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1112",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1116",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1119",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1141",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1176",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1193",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1285",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1697",
-                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1714"
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:830",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1068",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1120",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1126",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1157",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1194",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1213",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1306",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1718",
+                                          "crates/hosts/phoenix-host-composition/src/lib.rs:1735"
                                       ],
     "governance":  {
                        "classifications":  {
@@ -125,125 +125,125 @@
                                                     "blocking":  false
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:825",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "The loop registers Arc\u003cdyn PhoenixPlugin\u003e values returned by a builtin family factory; the loop variable has no concrete type name in the call arguments, so the checker cannot resolve which family member is mounted.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:813-825: phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(middleware_registry.clone())? yields a Vec of boxed plugins, each registered through linked_plugins.register(plugin).",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0, server becomes healthy and /api/plugins lists the mounted middleware family.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:830",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1063",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "The registered value is a DeclarativePlugin whose manifest is loaded from the on-disk registry package; both the manifest and its id are runtime data, not a statically named plugin type.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1057-1065: for (id, manifest, activation) in load_registry_packages() registers Arc::new(phoenix_plugins::DeclarativePlugin::new(manifest)).",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with registry packages present in PHOENIX_HOME and visible in the /api/plugins response.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1068",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1112",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "The plugin is injected by the caller as a boxed trait object through build_tooling_with(extra_plugins); its concrete type is only known at the call site, so the registration loop cannot be resolved statically.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:519/546/570 declare extra_plugins: Vec\u003cArc\u003cdyn phoenix_plugins::PhoenixPlugin\u003e\u003e parameters; the service-registry branch chain at lib.rs:1104-1193 iterates and registers the caller-supplied values by id.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the service-type branch plugins present in /api/plugins.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1120",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1116",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "Memory-family plugins are injected dynamically as boxed trait objects; the id prefix check at runtime cannot be re-expressed as a concrete type in the checker\u0027s argument window.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1113-1118: the else-if id.starts_with(\"phoenix.memory.\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with phoenix.memory.* plugin statuses active in /api/plugins.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1126",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1119",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "Focus-mode plugins are created in a loop from configured mode ids, so the registered boxed plugin has no concrete type name at this call site.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1117-1121: the id.starts_with(\"phoenix.bots.modes.\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e from the dynamic bot-mode family.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/verify-botmode-kanban.ps1 ; expected exit 0 and a kanban card created through the bound bot\u0027s focus mode.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1131",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1141",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "Subagent extension plugins (preset/role/strategy/planner/executor/verifier/recovery/collector) are injected as boxed trait objects; the concrete extension type is chosen by the caller\u0027s id, not by the registration call.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1136-1143: the id-kind match branch adds SubagentExtensionRegistry::SERVICE to accessible_services and registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and the subagent extension registries resolvable at startup.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1157",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1176",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "A plugin whose manifest requests routes.register is registered from a boxed trait object supplied by the caller; the route namespace is runtime data, so the checker cannot name the plugin type.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1172-1178: the requested_permissions.contains(\"routes.register\") branch registers the caller-supplied Arc\u003cdyn PhoenixPlugin\u003e.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0 with the plugin route present in /api/plugins and responding without 404.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1194",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1193",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "The declarative fallback registers a caller-supplied boxed plugin whose manifest is the only source of truth; there is no concrete type to attribute in the static scan.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1179-1193: the fallback branch extends grants from plugin.manifest().requested_permissions and registers the Arc\u003cdyn PhoenixPlugin\u003e from extra_plugins.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/qa-crud-smoke.ps1 ; expected exit 0; an ungranted fallback surface fails composition with a visible mount error rather than being silently skipped.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1213",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1285",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "Shared tool-family bundles are built from the configured tool families and the live ToolRegistry; the bundle type is a local host type with a runtime id, so add_shared_family_plugin cannot be attributed to one statically named plugin.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1200-1290 drives the (id, category, subcategory, family) tuples through shared_bundle_plugin(id, ..., \u0026shared_tool_registry) and registers each returned bundle (call site at lib.rs:1285).",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 with the configured tool families listed in /api/toolsets.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1306",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1697",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "add_shared_family_plugin is a generic registration helper; the value is a host-local SharedToolBundlePlugin whose id and capabilities come from the runtime ToolRegistry, so there is no concrete definition id for the checker to resolve.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1689-1698: fn add_shared_family_plugin(..., plugin: SharedToolBundlePlugin) obtains manifest.id at runtime and calls plugins.register(Arc::new(plugin)).",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and non-empty tool family bundles in /api/toolsets.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1718",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 },
                                                 {
-                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1714",
-                                                    "waiver_status":  "active",
-                                                    "waiver_valid":  true,
-                                                    "waiver_expired":  false,
-                                                    "waiver_expires_utc":  "2027-06-30T00:00:00.0000000Z",
-                                                    "waiver_reason":  "add_builtin_plugin is a generic helper over P: PhoenixPlugin; every caller passes a different concrete type, so the single register(Arc::new(plugin)) site has no statically attributable plugin id.",
-                                                    "dynamic_factory_evidence":  "crates/hosts/phoenix-host-composition/src/lib.rs:1700-1716: fn add_builtin_plugin\u003cP\u003e builds activation from P\u0027s runtime manifest and calls plugins.register(Arc::new(plugin)); callers across build_tooling_with pass many distinct plugin types.",
-                                                    "runtime_smoke":  "powershell -ExecutionPolicy Bypass -File scripts/smoke-service.ps1 ; expected exit 0 and all builtin plugins listed as active in /api/plugins.",
-                                                    "blocking":  false
+                                                    "site":  "crates/hosts/phoenix-host-composition/src/lib.rs:1735",
+                                                    "waiver_status":  "absent",
+                                                    "waiver_valid":  false,
+                                                    "waiver_expired":  null,
+                                                    "waiver_expires_utc":  null,
+                                                    "waiver_reason":  null,
+                                                    "dynamic_factory_evidence":  null,
+                                                    "runtime_smoke":  null,
+                                                    "blocking":  true
                                                 }
                                             ],
                        "waiver_registry":  {
@@ -597,7 +597,7 @@
                         "type":  "AuditRecorderPlugin",
                         "definition":  "crates/platform/storage/phoenix-storage-facade/src/support/audit_recorder.rs:248",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:703"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:708"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -702,7 +702,7 @@
                         "type":  "BotFocusModePlugin",
                         "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:168",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:892"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:897"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -733,7 +733,7 @@
                         "type":  "BotFocusModeRegistryPlugin",
                         "definition":  "crates/plugins/work/phoenix-bot/src/modes/mod.rs:122",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:859"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:864"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1112,7 +1112,7 @@
                         "type":  "DecisionsPlugin",
                         "definition":  "crates/plugins/governance/phoenix-decisions/src/plugin.rs:126",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1096"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1102"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1185,7 +1185,7 @@
                         "type":  "DelegationRegistryPlugin",
                         "definition":  "crates/plugins/agents/phoenix-agent/src/delegation.rs:529",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:842"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:847"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1219,7 +1219,7 @@
                     {
                         "id":  "phoenix.durable",
                         "type":  "DurablePlugin",
-                        "definition":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs:149",
+                        "definition":  "crates/platform/durable/phoenix-durable-plugin/src/plugin.rs:166",
                         "registered_at":  [
 
                                           ],
@@ -1244,19 +1244,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  789
+                                              "line":  806
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api-kernel/src/lib.rs",
-                                              "line":  769
+                                              "line":  801
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-cli/src/server/serve.rs",
-                                              "line":  625
+                                              "line":  749
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1411,8 +1411,8 @@
                         "type":  "ExpertPanelPlugin",
                         "definition":  "crates/plugins/agents/phoenix-agent/src/experts.rs:174",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:839",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1123"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:844",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1137"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1446,9 +1446,9 @@
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "FilesystemPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:6924",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:6950",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:919"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:924"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1515,8 +1515,8 @@
                         "type":  "GoalsPlugin",
                         "definition":  "crates/plugins/goals/phoenix-goals-core/src/plugin.rs:34",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:800",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:806"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:805",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:811"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1654,7 +1654,7 @@
                         "type":  "GroupChatPlugin",
                         "definition":  "crates/plugins/work/phoenix-groupchat/src/lib.rs:49",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1167"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1184"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1814,7 +1814,7 @@
                         "type":  "LettaPlugin",
                         "definition":  "crates/plugins/memory/phoenix-memory-letta/src/letta/plugin.rs:44",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1023"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1028"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1857,7 +1857,7 @@
                         "definition":  "crates/plugins/memory/phoenix-memory-support/src/plugins/plugin.rs:602",
                         "registered_at":  [
                                               "crates/hosts/phoenix-cli/src/cognitive/memory.rs:392",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:779"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:784"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -1884,19 +1884,19 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.consolidation",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1419
+                                              "line":  1440
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.preferences",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1424
+                                              "line":  1445
                                           },
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.context",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1414
+                                              "line":  1435
                                           }
                                       ],
                         "consumer_count":  3,
@@ -1994,7 +1994,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.memory.retrieval.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1410
+                                              "line":  1431
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2095,7 +2095,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.config.models",
                                               "path":  "crates/hosts/phoenix-cli/src/commands/config/models.rs",
-                                              "line":  36
+                                              "line":  41
                                           },
                                           {
                                               "kind":  "explicit",
@@ -2213,9 +2213,9 @@
                     {
                         "id":  "phoenix.link",
                         "type":  "PhoenixLinkPlugin",
-                        "definition":  "crates/plugins/integrations/phoenix-link/src/lib.rs:433",
+                        "definition":  "crates/plugins/integrations/phoenix-link/src/lib.rs:463",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:765"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:770"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2395,8 +2395,8 @@
                         "type":  "SchedulerPlugin",
                         "definition":  "crates/plugins/scheduling/phoenix-scheduler/src/plugin.rs:36",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:782",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:787"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:787",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:792"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2419,7 +2419,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.scheduler.service",
                                               "path":  "crates/hosts/phoenix-host-composition/src/lib.rs",
-                                              "line":  1316
+                                              "line":  1337
                                           }
                                       ],
                         "consumer_count":  1,
@@ -2456,14 +2456,14 @@
                         "consumer_count":  0,
                         "reachable":  false,
                         "classification":  "library_only",
-                        "library_evidence":  113
+                        "library_evidence":  117
                     },
                     {
                         "id":  "phoenix.session.format",
                         "type":  "SessionFormatPlugin",
                         "definition":  "crates/plugins/memory/phoenix-session-format/src/lib.rs:297",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1033"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1038"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2675,8 +2675,8 @@
                         "type":  "SubagentExtensionPlugin",
                         "definition":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs:382",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:903",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:914"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:908",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:919"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -2707,7 +2707,7 @@
                         "type":  "SubagentExtensionRegistryPlugin",
                         "definition":  "crates/plugins/delegation/phoenix-subagents/src/lib.rs:322",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:852"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:857"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -3060,7 +3060,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.superagent",
                                               "path":  "crates/hosts/phoenix-cli/src/server/superagent_runtime.rs",
-                                              "line":  736
+                                              "line":  750
                                           },
                                           {
                                               "kind":  "explicit",
@@ -3210,13 +3210,13 @@
                         "type":  "ToolBundlePlugin",
                         "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:256",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:930",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:942",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:957",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:969",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:981",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:994",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1596"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:935",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:947",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:962",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:974",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:986",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:999",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:1617"
                                           ],
                         "registered":  true,
                         "contributions":  {
@@ -3441,8 +3441,8 @@
                         "type":  "WorkspacePlugin",
                         "definition":  "crates/plugins/work/phoenix-company-workspace/src/lib.rs:2390",
                         "registered_at":  [
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:715",
-                                              "crates/hosts/phoenix-host-composition/src/lib.rs:727"
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:720",
+                                              "crates/hosts/phoenix-host-composition/src/lib.rs:732"
                                           ],
                         "registered":  true,
                         "contributions":  {
