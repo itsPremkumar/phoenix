@@ -1,5 +1,6 @@
 import { get } from "./http";
 import { asRecord } from "./api-envelope";
+import type { CrewMember, TranscriptMessage } from "./projects";
 
 /**
  * The full end-to-end read of ONE project.
@@ -187,15 +188,10 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
 // Crew — members, the group room, and the coordination policy, in one read
 // ---------------------------------------------------------------------------
 
-export interface CrewMember {
-  bot_name: string;
-  role_in_project: string;
-  /** The server's own enum string, kept verbatim. */
-  status: string;
-  current_task_id: string | null;
-  blocked_reason: string | null;
-  last_activity: string;
-}
+// Canonical `CrewMember` lives in `./projects` (the foundational project
+// client); this module's copy was field-for-field identical, so it is
+// re-exported here for existing importers rather than defined twice.
+export type { CrewMember };
 
 export interface CrewRoom {
   name: string;
@@ -383,12 +379,10 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
 // Shared memory (level 2) as an agent sees it
 // ---------------------------------------------------------------------------
 
-export interface TranscriptMessage {
-  from: string;
-  intent: string;
-  text: string;
-  at: string;
-}
+// Canonical `TranscriptMessage` lives in `./projects`; this module's copy
+// was field-for-field identical. (Not `war-room-model`'s namesake, whose
+// optional seq/author/body shape is a different payload.)
+export type { TranscriptMessage };
 
 export interface TranscriptDigest {
   messages: TranscriptMessage[];

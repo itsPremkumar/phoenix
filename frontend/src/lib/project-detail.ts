@@ -1,5 +1,6 @@
 import { get, pick } from "./http";
 import { asRecord } from "./api-envelope";
+import type { ProjectEvent } from "./project-inspector";
 
 /**
  * The read-only digest of one project, for the Projects view.
@@ -47,14 +48,11 @@ export interface ProjectDecision {
   created_at: string;
 }
 
-export interface ProjectEvent {
-  id: string;
-  type: string;
-  actor: string;
-  created_at: string;
-  seq: number | null;
-  payload: Record<string, unknown> | null;
-}
+// Canonical `ProjectEvent` lives in `./project-inspector` (the single
+// client for the whole per-project surface); this module's copy carried the
+// same fields with the same types, so it is re-exported here for existing
+// importers rather than defined twice.
+export type { ProjectEvent };
 
 export interface ProjectPendingWork {
   locks: number;
