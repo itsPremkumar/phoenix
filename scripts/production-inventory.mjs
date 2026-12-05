@@ -262,7 +262,7 @@ export function collectInventory({ root = ROOT, metadata, sourceState = null, st
   const manifests = [...packages.values()].map(({ directory, ...item }) => ({ ...item, test_files: item.test_files.sort() }))
     .sort((a, b) => a.manifest.localeCompare(b.manifest, "en") || a.name.localeCompare(b.name, "en"));
   const otherInputs = [...crateFiles, ...toolFiles, ...frontendFiles, ...scriptFiles]
-    .filter((path) => /(?:Cargo\.(?:toml|lock)|(?:^|[\\/])LICENSE(?:\.[^\\/]+)?|\.(?:rs|[cm]?[jt]sx?|json|css|ps1|toml|ya?ml|md|txt|html|sql|surql|csv|py|sh|svg|ttf|woff2?|png|jpe?g|example))$/.test(path));
+    .filter((path) => /(?:Cargo\.(?:toml|lock)|(?:^|[\\/])LICENSE(?:\.[^\\/]+)?|\.(?:rs|[cm]?[jt]sx?|json|css|ps1|toml|ya?ml|md|txt|html|sql|surql|csv|py|sh|svg|ttf|woff2?|png|jpe?g|example)|(?:^|[\\/])bun\.lock)$/.test(path));
   const inputHashes = [];
   for (const path of [join(root, "Cargo.toml"), join(root, "Cargo.lock"), join(root, "rust-toolchain.toml"),
     join(root, "rust-toolchain"), join(root, ".cargo/config.toml"), join(root, ".cargo/config"), ...otherInputs]) {

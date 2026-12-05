@@ -120,15 +120,8 @@ mod tests {
             r#"{"scripts":{"test":"node test.js"}}"#,
         )
         .unwrap();
-        std::fs::write(
-            root.path().join("bun.lock"),
-            "{\"lockfileVersion\":1}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            detect(root.path(), &["bun".into()]).unwrap().program,
-            "bun"
-        );
+        std::fs::write(root.path().join("bun.lock"), "{\"lockfileVersion\":1}\n").unwrap();
+        assert_eq!(detect(root.path(), &["bun".into()]).unwrap().program, "bun");
         assert_eq!(
             detect(root.path(), &["bun".into()]).unwrap().args,
             vec!["run".to_owned(), "test".to_owned()]
