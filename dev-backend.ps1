@@ -64,6 +64,9 @@ else {
     Split-Path -Parent $PSScriptRoot
 }
 . (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Console.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Build.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Process.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 
@@ -87,23 +90,10 @@ Write-Host "Dev target directory: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGr
 # sccache is deliberately not used: its own dep-info re-spawn overflows the
 # Windows command line on the hub crates, and it dies under this machine's
 # memory pressure, after which cargo recompiles locally anyway.
-$env:RUSTC_WRAPPER = ""
-$env:CARGO_BUILD_RUSTC_WRAPPER = ""
+Disable-PhoenixSccache
 
-function Write-Step([string]$message) {
-    $ts = (Get-Date).ToString("HH:mm:ss")
-    Write-Host "[$ts] ==> $message" -ForegroundColor Cyan
-}
-
-function Stop-BackendOnPort([int]$listenPort) {
-    $conns = Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue
-    foreach ($conn in $conns) {
-        if ($conn.OwningProcess -gt 0) {
-            Write-Step "Stopping existing backend (PID $($conn.OwningProcess)) on port $listenPort"
-            Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
+# Write-DevStep (timestamped) comes from powershell/shared/Phoenix.Console.ps1;
+# Stop-BackendOnPort comes from powershell/shared/Phoenix.Process.ps1.
 
 $script:serveProc = $null
 
@@ -114,20 +104,20 @@ function Invoke-BackendCycle {
             "check" {
                 # --keep-going collects every error in one pass (fewer
                 # fix/recheck cycles on this slow-building machine).
-                Write-Step "cargo check -p $Crate --offline -j 1 --keep-going"
+                Write-DevStep "cargo check -p $Crate --offline -j 1 --keep-going"
                 & cargo check -p $Crate --offline -j 1 --keep-going
             }
             "test" {
                 if ([string]::IsNullOrWhiteSpace($TestFilter)) {
-                    Write-Step "cargo test -p $Crate --offline -j 1"
+                    Write-DevStep "cargo test -p $Crate --offline -j 1"
                     & cargo test -p $Crate --offline -j 1
                 } else {
-                    Write-Step "cargo test -p $Crate $TestFilter --offline -j 1"
+                    Write-DevStep "cargo test -p $Crate $TestFilter --offline -j 1"
                     & cargo test -p $Crate $TestFilter --offline -j 1
                 }
             }
             "serve" {
-                Write-Step "Building phoenix.exe (cargo build -p phoenix-cli --bin phoenix --offline -j 1)"
+                Write-DevStep "Building phoenix.exe (cargo build -p phoenix-cli --bin phoenix --offline -j 1)"
                 & cargo build -p phoenix-cli --bin phoenix --offline -j 1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Host "Build failed (exit $LASTEXITCODE); keeping previous server state." -ForegroundColor Red
@@ -138,7 +128,7 @@ function Invoke-BackendCycle {
                 }
                 Stop-BackendOnPort -listenPort $Port
                 $exe = Join-Path $env:CARGO_TARGET_DIR "debug/phoenix.exe"
-                Write-Step "Starting $exe serve"
+                Write-DevStep "Starting $exe serve"
 
                 # Start-Process leaves the server inside this script's process
                 # tree, so a harness/session restart kills it. Launch through
@@ -149,9 +139,8 @@ function Invoke-BackendCycle {
                 $errLog = Join-Path $tmpDir "phoenix-serve.err.log"
                 $launch = 'cmd.exe /c cd /d "{0}" && "{1}" serve > "{2}" 2> "{3}"' -f `
                     $repoRoot, $exe, $outLog, $errLog
-                $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
-                    -Arguments @{ CommandLine = $launch; CurrentDirectory = $repoRoot }
-                Write-Step "Backend restarted (WMI PID $($result.ProcessId)) on port $Port"
+                $result = Start-DetachedViaWmi -CommandLine $launch -WorkingDirectory $repoRoot
+                Write-DevStep "Backend restarted (WMI PID $($result.ProcessId)) on port $Port"
                 $script:serveProc = $null
             }
         }
@@ -169,7 +158,7 @@ if ($Mode -ne "serve" -and (Get-Command cargo-watch -ErrorAction SilentlyContinu
     } else {
         "test -p $Crate $TestFilter --offline -j 1"
     }
-    Write-Step "Using cargo-watch: $cmd"
+    Write-DevStep "Using cargo-watch: $cmd"
     Push-Location $repoRoot
     try {
         & cargo watch -w crates -x $cmd
@@ -179,7 +168,7 @@ if ($Mode -ne "serve" -and (Get-Command cargo-watch -ErrorAction SilentlyContinu
     exit $LASTEXITCODE
 }
 
-Write-Step "Watching crates/ for .rs / Cargo.toml changes (Mode=$Mode, Crate=$Crate). Press Ctrl+C to stop."
+Write-DevStep "Watching crates/ for .rs / Cargo.toml changes (Mode=$Mode, Crate=$Crate). Press Ctrl+C to stop."
 Invoke-BackendCycle
 
 $watcher = New-Object System.IO.FileSystemWatcher

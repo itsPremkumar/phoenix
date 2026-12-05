@@ -72,6 +72,9 @@ if (-not $env:ProgramFiles) {
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $RepoRoot 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Console.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Build.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Process.ps1')
 Set-Location $RepoRoot
 
 # Restore the standard executable/script suffixes for this setup process. Some
@@ -103,11 +106,8 @@ $DefaultSurrealEndpoint = Get-SurrealUrl
 $DefaultSurrealNamespace = 'phoenix'
 $DefaultSurrealDatabase = 'phoenix'
 
-function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
-function Write-Ok($msg) { Write-Host "    [ok] $msg" -ForegroundColor Green }
-function Write-Info($msg) { Write-Host "    $msg" -ForegroundColor DarkGray }
-function Write-Note($msg) { Write-Host "    $msg" -ForegroundColor Yellow }
-function Write-Fail($msg) { Write-Host "    $msg" -ForegroundColor Red }
+# Write-Step/Write-Ok/Write-Info/Write-Note/Write-Fail come from
+# powershell/shared/Phoenix.Console.ps1 (dot-sourced above).
 
 function Require-Tool($name, $hint) {
     if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
@@ -266,64 +266,8 @@ function Test-PortListening {
     }
 }
 
-# ---------------------------------------------------------------------------
-# The build target directory. See the note in the synopsis: this has to be
-# short and free of spaces or the build cannot finish on Windows.
-# ---------------------------------------------------------------------------
-function Resolve-BuildTargetDir {
-    $candidates = @(
-        (Join-Path $RepoRoot 'target'),
-        # A short, space-free path at the drive root is the reliable fallback
-        # on Windows accounts whose username (and therefore TEMP) has spaces.
-        (Join-Path $env:SystemDrive 'phoenix-target'),
-        $script:TargetDir
-    )
-    foreach ($candidate in $candidates) {
-        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
-        if ($candidate -match '\s') { continue }
-        try {
-            New-Item -ItemType Directory -Force -Path $candidate -ErrorAction Stop | Out-Null
-            $probe = Join-Path $candidate '.phoenix-write-probe'
-            Set-Content -LiteralPath $probe -Value 'probe' -ErrorAction Stop
-            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-            return $candidate
-        }
-        catch {
-            continue
-        }
-    }
-    throw ("Could not find a short, space-free directory for the build target. " +
-           "Tried: " + ($candidates -join ', ') + ". Set PHOENIX_TARGET_DIR to one and retry.")
-}
-
-# How many crates may be compiled at the same time.
-#
-# The release profile optimizes with `codegen-units = 1`, and optimizing a
-# crate this size peaks at roughly 2 GB of LLVM memory. On a small machine
-# two of those at once exhaust the page file and the build is killed without a
-# compile error: the Windows event log shows "Windows successfully diagnosed
-# a low virtual memory condition" and cargo simply stops. The build then
-# looks like a mysterious crash rather than an out-of-memory kill.
-#
-# So the job count follows the memory, not the core count. Two gigabytes are
-# reserved for the desktop and the toolchain itself, and each concurrent
-# compile is given two and a half.
-function Get-SafeJobCount {
-    $ramBytes = 0
-    try {
-        $computer = Get-CimInstance Win32_ComputerSystem
-        $ramBytes = [double]$computer.TotalPhysicalMemory
-    }
-    catch {
-        $ramBytes = 0
-    }
-    if ($ramBytes -le 0) { return 1 }
-    $ramGb = $ramBytes / 1GB
-    $jobs = [int][Math]::Floor(($ramGb - 2) / 2.5)
-    if ($jobs -lt 1) { $jobs = 1 }
-    if ($jobs -gt 16) { $jobs = 16 }
-    return $jobs
-}
+# Resolve-PhoenixBuildTargetDir and Get-SafeJobCount come from
+# powershell/shared/Phoenix.Build.ps1 (dot-sourced above).
 
 # ---------------------------------------------------------------------------
 # SurrealDB
@@ -664,7 +608,7 @@ if (-not $SkipFrontend -and -not $NoBuild) {
 $phoenixExe = ''
 if (-not $NoBuild) {
     Write-Step "Building & installing Phoenix backend (standalone SurrealDB server)"
-    $targetDir = Resolve-BuildTargetDir
+    $targetDir = Resolve-PhoenixBuildTargetDir
     if ($targetDir -match '\s') {
         throw "The build target directory '$targetDir' contains a space; the build cannot succeed."
     }
@@ -749,19 +693,7 @@ if (-not $NoLaunch) {
     }
 
     Write-Step "Waiting for backend & SurrealDB at $(Get-PhoenixHealthUrl)"
-    $ready = $false
-    for ($i = 0; $i -lt 60; $i++) {
-        try {
-            $resp = Invoke-WebRequest -Uri (Get-PhoenixHealthUrl) -UseBasicParsing -TimeoutSec 2
-            if ($resp.StatusCode -eq 200) {
-                $ready = $true
-                break
-            }
-        }
-        catch {
-            Start-Sleep -Seconds 1
-        }
-    }
+    $ready = Wait-PhoenixHealth (Get-PhoenixHealthUrl) -Attempts 60
 
     if ($ready) {
         Write-Host "Phoenix is running (always-on + tray icon active)!" -ForegroundColor Green

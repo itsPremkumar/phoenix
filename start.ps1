@@ -49,6 +49,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot
 . (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Build.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Process.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 
@@ -60,8 +62,7 @@ $outLog = Join-Path $tmpDir "$LogPrefix.out.log"
 $errLog = Join-Path $tmpDir "$LogPrefix.err.log"
 
 # Neutralise sccache even if a config elsewhere re-enables it.
-$env:RUSTC_WRAPPER = ""
-$env:CARGO_BUILD_RUSTC_WRAPPER = ""
+Disable-PhoenixSccache
 $env:CARGO_TARGET_DIR = $targetDir
 
 # The cargo invocation:
@@ -81,8 +82,7 @@ if ($NoBuild) {
 }
 
 # WMI launch: parent becomes WmiPrvSE.exe, outside the harness process tree.
-$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
-    -Arguments @{ CommandLine = $launch; CurrentDirectory = $repoRoot }
+$result = Start-DetachedViaWmi -CommandLine $launch -WorkingDirectory $repoRoot
 
 if ($result.ReturnValue -ne 0) {
     throw "WMI process creation failed with return code $($result.ReturnValue)"
