@@ -8,15 +8,31 @@
 // could not open, and an active tab label on a dropdown that did not contain
 // it. Nothing failed, because no test counted tabs against groups.
 //
-// These are source pins over the real component: they read `NavTabs.tsx` and
-// compare the three declarations against each other, which is enough because
-// the dropdown's membership is a pure function of them.
+// These are source pins over the real components: they read the single
+// registry in `lib/workspace-view.ts` (Wave 7.1 — NavTabs' hand union, its
+// WORKSPACE_TABS rows and ChatView's per-view imports/branches all derive
+// from VIEW_REGISTRY now), the runtime-derived routable list, and NavTabs'
+// menu rendering code, which is enough because the dropdown's membership
+// is a pure function of them.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 
 const SRC = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
 const VIEW_SRC = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
+const CHAT_SRC = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+
+/** Runtime-load lib/workspace-view.ts the way workspace-url.test.mjs does. */
+function loadViewModule() {
+  const source = ts.transpileModule(VIEW_SRC, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  new Function("exports", "module", "require", source)(exports, { exports }, () => ({}));
+  return exports;
+}
+const viewModule = loadViewModule();
 
 /** The slice of source between `start` (inclusive) and `end` (exclusive). */
 function slice(start, end) {
@@ -27,19 +43,43 @@ function slice(start, end) {
   return SRC.slice(from, to);
 }
 
-/** The `WorkspaceView` union — the full set of views the app can render. */
-function unionIds() {
-  const block = slice("export type WorkspaceView", ";");
-  return [...block.matchAll(/"([a-z][a-z-]*)"/g)].map((m) => m[1]);
+/**
+ * The registry entries in lib/workspace-view.ts (Wave 7.1). Before the
+ * derivation this parsed the hand-written `WorkspaceView` union out of
+ * NavTabs and the hand-written WORKSPACE_TABS rows below it; both now live
+ * as VIEW_REGISTRY entries, in union order, with `tabOrder` carrying the
+ * old tab display order.
+ */
+function registryEntries() {
+  const from = VIEW_SRC.indexOf("export const VIEW_REGISTRY");
+  assert.notEqual(from, -1, "expected to find `export const VIEW_REGISTRY`");
+  const to = VIEW_SRC.indexOf("] as const", from);
+  assert.notEqual(to, -1, "expected `] as const` after VIEW_REGISTRY");
+  const block = VIEW_SRC.slice(from, to);
+  return [...block.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map((m) => ({
+    id: m[1],
+    chunk: m[2],
+  }));
 }
 
-/** Tab declarations: id + category, paired in order of appearance. */
+/** The `WorkspaceView` union — the full set of views the app can render. */
+function unionIds() {
+  return registryEntries().map((e) => e.id);
+}
+
+/** Tab declarations: registry id + category, in tabOrder (display) order. */
 function tabs() {
-  const block = slice("export const WORKSPACE_TABS", "\n];");
-  const ids = [...block.matchAll(/\bid: "([a-z][a-z-]*)"/g)].map((m) => m[1]);
-  const categories = [...block.matchAll(/category: "([a-z]+)"/g)].map((m) => m[1]);
-  assert.equal(ids.length, categories.length, "every tab declares exactly one category");
-  return ids.map((id, i) => ({ id, category: categories[i] }));
+  return registryEntries()
+    .map((e) => ({
+      id: e.id,
+      category: e.chunk.match(/category: "([a-z]+)"/)?.[1],
+      tabOrder: Number(e.chunk.match(/tabOrder: (\d+)/)?.[1]),
+    }))
+    .sort((a, b) => a.tabOrder - b.tabOrder)
+    .map(({ id, category }) => {
+      assert.ok(category, `tab ${id} declares no category`);
+      return { id, category };
+    });
 }
 
 function groupCategories() {
@@ -48,24 +88,21 @@ function groupCategories() {
 }
 
 /**
- * `WORKSPACE_VIEW_IDS` in `lib/workspace-view.ts`.
+ * `WORKSPACE_VIEW_IDS` in `lib/workspace-view.ts`, as derived at runtime.
  *
- * A **second** list of the same ids, in a different file, feeding
- * `isWorkspaceView` / `workspaceViewFromSearch`. It is not derived from the
- * `WorkspaceView` union, so nothing stopped the two drifting — and both
- * `run-inspector` and `reliability` shipped with a tab and a render case while
- * this list still said the view did not exist. The effect is silent and
- * specific: `?view=<id>` falls back to `chat`, so the view cannot be opened by
- * link, by search-driven navigation, or by anything else that resolves a view
- * from a URL.
+ * This used to be a **second** hand-written list of the same ids, feeding
+ * `isWorkspaceView` / `workspaceViewFromSearch`, and nothing stopped the two
+ * lists drifting — both `run-inspector` and `reliability` shipped with a tab
+ * and a render case while this list still said the view did not exist. The
+ * effect is silent and specific: `?view=<id>` falls back to `chat`, so the
+ * view cannot be opened by link, by search-driven navigation, or by anything
+ * else that resolves a view from a URL. Since Wave 7.1 the list derives
+ * from VIEW_REGISTRY; reading the runtime export keeps this comparison
+ * honest (a derivation that drops an id fails here).
  */
 function routeViewIds() {
-  const block = VIEW_SRC.slice(VIEW_SRC.indexOf("export const WORKSPACE_VIEW_IDS"), VIEW_SRC.indexOf("] as const"));
-  // Line-anchored on purpose. The explanatory comments beside two of these
-  // entries quote the id itself (``isWorkspaceView("reliability")``), so a
-  // whole-array regex matches the prose too and reports every commented id as a
-  // duplicate. Only a line that is nothing but an array entry counts.
-  return [...block.matchAll(/^\s*"([a-z][a-z-]*)",?\s*$/gm)].map((m) => m[1]);
+  assert.ok(Array.isArray(viewModule.WORKSPACE_VIEW_IDS), "WORKSPACE_VIEW_IDS must be exported");
+  return [...viewModule.WORKSPACE_VIEW_IDS];
 }
 
 test("the routable view list agrees with the WorkspaceView union", () => {
@@ -270,21 +307,24 @@ test("the finder's derivation runs after the list it reads", () => {  // THE REG
   assert.ok(matched < ret, "the derivation must still precede the return that renders it");
 });
 
-test("the Vitals detail view is wired in all four places", () => {
+test("the Vitals detail view is wired through the single registry", () => {
   // The header vitals strip summarises six measurements and its clusters now
   // open this view. A view the nav offers but the view registry does not know
   // silently falls back to `chat`, which is exactly the defect class this
-  // file was written for.
-  const sources = {
-    union: SRC,
-    workspaceView: readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8"),
-    chatView: readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
-  };
-  for (const [name, src] of Object.entries(sources)) {
-    assert.ok(src.includes("vitals"), `${name} must declare the vitals view`);
-  }
-  assert.match(sources.chatView, /VitalsSection/, "ChatView must import the section");
-  assert.match(sources.chatView, /view === "vitals"/, "ChatView must render a case for it");
+  // file was written for. Since Wave 7.1 there is one place to declare it:
+  // the vitals registry entry carries its tab seat and its section loader,
+  // NavTabs derives the tab from VIEW_REGISTRY, and ChatView renders it
+  // through the generic registry branch.
+  assert.ok(VIEW_SRC.includes('id: "vitals",'), "the registry must declare the vitals view");
+  assert.match(
+    VIEW_SRC,
+    /import\("@\/components\/sections\/VitalsSection"\)/,
+    "the vitals registry entry must load VitalsSection",
+  );
+  assert.match(SRC, /VIEW_REGISTRY/, "NavTabs must derive its tabs from the registry");
+  assert.match(CHAT_SRC, /VIEW_REGISTRY/, "ChatView must build sections from the registry");
+  assert.match(CHAT_SRC, /SECTION_COMPONENTS\[view\]/, "ChatView must render generic views via the map");
+  assert.match(CHAT_SRC, /<RegistrySection id=\{view\} \/>/, "the generic branch must render the mapped section");
 });
 
 test("the vitals strip opens the detail page rather than dead-ending", () => {

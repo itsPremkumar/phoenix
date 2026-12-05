@@ -3,10 +3,9 @@
 // Two separate contracts, tested together because they fail together:
 //
 //  1. **Reachability.** A section that is not in the view registry is dead
-//     code, and one registered in only some of the four required places renders
-//     nothing while the nav still offers it. The id must exist in the
-//     `WorkspaceView` union, the `WORKSPACE_TABS` row, `WORKSPACE_VIEW_IDS`,
-//     and ChatView's lazy import + render case — while leaving the pre-existing
+//     code. Since Wave 7.1 one registry entry in lib/workspace-view.ts
+//     carries the union membership, the tab row, the routable id and the
+//     section loader ChatView renders from — while leaving the pre-existing
 //     union/row adjacencies (`completion` -> `mods` -> `sentinel` -> `effects`
 //     -> `reliability`) exactly where they were pinned.
 //
@@ -36,116 +35,113 @@ const client = read("../../src/lib/harness-lab.ts");
 /** Whitespace-normalised copy, for sentences that wrap across source lines. */
 const flat = section.replace(/\s+/g, " ");
 
+/**
+ * Wave 7.1: the single registry in lib/workspace-view.ts. The former union
+ * order and tab order are both preserved there (source order + tabOrder
+ * seats), so the adjacency pins below read the registry instead of the
+ * NavTabs hand lists they used to slice.
+ */
+const registryBlock = viewIds.slice(
+  viewIds.indexOf("export const VIEW_REGISTRY"),
+  viewIds.indexOf("] as const"),
+);
+const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
+  (m) => ({ id: m[1], chunk: m[2] }),
+);
+const registryIds = registryEntries.map((e) => e.id);
+const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+const tabOrderOf = (id) => Number(entryChunk(id).match(/tabOrder: (\d+)/)?.[1]);
+
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
 test("the view id sits between execution-modes and completion, above the pinned run", () => {
   // `reliability` must stay the terminal member, and `completion` -> `mods` ->
   // `sentinel` -> `effects` -> `reliability` must stay a contiguous run (pinned
-  // by completion-view/sentinel-view/effects-view tests). So the lab is
-  // declared after `execution-modes` and before `completion`, outside the run.
-  const from = navTabs.indexOf("export type WorkspaceView");
-  const to = navTabs.indexOf(";", from);
-  assert.ok(from !== -1 && to !== -1, "the union block must be sliceable");
-  const union = navTabs.slice(from, to);
+  // by completion-view/sentinel-view/effects-view tests). So the lab sits
+  // after `execution-modes` and before `completion`, outside the run — in
+  // registry source order, which is the former union order.
+  const at = (id) => registryIds.indexOf(id);
+  assert.ok(at("execution-modes") !== -1 && at("harness-lab") !== -1 && at("completion") !== -1);
   assert.ok(
-    union.indexOf('| "execution-modes"') < union.indexOf('| "harness-lab"') &&
-      union.indexOf('| "harness-lab"') < union.indexOf('| "completion"'),
+    at("execution-modes") < at("harness-lab") && at("harness-lab") < at("completion"),
     "harness-lab must be declared between execution-modes and completion",
   );
 });
 
 test("the pre-existing completion → reliability run stays contiguous and terminal", () => {
-  assert.match(
-    navTabs,
-    /\| "completion"\s*\n\s*\| "mods"\s*\n\s*\| "sentinel"\s*\n\s*\| "effects"\s*\n\s*\| "reliability";/,
-  );
+  const at = (id) => registryIds.indexOf(id);
+  assert.deepEqual(registryIds.slice(at("completion"), at("completion") + 5), [
+    "completion",
+    "mods",
+    "sentinel",
+    "effects",
+    "reliability",
+  ]);
+  assert.equal(registryIds.at(-1), "reliability");
 });
 
-test("no comment inside the union range quotes an id", () => {
-  // `unionIds()` in workspace-nav.test.mjs reads every quoted token between
-  // `export type WorkspaceView` and the first semicolon, so a comment quoting
-  // an id reports it as a duplicate union member.
-  const from = navTabs.indexOf("export type WorkspaceView");
-  const to = navTabs.indexOf(";", from);
-  assert.ok(from !== -1 && to !== -1, "the union block must be sliceable");
-  const comments = navTabs
-    .slice(from, to)
-    .split("\n")
-    .filter((line) => line.trim().startsWith("//"));
-  for (const line of comments) {
-    assert.doesNotMatch(
-      line,
-      /"[a-z][a-z-]*"/,
-      `this comment sits inside the union range and quotes an id: ${line.trim()}`,
-    );
-  }
+test("NavTabs declares no hand union whose comments could quote an id", () => {
+  // The old hazard: `unionIds()` in workspace-nav.test.mjs read every quoted
+  // token between `export type WorkspaceView` and the first semicolon, so a
+  // comment quoting an id inside that range reported a duplicate member.
+  // Wave 7.1 removed the hand union from NavTabs entirely; the registry is
+  // the only declaration left to keep honest.
+  assert.doesNotMatch(navTabs, /export type WorkspaceView =/);
+  assert.match(
+    navTabs,
+    /export type \{[^}]*WorkspaceView[^}]*\} from "@\/lib\/workspace-view"/,
+    "NavTabs re-exports WorkspaceView from the registry module",
+  );
 });
 
 test("the tab is declared exactly once, with a label, a blurb and its icon", () => {
-  const entries = navTabs.match(/\{ id: "harness-lab"/g) ?? [];
+  const entries = registryBlock.match(/\bid: "harness-lab",/g) ?? [];
   assert.equal(entries.length, 1, "a duplicated entry renders twice");
-  assert.match(
-    navTabs,
-    /\{ id: "harness-lab", label: "Harness Lab"[^}]*blurb: "[^"]+"/,
-  );
-  assert.match(
-    navTabs,
-    /\{ id: "harness-lab",[^}]*category: "system"/,
-    "the tab belongs to the system group",
-  );
-  assert.ok(
-    navTabs.includes('icon: <FlaskConical className="size-3.5" />'),
-    "the row carries the icon it imports",
-  );
-  assert.ok(
-    navTabs.includes("FlaskConical,"),
-    "the icon is imported, not merely used",
-  );
+  const chunk = entryChunk("harness-lab");
+  assert.match(chunk, /label: "Harness Lab"/);
+  assert.match(chunk, /blurb: "[^"]+"/);
+  assert.match(chunk, /category: "system"/, "the tab belongs to the system group");
+  assert.match(chunk, /icon: FlaskConical/, "the row carries the icon it imports");
+  assert.ok(viewIds.includes("FlaskConical,"), "the icon is imported, not merely used");
 });
 
 test("the harness row sits immediately between the effects and completion rows", () => {
-  // WORKSPACE_TABS is declared once: the primary row and the More Views
-  // dropdown both derive from it, so ordering here is ordering in the menu.
-  // The new row goes between `effects` and `completion`, which keeps the
+  // WORKSPACE_TABS derives from the registry: the primary row and the More
+  // Views dropdown both read it, so tabOrder here is ordering in the menu.
+  // The lab's seat goes between `effects` and `completion`, which keeps the
   // completion -> mods adjacency that completion-view.test.mjs pins.
-  assert.match(
-    navTabs,
-    /\{ id: "effects",[^\n]*\},\s*\n\s*\{ id: "harness-lab",[^\n]*\},\s*\n\s*\{ id: "completion",/,
-  );
-  assert.match(navTabs, /\{ id: "completion",[^\n]*\},\s*\n\s*\{ id: "mods",/);
+  assert.equal(tabOrderOf("harness-lab"), tabOrderOf("effects") + 1);
+  assert.equal(tabOrderOf("completion"), tabOrderOf("harness-lab") + 1);
+  assert.equal(tabOrderOf("mods"), tabOrderOf("completion") + 1);
 });
 
 test("the routable view list declares the id, after execution-modes", () => {
   // Without this entry `?view=harness-lab` falls back to `chat` while the nav
-  // still offers an active "Harness Lab" label. Line-anchored so a comment
-  // quoting the id does not count as the entry itself.
-  assert.match(viewIds, /^\s*"harness-lab",\s*$/m);
+  // still offers an active "Harness Lab" label. VIEW_IDS derives from the
+  // registry entries, so the registry order is the routable order.
+  assert.ok(registryIds.includes("harness-lab"), "harness-lab is a registry id");
   assert.ok(
-    viewIds.indexOf('  "harness-lab",') > viewIds.indexOf('  "execution-modes",'),
+    registryIds.indexOf("harness-lab") > registryIds.indexOf("execution-modes"),
     "the routable list mirrors the late additions: harness-lab after execution-modes",
   );
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
+  // The loader lives on the registry entry; ChatView wraps registry loaders
+  // in `dynamic(...)` and renders this no-prop view via the generic branch.
+  // (The old first-match render-ladder ordering pin is gone with the ladder:
+  // bespoke view conditions are disjoint, and generic lookup is by id.)
   assert.match(
-    chatView,
-    /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/HarnessLabSection"\)/,
+    viewIds,
+    /import\("@\/components\/sections\/HarnessLabSection"\)\.then\(\(m\) => \(\{ default: m\.HarnessLabSection \}\)\)/,
   );
-  assert.ok(chatView.includes("default: m.HarnessLabSection"));
-  assert.match(
-    chatView,
-    /view === "harness-lab" \? \([\s\S]*?<HarnessLabSection \/>/,
-  );
-  // The render chain is a first-match-wins ladder, and the lazy import order
-  // mirrors it: the branch follows execution-modes and precedes supervisor.
-  const branch = chatView.indexOf('view === "harness-lab"');
+  assert.match(chatView, /VIEW_REGISTRY/);
+  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
+  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
   assert.ok(
-    branch > chatView.indexOf('view === "execution-modes"'),
-    "the harness-lab branch must follow the execution-modes branch",
-  );
-  assert.ok(
-    branch < chatView.indexOf('view === "supervisor"'),
-    "the harness-lab branch must precede the supervisor branch",
+    registryIds.indexOf("harness-lab") > registryIds.indexOf("execution-modes"),
+    "registry order keeps harness-lab after execution-modes",
   );
 });
 

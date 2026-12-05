@@ -80,25 +80,24 @@ test("the view id is registered in all three required places", () => {
     new URL("../../src/components/ChatView.tsx", import.meta.url),
     "utf8",
   );
-  for (const [name, source] of [
-    ["workspace-view.ts", views],
-    ["NavTabs.tsx", nav],
-    ["ChatView.tsx", chat],
-  ]) {
-    assert.ok(
-      source.includes('"deliberation"'),
-      `deliberation is not registered in ${name}`,
-    );
-  }
+  // Wave 7.1: the single registry entry in workspace-view.ts IS the union
+  // member, the tab NavTabs derives (nav must reference VIEW_REGISTRY, not a
+  // hand list), and the loader ChatView's generic branch renders.
+  assert.ok(views.includes('id: "deliberation",'), "deliberation is not in the registry");
+  assert.ok(nav.includes("VIEW_REGISTRY"), "NavTabs does not derive from the registry");
+  assert.ok(chat.includes("VIEW_REGISTRY"), "ChatView does not build sections from the registry");
   // The section must load on demand, not be eagerly pulled into the bundle.
   // `next/dynamic` replaced `React.lazy` here: a lazy section cannot be
   // server-rendered, so the server shipped the Suspense fallback and React
   // discarded the whole server tree on hydration. Both forms are on-demand
   // loads; only `dynamic` participates in the App Router module graph.
+  // ChatView wraps every registry loader in `dynamic(...)`; the loader path
+  // itself lives on the deliberation registry entry now.
   assert.match(
-    chat,
-    /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/WarRoomRunsSection"\)/,
+    views,
+    /import\("@\/components\/sections\/WarRoomRunsSection"\)\.then\(\(m\) => \(\{ default: m\.WarRoomRunsSection \}\)\)/,
   );
+  assert.match(chat, /dynamic\(entry\.load/);
   // No lookbehind here. `React.lazy(() => import(...))` is the SAME defect this
   // assertion exists to catch, so both the bare and the qualified call form must
   // be refused. A `(?<!React\.)` guard was added once and had to be removed: it
@@ -109,18 +108,26 @@ test("the view id is registered in all three required places", () => {
     /\blazy\(\s*\(\) =>\s*import\("@\/components\/sections\/WarRoomRunsSection"\)/,
     "a React.lazy section cannot be server-rendered and reintroduces the hydration mismatch",
   );
-  assert.match(chat, /view === "deliberation"/);
+  assert.doesNotMatch(
+    views,
+    /\blazy\(\s*\(\) =>\s*import\("@\/components\/sections\/WarRoomRunsSection"\)/,
+    "the registry loader must stay a plain dynamic import, not React.lazy",
+  );
+  // Deliberation takes no props, so it renders through the generic branch.
+  assert.match(chat, /SECTION_COMPONENTS\[view\]/);
+  assert.match(chat, /<RegistrySection id=\{view\} \/>/);
 });
 
 test("the enterprise war room tab is not hijacked", () => {
-  const nav = readFileSync(
-    new URL("../../src/components/NavTabs.tsx", import.meta.url),
+  const views = readFileSync(
+    new URL("../../src/lib/workspace-view.ts", import.meta.url),
     "utf8",
   );
   // The pre-existing `warroom` view belongs to the enterprise platform; the
-  // deliberation surface gets its own id rather than overwriting it.
-  assert.match(nav, /id: "warroom", label: "War Room"/);
-  assert.match(nav, /id: "deliberation", label: "Deliberation"/);
+  // deliberation surface gets its own id rather than overwriting it. Both
+  // labels are registry entries now (NavTabs derives its tabs from them).
+  assert.match(views, /id: "warroom",\s*\n\s*label: "War Room"/);
+  assert.match(views, /id: "deliberation",\s*\n\s*label: "Deliberation"/);
 });
 
 function quorum(overrides = {}) {

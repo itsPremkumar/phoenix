@@ -39,8 +39,13 @@ import type { SubagentTask } from "@/lib/sse-reducer";
 import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
-import { NavTabs, WorkspaceView } from "@/components/NavTabs";
-import { workspaceViewFromSearch, workspaceViewUrlFor } from "@/lib/workspace-view";
+import { NavTabs } from "@/components/NavTabs";
+import {
+  VIEW_REGISTRY,
+  workspaceViewFromSearch,
+  workspaceViewUrlFor,
+  type WorkspaceView,
+} from "@/lib/workspace-view";
 import { ChatMessage, Thread, AIModel } from "@/types/chat";
 import type { ToolCall } from "@/types/chat";
 import { BotProfile } from "@/types/bots";
@@ -181,307 +186,28 @@ export {
   type FreeCatalogTone,
 } from "@/lib/freeCatalogTone";
 
-// Sections load on demand so the first paint stays light.
-const OverviewSection = dynamic(
-  () =>
-    import("@/components/sections/OverviewSection").then((m) => ({
-      default: m.OverviewSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const BotOpsSection = dynamic(
-  () =>
-    import("@/components/sections/BotOpsSection").then((m) => ({
-      default: m.BotOpsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const MessagesSection = dynamic(
-  () =>
-    import("@/components/sections/MessagesSection").then((m) => ({
-      default: m.MessagesSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const PeerNetworkSection = dynamic(
-  () =>
-    import("@/components/sections/PeerNetworkSection").then((m) => ({
-      default: m.PeerNetworkSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ExternalAlphaSection = dynamic(
-  () =>
-    import("@/components/sections/ExternalAlphaSection").then((m) => ({
-      default: m.ExternalAlphaSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const KanbanSection = dynamic(
-  () =>
-    import("@/components/sections/KanbanSection").then((m) => ({
-      default: m.KanbanSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const CompanySection = dynamic(
-  () =>
-    import("@/components/sections/CompanySection").then((m) => ({
-      default: m.CompanySection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const CompanyWorkspaceRoute = dynamic(
-  () =>
-    import("@/components/sections/CompanySection").then((m) => ({
-      default: m.CompanyWorkspaceRoute,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const RunsSection = dynamic(
-  () =>
-    import("@/components/sections/RunsSection").then((m) => ({
-      default: m.RunsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const RunInspectorSection = dynamic(
-  () =>
-    import("@/components/sections/RunInspectorSection").then((m) => ({
-      default: m.RunInspectorSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const FilesSection = dynamic(
-  () =>
-    import("@/components/sections/FilesSection").then((m) => ({
-      default: m.FilesSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ScheduledSection = dynamic(
-  () =>
-    import("@/components/sections/ScheduledSection").then((m) => ({
-      default: m.ScheduledSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SubagentsSection = dynamic(
-  () =>
-    import("@/components/sections/SubagentsSection").then((m) => ({
-      default: m.SubagentsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SkillsSection = dynamic(
-  () =>
-    import("@/components/sections/SkillsSection").then((m) => ({
-      default: m.SkillsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ReliabilitySection = dynamic(
-  () =>
-    import("@/components/sections/ReliabilitySection").then((m) => ({
-      default: m.ReliabilitySection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const MemorySection = dynamic(
-  () =>
-    import("@/components/sections/MemorySection").then((m) => ({
-      default: m.MemorySection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ProjectsSection = dynamic(
-  () =>
-    import("@/components/sections/ProjectsSection").then((m) => ({
-      default: m.ProjectsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const DashboardSection = dynamic(
-  () =>
-    import("@/components/sections/DashboardSection").then((m) => ({
-      default: m.DashboardSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const AgentsSection = dynamic(
-  () =>
-    import("@/components/sections/AgentsSection").then((m) => ({
-      default: m.AgentsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const TeamOpsSection = dynamic(
-  () =>
-    import("@/components/sections/TeamOpsSection").then((m) => ({
-      default: m.TeamOpsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ChannelsSection = dynamic(
-  () =>
-    import("@/components/sections/ChannelsSection").then((m) => ({
-      default: m.ChannelsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SystemSection = dynamic(
-  () =>
-    import("@/components/sections/SystemSection").then((m) => ({
-      default: m.SystemSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const VitalsSection = dynamic(
-  () =>
-    import("@/components/sections/VitalsSection").then((m) => ({
-      default: m.VitalsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const IntegrationSection = dynamic(
-  () =>
-    import("@/components/sections/IntegrationSection").then((m) => ({
-      default: m.IntegrationSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ApexSection = dynamic(
-  () =>
-    import("@/components/sections/ApexSection").then((m) => ({
-      default: m.ApexSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const IntelligenceSection = dynamic(
-  () =>
-    import("@/components/sections/IntelligenceSection").then((m) => ({
-      default: m.IntelligenceSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const CompletionSection = dynamic(
-  () =>
-    import("@/components/sections/CompletionSection").then((m) => ({
-      default: m.CompletionSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const EffectsSection = dynamic(
-  () =>
-    import("@/components/sections/EffectsSection").then((m) => ({
-      default: m.EffectsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ModsSection = dynamic(
-  () =>
-    import("@/components/sections/ModsSection").then((m) => ({
-      default: m.ModsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const WorkforceSection = dynamic(
-  () =>
-    import("@/components/sections/WorkforceSection").then((m) => ({
-      default: m.WorkforceSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const WarRoomSection = dynamic(
-  () =>
-    import("@/components/sections/WarRoomSection").then((m) => ({
-      default: m.WarRoomSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const WarRoomRunsSection = dynamic(
-  () =>
-    import("@/components/sections/WarRoomRunsSection").then((m) => ({
-      default: m.WarRoomRunsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SettingsSection = dynamic(
-  () =>
-    import("@/components/sections/SettingsSection").then((m) => ({
-      default: m.SettingsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const WorkflowsSection = dynamic(
-  () =>
-    import("@/components/sections/WorkflowsSection").then((m) => ({
-      default: m.WorkflowsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-// The execution/delegation mode catalogue. Read-only by construction: every row
-// states whether the Gateway measured its value, and none offers a write.
-const ExecutionModesSection = dynamic(
-  () =>
-    import("@/components/sections/ExecutionModesSection").then((m) => ({
-      default: m.ExecutionModesSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-// The recursive harness improvement lab. Executes nothing in a production
-// posture (no executor/editor/baseline provider is wired) and promotes nothing
-// on its own: the promotion ladder is read from the Gateway and every mutation
-// re-reads the authoritative views.
-const HarnessLabSection = dynamic(
-  () =>
-    import("@/components/sections/HarnessLabSection").then((m) => ({
-      default: m.HarnessLabSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ForgeSection = dynamic(
-  () =>
-    import("@/components/sections/ForgeSection").then((m) => ({
-      default: m.ForgeSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SupervisorSection = dynamic(
-  () =>
-    import("@/components/sections/SupervisorSection").then((m) => ({
-      default: m.SupervisorSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const SentinelSection = dynamic(
-  () =>
-    import("@/components/sections/SentinelSection").then((m) => ({
-      default: m.SentinelSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ProactiveSection = dynamic(
-  () =>
-    import("@/components/sections/ProactiveSection").then((m) => ({
-      default: m.ProactiveSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const UtilitiesSection = dynamic(
-  () =>
-    import("@/components/sections/UtilitiesSection").then((m) => ({
-      default: m.UtilitiesSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
-const ProtocolsSection = dynamic(
-  () =>
-    import("@/components/sections/ProtocolsSection").then((m) => ({
-      default: m.ProtocolsSection,
-    })),
-  { loading: () => <SectionFallback /> },
-);
+// Sections load on demand so the first paint stays light. The loaders live
+// in the single view registry (lib/workspace-view.ts, VIEW_REGISTRY); this
+// map derives one dynamic component per registry entry that has a loader.
+// Views whose sections take live props/state keep explicit render branches
+// below and render through RegistrySection with their props; every other
+// view renders through the same helper with no props (see the generic
+// branch at the end of the render chain). The dead CompanyWorkspaceRoute
+// dynamic const that used to sit here was defined but never rendered.
+const SECTION_COMPONENTS: Partial<Record<WorkspaceView, React.ComponentType<any>>> = {};
+for (const entry of VIEW_REGISTRY) {
+  if (entry.load) {
+    SECTION_COMPONENTS[entry.id] = dynamic(entry.load, {
+      loading: () => <SectionFallback />,
+    });
+  }
+}
+
+function RegistrySection(props: { id: WorkspaceView } & Record<string, unknown>) {
+  const { id, ...rest } = props;
+  const Component = SECTION_COMPONENTS[id];
+  return Component ? <Component {...rest} /> : null;
+}
 
 function SectionFallback() {
   return (
@@ -4011,15 +3737,7 @@ export default function ChatView({
           <ErrorBoundary resetKey={view} label={view}>
             {view === "overview" ? (
               <Suspense fallback={<SectionFallback />}>
-                <OverviewSection onOpenView={setView} />
-              </Suspense>
-            ) : view === "warroom" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <WarRoomSection />
-              </Suspense>
-            ) : view === "deliberation" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <WarRoomRunsSection />
+                <RegistrySection id="overview" onOpenView={setView} />
               </Suspense>
             ) : view === "bots" ? (
               <div className="shrink-0 px-4 sm:px-6 pt-3">
@@ -4042,7 +3760,7 @@ export default function ChatView({
 
             {view === "bots" && botsTab === "ops" ? (
               <Suspense fallback={<SectionFallback />}>
-                <BotOpsSection bots={bots} onRefreshBots={refreshBots} />
+                <RegistrySection id="bots" bots={bots} onRefreshBots={refreshBots} />
               </Suspense>
             ) : view === "bots" ? (
               <BotGallery
@@ -4056,7 +3774,7 @@ export default function ChatView({
               />
             ) : view === "messages" ? (
               <Suspense fallback={<SectionFallback />}>
-                <MessagesSection
+                <RegistrySection id="messages"
                   threadId={activeThreadId}
                   botNames={bots.map((b) => b.display_name || b.name)}
                   openRoomRequest={roomOpenRequest}
@@ -4065,17 +3783,9 @@ export default function ChatView({
                   onOpenExternal={() => handleViewChange("external-alpha")}
                 />
               </Suspense>
-            ) : view === "peers" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <PeerNetworkSection />
-              </Suspense>
-            ) : view === "external-alpha" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ExternalAlphaSection />
-              </Suspense>
             ) : view === "kanban" ? (
               <Suspense fallback={<SectionFallback />}>
-                <KanbanSection
+                <RegistrySection id="kanban"
                   bots={bots.map((b) => ({
                     name: b.name,
                     display_name: b.display_name || b.name,
@@ -4090,7 +3800,7 @@ export default function ChatView({
               </Suspense>
             ) : view === "company" ? (
               <Suspense fallback={<SectionFallback />}>
-                <CompanySection
+                <RegistrySection id="company"
                   onOpenProjectDetails={openProjectDetails}
                   onOpenProjectBoard={openProjectBoard}
                   onOpenRoom={openRoomDetail}
@@ -4118,75 +3828,31 @@ export default function ChatView({
               </Suspense>
             ) : view === "runs" ? (
               <Suspense fallback={<SectionFallback />}>
-                <RunsSection threadId={activeThreadId} />
+                <RegistrySection id="runs" threadId={activeThreadId} />
               </Suspense>
             ) : view === "run-inspector" ? (
               <Suspense fallback={<SectionFallback />}>
-                <RunInspectorSection threadId={activeThreadId} runId={initialRunId} />
+                <RegistrySection id="run-inspector" threadId={activeThreadId} runId={initialRunId} />
               </Suspense>
             ) : view === "files" ? (
               <Suspense fallback={<SectionFallback />}>
-                <FilesSection threadId={activeThreadId} />
+                <RegistrySection id="files" threadId={activeThreadId} />
               </Suspense>
             ) : view === "scheduled" ? (
               <Suspense fallback={<SectionFallback />}>
-                <ScheduledSection bots={bots} />
+                <RegistrySection id="scheduled" bots={bots} />
               </Suspense>
             ) : view === "subagents" ? (
               <Suspense fallback={<SectionFallback />}>
-                <SubagentsSection threadId={activeThreadId} />
-              </Suspense>
-            ) : view === "skills" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <SkillsSection />
-              </Suspense>
-            ) : view === "reliability" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ReliabilitySection />
-              </Suspense>
-            ) : view === "workflows" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <WorkflowsSection />
-              </Suspense>
-            ) : view === "forge" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ForgeSection />
+                <RegistrySection id="subagents" threadId={activeThreadId} />
               </Suspense>
             ) : view === "execution-modes" ? (
               <Suspense fallback={<SectionFallback />}>
-                <ExecutionModesSection onOpenView={(target: any) => setView(target as WorkspaceView)} />
-              </Suspense>
-            ) : view === "harness-lab" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <HarnessLabSection />
-              </Suspense>
-            ) : view === "utilities" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <UtilitiesSection />
-              </Suspense>
-            ) : view === "proactive" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ProactiveSection />
-              </Suspense>
-            ) : view === "supervisor" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <SupervisorSection />
-              </Suspense>
-            ) : view === "sentinel" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <SentinelSection />
-              </Suspense>
-            ) : view === "protocols" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ProtocolsSection />
-              </Suspense>
-            ) : view === "memory" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <MemorySection />
+                <RegistrySection id="execution-modes" onOpenView={(target: any) => setView(target as WorkspaceView)} />
               </Suspense>
             ) : view === "projects" ? (
               <Suspense fallback={<SectionFallback />}>
-                <ProjectsSection
+                <RegistrySection id="projects"
                   onOpenThread={openThread}
                   threads={threads}
                   bots={bots.map((b) => ({
@@ -4215,26 +3881,22 @@ export default function ChatView({
               </Suspense>
             ) : view === "dashboard" ? (
               <Suspense fallback={<SectionFallback />}>
-                <DashboardSection onOpenThread={openThread} />
+                <RegistrySection id="dashboard" onOpenThread={openThread} />
               </Suspense>
             ) : view === "agents" ? (
               <Suspense fallback={<SectionFallback />}>
-                <AgentsSection enabled={features.agentsApi} />
+                <RegistrySection id="agents" enabled={features.agentsApi} />
               </Suspense>
             ) : view === "team" ? (
               <Suspense fallback={<SectionFallback />}>
-                <TeamOpsSection
+                <RegistrySection id="team"
                   threadId={activeThreadId}
                   mcpTasksAvailable={features.mcpTasks}
                 />
               </Suspense>
-            ) : view === "channels" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ChannelsSection />
-              </Suspense>
             ) : view === "workforce" ? (
               <Suspense fallback={<SectionFallback />}>
-                <WorkforceSection
+                <RegistrySection id="workforce"
                   bots={bots.map((b) => ({
                     name: b.name,
                     display_name: b.display_name || b.name,
@@ -4245,42 +3907,14 @@ export default function ChatView({
               </Suspense>
             ) : view === "system" ? (
               <Suspense fallback={<SectionFallback />}>
-                <SystemSection
+                <RegistrySection id="system"
                   threadId={activeThreadId}
                   browserActive={features.browserControl}
                 />
               </Suspense>
-            ) : view === "vitals" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <VitalsSection />
-              </Suspense>
-            ) : view === "integration" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <IntegrationSection />
-              </Suspense>
-            ) : view === "apex" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ApexSection />
-              </Suspense>
-            ) : view === "intelligence" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <IntelligenceSection />
-              </Suspense>
-            ) : view === "completion" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <CompletionSection />
-              </Suspense>
-            ) : view === "effects" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <EffectsSection />
-              </Suspense>
-            ) : view === "mods" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <ModsSection />
-              </Suspense>
             ) : view === "settings" ? (
               <Suspense fallback={<SectionFallback />}>
-                <SettingsSection
+                <RegistrySection id="settings"
                   initialTab={settingsInitialTab}
                   currentModel={selectedModel}
                   onModelChange={(m: any) => {
@@ -4308,6 +3942,15 @@ export default function ChatView({
                   }}
                   onOpenView={(v: any) => setView(v)}
                 />
+              </Suspense>
+              /* Generic registry views: no bespoke branch above (their section
+                 takes no props), so the registry-derived component renders
+                 here. Overview is excluded because its bespoke branch is in
+                 the first chain above — without the guard this chain would
+                 render it a second time, without its onOpenView prop. */
+            ) : view !== "overview" && SECTION_COMPONENTS[view] ? (
+              <Suspense fallback={<SectionFallback />}>
+                <RegistrySection id={view} />
               </Suspense>
             ) : (
               /* Not gated on the view id on purpose.
@@ -4346,11 +3989,11 @@ export default function ChatView({
               >
                 {activeContextTab === "files" ? (
                   <Suspense fallback={<SectionFallback />}>
-                    <FilesSection threadId={activeThreadId} />
+                    <RegistrySection id="files" threadId={activeThreadId} />
                   </Suspense>
                 ) : activeContextTab === "tasks" ? (
                   <Suspense fallback={<SectionFallback />}>
-                    <KanbanSection
+                    <RegistrySection id="kanban"
                       bots={bots.map((b) => ({
                         name: b.name,
                         display_name: b.display_name || b.name,
@@ -4361,7 +4004,7 @@ export default function ChatView({
                   </Suspense>
                 ) : activeContextTab === "knowledge" ? (
                   <Suspense fallback={<SectionFallback />}>
-                    <MemorySection />
+                    <RegistrySection id="memory" />
                   </Suspense>
                 ) : view === "chat" ? (
                   /* The chat column renders ONLY in the chat view.

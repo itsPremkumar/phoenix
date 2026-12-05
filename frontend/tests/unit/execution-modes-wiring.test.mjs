@@ -36,23 +36,33 @@ test("the view id exists in WORKSPACE_VIEW_IDS, so ?view= resolves", () => {
 });
 
 test("the view id is a member of the WorkspaceView union", () => {
-  assert.match(navTabs, /\| "execution-modes"/);
+  // Wave 7.1: the union is the registry in lib/workspace-view.ts; NavTabs
+  // re-exports the type and derives its tabs from the same entries.
+  assert.match(viewIds, /\bid: "execution-modes",/);
+  assert.doesNotMatch(navTabs, /export type WorkspaceView =/);
 });
 
 test("the nav offers the tab with a blurb", () => {
-  const row = flat(navTabs).match(/\{ id: "execution-modes"[^}]*\}/);
-  assert.ok(row, "no WORKSPACE_TABS row for execution-modes");
-  assert.match(row[0], /label: "Execution modes"/);
-  assert.match(row[0], /blurb: "[^"]+"/);
+  // The tab row is the registry entry now; NavTabs derives WORKSPACE_TABS
+  // from VIEW_REGISTRY, so this entry IS the nav row.
+  assert.match(navTabs, /VIEW_REGISTRY/);
+  assert.match(
+    flat(viewIds),
+    /id: "execution-modes", label: "Execution modes"[^}]*blurb: "[^"]+"/,
+    "no registry tab row for execution-modes",
+  );
 });
 
 test("ChatView lazy-imports the section and renders it for this view", () => {
-  assert.match(chatview, /import\("@\/components\/sections\/ExecutionModesSection"\)/);
+  // The loader lives on the registry entry; ChatView renders this bespoke
+  // branch (it takes onOpenView) through the registry component map.
+  assert.match(viewIds, /import\("@\/components\/sections\/ExecutionModesSection"\)/);
+  assert.match(chatview, /VIEW_REGISTRY/);
   // The render case, not just the import: an import nothing renders is the
   // orphaned-panel defect.
   assert.match(
     flat(chatview),
-    /view === "execution-modes" \? \( <Suspense fallback=\{<SectionFallback \/>\}> <ExecutionModesSection/,
+    /view === "execution-modes" \? \( <Suspense fallback=\{<SectionFallback \/>\}> <RegistrySection id="execution-modes"/,
   );
 });
 
@@ -60,7 +70,7 @@ test("the section is handed a way to navigate to the owning view", () => {
   // A catalogue row that cannot take you anywhere is a list, not a way to find
   // the thing it lists.
   assert.match(section, /onOpenView\?: \(view: string\) => void/);
-  assert.match(flat(chatview), /<ExecutionModesSection onOpenView=\{/);
+  assert.match(flat(chatview), /<RegistrySection id="execution-modes" onOpenView=\{/);
 });
 
 // ---------------------------------------------------------------------------

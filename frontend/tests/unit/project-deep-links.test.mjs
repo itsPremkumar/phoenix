@@ -327,9 +327,11 @@ test("a project's room can open the project it is bound to", () => {
     /onOpenProjectDetails=\{props\.onOpenProjectDetails\}/,
     "the messages view threads the handler down to the group profile",
   );
+  // Wave 7.1: the messages view renders through the registry map; the
+  // shell still supplies the same handler prop.
   assert.match(
     chat,
-    /<MessagesSection[\s\S]{0,400}onOpenProjectDetails=\{openProjectDetails\}/,
+    /<RegistrySection id="messages"[\s\S]{0,400}onOpenProjectDetails=\{openProjectDetails\}/,
     "the shell supplies it",
   );
 });

@@ -3,9 +3,9 @@
 // Two separate contracts, tested together because they fail together:
 //
 //  1. **Reachability.** A section that is not in the view registry is dead
-//     code, and one registered in only some of the three required places renders
-//     nothing while the nav still offers it. The id must appear in the view
-//     union, the tab list, and the render switch.
+//     code. Since Wave 7.1 one registry entry in lib/workspace-view.ts
+//     carries the union membership, the tab row, the routable id and the
+//     section loader ChatView renders from.
 //
 //  2. **Honesty.** This panel is read by someone deciding whether the agent is
 //     actually working. Each of its states must stay distinguishable from a
@@ -20,41 +20,55 @@ import test from "node:test";
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const navTabs = read("../../src/components/NavTabs.tsx");
+const viewIds = read("../../src/lib/workspace-view.ts");
 const chatView = read("../../src/components/ChatView.tsx");
+
+/** Wave 7.1: the single registry in lib/workspace-view.ts (see
+ *  workspace-view-registry.test.mjs). Reachability pins read it instead of
+ *  the hand union/tab row/ChatView branch this file used to check. */
+const registryBlock = viewIds.slice(
+  viewIds.indexOf("export const VIEW_REGISTRY"),
+  viewIds.indexOf("] as const"),
+);
+const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
+  (m) => ({ id: m[1], chunk: m[2] }),
+);
+const registryIds = registryEntries.map((e) => e.id);
+const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
 const section = read("../../src/components/sections/ReliabilitySection.tsx");
 const client = read("../../src/lib/reliability.ts");
 
 test("the view id exists in the workspace union", () => {
-  assert.match(navTabs, /export type WorkspaceView =[\s\S]*?\| "reliability";/);
+  // The registry keeps the former union order: reliability stays terminal.
+  assert.equal(registryIds.at(-1), "reliability", "reliability is the terminal registry member");
+  assert.doesNotMatch(navTabs, /export type WorkspaceView =/, "NavTabs no longer hand-declares the union");
 });
 
 test("the tab is declared exactly once, with a label and a blurb", () => {
   // A duplicated entry renders twice; the nav suite catches that for the whole
   // list, and this pins the one entry that answers "did the operator's click go
   // anywhere".
-  const entries = navTabs.match(/\{ id: "reliability"/g) ?? [];
+  const entries = registryBlock.match(/\bid: "reliability",/g) ?? [];
   assert.equal(entries.length, 1);
-  assert.match(
-    navTabs,
-    /\{ id: "reliability", label: "Validation"[^}]*blurb: "[^"]+"/,
-  );
+  const chunk = entryChunk("reliability");
+  assert.match(chunk, /label: "Validation"/);
+  assert.match(chunk, /blurb: "[^"]+"/);
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
   // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered,
   // so the server shipped the Suspense fallback and React discarded the whole
-  // server tree on hydration. Both are on-demand loads.
-  // `\s*` between the tokens: a section the formatter split across lines is the
-  // same on-demand load. Pinning the single-line shape turns a `prettier` reflow
-  // into a red suite, which is a formatting change reported as a regression.
+  // server tree on hydration. Both are on-demand loads. ChatView still wraps
+  // every registry loader in `dynamic(...)`; the loader itself now lives on
+  // the registry entry, and this no-prop view renders via the generic branch.
   assert.match(
-    chatView,
-    /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/ReliabilitySection"\)/,
+    viewIds,
+    /import\("@\/components\/sections\/ReliabilitySection"\)\.then\(\(m\) => \(\{ default: m\.ReliabilitySection \}\)\)/,
   );
-  assert.match(
-    chatView,
-    /view === "reliability" \? \([\s\S]*?<ReliabilitySection \/>/,
-  );
+  assert.match(chatView, /VIEW_REGISTRY/);
+  assert.match(chatView, /dynamic\(entry\.load/);
+  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
+  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });
 
 test("the panel polls, because a wave is running somewhere else", () => {

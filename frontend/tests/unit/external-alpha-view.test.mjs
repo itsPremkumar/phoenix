@@ -17,30 +17,43 @@ const views = read("../../src/lib/workspace-view.ts");
 const chatView = read("../../src/components/ChatView.tsx");
 const section = read("../../src/components/sections/ExternalAlphaSection.tsx");
 
+/** Wave 7.1: registry entries in lib/workspace-view.ts (see
+ *  workspace-view-registry.test.mjs) replace the NavTabs hand lists. */
+const registryBlock = views.slice(
+  views.indexOf("export const VIEW_REGISTRY"),
+  views.indexOf("] as const"),
+);
+const entryChunk = (id) => {
+  const m = registryBlock.match(new RegExp(`\\bid: "${id}",([\\s\\S]*?)(?=\\bid: "[a-z][a-z-]*",|\\s*$)`));
+  return m?.[1] ?? "";
+};
+
 test("external-alpha is in the workspace-view union", () => {
-  assert.match(nav, /\| "external-alpha"/);
+  // The union is the registry now; NavTabs re-exports the type from it.
+  assert.match(views, /\bid: "external-alpha",/);
+  assert.doesNotMatch(nav, /export type WorkspaceView =/);
 });
 
 test("external-alpha is in WORKSPACE_VIEW_IDS", () => {
+  // WORKSPACE_VIEW_IDS derives from the registry ids.
   assert.match(views, /"external-alpha"/);
 });
 
 test("the tab is registered exactly once in WORKSPACE_TABS", () => {
-  // Both the primary row and the "More Views" dropdown read this one array, so
-  // a second entry would render the tab twice.
-  const entries = nav.match(/id:\s*"external-alpha"/g) ?? [];
+  // Both the primary row and the "More Views" dropdown derive from the one
+  // registry, so a second entry would render the tab twice.
+  const entries = registryBlock.match(/\bid: "external-alpha",/g) ?? [];
   assert.equal(
     entries.length,
     1,
-    `expected exactly one WORKSPACE_TABS entry, found ${entries.length}`,
+    `expected exactly one registry entry, found ${entries.length}`,
   );
 });
 
 test("the tab declares a collaboration category that has a dropdown heading", () => {
   // The historical `deliberation` bug: a tab whose category had no heading in
   // SECONDARY_GROUPS was unreachable from the dropdown.
-  const entry = nav.match(/\{ id: "external-alpha"[^\n]*\}/)?.[0] ?? "";
-  assert.match(entry, /category: "collaboration"/);
+  assert.match(entryChunk("external-alpha"), /category: "collaboration"/);
   assert.match(
     nav,
     /\{ category: "collaboration", heading: "Collaboration & Team" \}/,
@@ -50,22 +63,25 @@ test("the tab declares a collaboration category that has a dropdown heading", ()
 test("the section is loaded on demand", () => {
   // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered,
   // so the server shipped the Suspense fallback and React discarded the whole
-  // server tree on hydration. Both forms are on-demand loads.
-  // `\s*` between the tokens: a section the formatter split across lines is the
-  // same on-demand load. Pinning the single-line shape turns a `prettier` reflow
-  // into a red suite, which is a formatting change reported as a regression.
+  // server tree on hydration. Both forms are on-demand loads. ChatView wraps
+  // every registry loader in `dynamic(...)`; the loader path itself now
+  // lives on the registry entry.
   assert.match(
-    chatView,
-    /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/ExternalAlphaSection"\)/,
+    views,
+    /import\("@\/components\/sections\/ExternalAlphaSection"\)\.then\(\(m\) => \(\{ default: m\.ExternalAlphaSection \}\)\)/,
   );
+  assert.match(chatView, /dynamic\(entry\.load/);
 });
 
 test("the view has a render branch", () => {
-  assert.match(chatView, /view === "external-alpha"/);
+  // No-prop views render through ChatView's generic registry branch.
+  assert.match(chatView, /VIEW_REGISTRY/);
+  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
+  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });
 
 test("the tab is labelled for the cross-installation surface", () => {
-  assert.match(nav, /label: "External Phoenix"/);
+  assert.match(entryChunk("external-alpha"), /label: "External Phoenix"/);
 });
 
 test("the section is exported both ways ChatView consumes it", () => {

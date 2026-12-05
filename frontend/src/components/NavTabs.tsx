@@ -3,193 +3,42 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { PANEL_WIDTH, placeFloatingPanel } from "@/lib/workspace-menu-geometry";
-import { workspaceViewUrl } from "@/lib/workspace-view";
-import {
-  MessageSquare,
-  Bot,
-  History,
-  FolderOpen,
-  CalendarClock,
-  Network,
-  Blocks,
-  Brain,
-  FolderKanban,
-  LayoutDashboard,
-  Sparkles,
-  Users,
-  Plug,
-  ServerCog,
-  MessagesSquare,
-  SquareKanban,
-  Factory,
-  Building2,
-  PlugZap,
-  Settings,
-  ChevronDown,
-  LayoutGrid,
-  Workflow,
-  Hammer,
-  Radar,
-  Scale,
-  Search,
-  Compass,
-  ShieldCheck,
-  ShieldAlert,
-  Rocket,
-  Gauge,
-  ScrollText,
-  ListOrdered,
-  ClipboardCheck,
-  Route,
-  FlaskConical,
-  Lightbulb,
-} from "lucide-react";
+import { VIEW_REGISTRY, workspaceViewUrl, type TabCategory, type WorkspaceView } from "@/lib/workspace-view";
+import { ChevronDown, LayoutGrid, Search, type LucideIcon } from "lucide-react";
 
-// Every member of this union is one quarter of the four-place wiring rule: a
-// view id must exist here, in a WORKSPACE_TABS row below, in
-// WORKSPACE_VIEW_IDS (lib/workspace-view.ts), and in ChatView's lazy import
-// plus render case — a view declared in only some of them renders nothing
-// while the nav still offers it. The completion engine view follows the same
-// placement rule as the ids at the bottom of the union: above the sentinel /
-// effects / reliability triple, never inside it and never after reliability.
-// No quoted ids in this comment: `unionIds()` in `workspace-nav.test.mjs`
-// reads every quoted token from `export type WorkspaceView` to the first
-// semicolon and would report it as a duplicate union member.
-export type WorkspaceView =
-  | "overview"
-  | "chat"
-  | "warroom"
-  | "deliberation"
-  | "bots"
-  | "company"
-  | "messages"
-  | "peers"
-  | "external-alpha"
-  | "kanban"
-  | "runs"
-  | "run-inspector"
-  | "files"
-  | "scheduled"
-  | "subagents"
-  | "skills"
-  | "memory"
-  | "projects"
-  | "dashboard"
-  | "agents"
-  | "vitals"
-  | "team"
-  | "channels"
-  | "workforce"
-  | "system"
-  | "integration"
-  | "settings"
-  | "workflows"
-  | "forge"
-  | "supervisor"
-  | "protocols"
-  | "apex"
-  | "intelligence"
-  // The execution/delegation mode catalogue: Arena, council, tier and
-  // orchestration modes, each stating whether the Gateway measured its value.
-  // It goes HERE rather than at the end because `workspace-nav.test.mjs` pins
-  // the four members above as a contiguous, adjacent run, so nothing may be
-  // interleaved into it. (No quoted ids in here: `unionIds()` reads every quoted
-  // token between the union and the first semicolon.)
-  | "execution-modes"
-  // The recursive harness improvement lab. It goes here (immediately above the
-  // completion entry below, never inside or after the sentinel/effects/
-  // reliability triple) because that triple is pinned as a contiguous run and
-  // the last member is pinned as terminal. (No quoted ids in here: `unionIds()`
-  // reads every quoted token between the union and the first semicolon.)
-  | "harness-lab"
-  // The Alpha Mod Kernel's operator surface. It sits *here* rather than at the
-  // end for two reasons: `reliability-view.test.mjs` pins reliability as the
-  // terminal member of this union, and `sentinel-view.test.mjs` plus
-  // `effects-view.test.mjs` pin the sentinel -> effects -> reliability triple
-  // as three *adjacent* members. So a new id goes above that pair, never
-  // between its members and never after reliability. (No quoted ids in here:
-  // `unionIds()` in `workspace-nav.test.mjs` reads every quoted token between
-  // `export type WorkspaceView` and the first semicolon, so a comment quoting
-  // an id reports it as a duplicate union member.)
-  // The proactive agenda: evidence-backed proposals, the signal inbox that feeds
-  // them, and the notification policy that decides what is announced. Both ids sit
-  // above the completion entry because that entry, the mod kernel entry and the
-  // repair-loop triple below are pinned as one contiguous, terminal run.
-  // (No quoted ids in this comment: `unionIds()` reads every quoted token up to
-  // the first semicolon.)
-  | "proactive"
-  // The utility surfaces the retired HTML console carried: the tool catalogue,
-  // cross-session search, the learning graph and interrupted-run recovery.
-  | "utilities"
-  | "completion"
-  | "mods"
-  | "sentinel"
-  | "effects"
-  | "reliability";
-
-export type TabCategory = "core" | "collaboration" | "operations" | "system";
+// View ids, labels, icons, blurbs, categories and tab order live in the
+// single registry in lib/workspace-view.ts (VIEW_REGISTRY). This module
+// re-exports the WorkspaceView type for older importers and derives
+// WORKSPACE_TABS from the registry below. A view declared outside the
+// registry renders nothing while the nav still offers it —
+// workspace-view-registry.test.mjs pins the derivation. (The registry keeps
+// the former union's source order, sentinel/effects/reliability run and
+// all, and carries the old WORKSPACE_TABS order as tabOrder seats.)
+export type { TabCategory, WorkspaceView } from "@/lib/workspace-view";
 
 export interface WorkspaceTabItem {
   id: WorkspaceView;
   label: string;
-  icon: React.ReactNode;
+  icon: LucideIcon;
   blurb: string;
   category: TabCategory;
   isPrimary?: boolean;
 }
 
-export const WORKSPACE_TABS: WorkspaceTabItem[] = [
-  // Primary / Core
-  { id: "overview", label: "Overview", icon: <Compass className="size-3.5" />, blurb: "Every agent, project, run and system surface — organized", category: "core", isPrimary: true },
-  { id: "chat", label: "Chat", icon: <MessageSquare className="size-3.5" />, blurb: "Talk to the agent", category: "core", isPrimary: true },
-  { id: "warroom", label: "War Room", icon: <Building2 className="size-3.5" />, blurb: "Autonomous AI Software Enterprise War Room", category: "core", isPrimary: true },
-  { id: "deliberation", label: "Deliberation", icon: <Scale className="size-3.5" />, blurb: "Staged group deliberation: quorum, dissent and taint", category: "core" },
-  { id: "bots", label: "Bots", icon: <Bot className="size-3.5" />, blurb: "Specialist profiles & team ops", category: "core", isPrimary: true },
-  { id: "projects", label: "Projects", icon: <FolderKanban className="size-3.5" />, blurb: "Every project — solo crews and team crews, end to end", category: "core", isPrimary: true },
-  { id: "company", label: "Companies", icon: <Building2 className="size-3.5" />, blurb: "Autonomous organizations: charter, workforce, board, budget & loop", category: "core", isPrimary: true },
-  { id: "kanban", label: "Board", icon: <SquareKanban className="size-3.5" />, blurb: "Full project kanban board", category: "core", isPrimary: true },
-  { id: "messages", label: "Messages", icon: <MessagesSquare className="size-3.5" />, blurb: "Agent chats & group rooms", category: "collaboration", isPrimary: true },
-  { id: "peers", label: "Phoenix Network", icon: <Network className="size-3.5" />, blurb: "Discover, pair & message other Phoenix installations", category: "collaboration" },
-  { id: "external-alpha", label: "External Phoenix", icon: <MessagesSquare className="size-3.5" />, blurb: "Read every cross-installation conversation, local turn & delivery receipt", category: "collaboration" },
-  { id: "dashboard", label: "Usage", icon: <LayoutDashboard className="size-3.5" />, blurb: "Activity, tokens & cost", category: "operations", isPrimary: true },
-
-  // Collaboration & Team
-  { id: "team", label: "Team Ops", icon: <Users className="size-3.5" />, blurb: "Groups, swarms & jobs", category: "collaboration" },
-  { id: "workforce", label: "Workforce", icon: <Factory className="size-3.5" />, blurb: "Bot inbox, presence, curator & oversight", category: "collaboration" },
-  { id: "channels", label: "Channels", icon: <Plug className="size-3.5" />, blurb: "Chat apps & integrations", category: "collaboration" },
-
-  // Operations & Execution
-  { id: "runs", label: "Runs", icon: <History className="size-3.5" />, blurb: "Run history per conversation", category: "operations" },
-  { id: "run-inspector", label: "Run inspector", icon: <Search className="size-3.5" />, blurb: "One run in full: prompt, tools, events, files, tokens", category: "operations" },
-  { id: "files", label: "Files", icon: <FolderOpen className="size-3.5" />, blurb: "Uploads & generated files", category: "operations" },
-  { id: "scheduled", label: "Scheduled", icon: <CalendarClock className="size-3.5" />, blurb: "Recurring background work", category: "operations" },
-  { id: "subagents", label: "Subagents", icon: <Network className="size-3.5" />, blurb: "Helpers the agent spawns", category: "operations" },
-  { id: "skills", label: "Skills", icon: <Blocks className="size-3.5" />, blurb: "Abilities you can toggle", category: "operations" },
-  { id: "memory", label: "Memory", icon: <Brain className="size-3.5" />, blurb: "What the agent remembers", category: "operations" },
-  { id: "agents", label: "Agents", icon: <Sparkles className="size-3.5" />, blurb: "Custom personas", category: "operations" },
-  { id: "workflows", label: "Workflows", icon: <Workflow className="size-3.5" />, blurb: "Dynamic flows, goals, checkpoints & jobs", category: "operations" },
-  { id: "proactive", label: "Proactive", icon: <Lightbulb className="size-3.5" />, blurb: "Evidence-backed proposals, the signal inbox & notification policy", category: "operations" },
-  { id: "utilities", label: "Utilities", icon: <LayoutGrid className="size-3.5" />, blurb: "Tool catalogue, cross-session search, learning graph & interrupted-run recovery", category: "operations" },
-  { id: "execution-modes", label: "Execution modes", icon: <Route className="size-3.5" />, blurb: "Arena, council, tier and orchestration modes - and which values the Gateway actually reports", category: "operations" },
-  { id: "forge", label: "Forge", icon: <Hammer className="size-3.5" />, blurb: "Skill workshop, evolution, policy & benchmarks", category: "operations" },
-
-  { id: "vitals", label: "Vitals", icon: <Gauge className="size-3.5" />, blurb: "Internet speed, memory, CPU, disks and every subsystem reading in full", category: "system" },
-
-  // System & Platform
-  { id: "system", label: "System", icon: <ServerCog className="size-3.5" />, blurb: "Live status, shortcuts, apps", category: "system" },
-  { id: "integration", label: "Integration", icon: <PlugZap className="size-3.5" />, blurb: "Wiring status & opt-in capabilities", category: "system" },
-  { id: "supervisor", label: "Supervisor", icon: <Radar className="size-3.5" />, blurb: "Autonomy loops, Sentinel repairs & signals", category: "system" },
-  { id: "protocols", label: "Protocols", icon: <Network className="size-3.5" />, blurb: "A2A, agent messages, deliveries & MoA", category: "system" },
-  { id: "apex", label: "APEX", icon: <Rocket className="size-3.5" />, blurb: "Executive autopilot: contract, missions, invariants", category: "system" },
-  { id: "reliability", label: "Validation", icon: <ShieldCheck className="size-3.5" />, blurb: "Real tasks the agent ran, and whether the work happened", category: "system" },
-  { id: "intelligence", label: "Intelligence", icon: <Gauge className="size-3.5" />, blurb: "Control plane: loop health, evidence, metrics & honesty basis", category: "system" },
-  { id: "sentinel", label: "Sentinel", icon: <ShieldAlert className="size-3.5" />, blurb: "Repair loop: observed faults, verified fixes, reverts & human handoffs", category: "system" },
-  { id: "effects", label: "Effects", icon: <ScrollText className="size-3.5" />, blurb: "Effect journal: external effects, digests & reconciliation verdicts", category: "system" },
-  { id: "harness-lab", label: "Harness Lab", icon: <FlaskConical className="size-3.5" />, blurb: "Recursive harness improvement: candidate bundles, contrasts, the promotion ladder & budgets", category: "system" },
-  { id: "completion", label: "Completion", icon: <ClipboardCheck className="size-3.5" />, blurb: "Acceptance contracts: scope, gates, evidence & the finalization guard", category: "system" },
-  { id: "mods", label: "Mods", icon: <ListOrdered className="size-3.5" />, blurb: "Mod kernel: ordered policy chain, commands, audit ledger, holds & impact preview", category: "system" },
-  { id: "settings", label: "Settings", icon: <Settings className="size-3.5" />, blurb: "Model selection, theme, API diagnostics", category: "system", isPrimary: true },
-];
+// Derived from the single registry in lib/workspace-view.ts: ids, labels,
+// icons, blurbs, categories and primary flags travel with each entry, and
+// `tabOrder` reproduces the hand-listed display order this array used to
+// declare (primary row and More Views menu read this one derivation).
+export const WORKSPACE_TABS: WorkspaceTabItem[] = [...VIEW_REGISTRY]
+  .sort((a, b) => a.tabOrder - b.tabOrder)
+  .map((entry) => ({
+    id: entry.id,
+    label: entry.label,
+    icon: entry.icon,
+    blurb: entry.blurb,
+    category: entry.category,
+    isPrimary: entry.isPrimary,
+  }));
 
 /**
  * Menu order for the "More Views" dropdown, one entry per `TabCategory`.
@@ -373,6 +222,7 @@ export function NavTabs(props: {
     <nav aria-label="Workspace navigation" className="flex items-center gap-1.5 flex-wrap">
       {/* Primary fast-access tabs */}
       {primaryTabs.map((t) => {
+        const Icon = t.icon;
         const active = props.view === t.id;
         const count = props.badge?.[t.id];
         return (
@@ -403,7 +253,7 @@ export function NavTabs(props: {
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/80 bg-muted/30"
             }`}
           >
-            {t.icon}
+            <Icon className="size-3.5" />
             {t.label}
             {typeof count === "number" && count > 0 && (
               <span
@@ -521,6 +371,7 @@ export function NavTabs(props: {
                   </div>
                   <div className="space-y-0.5">
                     {entry.tabs.map((t) => {
+                      const Icon = t.icon;
                       const active = props.view === t.id;
                       return (
                         <a
@@ -548,7 +399,7 @@ export function NavTabs(props: {
                           }`}
                         >
                           <span className={active ? "text-primary-foreground" : "text-primary"}>
-                            {t.icon}
+                            <Icon className="size-3.5" />
                           </span>
                           <div className="flex-1 min-w-0">
                             <span className="block truncate">{t.label}</span>

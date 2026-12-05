@@ -30,51 +30,67 @@ const chatView = read("../../src/components/ChatView.tsx");
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const inspector = read("../../src/components/sections/ProjectInspectorSection.tsx");
 
-/** The slice of `WORKSPACE_TABS` between two markers, for ordering assertions. */
-function tabBlock(startMarker, endMarker) {
-  const from = nav.indexOf(startMarker);
-  assert.notEqual(from, -1, `expected to find ${startMarker}`);
-  const to = nav.indexOf(endMarker, from);
-  assert.notEqual(to, -1, `expected to find ${endMarker} after ${startMarker}`);
-  return nav.slice(from, to);
+/**
+ * Wave 7.1: WORKSPACE_TABS derives from VIEW_REGISTRY in
+ * lib/workspace-view.ts. Ordering assertions read the registry entries and
+ * sort by tabOrder — the seat each entry carries — instead of slicing a
+ * hand-listed array out of NavTabs.
+ */
+const registryBlock = views.slice(
+  views.indexOf("export const VIEW_REGISTRY"),
+  views.indexOf("] as const"),
+);
+const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
+  (m) => ({ id: m[1], chunk: m[2] }),
+);
+const entryFor = (id) => registryEntries.find((e) => e.id === id);
+function tabOrderOf(id) {
+  const entry = entryFor(id);
+  assert.ok(entry, `expected a registry entry for ${id}`);
+  return Number(entry.chunk.match(/tabOrder: (\d+)/)?.[1]);
 }
 
 // ------------------------------------------------------------------- the tab
 
 test("Projects is a top-level tab, not something behind More Views", () => {
-  const tab = nav.match(/\{ id: "projects"[^\n]*\}/);
-  assert.ok(tab, "projects still declares a tab");
+  const entry = entryFor("projects");
+  assert.ok(entry, "projects still declares a registry tab entry");
   assert.match(
-    tab[0],
+    entry.chunk,
     /isPrimary: true/,
     "the Projects tab must be in the primary row",
   );
   // A `projects` tab that was primary AND still listed in the dropdown would
   // render twice; the registry is the single source for both surfaces.
   assert.equal(
-    (nav.match(/id: "projects"/g) || []).length,
+    (registryBlock.match(/\bid: "projects",/g) || []).length,
     1,
     "projects must be declared exactly once — the primary row and the dropdown both read this list",
   );
+  assert.match(nav, /VIEW_REGISTRY/, "NavTabs derives WORKSPACE_TABS from the registry");
 });
 
 test("Projects sits between the Bots and Board tabs", () => {
   // The placement that was asked for, pinned so a future reorder is a deliberate
   // change rather than an accident: Bots -> Projects -> Board.
-  const primary = tabBlock('id: "bots"', 'id: "messages"');
-  assert.match(primary, /id: "projects"[\s\S]*id: "kanban"/);
-  const order = [
-    ...nav.matchAll(
-      /id: "(chat|warroom|bots|projects|kanban|messages|dashboard|settings)"/g,
-    ),
-  ].map((m) => m[1]);
+  assert.ok(tabOrderOf("bots") < tabOrderOf("projects"), "Projects sits after Bots");
+  assert.ok(tabOrderOf("projects") < tabOrderOf("kanban"), "Projects sits before Board (kanban)");
+  const order = registryEntries
+    .filter((e) => /isPrimary: true/.test(e.chunk))
+    .sort(
+      (a, b) =>
+        Number(a.chunk.match(/tabOrder: (\d+)/)?.[1]) - Number(b.chunk.match(/tabOrder: (\d+)/)?.[1]),
+    )
+    .map((e) => e.id);
   assert.deepEqual(
     order,
     [
+      "overview",
       "chat",
       "warroom",
       "bots",
       "projects",
+      "company",
       "kanban",
       "messages",
       "dashboard",
@@ -88,14 +104,15 @@ test("the Projects tab is registered in all three places a view must be", () => 
   // A view id that exists in the tab bar but not the router, or vice versa, is
   // either unreachable or a dead render branch.
   assert.match(views, /"projects"/, "projects is in the workspace-view union");
-  // `\s*` between the tokens: a section the formatter split across lines is the
-  // same on-demand load. Pinning the single-line shape turns a `prettier` reflow
-  // into a red suite, which is a formatting change reported as a regression.
+  // The loader lives on the registry entry; ChatView wraps registry loaders
+  // in `dynamic(...)` and renders this bespoke branch through the map.
   assert.match(
-    chatView,
-    /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/ProjectsSection"\)/,
+    views,
+    /import\("@\/components\/sections\/ProjectsSection"\)\.then\(\(m\) => \(\{ default: m\.ProjectsSection \}\)\)/,
   );
+  assert.match(chatView, /dynamic\(entry\.load/);
   assert.match(chatView, /view === "projects"/);
+  assert.match(chatView, /<RegistrySection id="projects"/);
 });
 
 // ---------------------------------------------------------------- the listing

@@ -3,10 +3,9 @@
 // Two separate contracts, tested together because they fail together:
 //
 //  1. **Reachability.** A section that is not in the view registry is dead
-//     code, and one registered in only some of the four required places renders
-//     nothing while the nav still offers it. The id must exist in the
-//     `WorkspaceView` union, the `WORKSPACE_TABS` row, `WORKSPACE_VIEW_IDS`,
-//     and ChatView's lazy import + render case.
+//     code. Since Wave 7.1 one registry entry in lib/workspace-view.ts
+//     carries the union membership, the tab row, the routable id and the
+//     section loader ChatView renders from.
 //
 //  2. **Honesty.** This panel exists because "is the chain empty?", "did the
 //     describe succeed?" and "may I read this?" are three different questions
@@ -29,33 +28,56 @@ const chatView = read("../../src/components/ChatView.tsx");
 const section = read("../../src/components/sections/ModsSection.tsx");
 const client = read("../../src/lib/mods.ts");
 
+/** Wave 7.1: the single registry in lib/workspace-view.ts (see
+ *  workspace-view-registry.test.mjs). Reachability pins read it instead of
+ *  the four hand lists this file used to check separately. */
+const registryBlock = viewIds.slice(
+  viewIds.indexOf("export const VIEW_REGISTRY"),
+  viewIds.indexOf("] as const"),
+);
+const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
+  (m) => ({ id: m[1], chunk: m[2] }),
+);
+const registryIds = registryEntries.map((e) => e.id);
+const entryChunk = (id) => registryEntries.find((e) => e.id === id)?.chunk ?? "";
+
 /* ── Reachability: four places, or nowhere ─────────────────────────────── */
 
 test("the view id exists in the workspace union", () => {
-  // Two pre-existing pins constrain where a new id may land: `reliability` must
-  // stay the terminal member, and `sentinel` -> `effects` -> `reliability` must
-  // stay three adjacent members. So `mods` is declared above the sentinel/
-  // effects pair — which satisfies both, and keeps `reliability` last.
-  assert.match(navTabs, /export type WorkspaceView =[\s\S]*\| "mods"\s*\n\s*\| "sentinel"\s*\n\s*\| "effects"\s*\n\s*\| "reliability";/);
+  // The registry keeps the former union order: `reliability` stays terminal,
+  // `sentinel` -> `effects` -> `reliability` stay adjacent, and `mods` sits
+  // immediately above the sentinel/effects pair.
+  const at = (id) => registryIds.indexOf(id);
+  assert.equal(registryIds.at(-1), "reliability");
+  assert.equal(at("sentinel"), at("mods") + 1);
+  assert.equal(at("effects"), at("sentinel") + 1);
+  assert.equal(at("reliability"), at("effects") + 1);
 });
 
 test("the tab is declared exactly once, with a label and a blurb", () => {
-  const entries = navTabs.match(/\{ id: "mods"/g) ?? [];
+  const entries = registryBlock.match(/\bid: "mods",/g) ?? [];
   assert.equal(entries.length, 1, "a duplicated entry renders twice");
-  assert.match(navTabs, /\{ id: "mods", label: "Mods"[^}]*blurb: "[^"]+"/);
-  assert.match(navTabs, /\{ id: "mods",[^}]*category: "system"/, "the tab belongs to the system group");
+  const chunk = entryChunk("mods");
+  assert.match(chunk, /label: "Mods"/);
+  assert.match(chunk, /blurb: "[^"]+"/);
+  assert.match(chunk, /category: "system"/, "the tab belongs to the system group");
 });
 
 test("the routable view list declares the id", () => {
   // Without this entry `?view=mods` falls back to `chat` while the nav still
   // shows an active "Mods" label — the defect `run-inspector`, `reliability`
-  // and `effects` each shipped with.
-  assert.match(viewIds, /^\s*"mods",\s*$/m);
+  // and `effects` each shipped with. VIEW_IDS derives from the registry.
+  assert.ok(registryIds.includes("mods"), "mods is a registry (hence routable) id");
 });
 
 test("the section is lazy-imported and rendered for its view id", () => {
-  assert.match(chatView, /dynamic\(\s*\(\) =>\s*import\("@\/components\/sections\/ModsSection"\)/);
-  assert.match(chatView, /view === "mods" \? \([\s\S]*?<ModsSection \/>/);
+  assert.match(
+    viewIds,
+    /import\("@\/components\/sections\/ModsSection"\)\.then\(\(m\) => \(\{ default: m\.ModsSection \}\)\)/,
+  );
+  assert.match(chatView, /VIEW_REGISTRY/);
+  assert.match(chatView, /SECTION_COMPONENTS\[view\]/);
+  assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });
 
 /* ── Four reads, four failures ─────────────────────────────────────────── */
