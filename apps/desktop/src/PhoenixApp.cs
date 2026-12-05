@@ -93,20 +93,76 @@ namespace Phoenix.Desktop
             Directory.CreateDirectory(appDataDir);
             Directory.CreateDirectory(logsDir);
 
-            // Locate phoenix.exe
-            string roamingBin = Path.Combine(appDataDir, "bin", "phoenix.exe");
-            string localTarget = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "target", "debug", "phoenix.exe");
-            string workspaceRoot = Environment.GetEnvironmentVariable("PHOENIX_WORKSPACE") ?? Environment.CurrentDirectory;
-            string devWorkspace = Path.Combine(workspaceRoot, "target", "debug", "phoenix.exe");
+            phoenixExePath = ResolvePhoenixExecutable();
+            Log("Selected Phoenix executable: " + phoenixExePath);
+        }
 
-            if (File.Exists(roamingBin))
-                phoenixExePath = roamingBin;
-            else if (File.Exists(devWorkspace))
-                phoenixExePath = devWorkspace;
-            else if (File.Exists(localTarget))
-                phoenixExePath = localTarget;
-            else
-                phoenixExePath = "phoenix.exe";
+        private static string ResolvePhoenixExecutable()
+        {
+            string configuredPath = Environment.GetEnvironmentVariable("PHOENIX_BIN");
+            if (!string.IsNullOrWhiteSpace(configuredPath))
+            {
+                string expandedPath = Environment.ExpandEnvironmentVariables(configuredPath.Trim().Trim('"'));
+                if (File.Exists(expandedPath))
+                    return Path.GetFullPath(expandedPath);
+                Log("PHOENIX_BIN does not exist: " + expandedPath);
+            }
+
+            // The release installer updates LocalAppData; the service installer
+            // may also maintain a newer machine-wide copy in ProgramData. Keep
+            // the old AppData path as a compatibility fallback, but select the
+            // newest installed copy so an abandoned binary cannot shadow an update.
+            var installedCandidates = new System.Collections.Generic.List<string>();
+            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string commonData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrWhiteSpace(localData))
+                installedCandidates.Add(Path.Combine(localData, "phoenix", "bin", "phoenix.exe"));
+            if (!string.IsNullOrWhiteSpace(commonData))
+                installedCandidates.Add(Path.Combine(commonData, "phoenix", "bin", "phoenix.exe"));
+            installedCandidates.Add(Path.Combine(appDataDir, "bin", "phoenix.exe"));
+
+            string pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            foreach (string directory in pathValue.Split(Path.PathSeparator))
+            {
+                if (!string.IsNullOrWhiteSpace(directory))
+                    installedCandidates.Add(Path.Combine(directory.Trim().Trim('"'), "phoenix.exe"));
+            }
+
+            string newestPath = FindNewestPhoenixExecutable(installedCandidates);
+            if (newestPath != null) return newestPath;
+
+            // Development targets are a fallback only; a recently compiled
+            // debug binary must never shadow an installed release by timestamp.
+            var developmentCandidates = new System.Collections.Generic.List<string>();
+            string workspaceRoot = Environment.GetEnvironmentVariable("PHOENIX_WORKSPACE") ?? Environment.CurrentDirectory;
+            developmentCandidates.Add(Path.Combine(workspaceRoot, "target", "debug", "phoenix.exe"));
+            developmentCandidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "target", "debug", "phoenix.exe"));
+            return FindNewestPhoenixExecutable(developmentCandidates) ?? "phoenix.exe";
+        }
+
+        private static string FindNewestPhoenixExecutable(System.Collections.Generic.IEnumerable<string> candidates)
+        {
+            string newestPath = null;
+            DateTime newestWrite = DateTime.MinValue;
+            foreach (string candidate in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(candidate)) continue;
+                    DateTime lastWrite = File.GetLastWriteTimeUtc(candidate);
+                    if (newestPath == null || lastWrite > newestWrite)
+                    {
+                        newestPath = Path.GetFullPath(candidate);
+                        newestWrite = lastWrite;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("Could not inspect Phoenix executable candidate '" + candidate + "': " + ex.Message);
+                }
+            }
+
+            return newestPath;
         }
 
         private static bool IsPortOpen(int port)
