@@ -23,7 +23,8 @@ One home for every Phoenix `.ps1` file. Plan:
   the old path remains as a forwarding shim.
 - Wave 2 done: `shared/Phoenix.Console.ps1`, `Phoenix.Build.ps1`,
   `Phoenix.Process.ps1`, `Phoenix.Toml.ps1`, `Phoenix.DotEnv.ps1`,
-  `Phoenix.Frontend.ps1`, and `Phoenix.Repo.ps1` extracted; entry points dot-source them.
+  `Phoenix.Frontend.ps1`, `Phoenix.Repo.ps1`, and `Phoenix.Surreal.ps1`
+  extracted; entry points dot-source them.
 - Wave 3 done: all six Tier 1 entry points live in `entrypoints/`; root copies are
   forwarding shims (one release), and `setup.cmd` works through the `setup.ps1` shim.
 - Wave 4 done: Tier 2 helpers live in `build/` (`build-fast.ps1`,
