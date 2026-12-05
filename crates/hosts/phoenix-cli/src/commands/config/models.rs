@@ -244,9 +244,8 @@ struct ModelFact {
     max_output_tokens: u64,
     enabled: bool,
     cost_per_million: Cost,
-    /// Every `[[models.capabilities]]` block, in authority order. All of them
-    /// are merged into the typed Capabilities object (not just the first).
-    capabilities: Vec<BTreeMap<String, String>>,
+    /// The authority's single `[models.capabilities]` table for this model.
+    capabilities: BTreeMap<String, String>,
     tags: Vec<String>,
     tiers: Vec<PriceTier>,
 }
@@ -604,14 +603,11 @@ fn authority_configs(catalog: &Catalog) -> Result<(ModelsConfig, ProvidersConfig
         .models
         .iter()
         .map(|model| {
-            // Merge every `[[models.capabilities]]` block; the first-only
-            // projection silently discarded the rest.
-            let mut capabilities = Map::new();
-            for block in &model.capabilities {
-                for (key, state) in block {
-                    capabilities.insert(key.clone(), Value::String(state.clone()));
-                }
-            }
+            let capabilities = model
+                .capabilities
+                .iter()
+                .map(|(key, state)| (key.clone(), Value::String(state.clone())))
+                .collect::<Map<_, _>>();
             json!({
                 "canonical_id": model.canonical_id,
                 "provider": model.provider,
@@ -1785,6 +1781,25 @@ mod tests {
 
     fn fixture() -> Catalog {
         serde_json::from_str(FIXTURE).expect("fixture must deserialize")
+    }
+
+    #[test]
+    fn model_fact_capabilities_are_one_table_per_model() {
+        // The authority declares one `[models.capabilities]` table per model,
+        // never an array of blocks, so the projection emits a JSON object.
+        let fact: ModelFact = serde_json::from_value(json!({
+            "canonical_id": "openai/gpt-4o-mini",
+            "capabilities": {"text_input": "supported", "tool_calling": "supported"}
+        }))
+        .expect("a single capabilities table must deserialize");
+        assert_eq!(
+            fact.capabilities.get("text_input").map(String::as_str),
+            Some("supported")
+        );
+        assert_eq!(
+            fact.capabilities.get("tool_calling").map(String::as_str),
+            Some("supported")
+        );
     }
 
     #[test]
