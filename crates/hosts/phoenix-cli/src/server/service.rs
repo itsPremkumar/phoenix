@@ -415,6 +415,52 @@ fn persisted_system(config: &Config, paths: &ServicePaths) -> bool {
         == ServiceScope::System
 }
 
+/// A supervisor still running from a service home other than the one being
+/// installed. Windows has a single `com.phoenix.agent` task name, but the tray
+/// fallback can start a supervisor from the per-user home beside a SYSTEM one;
+/// activating an install while that process lives leaves two servers fighting
+/// for the same port.
+fn foreign_supervisor(config: &Config) -> Option<(PathBuf, u32)> {
+    let local = service_paths(config).home;
+    running_supervisor_any_scope().filter(|(home, _)| *home != local)
+}
+
+/// Every service home a supervisor could be running from: this installation's
+/// home, the system-wide home, and the per-user home.
+pub(crate) fn supervisor_homes() -> Vec<PathBuf> {
+    let mut homes = vec![phoenix_supervisor::state::state_home()];
+    if let Some(system) = phoenix_supervisor::service::system_state_home() {
+        if !homes.contains(&system) {
+            homes.push(system);
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let user = PathBuf::from(appdata).join("phoenix");
+        if !homes.contains(&user) {
+            homes.push(user);
+        }
+    }
+    homes
+}
+
+/// The supervisor pid recorded in one service home's lock, if it is alive.
+pub(crate) fn running_supervisor(home: &Path) -> Option<u32> {
+    let paths = ServicePaths::new(home.to_path_buf());
+    let pid = std::fs::read_to_string(&paths.lock_file)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    process_is_alive(pid).then_some(pid)
+}
+
+/// Any live supervisor on this machine, whichever scope started it.
+pub(crate) fn running_supervisor_any_scope() -> Option<(PathBuf, u32)> {
+    supervisor_homes()
+        .into_iter()
+        .find_map(|home| running_supervisor(&home).map(|pid| (home, pid)))
+}
+
 fn registration(config: &Config, system: bool) -> Result<Registration> {
     Ok(registration_for(config, system, installed_path(&service_paths(config)))?.1)
 }
@@ -562,6 +608,17 @@ fn install(
                 "note: right-click Terminal, choose 'Run as administrator', then re-run `phoenix service install --system` for reboot survival; falling back to a per-user logon task for now"
             );
             system = false;
+        }
+    }
+    if !print_only {
+        if let Some((home, pid)) = foreign_supervisor(&config) {
+            eprintln!(
+                "warning: another Phoenix supervisor is running from {} (pid {pid}); \
+                 one supervisor per machine is supported. Stop it first with \
+                 `phoenix service stop` from that installation, or the two will compete \
+                 for port 8181.",
+                home.display()
+            );
         }
     }
     let program = if print_only {

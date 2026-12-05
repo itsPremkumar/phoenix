@@ -84,7 +84,9 @@ async fn migrate(
         .map_err(anyhow::Error::from)?;
     print_status(&surreal.endpoint.as_url(), &before);
     if let Some(drift) = &before.drift {
-        eprintln!("refusing to migrate: the database is not compatible with this binary");
+        eprintln!(
+            "refusing to migrate: the database is not compatible with this binary: {drift}"
+        );
         return Ok(EXIT_INCOMPATIBLE);
     }
     if before.pending.is_empty() {

@@ -201,19 +201,7 @@ pub(crate) fn spawn_detached_with_env(
 /// to start a second supervisor (and a second server on the same port) beside
 /// the SYSTEM task.
 fn supervisor_is_running() -> bool {
-    let mut homes = vec![phoenix_supervisor::state::state_home()];
-    if let Some(system) = phoenix_supervisor::service::system_state_home() {
-        if !homes.contains(&system) {
-            homes.push(system);
-        }
-    }
-    homes.into_iter().any(|home| {
-        let paths = phoenix_supervisor::state::ServicePaths::new(home);
-        std::fs::read_to_string(&paths.lock_file)
-            .ok()
-            .and_then(|raw| raw.trim().parse::<u32>().ok())
-            .is_some_and(phoenix_supervisor::state::process_is_alive)
-    })
+    crate::server::service::running_supervisor_any_scope().is_some()
 }
 
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
