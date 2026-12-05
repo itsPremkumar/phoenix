@@ -230,9 +230,9 @@ function Test-SurrealVersion {
 
 function Install-SurrealDB {
     param([string]$Version)
-    $installer = Join-Path $RepoRoot 'install-surrealdb.ps1'
+    $installer = Join-Path $RepoRoot 'powershell/entrypoints/install-surrealdb.ps1'
     if (-not (Test-Path -LiteralPath $installer)) {
-        throw "SurrealDB $Version is required but install-surrealdb.ps1 is missing from the checkout."
+        throw "SurrealDB $Version is required but powershell/entrypoints/install-surrealdb.ps1 is missing from the checkout."
     }
     Write-Info "Installing SurrealDB $Version (this downloads the official pinned installer)..."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Version $Version

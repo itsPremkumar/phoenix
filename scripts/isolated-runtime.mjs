@@ -114,7 +114,7 @@ const surrealCandidates = process.env.SURREAL_CLI ? [process.env.SURREAL_CLI] : 
   join(process.env.LOCALAPPDATA || tmpdir(), "SurrealDB", "surreal.exe"),
 ];
 const surrealBinary = surrealCandidates.find((candidate) => typeof candidate === "string" && existsSync(candidate));
-if (!surrealBinary) throw new Error(`Pinned SurrealDB ${surrealVersion} executable was not found; install it with install-surrealdb.ps1`);
+if (!surrealBinary) throw new Error(`Pinned SurrealDB ${surrealVersion} executable was not found; install it with powershell/entrypoints/install-surrealdb.ps1`);
 const surrealPrefix = surrealBinary.toLowerCase().endsWith("surreal.exe") ? ["db"] : [];
 const { execFileSync } = await import("node:child_process");
 const installedSurrealVersion = execFileSync(surrealBinary, [...surrealPrefix, "--version"], { encoding: "utf8", windowsHide: true }).trim();

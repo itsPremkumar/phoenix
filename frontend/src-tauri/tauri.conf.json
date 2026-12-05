@@ -32,7 +32,7 @@
     "resources": {
       "../dist": "dist",
       "../../phoenix.toml.example": "phoenix.toml.example",
-      "../../install-surrealdb.ps1": "install-surrealdb.ps1"
+      "../../powershell/entrypoints/install-surrealdb.ps1": "install-surrealdb.ps1"
     },
     "windows": {
       "nsis": {
