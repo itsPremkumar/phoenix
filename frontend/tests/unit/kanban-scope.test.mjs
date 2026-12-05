@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/kanban-scope.ts", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-});
-const { companyForProject, projectsForCompany, projectFitsCompany } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const { companyForProject, projectsForCompany, projectFitsCompany } = await import(moduleUrl("kanban-scope"));
 
 const projects = [
   { id: "p1", name: "Acme Website", companyId: "c1" },

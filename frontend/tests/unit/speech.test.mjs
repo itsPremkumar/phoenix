@@ -1,15 +1,9 @@
 // Pure speech segmentation/queue coverage. No browser, network, or audio APIs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(fileURLToPath(new URL("../../src/lib/speech.ts", import.meta.url)), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const module = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const module = await import(moduleUrl("speech"));
 const {
   SpeechSegmenter,
   SpeechQueue,

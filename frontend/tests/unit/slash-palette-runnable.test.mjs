@@ -12,15 +12,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
-const code = ts.transpileModule(read("../../src/lib/slash-command-palette.ts"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const { splitRunnableRows, runnableHeadline } = await import(toDataUrl(code));
+const { splitRunnableRows, runnableHeadline } = await import(moduleUrl("slash-command-palette"));
 
 const row = (command, hasHandler) => ({ command, hasHandler });
 

@@ -11,21 +11,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(
-  new URL("../../src/lib/reasoning-effort.ts", import.meta.url),
-  "utf8",
-);
-const code = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-}).outputText;
-const mod = await import(
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
-);
+const mod = await import(moduleUrl("reasoning-effort"));
 
 const {
   DEFAULT_EFFORT,
