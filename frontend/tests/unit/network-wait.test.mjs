@@ -19,38 +19,22 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-const transpile = (src) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 
 /* ── The transport stub ───────────────────────────────────────────────────── */
 
 const calls = [];
-const STUB_URL = dataUrl(`
-  let handler = () => { throw new Error("no stub configured"); };
-  export function setHttpHandler(fn) { handler = fn; }
-  export async function get(path) { return handler(path, "GET", undefined); }
-  export async function send(path, method, payload) { return handler(path, method, payload); }
-`);
+const STUB_URL = controllableHttpStubUrl();
 
-const client = transpile(read("../../src/lib/network-wait.ts")).replace(/from\s+"\.\/http"/, `from "${STUB_URL}"`);
-const view = transpile(read("../../src/lib/network-wait-view.ts"));
 const {
   fetchThreadNetworkWaits,
   toThreadNetworkWaits,
-} = await load(client);
-const { networkWaitTimeline, networkWaitBubble, formatDuration, formatClock, waitUnbounded } = await load(view);
+} = await import(moduleUrl("network-wait", { stubs: { "./http": STUB_URL } }));
+const { networkWaitTimeline, networkWaitBubble, formatDuration, formatClock, waitUnbounded } = await import(moduleUrl("network-wait-view"));
 
 function stub(handler) {
   calls.length = 0;

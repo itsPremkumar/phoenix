@@ -7,46 +7,12 @@
 // rewrites its ./http import to a data: URL stub — same pattern as
 // goals.test.mjs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const httpStub = `
-let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    const rec = obj;
-    for (const k of keys) { if (rec[k] !== undefined && rec[k] !== null) return rec[k]; }
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const k of keys) {
-    if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
-  }
-  return [];
-}
-export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
-export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-export const DEFAULT_TIMEOUT_MS = 60000;
-export const GATEWAY_BASE = "/api";
-`;
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const stubUrl = toDataUrl(httpStub);
+const stubUrl = controllableHttpStubUrl();
 
-const source = readFileSync(new URL("../../src/lib/runs.ts", import.meta.url), "utf8");
-let code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-code = code.replace(/from\s+"\.\/http"/, `from "${stubUrl}"`);
-
-const runs = await import(toDataUrl(code));
+const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl } }));
 const { setHttpHandler } = await import(stubUrl);
 
 /** N synthetic run events, seq-ordered, ending at `from + n - 1`. */

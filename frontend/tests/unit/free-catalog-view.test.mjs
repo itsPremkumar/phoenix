@@ -14,21 +14,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
-const source = read("../../src/lib/freeCatalogView.ts");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-// `freeModels` is imported for types only, so the transpile elides it. The stub
-// stays in place as a guard: if a value import is ever added here, this fails
-// loudly instead of resolving against a nonexistent path.
-const stubUrl = toDataUrl(`export const unusedStub = null;`);
+// `freeModels` is imported for types only, so the shared loader's transpile
+// elides it; a real value import would resolve against a nonexistent path and
+// fail loudly rather than silently passing.
 const { healthLabel, healthDot, latencyText, modelCountText, truncationText, freeCatalogSummary, freeCatalogHeadline, emptyFilterText } =
-  await import(toDataUrl(code.replace(/from\s+"\.\/freeModels"/, `from "${stubUrl}"`)));
+  await import(moduleUrl("freeCatalogView"));
 
 /** The subset each helper reads, shaped as `fetchFreeCatalog` builds it. */
 function provider(overrides = {}) {

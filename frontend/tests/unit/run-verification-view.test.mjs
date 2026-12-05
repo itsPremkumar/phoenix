@@ -13,25 +13,19 @@
 // `backend/scripts/probe_dynamic_run_report.py`. Inventing tidy ones would let a
 // derivation pass here and fail on the payload.
 
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
-import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (s) => `data:text/javascript;charset=utf-8,${encodeURIComponent(s)}`;
-
-const code = rewriteLibImports(ts.transpileModule(read("../../src/lib/run-verification-view.ts"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText);
+// `measuredCount`/`objectOr` come from ./api-envelope (the real module,
+// supplied through the shared loader's stub slot).
 const {
   nodeVerificationViews,
   runAcceptanceView,
   verificationPostureView,
   runVerificationView,
   measuredCount,
-} = await import(toDataUrl(code));
+} = await import(moduleUrl("run-verification-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } }));
 
 // ---------------------------------------------------------------------------
 // The real payload

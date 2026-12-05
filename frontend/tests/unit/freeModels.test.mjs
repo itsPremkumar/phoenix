@@ -4,9 +4,8 @@
 // freeModels.ts and rewrites its api-client import to a data: URL stub so no
 // network/browser runs — same pattern as voice.test.mjs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 const apiClientStub = `
 let nextPayload = {};
@@ -24,17 +23,10 @@ export async function apiFetch() {
   return { ok, status, json: async () => payload };
 }
 `;
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const stubUrl = toDataUrl(apiClientStub);
+const apiClientStubUrl = stubUrl(apiClientStub);
 
-const source = readFileSync(new URL("../../src/lib/freeModels.ts", import.meta.url), "utf8");
-let code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-code = code.replace(/from\s+"\.\/api-client"/, `from "${stubUrl}"`);
-
-const { fetchFreeCatalog } = await import(toDataUrl(code));
-const { setCatalog } = await import(stubUrl);
+const { fetchFreeCatalog } = await import(moduleUrl("freeModels", { stubs: { "./api-client": apiClientStubUrl } }));
+const { setCatalog } = await import(apiClientStubUrl);
 
 test("absent eligible is never inferred from health — unknown providers are not eligible", async () => {
   setCatalog({

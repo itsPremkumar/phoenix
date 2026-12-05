@@ -19,31 +19,16 @@
 //
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-
-const transpile = (src) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 /* ── The transport stub ──────────────────────────────────────────────────── */
 
 const calls = [];
-const STUB_URL = dataUrl(`
-  let handler = () => { throw new Error("no stub configured"); };
-  export function setHttpHandler(fn) { handler = fn; }
-  export async function get(path) { return handler(path, "GET", undefined); }
-  export class ApiError extends Error {}
-`);
-const code = transpile(readFileSync(new URL("../../src/lib/reliability.ts", import.meta.url), "utf8")).replace(
-  /from\s+"\.\/http"/,
-  `from "${STUB_URL}"`,
+const STUB_URL = controllableHttpStubUrl();
+const { toReliability, fetchReliability, verdictTone, matrixHeadline } = await import(
+  moduleUrl("reliability", { stubs: { "./http": STUB_URL } })
 );
-const { toReliability, fetchReliability, verdictTone, matrixHeadline } = await load(code);
 const { setHttpHandler } = await import(STUB_URL);
 
 /**

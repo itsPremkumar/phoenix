@@ -11,35 +11,16 @@
 // kanban.ts and kanban-board.ts and rewrites their imports to data: URLs so no
 // network, localStorage or browser runs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
-function compile(name, deps) {
-  let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
-  for (const [spec, url] of Object.entries(deps)) {
-    // The lib imports its siblings both ways over its history: `./spec` and
-    // the long `../../src/lib/spec` form. A data: URL module cannot resolve a
-    // relative specifier at all, so every relative spelling must be rewritten.
-    source = source
-      .replaceAll(`from "./${spec}"`, `from "${url}"`)
-      .replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
-  }
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  });
-  return `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`;
-}
-
-// kanban.ts -> ./http stub; kanban-board.ts -> the compiled kanban.ts.
-const apiClientUrl = compile("api-client", {});
-const httpStub = compile("http", { "api-client": apiClientUrl });
-// The SSE lifecycle helper is inert here: this suite never subscribes.
-const sseChannelStub = `data:text/javascript;base64,${Buffer.from(
-  "export function subscribeSseChannel() { return () => {}; }",
-).toString("base64")}`;
-const kanbanUrl = compile("kanban", { http: httpStub, "sse-channel": sseChannelStub });
-const board = await import(compile("kanban-board", { kanban: kanbanUrl }));
+// kanban.ts -> ./http (the real module, via the shared loader's built-in
+// rewrite); kanban-board.ts -> that kanban.ts. The SSE lifecycle helper is
+// inert here: this suite never subscribes.
+const kanbanUrl = moduleUrl("kanban", {
+  stubs: { "./sse-channel": stubUrl("export function subscribeSseChannel() { return () => {}; }") },
+});
+const board = await import(moduleUrl("kanban-board", { stubs: { "./kanban": kanbanUrl } }));
 
 const serverTask = (id, over = {}) => ({
   id,
