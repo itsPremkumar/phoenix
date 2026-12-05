@@ -1,21 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(
-  new URL("../../src/lib/kanban-card-keyboard.ts", import.meta.url),
-  "utf8",
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-});
-const helper = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const helper = await import(moduleUrl("kanban-card-keyboard"));
 const component = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
   "utf8",

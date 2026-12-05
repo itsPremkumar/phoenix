@@ -15,23 +15,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const graphSource = readFileSync(new URL("../../src/lib/delegation-graph.ts", import.meta.url), "utf8");
-const graphCode = ts.transpileModule(graphSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const { buildDelegationGraph, hasDelegationNesting } = await import(
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(graphCode)}`
-);
-
-const sseSource = readFileSync(new URL("../../src/lib/sse-reducer.ts", import.meta.url), "utf8");
-const sseCode = ts.transpileModule(sseSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const { createSseState, reduceSse } = await import(
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(sseCode)}`
-);
+const { buildDelegationGraph, hasDelegationNesting } = await import(moduleUrl("delegation-graph"));
+const { createSseState, reduceSse } = await import(moduleUrl("sse-reducer"));
 
 /** Metadata first, so the frames that follow are not held as pending. */
 const OPEN = { event: "metadata", data: { run_id: "run-1" } };

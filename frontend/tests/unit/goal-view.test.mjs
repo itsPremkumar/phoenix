@@ -8,13 +8,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/goal-view.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(compiled)}`);
+const mod = await import(moduleUrl("goal-view"));
 
 test("both halves reported render as an N of M pair", () => {
   assert.equal(mod.budgetPairLabel(3, 10, "used"), "3 of 10");

@@ -26,20 +26,8 @@
 //
 // Pure Node (node --test src/lib/*.test.mjs): no server, no DOM, no renderer.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-
-const toDataUrl = (source) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-
-const source = readFileSync(new URL("../../src/lib/delegation-mode-view.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-}).outputText;
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const {
   firstSentence,
@@ -49,7 +37,7 @@ const {
   buildEngineGroups,
   engineValue,
   engineTargetView,
-} = await import(toDataUrl(code));
+} = await import(moduleUrl("delegation-mode-view"));
 
 /** The words a shortened label must never end on. Mirrors the module's own set. */
 const DANGLING_WORDS = new Set([
