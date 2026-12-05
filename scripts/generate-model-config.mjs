@@ -38,7 +38,6 @@ if (SPEC?.schema_version !== 1 || !SPEC.paths || !SPEC.counts || !SPEC.patterns 
 }
 
 // Map the contract's path names onto the historical importer-facing names.
-// The two canonical registry paths predate the spec and remain import-only.
 export const PATHS = Object.freeze({
   models: SPEC.paths.models,
   providers: SPEC.paths.providers,
@@ -49,8 +48,6 @@ export const PATHS = Object.freeze({
   ledger: SPEC.paths.plugin_ledger,
   envExample: SPEC.paths.env_example,
   secretsExample: SPEC.paths.secrets_example,
-  canonicalModels: "config/catalogs/canonical/canonical_models.json",
-  canonicalProviders: "config/catalogs/canonical/provider_metadata.json",
 });
 
 /** Exact scale invariants for the migration source (S1/G1), from the spec. */
