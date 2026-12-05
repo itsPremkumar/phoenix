@@ -57,7 +57,8 @@ Versions are pinned in [`config/versions.json`](config/versions.json):
 On Windows, builds must run in a short, space-free target directory (Windows caps
 a process command line at 32,767 characters; a spaced checkout path pushes rustc
 invocations past it). `setup.ps1` handles this; manual builds should set
-`CARGO_TARGET_DIR` to a short path.
+`CARGO_TARGET_DIR` to a short path (on this host, `C:\phx-t`) and pass `-j 1`
+to cargo commands.
 
 ## Everyday commands
 
@@ -79,8 +80,9 @@ listener; nothing is exposed to the network unless you change it.
 CI (`.github/workflows/production-verification.yml`) runs, on Linux and Windows:
 frontend typecheck + unit suites, the model-config invariant gates
 (`scripts/check-model-config.mjs`, I1–I10), plugin reachability/format/parity
-gates with their negative-control self-test, `cargo check --workspace --locked`,
-`cargo test --workspace`, an isolated-runtime Playwright browser-to-database E2E,
+gates with their negative-control self-test, `cargo check --workspace --locked -j 1`,
+`cargo nextest run --profile ci --workspace --locked -j 1`,
+`cargo test --workspace --doc --locked -j 1`, an isolated-runtime Playwright browser-to-database E2E,
 the Windows release package build and a Linux container build.
 
 Locally, the fast subset:
@@ -89,7 +91,7 @@ Locally, the fast subset:
 cd frontend && bun install --frozen-lockfile && bun run verify  # typecheck + unit suites
 node scripts/check-model-config.mjs # model-config invariants
 node --test scripts/*.test.mjs      # packaging/verification contract tests
-cargo check --workspace --locked
+cargo check --workspace --locked -j 1
 ```
 
 Rust-specific tools, their stable and nightly support matrix, and local

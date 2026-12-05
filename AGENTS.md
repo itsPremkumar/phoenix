@@ -13,10 +13,10 @@ Do not embed a database engine in this project.
   `kv-surrealkv`, `embedded-db`, or any equivalent in `Cargo.toml`,
   `[dev-dependencies]`, feature flags, or code. Do not add `mem://` or
   local-file datastore endpoints to make tests or runtime paths "work".
-- The existing `embedded-db` feature in `phoenix-cli` and
-  `phoenix-storage-surrealdb` is legacy and must not be used or extended. It is
-  not in the default build and must stay that way. Do not reintroduce it into
-  dev-dependencies to fix failing tests.
+- No SurrealDB embedded-storage feature (`kv-mem`, `kv-surrealkv`,
+  `embedded-db`) exists in any manifest today — do not add one in `Cargo.toml`,
+  `[dev-dependencies]`, feature flags, or code, and do not reintroduce it to
+  fix failing tests.
 - Tests that need a store must use an isolated namespace/database on a real
   SurrealDB service, or be written as pure-logic tests with no datastore at all.
   Never enable an embedded engine just to make a test pass.

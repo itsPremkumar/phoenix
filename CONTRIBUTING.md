@@ -44,8 +44,8 @@ node --test scripts/production-build.test.mjs scripts/package-production.test.mj
   scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs \
   scripts/scripted-provider.test.mjs
 powershell -File tests/qa-gates/gate_self_test.ps1
-cargo check --workspace --locked
-cargo test --workspace --locked -- --test-threads=1
+cargo check --workspace --locked -j 1
+cargo nextest run --profile ci --workspace --locked -j 1   # same runner+profile as CI; prefix with a short CARGO_TARGET_DIR on Windows (C:\phx-t on this host; see README Prerequisites)
 ```
 
 CI runs the same gates on Linux and Windows plus the browser-to-database E2E,

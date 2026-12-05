@@ -34,7 +34,7 @@ a fix timeline and credit if you want it.
   the two templates.
 - Dependencies are scanned (OSV-backed) with a committed baseline; CI fails on
   new high/critical findings. `zip` is pinned to the fixed major (≥ 9).
-- GitHub Actions are pinned to full commit SHAs.
+- Most third-party actions are pinned to full commit SHAs (e.g. `oven-sh/setup-bun`, `taiki-e/install-action`); the first-party `actions/checkout@v4`, `actions/setup-node@v4`, and `actions/upload-artifact@v4` steps are still tag-pinned — treat SHA pinning as partial until those are pinned too (see the `uses:` lines in `.github/workflows/*.yml`).
 - Local endpoints default to `127.0.0.1` only (`config/endpoints.json`);
   non-loopback SurrealDB endpoints require `wss://` with credentials.
 
