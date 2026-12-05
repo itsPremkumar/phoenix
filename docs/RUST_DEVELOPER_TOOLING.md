@@ -96,7 +96,7 @@ dependencies or record a risk decision. Keep lockfile changes intentional.
 
 ## Runtime diagnostics
 
-Use the existing `scripts/dev-backend.ps1` local backend watcher/launcher when
+Use the existing `powershell/entrypoints/dev-backend.ps1` local backend watcher/launcher when
 present in your checkout. Watchexec and Bacon are optional developer tools;
 they do not start Phoenix's database or change service configuration. For
 structured runtime logs, use Phoenix's existing tracing configuration and
