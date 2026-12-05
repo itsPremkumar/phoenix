@@ -22,6 +22,18 @@
 // (ReliabilitySection, PeerNetworkSection), data-gated intervals
 // (DelegatedWorkPanel) and retry backoff (GroupCoordinationPanel). The last
 // test pins that exclusion so it is a decision, not an omission.
+//
+// Slice 3 adds the retain-previous-data variant (`keepPrevious`): a re-run
+// begins from the last ok value as `{ state: "ok", value, stale: true }`
+// instead of plain loading, and a failed re-run lands in an error that
+// still carries that value as `previous`. The two proof sites are the
+// shapes that motivated it — WorkforceSection's local `useAsync`, which
+// never cleared `data` (not on reload, not on error), and OverviewSection,
+// which kept its snapshot under the error banner and the card badges.
+// Sites that retained during a flight but *cleared on error*
+// (ContextWindowsPanel, RunUsagePanel, ProjectOverviewPanel) are a
+// different lifecycle — their next reload starts empty — and are pinned
+// nowhere here: retaining through the error would resurrect their data.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -180,6 +192,165 @@ test("cancellation is consulted at settle time, not captured up front", async ()
 });
 
 // ---------------------------------------------------------------------------
+// beginRead: the read a re-run begins from. Without `keepPrevious` it is
+// the slice-1 reset to plain loading. With it, a carried value survives
+// as stale-ok — from a fresh ok, from an already-stale ok (a second reload
+// while the first is still in flight), and from an error that carried
+// `previous` (a reload after a failed reload begins from the same value
+// again, exactly as a never-cleared data state did). No carried value —
+// first load, or an error with nothing behind it — is plain loading. A
+// carried `null` still counts: Workforce's war-room loader resolves null
+// when no project is chosen, and that null is a value, not an absence.
+// ---------------------------------------------------------------------------
+
+test("beginRead without keepPrevious drops the value to plain loading, as slice 1 did", () => {
+  assert.deepEqual(hook.beginRead({ state: "ok", value: 42 }, false), { state: "loading" });
+  assert.deepEqual(hook.beginRead({ state: "error", reason: "x", previous: 42 }, false), { state: "loading" });
+  assert.deepEqual(hook.beginRead({ state: "loading" }, false), { state: "loading" });
+});
+
+test("beginRead with keepPrevious retains the last ok value as stale-ok", () => {
+  assert.deepEqual(
+    hook.beginRead({ state: "ok", value: 42 }, true),
+    { state: "ok", value: 42, stale: true },
+  );
+});
+
+test("beginRead with keepPrevious keeps an already-stale read stale-ok with the same value", () => {
+  assert.deepEqual(
+    hook.beginRead({ state: "ok", value: 42, stale: true }, true),
+    { state: "ok", value: 42, stale: true },
+  );
+});
+
+test("beginRead with keepPrevious begins from an error's carried previous value", () => {
+  assert.deepEqual(
+    hook.beginRead({ state: "error", reason: "boom", previous: 42 }, true),
+    { state: "ok", value: 42, stale: true },
+  );
+});
+
+test("beginRead with keepPrevious retains a carried null value, not just truthy ones", () => {
+  assert.deepEqual(
+    hook.beginRead({ state: "ok", value: null }, true),
+    { state: "ok", value: null, stale: true },
+  );
+});
+
+test("beginRead with keepPrevious and nothing carried yet is plain loading (first load)", () => {
+  assert.deepEqual(hook.beginRead({ state: "loading" }, true), { state: "loading" });
+  assert.deepEqual(
+    hook.beginRead({ state: "error", reason: "first load failed" }, true),
+    { state: "loading" },
+    "an error with no previous value has nothing to retain on the next run",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// settleRead retaining: a rejection lands with `previous` when the caller
+// supplies the read the run began from and that read carries a value; a
+// fulfilment always lands fresh (no stale marker, no previous key); and
+// cancellation still swallows a retaining error at settle time.
+// ---------------------------------------------------------------------------
+
+test("a rejected retaining load lands { state: 'error', reason, previous }", async () => {
+  const applied = [];
+  await hook.settleRead(
+    () => Promise.reject(new Error("reload failed")),
+    () => false,
+    (value) => applied.push(value),
+    undefined,
+    { previousRead: { state: "ok", value: 42, stale: true } },
+  );
+  assert.deepEqual(applied, [{ state: "error", reason: "reload failed", previous: 42 }]);
+});
+
+test("a rejected retaining load carries the previous value through an already-errored read", async () => {
+  const applied = [];
+  await hook.settleRead(
+    () => Promise.reject(new Error("second failure")),
+    () => false,
+    (value) => applied.push(value),
+    undefined,
+    { previousRead: { state: "error", reason: "first failure", previous: 42 } },
+  );
+  assert.deepEqual(applied, [{ state: "error", reason: "second failure", previous: 42 }]);
+});
+
+test("a rejected load whose previous read carries nothing lands a plain error with no previous key", async () => {
+  const applied = [];
+  await hook.settleRead(
+    () => Promise.reject(new Error("first load failed")),
+    () => false,
+    (value) => applied.push(value),
+    undefined,
+    { previousRead: { state: "loading" } },
+  );
+  assert.deepEqual(applied, [{ state: "error", reason: "first load failed" }]);
+  assert.equal("previous" in applied[0], false, "no carried value, no previous key — the plain slice-1 error shape");
+});
+
+test("a fulfilled retaining load lands fresh: no stale marker, no previous key", async () => {
+  const applied = [];
+  await hook.settleRead(
+    () => Promise.resolve(7),
+    () => false,
+    (value) => applied.push(value),
+    undefined,
+    { previousRead: { state: "ok", value: 42, stale: true } },
+  );
+  assert.deepEqual(applied, [{ state: "ok", value: 7 }]);
+  assert.equal("stale" in applied[0], false);
+});
+
+test("a retaining rejection that lands after cancellation is still swallowed", async () => {
+  const gate = deferred();
+  let cancelled = false;
+  const applied = [];
+  const running = hook.settleRead(
+    () => gate.promise,
+    () => cancelled,
+    (value) => applied.push(value),
+    undefined,
+    { previousRead: { state: "ok", value: 42 } },
+  );
+  cancelled = true;
+  gate.reject(new Error("too late"));
+  await running;
+  assert.deepEqual(applied, [], "retain does not resurrect a superseded run's failure either");
+});
+
+test("the retaining lifecycle: reload keeps the value stale, failure keeps it as previous, the next reload begins from it, success lands fresh", async () => {
+  // Compose the pure pieces exactly as the hook wires them.
+  let read = hook.beginRead({ state: "ok", value: "old" }, true);
+  assert.deepEqual(read, { state: "ok", value: "old", stale: true });
+
+  const failed = [];
+  await hook.settleRead(
+    () => Promise.reject(new Error("reload failed")),
+    () => false,
+    (value) => failed.push(value),
+    undefined,
+    { previousRead: read },
+  );
+  read = failed[0];
+  assert.deepEqual(read, { state: "error", reason: "reload failed", previous: "old" });
+
+  read = hook.beginRead(read, true);
+  assert.deepEqual(read, { state: "ok", value: "old", stale: true }, "a reload after the failed reload shows the same retained value");
+
+  const landed = [];
+  await hook.settleRead(
+    () => Promise.resolve("new"),
+    () => false,
+    (value) => landed.push(value),
+    undefined,
+    { previousRead: read },
+  );
+  assert.deepEqual(landed, [{ state: "ok", value: "new" }]);
+});
+
+// ---------------------------------------------------------------------------
 // The wiring the hook owns, pinned on source: the per-effect `let cancelled`
 // boilerplate these sites carried (guarded `.then`/`.catch`, cleanup flip,
 // loading reset on dependency change) lives in exactly one place now.
@@ -192,7 +363,23 @@ test("the hook owns the cancelled-flag cleanup and the loading reset", () => {
   assert.match(
     hookSource,
     /prev\.state === "loading" \? prev : \{ state: "loading" \}/,
-    "a dependency change resets to loading without a redundant mount render",
+    "a dependency change resets to loading without a redundant mount render (inside beginRead, slice 3)",
+  );
+  assert.match(
+    hookSource,
+    /setRead\(\(prev\) => beginRead\(prev, keepPrevious\)\)/,
+    "each run begins through beginRead so the retaining transition lives in exactly one pure place",
+  );
+});
+
+test("the hook offers keepPrevious as an opt-in and threads the begun-from read into settleRead", () => {
+  assert.match(hookSource, /keepPrevious\?: boolean;/, "retain is an option on the existing hook, not a sibling hook");
+  assert.match(hookSource, /\{ state: "ok"; value: T; stale\?: true \}/, "a stale ok is distinguishable from a fresh one");
+  assert.match(hookSource, /\{ state: "error"; reason: string; previous\?: T \}/, "an error can carry the retained value");
+  assert.match(
+    hookSource,
+    /keepPrevious \? \{ previousRead: read \} : undefined/,
+    "only retaining runs supply a previous read for the error arm to carry",
   );
 });
 
@@ -321,4 +508,75 @@ test("MessagesSection delegates its room mention preview, preserving the clear-f
     slice,
     /const serverPreviewError =\s*\n?\s*previewEnabled && serverPreview\.state === "error" \? serverPreview\.reason : null;/,
   );
+});
+
+// ---------------------------------------------------------------------------
+// Slice 3 proof sites — the two retaining shapes from the inventory that
+// fit the `keepPrevious` lifecycle exactly (value never cleared, neither
+// on reload nor on error). WorkforceSection's local `useAsync` is now a
+// derivation shim over the shared hook, so all sixteen read sites keep
+// their `{ data, loading, error, reload }` names and their loaders
+// verbatim. OverviewSection's snapshot read delegates directly, keeping
+// `snapshot` / `loading` / `loadError` as derivations.
+// ---------------------------------------------------------------------------
+
+test("WorkforceSection's local useAsync is now a keepPrevious derivation shim over the shared hook", () => {
+  const source = read("components/sections/WorkforceSection.tsx");
+  const shim = source.slice(
+    source.indexOf("function useAsync"),
+    source.indexOf("function InboxTab"),
+  );
+  assert.ok(shim.length > 0, "the useAsync shim slice must be found");
+  assert.match(source, /from "@\/lib\/use-async-read"/, "WorkforceSection must import the shared hook");
+  assert.match(shim, /useAsyncRead<T>\(\{ load: fn, deps, keepPrevious: true \}\)/, "every Workforce read retains its previous value");
+  // The hand-rolled triple (three useStates, the `live` flag, the nonce
+  // effect) is deleted; only derivations remain, each matching the old
+  // field's lifecycle: data survives reload AND error, loading is true
+  // while a stale value is shown, error is the settled failure only.
+  assert.doesNotMatch(shim, /let live/, "the hand-rolled live flag is deleted");
+  assert.doesNotMatch(shim, /setData|setLoading|setError/, "the separate data/loading/error states are deleted");
+  assert.match(
+    shim,
+    /data: read\.state === "ok" \? read\.value : read\.state === "error" \? read\.previous \?\? null : null,/,
+    "data is the fresh/stale value, and the error's carried previous value after a failed reload",
+  );
+  assert.match(
+    shim,
+    /loading: read\.state === "loading" \|\| \(read\.state === "ok" && read\.stale === true\),/,
+    "loading covers both plain loading and a stale retained value",
+  );
+  assert.match(shim, /error: read\.state === "error" \? read\.reason : null,/);
+  // Legacy triple preserved at the consumers: the gated tabs still key
+  // off `.loading` first, reloads still go through `.reload()`, and the
+  // ungated readers (war-room sub-panels, the benchmark baseline) still
+  // read `.data` — now fed by the retained value.
+  assert.match(source, /inbox\.loading \?/);
+  assert.match(source, /inbox\.reload/);
+  assert.match(source, /warRoom\.reload\(\)/);
+  assert.match(source, /const baseline = metaLineage\.data\?\.active_scorecard\?\.composite_score;/);
+  assert.match(source, /selfConfig\.data\?\./);
+});
+
+test("OverviewSection delegates its snapshot read with keepPrevious, preserving snapshot/loading/loadError", () => {
+  const source = read("components/sections/OverviewSection.tsx");
+  const slice = source.slice(source.indexOf("export function OverviewSection"));
+  assert.ok(slice.length > 0, "the OverviewSection slice must be found");
+  assert.match(source, /from "@\/lib\/use-async-read"/, "OverviewSection must import the shared hook");
+  assert.match(slice, /useAsyncRead<OverviewSnapshot>/, "the snapshot read goes through the hook");
+  assert.match(slice, /load: fetchOverview,/);
+  assert.match(slice, /keepPrevious: true,/);
+  assert.doesNotMatch(slice, /setSnapshot|setLoadError|setLoading/, "the separate snapshot/loading/error states are deleted");
+  assert.doesNotMatch(source, /errMsg/, "the read's reason conversion is the hook's default now");
+  // Legacy names preserved as derivations, so the render below is
+  // untouched: the snapshot survives a reload and a failed reload (the
+  // card badges keep showing the last measured counts under the banner),
+  // while `loading` still drives the "reading live state…" text/grid.
+  assert.match(slice, /snapshotRead\.state === "ok"/);
+  assert.match(slice, /snapshotRead\.state === "error"/);
+  assert.match(slice, /snapshotRead\.previous \?\? null/);
+  assert.match(slice, /const loadError = snapshotRead\.state === "error" \? snapshotRead\.reason : null;/);
+  assert.match(slice, /snapshotRead\.state === "loading" \|\|/);
+  assert.match(slice, /onClick=\{reload\}/, "Refresh re-runs through the hook's reload");
+  assert.match(slice, /onRetry=\{reload\}/, "the error banner's retry re-runs through the hook's reload");
+  assert.match(slice, /loading \? "reading live state…"/, "the reading text still keys off the derived loading");
 });

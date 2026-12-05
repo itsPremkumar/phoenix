@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Section, StatCard, Badge, Btn, ErrorBox } from "@/components/ui";
 import { fetchOverview, type OverviewSnapshot, type OverviewDomainId } from "@/lib/overview";
+import { useAsyncRead } from "@/lib/use-async-read";
 
 import type { WorkspaceView } from "@/components/NavTabs";
-import { errMsg } from "@/lib/http";
 import {
   MessageSquare,
   Bot,
@@ -85,31 +85,26 @@ const GROUPS = ["Talk & agents", "Projects & work", "Knowledge", "Platform"];
 
 
 export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void }) {
-  const [snapshot, setSnapshot] = useState<OverviewSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // The snapshot is retained through a reload and through a failed reload
+  // (the card badges keep showing the last measured counts under the
+  // error banner), while `loading` still drives the "reading live state…"
+  // text and grid placeholder — the derivations below keep both the
+  // legacy names and that lifecycle.
+  const { read: snapshotRead, reload } = useAsyncRead<OverviewSnapshot>({
+    load: fetchOverview,
+    keepPrevious: true,
+  });
+  const snapshot =
+    snapshotRead.state === "ok"
+      ? snapshotRead.value
+      : snapshotRead.state === "error"
+        ? snapshotRead.previous ?? null
+        : null;
+  const loading =
+    snapshotRead.state === "loading" ||
+    (snapshotRead.state === "ok" && snapshotRead.stale === true);
+  const loadError = snapshotRead.state === "error" ? snapshotRead.reason : null;
   const [query, setQuery] = useState("");
-
-  const load = async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const snap = await fetchOverview();
-      setSnapshot(snap);
-      // If everything failed, offer the labeled sample preview automatically —
-      // but never silently: the banner names it as sample data.
-    } catch (e) {
-      setLoadError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const byDomain = useMemo(() => {
     const map = new Map<OverviewDomainId, { count: number | null; error: string | null; configuredOff: boolean; detail: string | null; preview: string[] }>();
@@ -143,13 +138,13 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         <>
           {snapshot ? <Badge tone={failedNames.length === 0 ? "green" : "amber"}>{failedNames.length === 0 ? "all live" : `${failedNames.length} unanswered`}</Badge> : null}
 
-          <Btn variant="ghost" onClick={load} title="Re-read every subsystem">
+          <Btn variant="ghost" onClick={reload} title="Re-read every subsystem">
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
         </>
       }
     >
-     {loadError && <ErrorBox message={loadError} onRetry={load} />}
+     {loadError && <ErrorBox message={loadError} onRetry={reload} />}
       {failedNames.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-muted-foreground">
           {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did not answer: {failedNames.join(", ")}. Those cards show the

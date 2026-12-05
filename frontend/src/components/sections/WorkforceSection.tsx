@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { useAsyncRead } from "@/lib/use-async-read";
 import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
 import { absoluteStamp, relTime } from "@/lib/time";
 import { listProjects } from "@/lib/projects";
@@ -63,23 +64,25 @@ function Panel(props: { title: string; hint?: string; actions?: React.ReactNode;
   );
 }
 
+/**
+ * Workforce's legacy `{ data, loading, error, reload }` triple, derived
+ * from the shared retaining read. The derivations preserve the old local
+ * hook's lifecycle exactly: `data` is never cleared — it is the stale
+ * value while a reload is in flight and the error's carried previous
+ * value after a failed reload — `loading` is true in both of those
+ * in-flight states, and `error` clears as soon as a re-run begins. The
+ * gated tabs key off `loading` first and see no change; the war-room
+ * sub-panels and the benchmark baseline read `.data` ungated and keep
+ * seeing the retained value, as they did when this hook owned the state.
+ */
 function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | null; loading: boolean; error: string | null; reload: () => void } {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setError(null);
-    fn().then(
-      (d) => { if (live) { setData(d); setLoading(false); } },
-      (e) => { if (live) { setError(errMsg(e)); setLoading(false); } },
-    );
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce]);
-  return { data, loading, error, reload: () => setNonce((n) => n + 1) };
+  const { read, reload } = useAsyncRead<T>({ load: fn, deps, keepPrevious: true });
+  return {
+    data: read.state === "ok" ? read.value : read.state === "error" ? read.previous ?? null : null,
+    loading: read.state === "loading" || (read.state === "ok" && read.stale === true),
+    error: read.state === "error" ? read.reason : null,
+    reload,
+  };
 }
 
 function InboxTab(props: { bots: WorkforceBot[] }) {

@@ -26,10 +26,30 @@ import { errMsg } from "./http";
  *   dropped rather than shown under the new parameters: showing project A's
  *   rooms while project B's read is in flight would present them as B's.
  *   (Panels copy this today — `setState("loading")`, `setView(loadingState())`,
- *   clearing the preview before re-reading.) Sites that instead *retain* the
- *   old data under a separate `loading` boolean (WorkforceSection's local
- *   `useAsync`) are a different shape and do not migrate onto this hook
- *   until that shape is shared deliberately.
+ *   clearing the preview before re-reading.)
+ * - **`keepPrevious: true` retains the last ok value instead.** A re-run
+ *   (dependency change or `reload()`) begins from
+ *   `{ state: "ok", value: <previous>, stale: true }` rather than plain
+ *   loading, and a failed re-run lands in
+ *   `{ state: "error", reason, previous: <previous> }`: the value survives
+ *   the error, and the next re-run begins from it as stale again. That is
+ *   the exact lifecycle the retaining sites already had under a separate
+ *   `loading` boolean — WorkforceSection's local `useAsync` never cleared
+ *   its data (its war-room sub-panels read `.data` with no loading gate,
+ *   and its benchmark handler reads the retained scorecard), and
+ *   OverviewSection kept its snapshot under the error banner and the card
+ *   badges. Consumers that gate on a derived loading see no change;
+ *   consumers that read the value ungated see the previous one, marked
+ *   stale. Retaining across a dependency change is the caller's call: the
+ *   retained value was read under the previous parameters, so a consumer
+ *   that must not show it under new parameters gates on stale/loading, as
+ *   Workforce's tabs do. First load — and a reload after an error that had
+ *   no previous value — has nothing to retain and is plain loading.
+ *   Sites that retained during a flight but cleared their data when a read
+ *   failed (ContextWindowsPanel, RunUsagePanel) are NOT this shape: their
+ *   next reload starts empty, which retaining through the error would
+ *   resurrect. `enabled: false` runs no begin transition either, so a
+ *   retaining read keeps its last settled (or stale) value untouched.
  * - **The error reason is `errMsg`'s wording** unless the caller passes
  *   `toReason` — some sites converted with a bare
  *   `instanceof Error ? message : String(err)` ternary, and preserving that
@@ -62,14 +82,15 @@ import { errMsg } from "./http";
  * `deps` is the caller's contract, exactly like an effect dependency list:
  * list every value `load` reads. The loader closure itself is captured when
  * a run starts, so an inline `( ) => fetchThing(id)` is fine as long as `id`
- * is in `deps`. `reload` re-runs the current load (and resets to loading);
- * it replaces the `refreshKey` nonce state several sections carried solely
- * to re-trigger their effects.
+ * is in `deps`. `reload` re-runs the current load (resetting to loading, or
+ * to the retained value as stale under `keepPrevious`); it replaces the
+ * `refreshKey` nonce state several sections carried solely to re-trigger
+ * their effects.
  */
 export type AsyncRead<T> =
   | { state: "loading" }
-  | { state: "ok"; value: T }
-  | { state: "error"; reason: string };
+  | { state: "ok"; value: T; stale?: true }
+  | { state: "error"; reason: string; previous?: T };
 
 export interface UseAsyncReadOptions<T> {
   /** The read itself: one settled value, or a rejection for the error arm. */
@@ -86,12 +107,45 @@ export interface UseAsyncReadOptions<T> {
   enabled?: boolean;
   /** Rejection -> reason text. Defaults to `errMsg`. */
   toReason?: (error: unknown) => string;
+  /**
+   * Retain the last ok value while a re-run is in flight, and carry it on
+   * the error a failed re-run lands in, instead of resetting to plain
+   * loading (see `beginRead`). Default false drops the previous value.
+   */
+  keepPrevious?: boolean;
 }
 
 export interface AsyncReadHandle<T> {
   read: AsyncRead<T>;
-  /** Re-run the current load, resetting to loading first. */
+  /** Re-run the current load (to loading, or to the retained value as stale). */
   reload: () => void;
+}
+
+/** The value a read carries forward, if any: an ok value, or an error's previous. */
+function carriedValue<T>(read: AsyncRead<T>): { has: true; value: T } | { has: false } {
+  if (read.state === "ok") return { has: true, value: read.value };
+  if (read.state === "error" && read.previous !== undefined) return { has: true, value: read.previous };
+  return { has: false };
+}
+
+/**
+ * The read a new run begins from, given the read it supersedes. Without
+ * retaining: plain loading (the previous value is dropped). With
+ * `keepPrevious`: the carried value as stale-ok — an already-stale read
+ * stays itself, an error's carried previous becomes the stale value — or
+ * plain loading when nothing is carried yet (first load). Pure, so the
+ * retain transition is driven directly in tests, as `settleRead` is.
+ */
+export function beginRead<T>(prev: AsyncRead<T>, keepPrevious: boolean): AsyncRead<T> {
+  if (keepPrevious) {
+    const carried = carriedValue(prev);
+    if (carried.has) {
+      return prev.state === "ok" && prev.stale === true
+        ? prev
+        : { state: "ok", value: carried.value, stale: true };
+    }
+  }
+  return prev.state === "loading" ? prev : { state: "loading" };
 }
 
 /**
@@ -100,23 +154,35 @@ export interface AsyncReadHandle<T> {
  * copy wrote by hand, factored out so the settle-time check exists once.
  * A synchronous throw from the loader lands as an error read rather than
  * escaping the effect.
+ *
+ * `options.previousRead` is the read in effect when this run began (the
+ * hook supplies it only for retaining runs). When it carries a value, a
+ * rejection lands as `{ state: "error", reason, previous }` so the value
+ * stays available through the failure; a fulfilment always lands fresh,
+ * with no stale marker and no previous key.
  */
 export async function settleRead<T>(
   load: () => Promise<T>,
   isCancelled: () => boolean,
   apply: (read: AsyncRead<T>) => void,
   toReason: (error: unknown) => string = errMsg,
+  options?: { previousRead?: AsyncRead<T> },
 ): Promise<void> {
   try {
     const value = await load();
     if (!isCancelled()) apply({ state: "ok", value });
   } catch (error) {
-    if (!isCancelled()) apply({ state: "error", reason: toReason(error) });
+    if (!isCancelled()) {
+      const reason = toReason(error);
+      const carried: { has: true; value: T } | { has: false } =
+        options?.previousRead !== undefined ? carriedValue(options.previousRead) : { has: false };
+      apply(carried.has ? { state: "error", reason, previous: carried.value } : { state: "error", reason });
+    }
   }
 }
 
 export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandle<T> {
-  const { load, deps = [], enabled = true, toReason } = options;
+  const { load, deps = [], enabled = true, toReason, keepPrevious = false } = options;
   const [read, setRead] = useState<AsyncRead<T>>({ state: "loading" });
   const [nonce, setNonce] = useState(0);
 
@@ -125,15 +191,17 @@ export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandl
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    // Reset to loading for the new parameters — but keep the mount render
-    // free of a redundant setState when the read is already loading.
-    setRead((prev) => (prev.state === "loading" ? prev : { state: "loading" }));
-    void settleRead(load, () => cancelled, setRead, toReason);
+    // Begin the new run — plain loading, or the retained value as stale —
+    // but keep the mount render free of a redundant setState when the
+    // read is already the one the run begins from.
+    setRead((prev) => beginRead(prev, keepPrevious));
+    void settleRead(load, () => cancelled, setRead, toReason, keepPrevious ? { previousRead: read } : undefined);
     return () => {
       cancelled = true;
     };
-    // `load`/`toReason` are captured when a run starts; `deps` is the
-    // caller's list of the values they read (see the header).
+    // `load`/`toReason`/`keepPrevious` and the read in effect when a run
+    // starts are captured then; `deps` is the caller's list of the values
+    // they read (see the header).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce, enabled]);
 
