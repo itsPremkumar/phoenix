@@ -177,6 +177,12 @@ Highest-priority frontend items:
   data through separate clients and components.
 - **Async state re-implemented per section:** ~70 `load` definitions, 55 cancellation flags,
   and 35 polling intervals with no shared data hook.
+  Status 2026-12-06: shared `useAsyncRead` hook landed (`9fb350a3`, slice 2 `3c863719`,
+  retain-previous variant `f4db5e1e`) covering mount/param reads and retain-on-refetch reads.
+  Polling fully inventoried (35 `setInterval` sites): NO exact-semantics cluster ≥2 sites
+  survives pinning gate × visibility × quiet-target × overlap policy × error channel — a
+  polling hook is deferred pending per-cluster design (overlap policy must be an explicit
+  per-site choice; three distinct quiet targets exist). Clock tickers (8) excluded as non-data.
 - **Dead react-query layer:** `lib/queries/memory.ts` has zero importers while the provider remains mounted.
 - **Test-loader duplication:** 133 of 204 test files re-implement the transpiler loader instead of
   using shared `tests/support/test-modules.mjs`. Batches 1–5 migrated 25 files to `moduleUrl()`
