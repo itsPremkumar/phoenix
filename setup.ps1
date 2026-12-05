@@ -75,6 +75,9 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $RepoRoot 'powershell/shared/Phoenix.Console.ps1')
 . (Join-Path $RepoRoot 'powershell/shared/Phoenix.Build.ps1')
 . (Join-Path $RepoRoot 'powershell/shared/Phoenix.Process.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Toml.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.DotEnv.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Frontend.ps1')
 Set-Location $RepoRoot
 
 # Restore the standard executable/script suffixes for this setup process. Some
@@ -117,114 +120,10 @@ function Require-Tool($name, $hint) {
     }
 }
 
-# ---------------------------------------------------------------------------
-# Small helpers for reading the two configuration files this script touches.
-# ---------------------------------------------------------------------------
-
-# Reads one scalar out of a TOML table. Deliberately small: it understands
-# exactly the shapes setup.ps1 needs and never guesses.
-function Get-TomlString {
-    param([string]$Path, [string]$Section, [string]$Key, [string]$Default = '')
-    if (-not (Test-Path -LiteralPath $Path)) { return $Default }
-    $inSection = $false
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $trimmed = $line.Trim()
-        if ($trimmed -match '^\[.+\]$') {
-            $inSection = ($trimmed -eq "[$Section]")
-            continue
-        }
-        if (-not $inSection) { continue }
-        if ($trimmed -match "^$([regex]::Escape($Key))\s*=\s*(.+)$") {
-            return $Matches[1].Trim().Trim('"').Trim("'")
-        }
-    }
-    return $Default
-}
-
-# Reads a single-line array of strings out of a TOML table.
-function Get-TomlStringArray {
-    param([string]$Path, [string]$Section, [string]$Key)
-    $result = @()
-    if (-not (Test-Path -LiteralPath $Path)) { return $result }
-    $inSection = $false
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $trimmed = $line.Trim()
-        if ($trimmed -match '^\[.+\]$') {
-            $inSection = ($trimmed -eq "[$Section]")
-            continue
-        }
-        if (-not $inSection) { continue }
-        if ($trimmed -match "^$([regex]::Escape($Key))\s*=\s*\[(.*)\]\s*$") {
-            $inner = $Matches[1]
-            foreach ($item in ($inner -split ',')) {
-                $clean = $item.Trim().Trim('"').Trim("'")
-                if ($clean) { $result += $clean }
-            }
-        }
-    }
-    return $result
-}
-
-# Reads one value out of a .env file. The process environment wins, exactly
-# like Phoenix's own dotenv loader does.
-# Expand ${VAR} placeholders (the form used by Phoenix secret references).
-# Unset variables are left as-is so the caller reports a clear path error.
-function Expand-PhoenixVariables {
-    param([string]$Value)
-    if (-not $Value) { return $Value }
-    return [regex]::Replace($Value, '\$\{([^}]+)\}', {
-        param($match)
-        $name = $match.Groups[1].Value
-        $found = [Environment]::GetEnvironmentVariable($name)
-        if ($null -eq $found) { $match.Value } else { $found }
-    })
-}
-
-function Get-DotEnvValue {
-    param([string]$Name, [string]$Path)
-    $fromProcess = [Environment]::GetEnvironmentVariable($Name)
-    if ($fromProcess) { return $fromProcess }
-    if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $trimmed = $line.Trim()
-        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-        if ($trimmed -notmatch "^$([regex]::Escape($Name))\s*=\s*(.*)$") { continue }
-        $value = $Matches[1].Trim()
-        if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
-            $value = $value.Substring(1, $value.Length - 2)
-        }
-        elseif ($value.Length -ge 2 -and $value.StartsWith("'") -and $value.EndsWith("'")) {
-            $value = $value.Substring(1, $value.Length - 2)
-        }
-        return $value
-    }
-    return ''
-}
-
-# Writes one value into a .env file, replacing the key when it is already
-# there and appending it otherwise.
-#
-# The file is written as UTF-8 without a byte order mark on purpose. Windows
-# PowerShell 5.1's `Set-Content -Encoding utf8` adds a BOM, and Phoenix's .env
-# parser does not strip one: the first key in the file would silently become
-# an unknown name and its value would be lost.
-function Set-DotEnvValue {
-    param([string]$Name, [string]$Value, [string]$Path)
-    $lines = @()
-    if (Test-Path -LiteralPath $Path) { $lines = @(Get-Content -LiteralPath $Path) }
-    $replaced = $false
-    $updated = foreach ($line in $lines) {
-        if ($line -match "^\s*$([regex]::Escape($Name))\s*=") {
-            $replaced = $true
-            "$Name=$Value"
-        }
-        else { $line }
-    }
-    if (-not $replaced) { $updated = @($updated) + "$Name=$Value" }
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    $absolute = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $RepoRoot $Path }
-    [System.IO.File]::WriteAllLines($absolute, [string[]]$updated, $utf8NoBom)
-}
+# Get-TomlString/Get-TomlStringArray come from
+# powershell/shared/Phoenix.Toml.ps1 (dot-sourced above), and
+# Get-DotEnvValue/Set-DotEnvValue/Expand-PhoenixVariables come from
+# powershell/shared/Phoenix.DotEnv.ps1 (dot-sourced above).
 
 function New-SecurePassword {
     $bytes = New-Object byte[] 32
@@ -587,18 +486,7 @@ if (-not $SkipSurrealDB) {
 # ---------------------------------------------------------------------------
 if (-not $SkipFrontend -and -not $NoBuild) {
     Write-Step "Installing and building frontend (frontend/dist)"
-    Push-Location 'frontend'
-    try {
-        bun install --frozen-lockfile
-        if ($LASTEXITCODE -ne 0) {
-            throw "Bun lockfile did not match; run bun install and review the bun.lock change."
-        }
-        bun run build
-        if ($LASTEXITCODE -ne 0) { throw "bun build failed with exit code $LASTEXITCODE" }
-    }
-    finally {
-        Pop-Location
-    }
+    Invoke-PhoenixFrontendBuild
     Write-Ok "frontend/dist is up to date"
 }
 

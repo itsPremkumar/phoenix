@@ -11,6 +11,7 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path $PSScriptRoot
 . (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Frontend.ps1')
 Set-Location $repoRoot
 
 Write-Host "=== Packaging Phoenix Windows Desktop App ===" -ForegroundColor Cyan
@@ -58,13 +59,7 @@ if (Get-Command sccache -ErrorAction SilentlyContinue) {
 }
 
 Write-Host "`n1. Building frontend (frontend/dist)..." -ForegroundColor Yellow
-Push-Location frontend
-try {
-    bun install --frozen-lockfile
-    if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
-    bun run build
-    if ($LASTEXITCODE -ne 0) { throw "bun build failed" }
-} finally { Pop-Location }
+Invoke-PhoenixFrontendBuild -LockfileMismatchMessage "bun install failed" -BuildFailedMessage "bun build failed"
 
 Write-Host "`n2. Building Phoenix backend (remote SurrealDB client)..." -ForegroundColor Yellow
 $backendBuildLog = Join-Path $tmpDir "phoenix-backend-release-build.log"
