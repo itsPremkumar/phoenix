@@ -1,17 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/subagent-capacity.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-}).outputText;
-const moduleUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-const { concurrencyOptionsForTotal, concurrencyForTotal } = await import(moduleUrl);
+const { concurrencyOptionsForTotal, concurrencyForTotal } = await import(moduleUrl("subagent-capacity"));
 
 test("concurrency options never exceed the selected total delegation cap", () => {
   for (const total of [3, 6, 10, 15, 20, 30, 50]) {

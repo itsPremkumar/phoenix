@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/sse-reducer.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const { createSseState, reduceSse, streamMessages, createSseDecoder, runIdFromLocation } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
+const { createSseState, reduceSse, streamMessages, createSseDecoder, runIdFromLocation } = await import(moduleUrl("sse-reducer"));
 const delta = (id, content, messageId = "answer") => ({ event: "messages", id, data: [{ type: "AIMessageChunk", id: messageId, content }, {}] });
 const snapshot = (id, content) => ({ event: "values", id, data: { messages: [{ type: "ai", id: "answer", content }] } });
 const reduce = (frames, state = createSseState("run-1")) => frames.reduce(reduceSse, state);

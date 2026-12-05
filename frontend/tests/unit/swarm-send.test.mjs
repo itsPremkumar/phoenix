@@ -6,15 +6,10 @@
 // future edit cannot quietly double-spend a prompt.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/swarm-send.ts", import.meta.url), "utf8");
-const js = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(js)}`);
+const mod = await import(moduleUrl("swarm-send"));
 
 const baseInput = {
   swarmModeEnabled: false,

@@ -9,15 +9,10 @@
 //      all resolve to one instant, so a bot DM and a thread message from the
 //      same second never render an hour apart.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/time.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const clock = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const clock = await import(moduleUrl("time"));
 const { parseTime, hasTime, relTime, clockTime, dayLabel, absoluteStamp, isRecent } = clock;
 
 const ISO = "2026-09-27T14:32:05.000Z";
