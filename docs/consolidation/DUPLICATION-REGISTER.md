@@ -110,6 +110,39 @@ behavior in one subsystem; **L** = documentation/tooling noise only.
 | DUP-38 | Two service homes (system + per-user) historically ran two supervisors | `C:\ProgramData\phoenix\service` and `%APPDATA%\phoenix\service` | surface | H | One registration (`com.phoenix.agent` SYSTEM task) | resolved for running processes; tray/install guards now prevent a second spawn |
 | DUP-39 | Duplicate gate steps in CI workflows | `hardcode-check.yml`, `production-verification.yml`, `release.yml` | logic | L | Shared steps / unified commands (model-config already unified) | audit |
 
+Build/config audit completed 2026-12-05 (`docs/consolidation/audits/build-config-duplication.md`):
+39 findings classified as 23 true duplicates, 4 platform variants, 6 generated files, and
+6 false positives. Highest-priority build/config items now tracked here:
+
+- **Target-dir resolution (T8, high):** `scripts/package-production.mjs:150` hardcodes
+  `target/<profile>/phoenix[.exe]` while its caller sets `CARGO_TARGET_DIR`; five more
+  scripts hardcode `target/debug/phoenix.exe`. Fix packaging to honor the configured target dir.
+- **Version pins (T3/T23, high):** Bun is pinned twice in `frontend/package.json`, and
+  `production-verification.yml:176` hardcodes a Rust toolchain instead of reading
+  `config/versions.json`. Single-source pins and gate every copy.
+- **Endpoints (T2, high):** fallback host/port literals exist in Rust, TypeScript, Tauri,
+  PowerShell and shell; Tauri's `runtime_host()` ignores `config/endpoints.json` host.
+  Canonical source is `config/endpoints.json` plus generated env consumption.
+- **SurrealDB resolution (T9, high):** four resolver variants; `backup-db.ps1` selects the
+  newest version directory instead of the pinned version. Use one probing resolver.
+- **TOML parsing (T1, high):** five implementations (strict JS parser, JS line parser,
+  JS block scanner, PowerShell single-line helpers, Rust `toml` crate) accept different subsets.
+  Canonical JS parser is `generate-model-config.mjs:parseToml`; Rust uses the `toml` crate.
+- **Empty crate (T21):** `phoenix-python` has a 0-byte `lib.rs`, ten declared deps, and one
+  unused dependency edge from `phoenix-tools`. Remove only with the listed baseline updates.
+- **Hand-maintained catalog mirror (G2, high):** `models_generated.rs` (4,562 lines) mirrors the
+  generated 6 MB catalog with no generator/check gate. Retire after transport rewiring.
+- **Defaults triple-sourced (T17):** Rust literals, `config/defaults/*.toml`, and explicit
+  `phoenix.toml` values repeat the same defaults. Generate one side from the other or drop
+  default-valued keys from the example/live config.
+- **Cargo membership (T19/T22):** members, default-members, workspace deps and path deps define
+  overlapping crate sets; three zero-dependent crates are missing from the unwired allowlist.
+  Complete the manifest from the dependency graph; decide wire-or-exclude per crate.
+
+Safest first deletions from the audit: byte-identical duplicate `deploy/Dockerfile` (keep
+`.production`), stale `PATHS.canonical*` entries, consumerless `.cargo-env.sh`, and orphan
+generator scripts — each as its own gated change, not a bulk delete.
+
 ## I. Logging and observability duplication
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
