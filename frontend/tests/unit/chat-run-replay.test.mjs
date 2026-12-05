@@ -15,17 +15,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const capture = JSON.parse(
   readFileSync(new URL("../fixtures/chat-run-capture.json", import.meta.url), "utf8"),
 );
 
-const source = readFileSync(new URL("../../src/lib/sse-reducer.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const reducer = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const reducer = await import(moduleUrl("sse-reducer"));
 const { createSseState, createSseDecoder, reduceSse, streamMessages, runIdFromLocation, isNestedSubgraphFrame } = reducer;
 
 /** Replay exactly as ChatView does: seed the run id from Content-Location. */

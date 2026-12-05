@@ -4,21 +4,12 @@
 // retry, no rewritten error sentences. Every new behaviour is opt-in so the
 // existing apiFetch/http.ts/api.ts call sites keep running unchanged.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-async function loadTs(relativePath) {
-  const source = readFileSync(new URL(relativePath, import.meta.url), "utf8");
-  const code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-  return import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
-}
-
-const apiClient = await loadTs("../../src/lib/api-client.ts");
-const clock = await loadTs("../../src/lib/time.ts");
-const envelope = await loadTs("../../src/lib/api-envelope.ts");
+const apiClient = await import(moduleUrl("api-client"));
+const clock = await import(moduleUrl("time"));
+const envelope = await import(moduleUrl("api-envelope"));
 const { createApiClient, ApiClientError, configuredFetchWithTimeout } = apiClient;
 
 // Local mock only — no other fixture is rewritten.

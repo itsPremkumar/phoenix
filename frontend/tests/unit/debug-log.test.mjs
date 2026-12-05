@@ -2,15 +2,10 @@
 // the latest preserved, subscribers see entries until they unsubscribe, and
 // Error/object payloads are stringified without prompt or secret content.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/debug-log.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const mod = await import(moduleUrl("debug-log"));
 const { debugLog, createDebugLog, installDebugLog, DEBUG_LOG_CAPACITY } = mod;
 
 const PROMPT_CANARY = "PROMPT-CANARY-DO-NOT-LOG";

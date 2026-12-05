@@ -8,20 +8,10 @@
 //   - a diff is only counted from real +/- lines, never invented;
 //   - an absent argument, output or text renders nothing, never 0.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/agent-ui.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-}).outputText;
-const agentUi = await import(
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
-);
+const agentUi = await import(moduleUrl("agent-ui"));
 const {
   classifyTool,
   isTerminalTool,
