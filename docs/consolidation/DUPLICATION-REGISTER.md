@@ -230,6 +230,19 @@ generator scripts — each as its own gated change, not a bulk delete.
 | DUP-40 | Same warning repeated per load/call (pointer repair; embedder fallback) | `model_authority` repair warnings; `memory_types::embedder` fallback per construction | logic | M | Resolve/cache once; state the configured local embedder once | active — R1.7 + embedder message fix queued |
 | DUP-41 | SurrealDB server output discarded | Store task used `start /B` with no redirection | surface | M | `surrealdb.out.log` / `surrealdb.err.log` in the logs dir | active — fix in the store-script generator, then re-register |
 
+## J. Production-readiness gaps (from live bug hunt + audits, 2026-12-05)
+
+| ID | Gap | Evidence | Risk | Fix gate |
+|---|---|---|---|---|
+| DUP-42 | SurrealDB store is unsupervised: `StoreServer::from_config` returns `None` unless `[service.store] enabled=true` (absent in live `phoenix.toml`, field defaults false), so the watchdog's `ensure_running` call never fires; when the store task dies the service loops forever on DB retries | `crates/hosts/phoenix-cli/src/server/store.rs:37`, `service.rs:1109`, `phoenix-config/src/lib.rs:831`; live evidence in `docs/consolidation/bug-hunt-2026-12-05.md` P0-1 (service recovered only after manual `schtasks /Run com.phoenix.store`) | H | Default-enabled managed store for loopback endpoints with program/path defaults that resolve to the existing data dir; test: killing surreal-db recovers via watchdog without manual task run. Also converge launchers (P0-2: ProgramData launcher points at missing repo `phoenix.surrealdb`; registered task runs the Roaming launcher against the real `surreal-data`) |
+| DUP-43 | `com.phoenix.agent` task has a 72-hour execution limit, no restart-on-failure, and no start-when-available; the watchdog task is disabled | Production-readiness audit PR-01 (`docs/consolidation/audits/production-readiness-audit.md`); task XML created by bare `schtasks /Create` in `phoenix-supervisor/src/service.rs` | H | Register tasks with `ExecutionTimeLimit=PT0S` (unlimited) equivalents via XML settings, restart-on-failure, start-when-available; verify with `schtasks /query /xml` |
+| DUP-44 | No verified logical backup exists; restore cannot activate on the remote `ws://` endpoint | Production-readiness audit PR-02; `backups/` holds raw SurrealKV copies only | H | Scheduled logical backup via `phoenix backup` + restore rehearsal into an isolated namespace; document the remote-endpoint restore path |
+
+Related audits (committed 2026-12-05): `docs/consolidation/bug-hunt-2026-12-05.md`,
+`docs/consolidation/audits/production-readiness-audit.md` (18 findings PR-01…PR-18, all six areas `gap`),
+`docs/consolidation/audits/docs-accuracy-audit.md` (22 stale claims S-01…S-22, 28 verified-correct),
+`docs/consolidation/audits/hardcoding-audit.md` (45 production findings: 14 legit, 19 duplicate-of-canonical, 12 should-be-config).
+
 ## Already removed (do not re-add)
 
 | Item | Evidence |
