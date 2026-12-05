@@ -124,7 +124,7 @@ test("build configuration, frontend locks, and bundled prompt edits invalidate e
   for (const [path, text] of [
     [".cargo/config.toml", "[profile.test]\ndebug = 0\n"],
     ["rust-toolchain.toml", "[toolchain]\nchannel = 'stable'\n"],
-    ["frontend/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
+    ["frontend/bun.lock", "{\"lockfileVersion\":1}\n"],
     ["crates/experimental/phoenix-brain-agent/docs/prompt.md", "Changed bundled context\n"],
   ]) {
     data.put(path, text);

@@ -44,11 +44,11 @@ pub fn detect(root: &Path, allowlist: &[String]) -> Option<DetectedTestCommand> 
                 .and_then(Value::as_object)
                 .is_some_and(|scripts| scripts.get("test").is_some())
             {
-                if root.join("pnpm-lock.yaml").is_file() && allowed("pnpm") {
+                if root.join("bun.lock").is_file() && allowed("bun") {
                     return Some(DetectedTestCommand {
-                        program: "pnpm",
-                        args: vec!["test".into()],
-                        ecosystem: "node_pnpm",
+                        program: "bun",
+                        args: vec!["run".into(), "test".into()],
+                        ecosystem: "node_bun",
                     });
                 }
                 if allowed("npm") {
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn node_detection_requires_a_test_script_and_lockfile_for_pnpm() {
+    fn node_detection_requires_a_test_script_and_lockfile_for_bun() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join("package.json"),
@@ -121,13 +121,17 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            root.path().join("pnpm-lock.yaml"),
-            "lockfileVersion: '9.0'\n",
+            root.path().join("bun.lock"),
+            "{\"lockfileVersion\":1}\n",
         )
         .unwrap();
         assert_eq!(
-            detect(root.path(), &["pnpm".into()]).unwrap().program,
-            "pnpm"
+            detect(root.path(), &["bun".into()]).unwrap().program,
+            "bun"
+        );
+        assert_eq!(
+            detect(root.path(), &["bun".into()]).unwrap().args,
+            vec!["run".to_owned(), "test".to_owned()]
         );
         assert!(detect(root.path(), &["git".into()]).is_none());
     }

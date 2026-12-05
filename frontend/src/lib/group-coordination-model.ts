@@ -4,7 +4,7 @@
  * Nothing here imports anything. That is deliberate and it is the reason this
  * file is separate from `group-coordination.ts`: the derivations below are the
  * parts most likely to be quietly wrong, and keeping them import-free means
- * `pnpm test` (which globs `src/lib/*.test.mjs`) can assert them without a
+ * `bun run test` (which globs `src/lib/*.test.mjs`) can assert them without a
  * bundler, a server, or a Gateway.
  *
  * Four rules this file exists to keep, and which the War Room renders literally:

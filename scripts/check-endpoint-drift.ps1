@@ -13,10 +13,10 @@ Set-Location $root
 $versionsFile = Join-Path $root 'config/versions.json'
 if (-not (Test-Path -LiteralPath $versionsFile)) { throw "Missing $versionsFile" }
 $versions = Get-Content -LiteralPath $versionsFile -Raw | ConvertFrom-Json
-$versionPins = @($versions.node, $versions.rust, $versions.pnpm, $versions.surrealdb) |
+$versionPins = @($versions.node, $versions.bun, $versions.rust, $versions.surrealdb) |
   Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
   Sort-Object -Unique
-if ($versionPins.Count -lt 4) { throw 'config/versions.json must define node, rust, pnpm and surrealdb' }
+if ($versionPins.Count -lt 4) { throw 'config/versions.json must define node, bun, rust and surrealdb' }
 $versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Escape([string]$_) }) -join '|') + ')(?![\d.])'
 
 # HC-17: an entry in Allow is either an exact, reviewed file — never a
@@ -117,7 +117,7 @@ $patterns = @(
   ) }
   [pscustomobject]@{ Name = 'tool-version'; Regex = $versionRegex; Message = 'hardcoded tool version; use config/versions.json'; Allow = @(
     '^config/versions\.json$', '^crates/kernel/phoenix-config/src/versions\.rs$',
-    '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/pnpm-lock\.yaml$', # generated lockfile
+    '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/bun\.lock$', # generated lockfile
     '^Cargo\.toml$', # workspace dependency pin; bumped with versions.json by build tooling
     @{ File = '^crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions\.json$'; Literal = @('4\.0\.1') }, # recorded baseline value, not a source pin
     '^scripts/production-build\.test\.mjs$', # test fixture

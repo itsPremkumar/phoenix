@@ -20,7 +20,7 @@ pub(crate) const MISSING_FRONTEND_HTML: &str = "<!doctype html>\
 <p>The server started, but the built frontend could not be found. \
 No request was redirected to a development server.</p>\
 <p>Checked directory: <code>{DIR}</code>. Build the UI with \
-<code>pnpm build</code> in <code>frontend/</code>, or set \
+<code>bun run build</code> in <code>frontend/</code>, or set \
 <code>PHOENIX_FRONTEND_DIR</code> to the directory that contains \
 <code>index.html</code>, then restart Phoenix.</p></body></html>";
 
@@ -264,7 +264,7 @@ mod tests {
             )
             .into_owned();
             assert!(body.contains("Phoenix UI build missing"), "{path}: {body}");
-            assert!(body.contains("pnpm build"), "{path}: {body}");
+            assert!(body.contains("bun run build"), "{path}: {body}");
             assert!(body.contains(&directory.path().to_string_lossy().into_owned()));
             assert!(!body.contains("3000"), "must not redirect to a dev server");
         }

@@ -204,7 +204,7 @@ test("all 8 workshop routes are registered and composed by the Rust API", () => 
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
   ], { files: ["routes/evolution/skills.rs"], parityFiles: ["routes/tail.rs"], mounts: [
-    { file: "routes/evolution/mod.rs", contribution: "skills::router()" }, coreMount("routes::evolution::router()"), parityMount("tail::router()"),
+    { file: "routes/evolution/mod.rs", contribution: "skills::router(state)" }, coreMount("routes::evolution::router(app_state.clone()).layer(auth_middleware.clone())"), parityMount("tail::router()"),
   ] });
   assertParityWired();
 });

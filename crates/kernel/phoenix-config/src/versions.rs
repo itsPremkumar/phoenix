@@ -14,7 +14,7 @@ use serde::Deserialize;
 mod fallback {
     pub const NODE: &str = "24.21.0";
     pub const RUST: &str = "1.99.1";
-    pub const PNPM: &str = "11.25.0";
+    pub const BUN: &str = "1.4.4";
     pub const SURREALDB: &str = "4.0.1";
 }
 
@@ -23,7 +23,7 @@ mod fallback {
 struct Versions {
     node: String,
     rust: String,
-    pnpm: String,
+    bun: String,
     surrealdb: String,
 }
 
@@ -32,7 +32,7 @@ impl Default for Versions {
         Self {
             node: fallback::NODE.to_string(),
             rust: fallback::RUST.to_string(),
-            pnpm: fallback::PNPM.to_string(),
+            bun: fallback::BUN.to_string(),
             surrealdb: fallback::SURREALDB.to_string(),
         }
     }
@@ -95,7 +95,7 @@ fn apply_env_overrides(versions: &mut Versions) {
     }
     override_version("PHOENIX_NODE_VERSION", &mut versions.node);
     override_version("PHOENIX_RUST_VERSION", &mut versions.rust);
-    override_version("PHOENIX_PNPM_VERSION", &mut versions.pnpm);
+    override_version("PHOENIX_BUN_VERSION", &mut versions.bun);
     override_version("PHOENIX_SURREALDB_VERSION", &mut versions.surrealdb);
 }
 
@@ -129,8 +129,8 @@ pub fn node() -> &'static str {
 pub fn rust() -> &'static str {
     &load().rust
 }
-pub fn pnpm() -> &'static str {
-    &load().pnpm
+pub fn bun() -> &'static str {
+    &load().bun
 }
 pub fn surrealdb() -> &'static str {
     &load().surrealdb
@@ -143,8 +143,8 @@ pub fn node_version() -> &'static str {
 pub fn rust_version() -> &'static str {
     rust()
 }
-pub fn pnpm_version() -> &'static str {
-    pnpm()
+pub fn bun_version() -> &'static str {
+    bun()
 }
 pub fn surrealdb_version() -> &'static str {
     surrealdb()
@@ -160,7 +160,7 @@ mod tests {
         for value in [
             versions.node.as_str(),
             versions.rust.as_str(),
-            versions.pnpm.as_str(),
+            versions.bun.as_str(),
             versions.surrealdb.as_str(),
         ] {
             assert!(!value.is_empty());
@@ -231,6 +231,12 @@ mod tests {
             .expect("read config/versions.json");
         let versions: serde_json::Value =
             serde_json::from_str(&versions_text).expect("parse config/versions.json");
+        let bun = versions["bun"].as_str().expect("versions.json bun");
+        assert_eq!(
+            bun,
+            fallback::BUN,
+            "Bun fallback drifted from config/versions.json"
+        );
         let rust = versions["rust"].as_str().expect("versions.json rust");
         assert_eq!(
             rust,

@@ -12,6 +12,12 @@ The React build exists at `frontend/dist` and has been copied to Phoenix's suppo
 
 At the latest process inspection for this note, the Phoenix executable was not running. Cargo was running `cargo check --workspace -j 2`; that checks Rust code but does **not** create the runnable Phoenix executable. The SurrealDB server process was present; its health endpoint should be probed before starting Phoenix.
 
+**Observed on this host during the 2026-12-05 bring-up:**
+
+- **Startup time vs. supervisor grace.** Real startup takes 2+ minutes on this machine (the Axum `with_state` attach alone measured 45-124 s), while `[service] startup_grace_seconds = 30` plus three failed health probes restarts the server before it can become ready. Reconcile the supervisor grace with the measured startup, or make startup cheaper. Do not "fix" it by only raising a timeout without evidence, and note that `phoenix.toml` is operator configuration: propose the change, do not edit it from tooling.
+- **Duplicate service registrations.** Two supervisors ran at once: the SYSTEM-scope `com.phoenix.agent` task (`C:\ProgramData\phoenix`) and a user-scope supervisor (`%APPDATA%\phoenix`) that the tray's `service ensure` fallback spawned after an unelevated `schtasks /Run` failed. They competed for port 8181 (`os error 10048`). One machine must have exactly one service registration, and the tray fallback must never start a second supervisor.
+- **Installed binary skew.** The database had been migrated by a newer build (migration 101) while the user-scope service still ran a December 2 binary, which then refused to start on migration drift. Every installed copy must be updated together, and the rollback set is "the previous binary everywhere", not one file.
+
 ### P1 — Avoid cold, serialized workspace builds
 
 The Phoenix target directory had been cleaned to reclaim disk space. Cargo then rebuilt the CLI dependency graph from scratch. On this host, the build was constrained to one job because physical RAM is about 5.9 GiB and available memory was observed near 0.4 GiB. The long compile is therefore primarily a cold-build and memory-constrained build issue.
@@ -50,9 +56,15 @@ The durable long-term improvement is to finish feature gating and define support
 
 The earlier live startup investigation found a long delay while attaching `AppState` to a large route tree, followed by a stall when a global `axum::Extension<AppState>` layer was applied. The current source uses state-aware skills middleware and avoids that global state extension. A successful fresh build plus a live startup/readiness probe is still needed to confirm the runtime improvement.
 
+The `with_state` attach still deep-clones the router whenever its `Arc` is shared (Axum falls back from `Arc::try_unwrap` to a full clone), so this item is only partly addressed. "Keep the router uniquely owned before `with_state`" is an investigated option, not a fix: measure it with startup spans first and do not change it without evidence.
+
 ### P5 — Frontend asset lookup and delivery
 
 Phoenix previously returned a “Phoenix UI build missing” page because the service could not find the React build. The React build and the supported per-user copy are now present. Verify `/`, the referenced hashed JS/CSS assets, and browser rendering against the live backend before treating this as resolved.
+
+### P6 — Configuration signals in the logs
+
+Two warnings survive an otherwise healthy start and deserve triage: the memory embedder falls back to `HashingEmbedder` even though `memory.local_embedder = true`, and the external plugin catalog path is missing so no external plugin mounts. Neither blocks the agent, but each means the loaded configuration does not match what was intended.
 
 ## Database architecture
 
@@ -96,6 +108,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
    - Runnable binary: `cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`.
    - Changed-file format gate: repository `check-rust-format.ps1 -Changed`.
    - Frontend: `pnpm --dir frontend verify`.
+   Note that `cargo check` artifacts (metadata only) do not warm the codegen a runnable build needs; the first real build after a check still pays most of the compilation cost, so run the build gate once rather than alternating check and build.
 4. Capture the complete command, exit code, elapsed time, failing crate, and compiler diagnostics. A command that is still running, has no final exit status, or only produced metadata is not a pass.
 5. If build time remains excessive after the warm build, inspect actual crate costs with `cargo tree --locked -e features -i <crate>` and `cargo tree --locked -d`; use `cargo metadata --locked --format-version 1` to map workspace ownership. Measure before changing features or profiles.
 
@@ -120,6 +133,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 4. Cover create/read/update/delete and transaction boundaries for each repository family, plus persistence across Phoenix restarts. Verify migrations are ordered, repeatable where designed, and fail visibly on incompatible schemas.
 5. Exercise connection loss, timeout, retry with bounded backoff, reconnect, and recovery. Ensure cancellation and duplicate requests do not create duplicate durable runs.
 6. Keep durable user data out of temporary cleanup. Backups, restore drills, retention, and destructive migration approval must be separate controlled operations.
+7. Take an external `surreal export` backup of the operator namespace/database before any migration or rebaseline attempt, and prove it restores into an isolated namespace first.
 
 **Gate:** integration tests prove durable data survives a Phoenix restart and Phoenix reconnects safely to the external server after a transient outage.
 
@@ -136,6 +150,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 
 ### Phase 5 — Audit and repair every advertised feature
 
+0. Start with the agent vertical the operator actually needs: prompt → model → tool calls → durable run → SSE/realtime → UI. Broaden to every advertised feature only after that path has end-to-end evidence.
 1. Build a feature inventory from routes, frontend navigation/actions, CLI commands, tool/plugin registries, configuration, and docs. Assign each feature an owner, API contract, dependencies, test, telemetry signals, and expected unavailable behavior.
 2. For each feature, follow the same vertical path: UI action → API request → auth/validation → domain operation → external provider or tool → durable state → realtime event → UI result.
 3. Mark each check as **pass**, **reproducible defect**, **blocked by named external prerequisite**, or **not yet checked**. Do not count an endpoint returning `200`, a mocked provider, an empty result, or source inspection as functional proof.

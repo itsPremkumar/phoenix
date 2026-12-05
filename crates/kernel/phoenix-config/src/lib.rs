@@ -29,7 +29,7 @@ pub use profile::{
     ProviderProfileRegistry, BUILTIN_PROFILES,
 };
 pub use validate::{validate_endpoints_json, validate_owner_json};
-pub use versions::{node_version, pnpm_version, rust_version, surrealdb_version};
+pub use versions::{bun_version, node_version, rust_version, surrealdb_version};
 
 pub mod serde_secret {
     use super::*;

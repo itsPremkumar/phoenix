@@ -9,7 +9,7 @@ cd phoenix
 ```
 
 Prerequisites and versions: [`config/versions.json`](config/versions.json)
-(Rust 1.99.1 MSVC, Node 24, pnpm 11.25 via Corepack, SurrealDB 4.0.1).
+(Rust 1.99.1 MSVC, Node 24 for Node test suites, Bun 1.4.4 for frontend tooling, SurrealDB 4.0.1).
 `bash setup.sh` covers Git Bash/Linux.
 
 ## Ground rules
@@ -36,7 +36,7 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 ## Verification before you push
 
 ```bash
-cd frontend && pnpm verify && cd ..
+cd frontend && bun install --frozen-lockfile && bun run verify && cd ..
 node scripts/check-model-config.mjs
 node --test scripts/production-build.test.mjs scripts/package-production.test.mjs \
   scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs \

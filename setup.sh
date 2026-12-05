@@ -31,12 +31,12 @@ step "Checking prerequisites"
 require_tool cargo "Install Rust: download rustup-init from https://rustup.rs, verify its SHA-256 against the checksum shown there, then run it - or use your platform package manager"
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
   require_tool node "Install Node.js 24+ from https://nodejs.org/"
-  if ! command -v pnpm >/dev/null 2>&1; then
-    if command -v corepack >/dev/null 2>&1; then
-      corepack enable pnpm
-    else
-      require_tool pnpm "Install pnpm: npm install -g pnpm"
-    fi
+  require_tool bun "Install the pinned Bun version from https://bun.sh/docs/installation"
+  expected_bun="$(node -p "require('./frontend/package.json').engines.bun")"
+  actual_bun="$(bun --version)"
+  if [ "$actual_bun" != "$expected_bun" ]; then
+    printf 'Use Bun %s for this frontend; found %s.\n' "$expected_bun" "$actual_bun" >&2
+    exit 1
   fi
 fi
 
@@ -65,8 +65,7 @@ fi
 
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
   step "Installing and building frontend (frontend/dist)"
-  pnpm --dir frontend install --frozen-lockfile
-  pnpm --dir frontend build
+  (cd frontend && bun install --frozen-lockfile && bun run build)
 fi
 
 step "Building & installing Phoenix backend (standalone SurrealDB server)"

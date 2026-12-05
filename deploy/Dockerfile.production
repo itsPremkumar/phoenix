@@ -1,17 +1,16 @@
 # Phoenix: one Rust service serving Vite assets and /api. Context: repository root.
 # This image is a build artifact, not complete runtime/security certification.
-ARG NODE_VERSION=24.21.0
+ARG BUN_VERSION=1.4.4
 ARG RUST_VERSION=1.99.1
 
-FROM node:${NODE_VERSION}-alpine AS frontend
-WORKDIR /src/apps/frontend
-RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
-COPY apps/frontend/package.json apps/frontend/pnpm-lock.yaml apps/frontend/pnpm-workspace.yaml apps/frontend/.npmrc ./
-RUN pnpm install --frozen-lockfile
-COPY apps/frontend/ ./
+FROM oven/bun:${BUN_VERSION}-alpine AS frontend
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY frontend/ ./
 # Vite config imports the artifact helpers; they are not executed for ordinary dist builds.
 COPY scripts/ /src/scripts/
-RUN pnpm build
+RUN bun run build
 
 FROM rust:${RUST_VERSION}-bookworm AS builder
 ARG RUST_VERSION
@@ -30,7 +29,7 @@ RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin phoenix \
     && mkdir -p /var/lib/phoenix/state /var/lib/phoenix/workspace \
     && chown -R phoenix:phoenix /var/lib/phoenix
 COPY --from=builder /src/target/release/phoenix /usr/local/bin/phoenix
-COPY --from=frontend /src/apps/frontend/dist /opt/phoenix/frontend/dist
+COPY --from=frontend /src/frontend/dist /opt/phoenix/frontend/dist
 ENV PHOENIX_HOME=/var/lib/phoenix/state \
     PHOENIX_CONFIG=/etc/phoenix/phoenix.toml \
     PHOENIX_FRONTEND_DIR=/opt/phoenix/frontend/dist \

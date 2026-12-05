@@ -5,8 +5,8 @@
   "identifier": "com.phoenix.app",
   "build": {
     "frontendDist": "../dist",
-    "beforeDevCommand": "pnpm dev",
-    "beforeBuildCommand": "pnpm build"
+    "beforeDevCommand": "bun run dev",
+    "beforeBuildCommand": "bun run build"
   },
   "app": {
     "windows": [

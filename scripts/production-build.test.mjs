@@ -16,7 +16,7 @@ test("both image entrypoints build the current workspace and actual CLI binary",
   assert.match(production, /target\/release\/phoenix \/usr\/local\/bin\/phoenix/);
   assert.doesNotMatch(production, /phoenix-storage\/|target\/release\/phoenix-cli|fn main\(\)/);
   assert.match(production, /COPY scripts\/ \/src\/scripts\//);
-  assert.match(production, /pnpm-workspace\.yaml/);
+  assert.match(production, /frontend\/bun\.lock/);
   assert.match(production, /USER phoenix/);
   assert.match(production, /ca-certificates libssl3/);
   assert.match(production, /RUN phoenix --version/);
@@ -25,23 +25,25 @@ test("both image entrypoints build the current workspace and actual CLI binary",
 
 test("package manager and container frontend build use the same frozen dependency policy", () => {
   const pkg = JSON.parse(read("frontend/package.json"));
-  assert.equal(pkg.packageManager, "pnpm@11.25.0");
-  assert.ok(pkg.scripts.verify.includes("pnpm test:phoenix"), "the nested relay suite must not be omitted");
-  assert.match(read("deploy/Dockerfile.production"), /corepack prepare pnpm@11\.25\.0 --activate/);
-  assert.match(read("deploy/Dockerfile.production"), /pnpm install --frozen-lockfile/);
+  assert.equal(pkg.packageManager, "bun@1.4.4");
+  assert.ok(pkg.scripts.verify.includes("bun run test:phoenix"), "the nested relay suite must not be omitted");
+  assert.match(read("deploy/Dockerfile.production"), /oven\/bun:\$\{BUN_VERSION\}-alpine/);
+  assert.match(read("deploy/Dockerfile.production"), /COPY frontend\/package\.json frontend\/bun\.lock/);
+  assert.match(read("deploy/Dockerfile.production"), /WORKDIR \/src\/frontend/);
+  assert.match(read("deploy/Dockerfile.production"), /bun install --frozen-lockfile/);
   const script = read("scripts/build-production.ps1");
   assert.match(script, /\$LASTEXITCODE -ne 0/);
   assert.match(script, /--frozen-lockfile/);
   assert.match(script, /--bin', 'phoenix'/);
   assert.match(script, /frontend-unit/);
-  assert.match(script, /Push-Location \$frontend\s+try \{\s+\$actualPnpm/, "version resolution must not inherit a parent package manager");
-  assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|npx pnpm install/);
+  assert.match(script, /Push-Location \$frontend\s+try \{\s+\$actualBun/, "version resolution must not inherit a parent package manager");
+  assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|pnpm install/);
   const assets = read("frontend/Dockerfile");
   assert.match(assets, /FROM scratch AS assets/);
   assert.match(assets, /COPY --from=build \/src\/frontend\/dist \//);
   // Context is the repository root, so COPY frontend/ is the build INPUT; the
   // dist must still be produced by the build stage, not shipped as raw source.
-  assert.match(assets, /RUN pnpm build\n\nFROM scratch AS assets/);
+  assert.match(assets, /RUN bun run build\n\nFROM scratch AS assets/);
   assert.doesNotMatch(assets, /\.next\/|server\.js|NEXT_CONFIG/);
 });
 

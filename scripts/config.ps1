@@ -61,10 +61,10 @@ foreach ($entry in @(@('PhoenixPort', $script:PhoenixPort), @('DevUiPort', $scri
 # Pinned tool versions from config/versions.json, with the same PHOENIX_*_VERSION
 # overrides the Rust resolver honours.
 $script:NodeVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_NODE_VERSION)) { ([string]$env:PHOENIX_NODE_VERSION).Trim() } else { [string]$script:Versions.node }
+$script:BunVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_BUN_VERSION)) { ([string]$env:PHOENIX_BUN_VERSION).Trim() } else { [string]$script:Versions.bun }
 $script:RustVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_RUST_VERSION)) { ([string]$env:PHOENIX_RUST_VERSION).Trim() } else { [string]$script:Versions.rust }
-$script:PnpmVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PNPM_VERSION)) { ([string]$env:PHOENIX_PNPM_VERSION).Trim() } else { [string]$script:Versions.pnpm }
 $script:SurrealVersion = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_SURREALDB_VERSION)) { ([string]$env:PHOENIX_SURREALDB_VERSION).Trim() } else { [string]$script:Versions.surrealdb }
-foreach ($entry in @(@('NodeVersion', $script:NodeVersion), @('RustVersion', $script:RustVersion), @('PnpmVersion', $script:PnpmVersion), @('SurrealVersion', $script:SurrealVersion))) {
+foreach ($entry in @(@('NodeVersion', $script:NodeVersion), @('BunVersion', $script:BunVersion), @('RustVersion', $script:RustVersion), @('SurrealVersion', $script:SurrealVersion))) {
   if ([string]::IsNullOrWhiteSpace($entry[1])) { throw "$($entry[0]) is empty; fix config/versions.json or its PHOENIX_*_VERSION override" }
 }
 

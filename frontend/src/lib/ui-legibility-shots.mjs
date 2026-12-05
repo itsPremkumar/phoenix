@@ -44,14 +44,10 @@ writeFileSync(
   cssIn,
   `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n` + read("src/styles/globals.css"),
 );
-// pnpm keeps the real package under `.pnpm/<name>@<version>/node_modules/<name>`
-// and `node_modules/<name>` is a symlink into it. Resolving through the store
-// path directly means this harness works whether or not the workspace links
-// were materialised (a fresh worktree or a copied `node_modules`).
-const pnpmEntry = (name, version, sub) =>
-  join(frontend, "node_modules", ".pnpm", `${name}@${version}`, "node_modules", ...name.split("/"), ...sub);
-const postcss = require(pnpmEntry("postcss", "8.5.28", ["lib", "postcss.js"]));
-const tw = require(pnpmEntry("tailwindcss", "3.4.19", ["lib", "index.js"]));
+// Resolve through Node's public package resolution rather than depending on a
+// package manager's private node_modules layout.
+const postcss = require(require.resolve("postcss", { paths: [frontend] }));
+const tw = require(require.resolve("tailwindcss", { paths: [frontend] }));
 const twConfig = require(join(frontend, "tailwind.config.cjs"));
 const result = postcss([tw(twConfig)]).process(readFileSync(cssIn, "utf8"), { from: cssIn, to: join(outDir, "app.css") });
 const css = await new Promise((res, rej) => result.then((r) => res(r.css), rej));

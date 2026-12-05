@@ -17,23 +17,23 @@ const MUTABLE_ENTRIES = new Set(["state", "workspace", "phoenix.toml"]);
 const PRODUCTION_PROFILE_CANDIDATES = ["deploy/phoenix.production.toml", "config/phoenix.production.toml"];
 
 export function parseOptions(args) {
-  const options = { profile: "debug", frontendDist: null, outputRoot: join(ROOT, "target", "production"), pnpmVersion: null };
+  const options = { profile: "debug", frontendDist: null, outputRoot: join(ROOT, "target", "production"), bunVersion: null };
   const seen = new Set();
   for (let index = 0; index < args.length; index++) {
     const key = args[index];
     if (seen.has(key)) throw new Error(`Duplicate packaging option ${key}`);
     seen.add(key);
-    if (!["--profile", "--frontend-dist", "--output-root", "--pnpm-version"].includes(key)) throw new Error(`Unknown packaging option ${key}`);
+    if (!["--profile", "--frontend-dist", "--output-root", "--bun-version"].includes(key)) throw new Error(`Unknown packaging option ${key}`);
     const value = args[++index];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${key}`);
     if (key === "--profile") options.profile = value;
     if (key === "--frontend-dist") options.frontendDist = value;
     if (key === "--output-root") options.outputRoot = resolve(value);
-    if (key === "--pnpm-version") options.pnpmVersion = value;
+    if (key === "--bun-version") options.bunVersion = value;
   }
   if (!["debug", "release"].includes(options.profile)) throw new Error("Profile must be debug or release");
   if (!options.frontendDist) throw new Error("A completed dedicated --frontend-dist is required");
-  if (options.pnpmVersion && !/^\d+\.\d+\.\d+$/.test(options.pnpmVersion)) throw new Error("Invalid observed pnpm version");
+  if (options.bunVersion && !/^\d+\.\d+\.\d+$/.test(options.bunVersion)) throw new Error("Invalid observed Bun version");
   return options;
 }
 
@@ -233,9 +233,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     const options = parseOptions(process.argv.slice(2));
     const version = (program) => execFileSync(program, ["--version"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 }).trim();
-    // PowerShell records its observed pnpm version. Do not assume Windows has a
-    // pnpm.exe: Corepack/action-setup may install a .cmd shim instead.
-    const toolVersions = { node: process.version, pnpm: options.pnpmVersion,
+    // PowerShell records the Bun version used to build the frontend.
+    const toolVersions = { node: process.version, bun: options.bunVersion,
       cargo: version("cargo"), rustc: version("rustc") };
     console.log(JSON.stringify(packageProduction({ ...options, toolVersions })));
   }

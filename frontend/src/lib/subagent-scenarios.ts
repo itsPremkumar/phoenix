@@ -150,7 +150,7 @@ export function planHeadline(plan: ExecutionPlan): string {
 /**
  * Whether a resolved plan is worth showing the operator.
  *
- * Lives here rather than in the component because `pnpm test` only globs
+ * Lives here rather than in the component because `bun run test` only globs
  * `src/lib/*.test.mjs` - a predicate written in a `.tsx` would ship untested.
  *
  * The subtlety this encodes: a plan that resolved to `direct` is **not**

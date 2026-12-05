@@ -42,11 +42,15 @@ if (-not (Test-Path $binary)) { $binary = Join-Path $repoRoot "target/debug/phoe
 if ($Port -lt 1 -or $Port -gt 65535) {
     throw "Port must be between 1 and 65535."
 }
-if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
-    throw "pnpm is required to run the frontend; install the version declared in frontend/package.json."
+if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
+    throw "Bun is required to run the frontend; install the version declared in frontend/package.json."
 }
-if (-not (Test-Path (Join-Path $frontend "node_modules/.bin/vite.cmd"))) {
-    throw "Frontend dependencies are missing; run pnpm install in frontend first."
+$actualBun = (& bun --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $actualBun -ne $script:BunVersion) {
+    throw "Use Bun $script:BunVersion (config/versions.json); found '$actualBun'."
+}
+if (-not (Test-Path (Join-Path $frontend "node_modules/vite"))) {
+    throw "Frontend dependencies are missing; run bun install in frontend first."
 }
 
 $apiUri = [Uri]$PhoenixUrl
@@ -119,7 +123,7 @@ try {
     $env:PHOENIX_API_URL = $PhoenixUrl
     Push-Location $frontend
     try {
-        pnpm exec vite --host $script:PhoenixHost --port $Port --strictPort
+        bun run vite --host $script:PhoenixHost --port $Port --strictPort
     } finally {
         Pop-Location
     }

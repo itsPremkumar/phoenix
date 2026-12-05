@@ -5,7 +5,7 @@
     1. Builds frontend/dist
     2. Builds phoenix.exe (release, remote-only SurrealDB client)
     3. Stages phoenix.exe as Tauri externalBin sidecar
-    4. Runs `pnpm --dir frontend tauri build` to output native Windows installers
+    4. Runs `bun run tauri:build` in frontend to output native Windows installers
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -58,10 +58,13 @@ if (Get-Command sccache -ErrorAction SilentlyContinue) {
 }
 
 Write-Host "`n1. Building frontend (frontend/dist)..." -ForegroundColor Yellow
-pnpm --dir frontend install --frozen-lockfile
-if ($LASTEXITCODE -ne 0) { throw "pnpm install failed" }
-pnpm --dir frontend build
-if ($LASTEXITCODE -ne 0) { throw "pnpm build failed" }
+Push-Location frontend
+try {
+    bun install --frozen-lockfile
+    if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
+    bun run build
+    if ($LASTEXITCODE -ne 0) { throw "bun build failed" }
+} finally { Pop-Location }
 
 Write-Host "`n2. Building Phoenix backend (remote SurrealDB client)..." -ForegroundColor Yellow
 $backendBuildLog = Join-Path $tmpDir "phoenix-backend-release-build.log"
@@ -89,8 +92,11 @@ $sidecarExe = Join-Path $sidecarDir "phoenix-x86_64-pc-windows-msvc.exe"
 Copy-Item -Path $builtExe -Destination $sidecarExe -Force
 
 Write-Host "`n4. Building Windows Desktop Installer (.exe + .msi)..." -ForegroundColor Yellow
-pnpm --dir frontend exec tauri build
-if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+Push-Location frontend
+try {
+    bun run tauri:build
+    if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+} finally { Pop-Location }
 
 $bundleDir = Join-Path $env:CARGO_TARGET_DIR "release\bundle"
 Write-Host "`n=== Windows App Build Complete! ===" -ForegroundColor Green

@@ -34,16 +34,17 @@ try {
   Invoke-Checked -Program 'node' -Arguments @('--test', '--test-concurrency=1', 'scripts/package-production.test.mjs', 'scripts/production-build.test.mjs')
   $frontend = Join-Path $root 'frontend'
   $package = Get-Content -LiteralPath (Join-Path $frontend 'package.json') -Raw | ConvertFrom-Json
-  $expectedPnpm = $package.packageManager -replace '^pnpm@', ''
-  # A parent directory can declare another package manager. Resolve pnpm only
+  $expectedBun = $package.packageManager -replace '^bun@', ''
+  if ($package.packageManager -notmatch '^bun@\d+\.\d+\.\d+$') { throw "frontend/package.json must pin Bun exactly; found '$($package.packageManager)'" }
+  # A parent directory can declare another package manager. Resolve Bun only
   # inside this app, including the version probe, rather than inheriting it.
   Push-Location $frontend
   try {
-    $actualPnpm = (& pnpm --version | Out-String).Trim()
-    $pnpmCode = $LASTEXITCODE
+    $actualBun = (& bun --version | Out-String).Trim()
+    $bunCode = $LASTEXITCODE
   } finally { Pop-Location }
-  if ($pnpmCode -ne 0 -or $actualPnpm -ne $expectedPnpm) {
-    throw "Use pnpm $expectedPnpm (package.json packageManager); found '$actualPnpm'."
+  if ($bunCode -ne 0 -or $actualBun -ne $expectedBun) {
+    throw "Use Bun $expectedBun (package.json packageManager); found '$actualBun'."
   }
   $nodeVersion = (& node --version | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.') { throw "Use Node 24; found '$nodeVersion'." }
@@ -52,14 +53,14 @@ try {
     Write-Host 'Building frontend with locked dependencies' -ForegroundColor Cyan
     $install = @('install', '--frozen-lockfile')
     if ($Offline) { $install += '--offline' }
-    Invoke-Checked -Program 'pnpm' -Arguments $install
-    Invoke-Checked -Program 'pnpm' -Arguments @('typecheck')
+    Invoke-Checked -Program 'bun' -Arguments $install
+    Invoke-Checked -Program 'bun' -Arguments @('run', 'typecheck')
   } finally { Pop-Location }
   Invoke-Checked -Program 'node' -Arguments @('scripts/verify-production.mjs', '--scope', 'frontend-unit')
   $dist = '.verification/verify-package-' + [Guid]::NewGuid().ToString('N')
   $env:PHOENIX_FRONTEND_VERIFY_DIST = $dist
   Push-Location $frontend
-  try { Invoke-Checked -Program 'pnpm' -Arguments @('build') } finally { Pop-Location }
+  try { Invoke-Checked -Program 'bun' -Arguments @('run', 'build') } finally { Pop-Location }
   $profile = if ($Release) { 'release' } else { 'debug' }
   $cargo = @('build', '--locked', '-p', 'phoenix-cli', '--bin', 'phoenix', '-j', "$Jobs")
   if ($Release) { $cargo += '--release' }
@@ -68,7 +69,7 @@ try {
   Invoke-Checked -Program 'cargo' -Arguments $cargo
   $binaryName = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { 'phoenix.exe' } else { 'phoenix' }
   Invoke-Checked -Program (Join-Path $script:TargetDir "$profile/$binaryName") -Arguments @('--version')
-  $arguments = @('scripts/package-production.mjs', '--profile', $profile, '--frontend-dist', $dist, '--pnpm-version', $actualPnpm)
+  $arguments = @('scripts/package-production.mjs', '--profile', $profile, '--frontend-dist', $dist, '--bun-version', $actualBun)
   if ($OutputRoot) { $arguments += @('--output-root', $OutputRoot) }
   Invoke-Checked -Program 'node' -Arguments $arguments
 } finally {

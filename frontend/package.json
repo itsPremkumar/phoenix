@@ -3,26 +3,34 @@
   "version": "2.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.25.0",
+  "packageManager": "bun@1.4.4",
   "engines": {
     "node": ">=24 <25",
-    "pnpm": "11.25.0"
+    "bun": "1.4.4"
   },
   "scripts": {
     "dev": "vite",
-    "tauri:dev": "node scripts/generate-tauri-config.mjs && tauri dev --config src-tauri/target/tauri.dev.conf.json",
+    "tauri:dev": "bun scripts/generate-tauri-config.mjs && tauri dev --config src-tauri/target/tauri.dev.conf.json",
+    "tauri:build": "tauri build",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "lint": "pnpm typecheck",
+    "lint": "bun run typecheck",
     "test": "node --test tests/unit/*.test.mjs",
     "test:branding": "node --test tests/unit/branding.test.mjs",
     "test:extra": "node --test tests/unit/reasoning-effort.test.mjs",
     "test:phoenix": "node --test tests/unit/phoenix/phoenix.test.mjs",
     "test:e2e": "playwright test",
     "coverage:phoenix": "node scripts/phoenix-coverage.mjs",
-    "verify": "pnpm typecheck && pnpm test && pnpm test:phoenix && pnpm test:branding && pnpm test:extra",
-    "verify:release": "pnpm verify && pnpm test:e2e"
+    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra",
+    "verify:release": "bun run verify && bun run test:e2e"
+  },
+  "overrides": {
+    "postcss-selector-parser@<7.1.6": "^7.1.6",
+    "postcss@<8.5.10": "^8.5.10",
+    "postcss@<=8.5.11": "^8.5.12",
+    "postcss@<=8.5.17": "^8.5.18",
+    "postcss@<=8.5.22": "^8.5.23"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.0.0",

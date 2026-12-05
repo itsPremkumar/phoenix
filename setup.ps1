@@ -4,7 +4,7 @@
   One-command local PC setup for Phoenix (frontend + backend + standalone SurrealDB).
 .DESCRIPTION
   Sets up Phoenix from source on Windows with zero external database installation:
-    1. Verifies Rust (cargo), Node.js, and pnpm
+    1. Verifies Rust (cargo), Node.js, and Bun
     2. Copies .env.example and phoenix.toml.example if missing
     3. Installs and builds the frontend (frontend/dist)
     4. Installs the SurrealDB version pinned in config/versions.json when it
@@ -475,21 +475,18 @@ Write-Step "Checking prerequisites"
 Require-Tool "cargo" "Install Rust via: winget install Rustlang.Rustup"
 if (-not $SkipFrontend -and -not $NoBuild) {
     Require-Tool "node" "Install Node.js 24+ via: winget install OpenJS.NodeJS.LTS"
-    if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
-        if (Get-Command corepack -ErrorAction SilentlyContinue) {
-            Write-Host "    Enabling pnpm via corepack..." -ForegroundColor DarkGray
-            corepack enable pnpm
-        }
-        else {
-            Require-Tool "pnpm" "Install pnpm via: npm install -g pnpm"
-        }
+    Require-Tool "bun" "Install the pinned Bun version from https://bun.sh/docs/installation"
+    $frontendPackage = Get-Content -Raw (Join-Path $repoRoot 'frontend/package.json') | ConvertFrom-Json
+    $actualBun = (& bun --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualBun -ne $frontendPackage.engines.bun) {
+        throw "Use Bun $($frontendPackage.engines.bun) for this frontend; found '$actualBun'."
     }
 }
 if ($SkipFrontend -or $NoBuild) {
     Write-Ok "cargo is available (the frontend was skipped)"
 }
 else {
-    Write-Ok "cargo, node and pnpm are available"
+    Write-Ok "cargo, node and bun are available"
 }
 
 Write-Step "Bootstrapping local configuration files"
@@ -648,14 +645,12 @@ if (-not $SkipFrontend -and -not $NoBuild) {
     Write-Step "Installing and building frontend (frontend/dist)"
     Push-Location 'frontend'
     try {
-        pnpm install --frozen-lockfile
+        bun install --frozen-lockfile
         if ($LASTEXITCODE -ne 0) {
-            Write-Note "The lockfile did not match; retrying without --frozen-lockfile."
-            pnpm install
-            if ($LASTEXITCODE -ne 0) { throw "pnpm install failed with exit code $LASTEXITCODE" }
+            throw "Bun lockfile did not match; run bun install and review the bun.lock change."
         }
-        pnpm build
-        if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
+        bun run build
+        if ($LASTEXITCODE -ne 0) { throw "bun build failed with exit code $LASTEXITCODE" }
     }
     finally {
         Pop-Location

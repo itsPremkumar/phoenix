@@ -51,7 +51,7 @@ Versions are pinned in [`config/versions.json`](config/versions.json):
 |---|---|---|
 | Rust (rustup) | 1.99.1 | MSVC toolchain on Windows |
 | Node.js | 24.21.0 | `>=24 <25` |
-| pnpm | 11.25.0 | via Corepack (`corepack enable pnpm`) |
+| Bun | 1.4.4 | frontend runtime and package manager |
 | SurrealDB | 4.0.1 | installed automatically by `setup.ps1`; `setup.sh` uses the managed sidecar |
 
 On Windows, builds must run in a short, space-free target directory (Windows caps
@@ -86,7 +86,7 @@ the Windows release package build and a Linux container build.
 Locally, the fast subset:
 
 ```bash
-cd frontend && pnpm verify          # typecheck + unit suites
+cd frontend && bun install --frozen-lockfile && bun run verify  # typecheck + unit suites
 node scripts/check-model-config.mjs # model-config invariants
 node --test scripts/*.test.mjs      # packaging/verification contract tests
 cargo check --workspace --locked
