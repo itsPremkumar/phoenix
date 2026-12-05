@@ -17,7 +17,7 @@ const stubUrl = controllableHttpStubUrl();
 // W2's `./sse-channel` is supplied by the shared helper (real source); only
 // the transport is recorded by this harness.
 const memory = await import(moduleUrl("memory", {
-  stubs: { "./http": stubUrl, "./sse-channel": moduleUrl("sse-channel") },
+  stubs: { "./http": stubUrl, "./sse-channel": moduleUrl("sse-channel"), "./api-envelope": moduleUrl("api-envelope") },
 }));
 const { setHttpHandler, ApiError } = await import(stubUrl);
 

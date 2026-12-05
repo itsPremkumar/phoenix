@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const source = ts.transpileModule(
   readFileSync(new URL("../../src/lib/bot-subagent-preset.ts", import.meta.url), "utf8"),
@@ -21,6 +22,7 @@ function fixture(responses) {
   new Function("exports", "require", "process", "console", source)(
     exports,
     (name) => {
+      if (name === "./api-envelope") return stubModuleExports(name);
       assert.equal(name, "./http");
       return {
         get: (path) => request(path, "GET"),

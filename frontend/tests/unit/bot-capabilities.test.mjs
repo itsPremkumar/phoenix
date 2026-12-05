@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The capability scoping client: `GET`/`PUT /api/bots/{name}/capabilities`.
@@ -39,7 +40,7 @@ const apiClient = instantiate(compile("api-client"));
 
 /** Pure helpers and the class identity for this suite. */
 const module = instantiate(compile("bot-capabilities"), {
-  requireMap: { "./api-client": apiClient },
+  requireMap: { "./api-client": apiClient, "./api-envelope": stubModuleExports("./api-envelope") },
 });
 
 function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {}) {
@@ -52,7 +53,7 @@ function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=
     return respond(url, init);
   };
   const instance = instantiate(compile("bot-capabilities"), {
-    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
+    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl }, "./api-envelope": stubModuleExports("./api-envelope") },
   });
   return {
     calls,

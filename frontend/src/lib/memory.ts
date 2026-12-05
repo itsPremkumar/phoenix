@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { asRecord } from "./api-envelope";
 import { subscribeSseChannel, type SseContract } from "./sse-channel";
 
 /**
@@ -180,12 +181,6 @@ export interface SemanticConflict {
   reason: string;
   first_id: string | null;
   second_id: string | null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function asBool(value: unknown): boolean | null {

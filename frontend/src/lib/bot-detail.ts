@@ -25,6 +25,7 @@
  */
 
 import { apiFetch } from "./api-client";
+import { asRecord } from "./api-envelope";
 import { normalizeBot } from "./bots";
 import {
   fetchPauseState,
@@ -275,10 +276,6 @@ const asBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : nul
  */
 const asList = <T>(v: unknown): T[] | null => (Array.isArray(v) ? (v as T[]) : null);
 
-/** Coerce one raw row into an object, or `null` when it is not one. */
-const asRow = (v: unknown): Record<string, unknown> | null =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-
 function reasonOf(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   return String(error);
@@ -388,7 +385,7 @@ function normalizeUnreadable(raw: unknown): BotUnreadableRow[] | null {
   const list = asList<unknown>(raw);
   if (list === null) return null;
   return list.map((row) => {
-    const obj = asRow(row) ?? {};
+    const obj = asRecord(row) ?? {};
     return {
       id: asString(obj.id) ?? "",
       name: asString(obj.name) ?? "",
@@ -406,7 +403,7 @@ export function normalizeProjects(raw: Record<string, unknown>): BotProjects {
       list === null
         ? null
         : list.map((row) => {
-            const obj = asRow(row) ?? {};
+            const obj = asRecord(row) ?? {};
             return {
               id: asString(obj.id) ?? "",
               name: asString(obj.name) ?? "",
@@ -434,7 +431,7 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
       list === null
         ? null
         : list.map((row) => {
-            const obj = asRow(row) ?? {};
+            const obj = asRecord(row) ?? {};
             return {
               name: asString(obj.name) ?? "",
               room_id: asString(obj.room_id) ?? "",
@@ -464,16 +461,16 @@ export function normalizeCompanies(raw: Record<string, unknown>): BotCompanies {
       list === null
         ? null
         : list.map((row) => {
-            const obj = asRow(row) ?? {};
+            const obj = asRecord(row) ?? {};
             return {
               company_id: asString(obj.company_id) ?? "",
               name: asString(obj.name) ?? "",
               archetype: asString(obj.archetype) ?? "",
               state: asString(obj.state) ?? "",
               created_at: asString(obj.created_at),
-              employment: asRow(obj.employment) ?? {},
-              role: asRow(obj.role),
-              unit: asRow(obj.unit),
+              employment: asRecord(obj.employment) ?? {},
+              role: asRecord(obj.role),
+              unit: asRecord(obj.unit),
             };
           }),
     companies_checked: asNumber(raw.companies_checked),
@@ -517,7 +514,7 @@ export function normalizePerformance(raw: Record<string, unknown>): BotPerforman
 function findTreeEntry(rows: unknown, key: string): Record<string, unknown> | null {
   if (!Array.isArray(rows)) return null;
   for (const row of rows) {
-    const node = asRow(row);
+    const node = asRecord(row);
     if (node === null) continue;
     if (asString(node.name)?.trim().toLowerCase() === key) return node;
     const nested = findTreeEntry(node.subordinates, key);
@@ -530,18 +527,18 @@ function findTreeEntry(rows: unknown, key: string): Record<string, unknown> | nu
 export function normalizeOrgPosition(raw: Record<string, unknown>, name: string): BotOrgPosition {
   const key = name.trim().toLowerCase();
 
-  const graph = asRow(raw.graph);
+  const graph = asRecord(raw.graph);
   const nodes = graph === null ? null : asList<unknown>(graph.nodes);
   const graphNode =
     nodes === null
       ? null
-      : nodes.map(asRow).find((n) => n !== null && asString(n?.id)?.trim().toLowerCase() === key) ?? null;
+      : nodes.map(asRecord).find((n) => n !== null && asString(n?.id)?.trim().toLowerCase() === key) ?? null;
 
   // `tree` is root-first, so reaching the top-level array at all is what makes
   // the bot a root; finding it only after descending says the opposite.
   const top = asList<unknown>(raw.tree);
   const topNode =
-    top === null ? null : top.map(asRow).find((n) => n !== null && asString(n?.name)?.trim().toLowerCase() === key) ?? null;
+    top === null ? null : top.map(asRecord).find((n) => n !== null && asString(n?.name)?.trim().toLowerCase() === key) ?? null;
   const treeEntry = topNode ?? findTreeEntry(raw.tree, key);
 
   const subs = treeEntry === null ? null : asList<unknown>(treeEntry.subordinates);
@@ -549,7 +546,7 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
     subs === null
       ? null
       : subs
-          .map((row) => asString(asRow(row)?.name))
+          .map((row) => asString(asRecord(row)?.name))
           .filter((n): n is string => n !== null);
 
   return {

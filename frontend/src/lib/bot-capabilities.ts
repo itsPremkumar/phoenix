@@ -1,4 +1,5 @@
 import { ApiClientError, apiUrl, createApiClient, GATEWAY_BASE } from "./api-client";
+import { asRecord } from "./api-envelope";
 
 /**
  * The capability scoping client: `GET`/`PUT /api/bots/{name}/capabilities`.
@@ -98,11 +99,8 @@ const asString = (v: unknown): string | null => (typeof v === "string" && v !== 
 const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const asList = (v: unknown): string[] | null =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
-const asRow = (v: unknown): Record<string, unknown> | null =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-
 function normalizeCeiling(raw: unknown): CapabilityCeiling | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (!row) return null;
   return {
     schema_version: asNumber(row.schema_version),
@@ -115,13 +113,13 @@ function normalizeCeiling(raw: unknown): CapabilityCeiling | null {
 }
 
 function normalizeRescope(raw: unknown): CapabilityRescope | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (!row) return null;
   return { by: asString(row.by), reason: asString(row.reason), previous: asList(row.previous) };
 }
 
 function normalizeDeclared(raw: unknown): CapabilityDeclared | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (!row) return null;
   return {
     toolsets: asList(row.toolsets),
@@ -133,7 +131,7 @@ function normalizeDeclared(raw: unknown): CapabilityDeclared | null {
 }
 
 function normalizeChange(raw: unknown): CapabilityChange | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (!row) return null;
   return {
     previous_capabilities: asList(row.previous_capabilities),
@@ -153,18 +151,18 @@ function normalizeChange(raw: unknown): CapabilityChange | null {
  * rather than render an empty grant that reads as "this bot can do nothing".
  */
 export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   const bot = row ? asString(row.bot) : null;
   if (!row || !bot) throw new Error("The Gateway returned an unreadable capability scope.");
   const known = Array.isArray(row.known_capabilities)
     ? row.known_capabilities
-        .map((entry) => asRow(entry))
+        .map((entry) => asRecord(entry))
         .filter((entry): entry is Record<string, unknown> => entry !== null)
         .map((entry) => ({ name: typeof entry.name === "string" ? entry.name : "", rank: asNumber(entry.rank) }))
         .filter((entry) => entry.name !== "")
     : [];
   const enforcement: Record<string, string> = {};
-  const rawEnforcement = asRow(row.enforcement);
+  const rawEnforcement = asRecord(row.enforcement);
   if (rawEnforcement) {
     for (const [key, value] of Object.entries(rawEnforcement)) {
       if (typeof value === "string") enforcement[key] = value;
@@ -211,17 +209,17 @@ export class CapabilityRefusalError extends Error {
 
 /** Pull `detail.violations` out of a captured 422 body (exported for tests). */
 export function violationsFromBody(body: unknown): string[] {
-  const detail = asRow(body)?.detail;
-  const row = asRow(detail);
+  const detail = asRecord(body)?.detail;
+  const row = asRecord(detail);
   if (!row) return [];
   return asList(row.violations) ?? [];
 }
 
 /** Pull `detail.message` (or a string detail) out of a captured body (exported for tests). */
 export function messageFromBody(body: unknown): string | null {
-  const detail = asRow(body)?.detail;
+  const detail = asRecord(body)?.detail;
   if (typeof detail === "string" && detail) return detail;
-  const row = asRow(detail);
+  const row = asRecord(detail);
   return row ? asString(row.message) : null;
 }
 

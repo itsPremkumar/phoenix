@@ -1,4 +1,5 @@
 import { get, pick } from "./http";
+import { asRecord } from "./api-envelope";
 
 /**
  * The read-only digest of one project, for the Projects view.
@@ -81,9 +82,6 @@ export interface ProjectDetail {
 }
 
 const enc = (id: string): string => encodeURIComponent(id);
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 /** A string, or `null` when the field is absent. Never `""` for "unknown". */
 const str = (record: Record<string, unknown>, key: string): string | null => {

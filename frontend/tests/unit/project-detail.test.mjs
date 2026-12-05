@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -60,7 +61,9 @@ async function loadClient(routes) {
       return fallback;
     }
   `;
-  const source = stub + read("../../src/lib/project-detail.ts").replace(/^import[^\n]*\n/m, "");
+  const source = stub + read("../../src/lib/project-detail.ts")
+    .replace(/^import[^\n]*\n/m, "")
+    .replace(/from\s+"\.\/api-envelope"/, `from "${moduleUrl("api-envelope")}"`);
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText;

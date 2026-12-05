@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the bot detail client.
@@ -64,6 +65,7 @@ const {
   workRunsForBot,
   enumOrUnknown,
 } = load("bot-detail", {
+  "./api-envelope": stubModuleExports("./api-envelope"),
   "./api-client": { apiFetch: async () => ({}) },
   "./bots": { normalizeBot: (raw) => raw },
   "./bot-working-status": {

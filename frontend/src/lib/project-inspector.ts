@@ -1,4 +1,5 @@
 import { get } from "./http";
+import { asRecord } from "./api-envelope";
 
 /**
  * The full end-to-end read of ONE project.
@@ -32,9 +33,6 @@ export type InspectorSection<T> =
   | { status: "error"; error: string };
 
 const enc = (id: string): string => encodeURIComponent(id);
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 /** A string, or `null` when the field was absent. Never `""` for "unknown". */
 const str = (record: Record<string, unknown>, key: string): string | null => {

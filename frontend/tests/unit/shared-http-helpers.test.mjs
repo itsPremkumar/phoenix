@@ -6,13 +6,14 @@
 // message) which survives as the `verbatimStatus: "http-error"` option, and
 // the two assertReason message shapes (range vs at-most) the clones used.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { stubModuleUrl } from "../support/transitive-import-stubs.mjs";
 
 const http = await import(stubModuleUrl("./http"));
 const envelope = await import(stubModuleUrl("./api-envelope"));
 const { ApiError, failureText, clampLimit, assertReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } = http;
-const { objectOr, measuredCount, optCounts } = envelope;
+const { objectOr, measuredCount, optCounts, asRecord, record } = envelope;
 
 const withStatus = (status, message) => Object.assign(new Error(message), { status });
 
@@ -123,4 +124,34 @@ test("optCounts is strict: one unreadable value makes the whole table null", () 
   assert.equal(optCounts({ a: 1, b: "x" }), null);
   assert.equal(optCounts({ a: Number.NaN }), null);
   assert.equal(optCounts({ a: Number.POSITIVE_INFINITY }), null);
+});
+
+/* ── api-envelope: asRecord / record (the consolidated null-returning reader) ── */
+
+test("asRecord and record return the record itself or null", () => {
+  const row = { a: 1 };
+  assert.equal(asRecord(row), row);
+  assert.equal(record(row), row);
+  const empty = {};
+  assert.equal(asRecord(empty), empty, "an empty object is a record");
+  for (const value of [null, undefined, [], "x", 42, true, Number.NaN, () => {}]) {
+    assert.equal(asRecord(value), null, `asRecord(${String(value)})`);
+    assert.equal(record(value), null, `record(${String(value)})`);
+  }
+});
+
+test("the consolidated clients import asRecord and keep no local copy", () => {
+  const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+  const files = [
+    "memory", "project-detail", "project-inspector", "bot-subagent-preset",
+    "bot-capabilities", "bot-detail", "bot-routines",
+  ];
+  for (const name of files) {
+    const source = read(`../../src/lib/${name}.ts`);
+    assert.match(source, /from "\.\/api-envelope"/, `${name}.ts imports api-envelope`);
+    assert.equal(/\bfunction\s+asRecord\s*\(/.test(source), false, `${name}.ts no longer defines asRecord`);
+    assert.equal(/\bconst\s+asRecord\s*=/.test(source), false, `${name}.ts no longer defines asRecord`);
+    assert.equal(/\bconst\s+asRow\b/.test(source), false, `${name}.ts no longer defines asRow`);
+    assert.equal(/\bfunction\s+record\s*\(/.test(source), false, `${name}.ts no longer defines record`);
+  }
 });

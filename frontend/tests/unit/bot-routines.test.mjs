@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the bot routines client.
@@ -43,6 +44,7 @@ const {
   browserTimezone,
 } = load({
   "./http": { get: async () => ({}), send: async () => ({}) },
+  "./api-envelope": stubModuleExports("./api-envelope"),
 });
 
 const ROUTINE = {

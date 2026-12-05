@@ -1,4 +1,5 @@
 import { get, send } from "./http";
+import { asRecord } from "./api-envelope";
 
 /**
  * Bot routines: `GET`/`POST /api/bots/{name}/routines` and
@@ -93,12 +94,10 @@ export interface BotRoutineDeleted {
 const asString = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const asBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
-const asRow = (v: unknown): Record<string, unknown> | null =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
 /** Map the joined task record (exported for tests). `null` when not a record. */
 export function normalizeRoutineTask(raw: unknown): BotRoutineTask | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   return {
     id: asString(row.id),
@@ -113,14 +112,14 @@ export function normalizeRoutineTask(raw: unknown): BotRoutineTask | null {
 
 /** Map one routine record (exported for tests). `null` when it is not a record. */
 export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   // Rust routine_json emits {id,name,steps,trigger,state,runs,...} — the flat
   // row. Older shapes carried schedule/action/enabled directly. Accept both.
   const steps = row.steps;
   const action = asString(row.action) ?? (Array.isArray(steps) ? asString(steps[0]) : undefined);
-  const trigger = asRow(row.trigger) ?? {};
-  const spec = asRow(trigger.spec) ?? asRow(row.schedule_spec);
+  const trigger = asRecord(row.trigger) ?? {};
+  const spec = asRecord(trigger.spec) ?? asRecord(row.schedule_spec);
   const scheduleType =
     asString(row.schedule_type) ??
     (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : asString(trigger.kind));
@@ -145,7 +144,7 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
 
 /** Map `GET /api/bots/{name}/routines` (exported for tests). */
 export function normalizeBotRoutines(raw: unknown): BotRoutines {
-  const row = asRow(raw);
+  const row = asRecord(raw);
   const list = row !== null && Array.isArray(row.routines) ? row.routines : null;
   return {
     bot: row === null ? null : asString(row.bot_name),
@@ -177,7 +176,7 @@ export async function createBotRoutine(name: string, draft: BotRoutineDraft): Pr
     trigger: { schedule_type: draft.schedule_type, spec: schedule_spec, timezone: draft.timezone },
   };
   const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines`, "POST", body);
-  const row = asRow(raw);
+  const row = asRecord(raw);
   // create_bot_routine returns the flat routine_json (not {routine, task}).
   return {
     routine: normalizeBotRoutine(row?.routine ?? row),
@@ -188,7 +187,7 @@ export async function createBotRoutine(name: string, draft: BotRoutineDraft): Pr
 /** Remove a routine and retire its scheduled task (in that order of proof). */
 export async function deleteBotRoutine(name: string, routine: string): Promise<BotRoutineDeleted> {
   const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routine)}`, "DELETE");
-  const row = asRow(raw);
+  const row = asRecord(raw);
   return {
     routine: row === null ? null : asString(row.routine),
     removed: row === null ? null : asBool(row.removed),

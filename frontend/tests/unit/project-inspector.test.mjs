@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const source = readFileSync(new URL("../../src/lib/project-inspector.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -38,6 +39,8 @@ function loadInspector(handler) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
+    // `./api-envelope` is the pure canonical record reader, supplied as the real module.
+    if (dependency === "./api-envelope") return stubModuleExports(dependency);
     assert.equal(dependency, "./http", "the inspector must reach the network only through lib/http");
     return http;
   });

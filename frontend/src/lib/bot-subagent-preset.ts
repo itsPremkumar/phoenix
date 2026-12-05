@@ -7,6 +7,7 @@
  */
 
 import { get, send } from "./http";
+import { asRecord } from "./api-envelope";
 
 export interface SubagentPresetOption {
   id: string;
@@ -21,14 +22,8 @@ export interface BotSubagentPresetSelection {
   preset_id: string | null;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function presetFrom(value: unknown): SubagentPresetOption {
-  const row = record(value);
+  const row = asRecord(value);
   if (
     !row
     || typeof row.id !== "string" || !row.id.trim()
@@ -51,7 +46,7 @@ function presetFrom(value: unknown): SubagentPresetOption {
 }
 
 function selectionFrom(value: unknown): BotSubagentPresetSelection {
-  const row = record(value);
+  const row = asRecord(value);
   if (!row || typeof row.bot_id !== "string") {
     throw new Error("The API returned an invalid bot preset selection.");
   }
@@ -62,7 +57,7 @@ function selectionFrom(value: unknown): BotSubagentPresetSelection {
 }
 
 export async function fetchSubagentPresets(): Promise<SubagentPresetOption[]> {
-  const payload = record(await get<unknown>("/presets"));
+  const payload = asRecord(await get<unknown>("/presets"));
   if (!payload || !Array.isArray(payload.data)) {
     throw new Error("The API returned an invalid subagent preset catalog.");
   }

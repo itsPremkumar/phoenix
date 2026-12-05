@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const transpile = (relative, module = ts.ModuleKind.ESNext) =>
@@ -138,6 +139,7 @@ test("the memory blackboard stream keeps its frame names, payloads and teardown"
     memory.exports,
     (spec) => {
       if (spec === "./http") return { get: async () => ({}), send: async () => ({}), asList: () => [], pick: () => null };
+      if (spec === "./api-envelope") return stubModuleExports(spec);
       if (spec === "./sse-channel") return sseCjs.exports;
       throw new Error(`unexpected dependency ${spec}`);
     },
