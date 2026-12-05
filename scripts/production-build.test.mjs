@@ -1,16 +1,16 @@
 /** Source-contract guards for packaging. These are not Docker/runtime acceptance tests. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { ROOT } from "./production-inventory.mjs";
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
 
-test("both image entrypoints build the current workspace and actual CLI binary", () => {
-  // The image entrypoints live under deploy/ (build context is still the repo root).
+test("the production image entrypoint builds the current workspace and actual CLI binary", () => {
+  // The image entrypoint lives under deploy/ (build context is still the repo root).
+  assert.ok(existsSync(join(ROOT, "deploy/Dockerfile.production")), "deploy/Dockerfile.production must exist");
   const production = read("deploy/Dockerfile.production");
-  assert.equal(read("deploy/Dockerfile"), production, "default and production Dockerfiles must not drift");
   assert.match(read("crates/hosts/phoenix-cli/Cargo.toml"), /\[\[bin\]\]\s+name = "phoenix"/);
   assert.match(production, /--release --locked -p phoenix-cli --bin phoenix -j 1/);
   assert.match(production, /target\/release\/phoenix \/usr\/local\/bin\/phoenix/);
