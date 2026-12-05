@@ -1,5 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { BrandLogo } from "./BrandLogo";
 import { Btn, ErrorBox, Field, inputCls } from "./ui";
 import { fetchBrowserSession, signInBrowser, signOutBrowser, type BrowserSession, type BrowserSessionState } from "@/lib/auth-session";
@@ -29,7 +28,6 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
   const controllerRef = useRef<AbortController | null>(null);
   const reopeningRef = useRef(false);
   const authenticatedRef = useRef(false);
-  const queryClient = useQueryClient();
 
   function accept(session: BrowserSession) {
     // Human accounts must never inherit the pre-identity local archive. The
@@ -60,11 +58,9 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
         accept(next.session);
         return;
       }
-      // The backend confirmed this browser is no longer signed in. Drop any
-      // cached data from the previous identity before its sign-in view mounts;
-      // no archive is deleted here, only the in-memory account cache.
-      await queryClient.cancelQueries();
-      queryClient.clear();
+      // The backend confirmed this browser is no longer signed in. Detach
+      // the previous identity's local archive before its sign-in view mounts;
+      // no archive is deleted here.
       setHistoryOwner(null);
       authenticatedRef.current = false;
       setSessionExpired(true);
@@ -78,7 +74,7 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
     } finally {
       reopeningRef.current = false;
     }
-  }, [queryClient]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,8 +147,6 @@ export function BrowserSessionGate({ children }: { children: React.ReactNode }) 
     setError(null);
     try {
       await signOutBrowser();
-      await queryClient.cancelQueries();
-      queryClient.clear();
       // A fresh document prevents late callbacks from the prior account from
       // writing into a different account's cache. No archive is deleted.
       window.location.reload();

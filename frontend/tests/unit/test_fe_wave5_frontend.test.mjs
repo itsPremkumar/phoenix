@@ -30,7 +30,10 @@ test("the session gate revalidates on visibility and on a published 401", () => 
   assert.match(src, /visibilitychange/);
   assert.match(src, /SESSION_EXPIRED_EVENT/);
   assert.match(src, /session expired/);
-  assert.match(src, /queryClient\.clear\(\)/);
+  // No query cache exists to clear on identity switch (dead react-query layer
+  // removed); the remaining privacy step is detaching the previous owner.
+  assert.match(src, /setHistoryOwner\(null\)/);
+  assert.doesNotMatch(src, /queryClient|react-query/);
 });
 
 /* ── FE-03: tri-state preference reads ─────────────────────────────────── */
