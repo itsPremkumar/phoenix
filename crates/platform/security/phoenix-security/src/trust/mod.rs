@@ -1,13 +1,18 @@
 pub mod actor;
+pub mod authority;
 pub mod evidence;
 pub mod lease;
 pub mod messaging;
 pub mod mode;
 pub mod origin;
 pub mod policy;
-pub mod trust;
+pub use authority as trust;
 
 pub use actor::ActorBinding;
+pub use authority::{
+    EffectiveTrustClass, HostTrustAssignment, HostTrustPolicy, InvalidationBus, PolicySource,
+    StagedPolicy, TrustChange, TrustDecision,
+};
 pub use evidence::{MintAuthority, Presents, TrustedInboundRequest, UntrustedInboundRequest};
 pub use lease::{CapabilityLease, LeaseError, LeaseState, LeaseStore};
 pub use messaging::{
@@ -23,10 +28,6 @@ pub use policy::{
     AutoApproveSetting, CapabilityOverridePolicy, CapabilityPermissionOverride, PermissionMode,
     PersistentApproval, PersistentApprovalPolicy,
 };
-pub use trust::{
-    EffectiveTrustClass, HostTrustAssignment, HostTrustPolicy, InvalidationBus, PolicySource,
-    StagedPolicy, TrustChange, TrustDecision,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DispatchOutcome {
@@ -38,7 +39,9 @@ pub enum DispatchOutcome {
         requirement: GateRequirement,
         reason: String,
     },
-    Deny { reason: String },
+    Deny {
+        reason: String,
+    },
 }
 
 pub struct Dispatcher {

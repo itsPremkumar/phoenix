@@ -299,7 +299,11 @@ async fn list_run_messages(
         .iter()
         .map(|(_, message)| (**message).clone())
         .collect::<Vec<_>>();
-    let mut data = match phoenix_api_kernel::messages_with_tool_receipts(&state, &principal, &messages).await {
+    let mut data = match phoenix_api_kernel::messages_with_tool_receipts(
+        &state, &principal, &messages,
+    )
+    .await
+    {
         Ok(data) => data,
         Err(error) => return thread_error(error),
     };
@@ -430,7 +434,7 @@ async fn search_threads(
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
     let offset = body.offset.unwrap_or(0);
     let repository = conversation_repository(&state, &principal);
-    let mut threads = match repository
+    let threads = match repository
         .list_threads_page(offset, limit.saturating_add(1))
         .await
     {
@@ -761,10 +765,11 @@ async fn page_messages(
         .take(limit)
         .cloned()
         .collect::<Vec<_>>();
-    let data = match phoenix_api_kernel::messages_with_tool_receipts(&state, &principal, &page).await {
-        Ok(data) => data,
-        Err(error) => return thread_error(error),
-    };
+    let data =
+        match phoenix_api_kernel::messages_with_tool_receipts(&state, &principal, &page).await {
+            Ok(data) => data,
+            Err(error) => return thread_error(error),
+        };
     Json(json!({"data": data, "total": messages.len(), "offset": offset, "limit": limit}))
         .into_response()
 }
@@ -2186,8 +2191,8 @@ async fn get_mode(
         Ok(raw) => raw,
         Err(error) => return thread_error(error),
     };
-    let mode =
-        phoenix_security::trust::SessionMode::parse(&raw).unwrap_or(phoenix_security::trust::SessionMode::Default);
+    let mode = phoenix_security::trust::SessionMode::parse(&raw)
+        .unwrap_or(phoenix_security::trust::SessionMode::Default);
     Json(json!({
         "thread_id": id.to_string(),
         "mode": mode.as_str(),

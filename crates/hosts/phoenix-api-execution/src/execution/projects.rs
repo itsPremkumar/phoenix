@@ -321,7 +321,7 @@ pub struct CreateGoal {
 async fn list_projects(State(state): State<AppState>, principal: Principal) -> Response {
     let repo = project_repository(&state, &principal);
     match repo.list_projects(500).await {
-        Ok(mut projects) => {
+        Ok(projects) => {
             // Honour the same runtime opt-out as the storage layer: a fresh
             // database stays empty when the operator disables demo data.
 
@@ -367,10 +367,7 @@ async fn create_project(
         archived_at: None,
         company_id: body.company_id.clone(),
         folder: body.folder.clone(),
-        presentation: body
-            .presentation
-            .as_ref()
-            .map(|value| value.to_string()),
+        presentation: body.presentation.as_ref().map(|value| value.to_string()),
     };
     if let Err(error) = project_repository(&state, &principal)
         .create_project(&project)
@@ -761,17 +758,22 @@ async fn update_collaboration(
     // Only touch crew membership when the caller actually supplied `members`.
     // The settings form sends the 11 collaboration keys without it; treating
     // that as an empty roster detached every crew member (data loss).
-    let Some(requested) = body.get("members").and_then(Value::as_array).map(|members| {
-        members
-            .iter()
-            .filter_map(|member| member.as_str())
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    }) else {
+    let Some(requested) = body
+        .get("members")
+        .and_then(Value::as_array)
+        .map(|members| {
+            members
+                .iter()
+                .filter_map(|member| member.as_str())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+    else {
         // Settings-only patch: persist the collaboration keys (never touch crew).
         save_collaboration_settings(&state, &principal, &project.id, &body).await;
         let settings = collaboration_settings(&state, &principal, &project.id).await;
-        return Json(json!({"updated": true, "crew": crew.len(), "collaboration": settings})).into_response();
+        return Json(json!({"updated": true, "crew": crew.len(), "collaboration": settings}))
+            .into_response();
     };
     for agent in &requested {
         if !crew.iter().any(|member| &member.agent == agent) {

@@ -28,7 +28,13 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # `--check-all` is the documented spelling; Windows PowerShell 5.1 collects
-# double-dash tokens in ValueFromRemainingArguments instead of binding them.
+# double-dash tokens as the first positional argument (`$Root`) before they
+# reach ValueFromRemainingArguments. Normalize that case before resolving the
+# root so the CI invocation cannot try to resolve `--check-all` as a path.
+if ($Root -match '^-{1,2}check[-_]?all$') {
+    $CheckAll = $true
+    $Root = $null
+}
 foreach ($argument in @($Extra)) {
     if ($argument -match '^-{0,2}check[-_]?all$') { $CheckAll = $true }
 }

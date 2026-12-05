@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_security::identity::Principal;
-use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::capability_ledger::LedgerRecord;
 
 use phoenix_api_kernel::parity_helpers::{ledger_for, map_error, new_id, not_found, ok};
 use phoenix_api_kernel::AppState;
@@ -488,7 +488,10 @@ async fn list_anomalies(
         .as_deref()
         .is_some_and(|worker| !valid_worker_id(worker))
     {
-        return phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, "worker_id is invalid");
+        return phoenix_api_kernel::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "worker_id is invalid",
+        );
     }
     let records = match list_workers(&state, &principal).await {
         Ok(records) => records,
@@ -630,7 +633,10 @@ async fn adopt_orphans(
         return response;
     }
     if !valid_worker_id(&body.supervisor_id) {
-        return phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, "supervisor_id is invalid");
+        return phoenix_api_kernel::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "supervisor_id is invalid",
+        );
     }
     phoenix_api_kernel::require_ledger!(ledger, &state, &principal);
     let request_id = new_id("adoption");

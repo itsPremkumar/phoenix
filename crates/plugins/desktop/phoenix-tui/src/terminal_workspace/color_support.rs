@@ -1,4 +1,4 @@
-use phoenix_tui_render::support::color::{hue_scaled, nearest_cube_index, rgb_to_xterm256};
+use phoenix_tui_render::support::color::rgb_to_xterm256;
 // The pure 256-color quantization helpers are delegated to the canonical
 // implementation in phoenix-tui-render. The capability-detection trio below
 // intentionally keeps this module's own CAPABILITY static: the workspace
@@ -117,61 +117,6 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
         Color::Indexed(rgb_to_xterm256(r, g, b))
     }
 }
-
-
-const CUBE_VALUES: [u8; 6] = [0, 95, 135, 175, 215, 255];
-
-fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
-    let mut best = 0u8;
-    let mut best_dist = u16::MAX;
-    for (i, &cv) in CUBE_VALUES.iter().enumerate() {
-        let d = (v as i16 - cv as i16).unsigned_abs();
-        if d < best_dist {
-            best_dist = d;
-            best = i as u8;
-        }
-    }
-    let next = best as usize + 1;
-    if next < CUBE_VALUES.len() && (v as i16 - CUBE_VALUES[next] as i16).unsigned_abs() == best_dist
-    {
-        ([best, best + 1], 2)
-    } else {
-        ([best, best], 1)
-    }
-}
-
-
-fn hue_distance(target_hue: i32, r: u8, g: u8, b: u8) -> i32 {
-    let d = (target_hue - hue_scaled(r, g, b)).abs();
-    d.min(1530 - d)
-}
-
-
-fn cube_index_to_rgb(idx: u16) -> (u8, u8, u8) {
-    let bi = (idx % 6) as usize;
-    let gi = ((idx / 6) % 6) as usize;
-    let ri = (idx / 36) as usize;
-    (CUBE_VALUES[ri], CUBE_VALUES[gi], CUBE_VALUES[bi])
-}
-
-fn nearest_gray_index(v: u8) -> u8 {
-    if v > 243 {
-        return 23;
-    }
-    (((v as i16 - 8 + 5) / 10).clamp(0, 23)) as u8
-}
-
-fn gray_index_to_value(idx: u8) -> u8 {
-    8 + idx * 10
-}
-
-fn color_distance(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u32 {
-    let dr = r1 as i32 - r2 as i32;
-    let dg = g1 as i32 - g2 as i32;
-    let db = b1 as i32 - b2 as i32;
-    (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u32
-}
-
 #[inline]
 pub fn indexed_to_rgb(idx: u8) -> (u8, u8, u8) {
     crate::style::color::indexed_to_rgb(idx)

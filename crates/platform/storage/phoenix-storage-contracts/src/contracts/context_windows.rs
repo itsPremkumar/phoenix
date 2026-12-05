@@ -16,7 +16,7 @@ impl WindowReason {
             WindowReason::Manual => "manual",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "compaction" => WindowReason::Compaction,
             "overflow" => WindowReason::Overflow,

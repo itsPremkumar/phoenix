@@ -38,7 +38,10 @@ try {
 
     foreach ($file in $files) {
         if ($file) {
-            rustfmt --edition 2021 --check --config-path rustfmt.toml -- "$file"
+            # A changed-file check must lint only that file. rustfmt otherwise
+            # follows `mod` declarations and reports formatting drift from
+            # unrelated sibling modules in the same crate.
+            rustfmt --edition 2021 --check --config-path rustfmt.toml --config skip_children=true -- "$file"
         } else {
             cargo fmt --all -- --check
         }

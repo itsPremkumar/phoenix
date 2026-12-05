@@ -53,9 +53,48 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Restore standard Windows profile locations for scheduled or sandboxed shells
+# that omit these inherited variables. This is process-local; it does not edit
+# machine/user environment settings or operator configuration.
+if (-not $env:USERPROFILE) {
+    $env:USERPROFILE = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+}
+if (-not $env:APPDATA) {
+    $env:APPDATA = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+}
+if (-not $env:LOCALAPPDATA) {
+    $env:LOCALAPPDATA = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+}
+if (-not $env:ProgramFiles) {
+    $env:ProgramFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+}
+
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $RepoRoot 'scripts/config.ps1')
 Set-Location $RepoRoot
+
+# Restore the standard executable/script suffixes for this setup process. Some
+# managed Windows environments replace PATHEXT (this host only exposed .CPL),
+# which makes Get-Command and subsequent native tool invocations miss .exe,
+# .cmd, and .bat tools even when their directories are on PATH.
+$pathExtensions = @($env:PATHEXT -split ';' | Where-Object { $_ })
+foreach ($extension in @('.COM', '.EXE', '.BAT', '.CMD')) {
+    if ($pathExtensions -notcontains $extension) {
+        $pathExtensions += $extension
+    }
+}
+$env:PATHEXT = $pathExtensions -join ';'
+
+# Rustup installs Cargo under the user's profile. Scheduled tasks and child
+# PowerShell processes do not always inherit a freshly updated user PATH, so
+# resolve the standard install location before declaring the tool missing.
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+$cargoExe = Join-Path $cargoBin 'cargo.exe'
+if ((Test-Path -LiteralPath $cargoExe -PathType Leaf) -and
+    -not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    $env:Path = "$cargoBin;$env:Path"
+}
 
 # Versions and endpoints come from the shared configuration. Keep in step with
 # the SurrealDB version the storage crate is pinned to; the sidecar rejects
@@ -307,14 +346,36 @@ function Resolve-SurrealExe {
     return $null
 }
 
-# SurrealDB 4 ships `surreal-db.exe`, whose commands are top-level (`start`,
-# `sql`, ...). Older releases ship `surreal.exe`, which nests them under `db`.
+# SurrealDB releases have shipped both a dedicated `surreal-db.exe` and the
+# `surreal.exe` umbrella CLI. The umbrella CLI reports its CLI version for
+# `--version`, while `db --version` reports the actual database version. Probe
+# the command itself instead of guessing from the filename.
 function Get-SurrealCommandPrefix {
     param([string]$SurrealExe)
-    if ([System.IO.Path]::GetFileName($SurrealExe) -ieq 'surreal-db.exe') {
-        return @()
+    try {
+        $databaseVersion = (& $SurrealExe db --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $databaseVersion -match '\d+\.\d+') {
+            return @('db')
+        }
     }
-    return @('db')
+    catch {
+        # Dedicated database binaries expose `start`, `sql`, and `--version`
+        # directly; fall through to validate that command layout.
+    }
+
+    try {
+        $databaseVersion = (& $SurrealExe --version 2>&1 | Out-String).Trim()
+        $startHelp = (& $SurrealExe start --help 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0 -and $databaseVersion -match '\d+\.\d+' -and
+            $startHelp -match '(?i)usage:\s+.*start') {
+            return @()
+        }
+    }
+    catch {
+        # Report a useful error below when neither supported layout works.
+    }
+
+    throw "Unable to determine the SurrealDB CLI command layout for '$SurrealExe'."
 }
 
 function Test-SurrealVersion {

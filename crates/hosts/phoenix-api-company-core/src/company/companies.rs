@@ -189,7 +189,12 @@ pub async fn list_company_docs(
             docs.push(doc);
         }
     }
-    let legacy = state.store.list_companies(500).await.map_err(|error| fail(StatusCode::SERVICE_UNAVAILABLE, format!("The legacy company store could not be read: {error}")))?;
+    let legacy = state.store.list_companies(500).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The legacy company store could not be read: {error}"),
+        )
+    })?;
     for row in legacy {
         let belongs_to_owner = row.owner_id.as_deref() == Some(owner)
             || (owner == phoenix_storage_surrealdb::configured_owner()
@@ -273,6 +278,7 @@ pub(crate) async fn create_company_doc(
 
     let hire_report = json!({
         "skipped": true,
+        "requested": request.hire,
         "reason": "Company creation only proposes workforce roles. Create bot profiles through Bots, then assign them from company Workforce.",
         "proposed_roles": blueprint.employees.len(),
     });
@@ -298,16 +304,6 @@ fn reachable(work: &Value) -> bool {
 
 fn board_id(doc: &CompanyDoc) -> String {
     format!("company-{}", doc.company_id)
-}
-
-fn rfc3339_ts(raw: &str) -> f64 {
-    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return parsed.timestamp_millis() as f64 / 1000.0;
-    }
-    if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
-        return parsed.and_utc().timestamp() as f64;
-    }
-    0.0
 }
 
 pub(crate) async fn load_company(
@@ -346,12 +342,18 @@ pub(crate) async fn load_company(
         Ok(Some(row)) => Some(row),
         Ok(None) => {
             let rows = state.store.list_companies(500).await.map_err(|error| {
-                fail(StatusCode::SERVICE_UNAVAILABLE, format!("The legacy company store could not be read: {error}"))
+                fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("The legacy company store could not be read: {error}"),
+                )
             })?;
             rows.into_iter().find(|row| row.id == key)
         }
         Err(error) => {
-            return Err(fail(StatusCode::SERVICE_UNAVAILABLE, format!("The company store could not be read: {error}")));
+            return Err(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The company store could not be read: {error}"),
+            ));
         }
     };
     let Some(row) = row else {
@@ -493,11 +495,7 @@ fn hire_outcome(
     })
 }
 
-async fn existing_bot_profile(
-    state: &AppState,
-    doc: &CompanyDoc,
-    planned: &Planned,
-) -> Result<(), Value> {
+async fn existing_bot_profile(state: &AppState, planned: &Planned) -> Result<(), Value> {
     let handle = planned.handle.trim().to_lowercase();
     if handle.is_empty() {
         return Err(hire_outcome(
@@ -595,7 +593,7 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
     };
 
     let handle = planned.handle.trim().to_lowercase();
-    match existing_bot_profile(state, doc, planned).await {
+    match existing_bot_profile(state, planned).await {
         Err(outcome) => return outcome,
         Ok(()) => {
             if doc.employment(&handle).is_some() {
@@ -1520,9 +1518,7 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             });
             ok()
         }
-        "submit_for_review" => {
-            skipped("Review acceptance is not automated.".to_string())
-        }
+        "submit_for_review" => skipped("Review acceptance is not automated.".to_string()),
         "propose_project" => {
             doc.approvals.push(ApprovalRequest {
                 approval_id: new_id("appr"),
@@ -1647,31 +1643,6 @@ pub(crate) struct PreviewRequest {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct PromptCreate {
-    pub prompt: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub archetype: Option<String>,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub vision: String,
-    #[serde(default)]
-    pub values: Vec<String>,
-    #[serde(default = "default_tier")]
-    pub autonomy_tier: String,
-    #[serde(default)]
-    pub budget_total_usd: Option<f64>,
-    #[serde(default)]
-    pub budget_daily_usd: Option<f64>,
-    #[serde(default = "default_currency")]
-    pub currency: String,
-    #[serde(default = "default_hire")]
-    pub hire: bool,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CharterPatch {
     mission: Option<String>,
@@ -1715,23 +1686,6 @@ pub(crate) struct HireAlphaBody {
     pub bot_template: Option<String>,
     #[serde(default)]
     pub authority_grant: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CloneRequest {
-    source: String,
-    handle: String,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    role: Option<String>,
-    #[serde(default)]
-    department: Option<String>,
-    #[serde(default)]
-    reports_to: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3534,7 +3488,7 @@ async fn clone_employee(
     State(_state): State<AppState>,
     Path(_slug): Path<String>,
     _principal: Principal,
-    Json(_body): Json<CloneRequest>,
+    Json(_body): Json<Value>,
 ) -> Response {
     respond(fail(
         StatusCode::CONFLICT,

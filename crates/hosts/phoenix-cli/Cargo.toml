@@ -29,7 +29,7 @@ computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]
 multimodal = ["phoenix-host-composition/multimodal", "phoenix-tools/multimodal"]
 
 [dependencies]
-phoenix-host-composition = { workspace = true, default-features = false }
+phoenix-host-composition.workspace = true
 console-subscriber = { workspace = true, optional = true }
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
@@ -106,7 +106,7 @@ phoenix-company-workspace.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true
-phoenix-tools = { workspace = true, default-features = false }
+phoenix-tools.workspace = true
 
 anyhow.workspace = true
 async-stream.workspace = true

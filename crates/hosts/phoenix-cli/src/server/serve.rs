@@ -810,7 +810,12 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await
     .map_err(|error| error.to_string())?;
-    startup_phase!("plugin tooling composed");
+    tracing::info!(
+        phase = "plugin tooling composed",
+        phase_ms = startup_phase_started_at.elapsed().as_millis() as u64,
+        total_ms = startup_started_at.elapsed().as_millis() as u64,
+        "Phoenix startup phase completed"
+    );
     // Cross-tenant guard: this host serves one configured owner, so the
     // proactive engine must reject signals explicitly labeled for others.
     // Set after the plugin host is built, before any signal worker ticks.

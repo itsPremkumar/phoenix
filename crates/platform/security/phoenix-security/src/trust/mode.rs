@@ -1,9 +1,10 @@
 use phoenix_core::{RiskLevel, ToolDecision};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum SessionMode {
     #[serde(rename = "default", alias = "manual")]
+    #[default]
     Default,
     #[serde(rename = "acceptEdits", alias = "accept_edits", alias = "accept-edits")]
     AcceptEdits,
@@ -19,12 +20,6 @@ pub enum SessionMode {
         alias = "bypass-permissions"
     )]
     BypassPermissions,
-}
-
-impl Default for SessionMode {
-    fn default() -> Self {
-        Self::Default
-    }
 }
 
 impl SessionMode {

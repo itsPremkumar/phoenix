@@ -1,11 +1,11 @@
 /** Owned, loopback-only runtime fixture. Never uses or stops the operator's datastore/process. */
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { terminateOwnedTree } from "./verify-production.mjs";
 import { ROOT, inspectRepository } from "./production-inventory.mjs";
@@ -14,7 +14,7 @@ export { verificationFrontendArtifact } from "./frontend-artifact.mjs";
 import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";
 import { requireVerificationBinary } from "./verification-binary.mjs";
 
-export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist, frontendDirectory }) {
+export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist, frontendDirectory, surrealPassword }) {
   const environment = { ...inherited };
   // Configuration aliases and credential-shaped variables must not steer this fixture.
   for (const name of Object.keys(environment)) {
@@ -26,13 +26,17 @@ export function fixtureEnvironment(inherited, { home, temporary, plugins, config
   return { ...environment, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
     TEMP: temporary, TMP: temporary, PHOENIX_HOME: home, PHOENIX_PLUGIN_DIR: plugins, XDG_CONFIG_HOME: home,
     XDG_DATA_HOME: home, PHOENIX_CONFIG: configPath, PHOENIX_FIXTURE_TOKEN: token,
+    ...(surrealPassword ? { PHOENIX_FIXTURE_SURREAL_PASSWORD: surrealPassword, SURREAL_USER: "root", SURREAL_PASS: surrealPassword } : {}),
     PHOENIX_FIXTURE_MODEL_KEY: "fixture-only-no-external-provider", PHOENIX_FRONTEND_URL: frontendUrl,
     PHOENIX_FRONTEND_VERIFY_DIST: dist, PHOENIX_FRONTEND_DIR: frontendDirectory, RUST_BACKTRACE: "0", NO_COLOR: "1",
     NO_PROXY: "127.0.0.1,localhost,::1" };
 }
 
 /** Deterministic fixture configuration. Exported so the wire address is testable. */
-export function fixtureConfig({ apiPort, modelPort, frontendUrl, datastore, workspace }) {
+export function fixtureConfig({ apiPort, modelPort, frontendUrl, surrealPort, workspace }) {
+  if (!Number.isInteger(surrealPort) || surrealPort < 1 || surrealPort > 65535) {
+    throw new Error("An isolated external SurrealDB port is required");
+  }
   return `default_model = "fixture-model"
 [server]
 bind = "127.0.0.1"
@@ -59,7 +63,9 @@ request_timeout_seconds = 60
 [database]
 engine = "surreal"
 [database.surreal]
-path = '${datastore.replaceAll("\\", "/")}'
+endpoint = "ws://127.0.0.1:${surrealPort}"
+username = "root"
+password = "env:PHOENIX_FIXTURE_SURREAL_PASSWORD"
 namespace = "isolated_runtime"
 database = "fixture"
 [graph]
@@ -97,6 +103,28 @@ if (frontendArtifact.sourceFingerprint !== inspectRepository(ROOT).verification_
   throw new Error("Verification inputs changed since the frontend artifact was built; rebuild a fresh dedicated artifact");
 }
 const binary = requireVerificationBinary(ROOT, process.env.CARGO_TARGET_DIR);
+const versionFile = JSON.parse(readFileSync(join(ROOT, "config", "versions.json"), "utf8"));
+const surrealVersion = process.env.PHOENIX_SURREALDB_VERSION?.trim() || versionFile.surrealdb;
+if (typeof surrealVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(surrealVersion)) {
+  throw new Error("The pinned SurrealDB version is missing or invalid");
+}
+const surrealCandidates = process.env.SURREAL_CLI ? [process.env.SURREAL_CLI] : [
+  join(process.env.USERPROFILE || process.env.HOME || tmpdir(), ".surrealdb", "components", "db", surrealVersion, "surreal-db.exe"),
+  join(process.env.ProgramFiles || "C:/Program Files", "SurrealDB", "surreal.exe"),
+  join(process.env.LOCALAPPDATA || tmpdir(), "SurrealDB", "surreal.exe"),
+];
+const surrealBinary = surrealCandidates.find((candidate) => typeof candidate === "string" && existsSync(candidate));
+if (!surrealBinary) throw new Error(`Pinned SurrealDB ${surrealVersion} executable was not found; install it with install-surrealdb.ps1`);
+const surrealPrefix = surrealBinary.toLowerCase().endsWith("surreal.exe") ? ["db"] : [];
+const { execFileSync } = await import("node:child_process");
+const installedSurrealVersion = execFileSync(surrealBinary, [...surrealPrefix, "--version"], { encoding: "utf8", windowsHide: true }).trim();
+if (!installedSurrealVersion.includes(surrealVersion)) throw new Error(`Fixture requires SurrealDB ${surrealVersion}; discovered ${installedSurrealVersion}`);
+const surrealDigest = createHash("sha256");
+await new Promise((resolve, reject) => createReadStream(surrealBinary).on("data", (chunk) => surrealDigest.update(chunk)).on("error", reject).on("end", resolve));
+const expectedSurrealDigest = readFileSync(join(dirname(surrealBinary), ".sha256"), "utf8").trim().split(/\s+/)[0].toLowerCase();
+if (!/^[a-f0-9]{64}$/.test(expectedSurrealDigest) || surrealDigest.digest("hex") !== expectedSurrealDigest) {
+  throw new Error("SurrealDB executable does not match its installed SHA-256 manifest");
+}
 const temporaryRoot = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : join(tmpdir(), "opencode");
 mkdirSync(temporaryRoot, { recursive: true });
 const directory = join(temporaryRoot, `phoenix-runtime-fixture-${randomUUID()}`);
@@ -119,7 +147,9 @@ async function freePort() {
 }
 
 const apiPort = await freePort();
+const surrealPort = await freePort();
 const token = randomBytes(32).toString("hex");
+const surrealPassword = randomBytes(32).toString("hex");
 const account = { email: "owner@phoenix.fixture", password: `Fixture-Owner-${randomBytes(16).toString("hex")}!` };
 const controlToken = randomBytes(32).toString("hex");
 const children = new Set();
@@ -194,11 +224,11 @@ const apiUrl = `http://127.0.0.1:${apiPort}`;
 const frontendUrl = apiUrl;
 const configPath = join(directory, "phoenix.toml");
 writeFileSync(configPath, fixtureConfig({
-  apiPort, modelPort, frontendUrl, datastore: join(directory, "datastore"), workspace,
+  apiPort, modelPort, frontendUrl, surrealPort, workspace,
 }), { flag: "wx" });
 
 const environment = fixtureEnvironment(process.env, { home, temporary, plugins, configPath, token,
-  frontendUrl, dist: frontendArtifact.dist, frontendDirectory: frontendArtifact.directory });
+  frontendUrl, dist: frontendArtifact.dist, frontendDirectory: frontendArtifact.directory, surrealPassword });
 
 function start(program, args, cwd, env, name) {
   const child = spawn(program, args, { cwd, env, shell: false, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
@@ -235,6 +265,8 @@ async function startBackend() {
   await ready(`${apiUrl}/api/ready`, backend);
 }
 
+let surrealServer;
+
 async function stopBackend() {
   if (!backend || backend.exitCode !== null || backend.signalCode !== null) return;
   const closed = new Promise((done) => backend.once("close", done));
@@ -264,17 +296,23 @@ process.once("SIGINT", close);
 process.once("SIGTERM", close);
 
 try {
+  surrealServer = start(surrealBinary, [...surrealPrefix, "start", "--bind", `127.0.0.1:${surrealPort}`,
+    `surrealkv://${join(directory, "surreal-data")}`],
+  directory, environment, "surrealdb");
+  await ready(`http://127.0.0.1:${surrealPort}/health`, surrealServer);
   await startBackend();
   const index = await fetch(frontendUrl, { signal: AbortSignal.timeout(10000) });
   if (!index.ok || !/\/assets\/.+\.js/.test(await index.text())) throw new Error("The owned Rust backend did not serve the verified Vite frontend");
   receipt = { schema_version: 2, directory, api_url: apiUrl, frontend_url: frontendUrl,
     control_url: `http://127.0.0.1:${modelPort}/__fixture`, control_token: controlToken, api_token: token,
-    datastore: join(directory, "datastore"), workspace, binary, controller_pid: process.pid, account,
+    datastore: `ws://127.0.0.1:${surrealPort}/isolated_runtime/fixture`, surreal_pid: surrealServer.pid,
+    surreal_version: installedSurrealVersion, workspace, binary, controller_pid: process.pid, account,
     frontend_artifact: frontendArtifact, started_at: new Date().toISOString(),
     model: "deterministic fixture, not a real provider", operator_datastore_used: false };
   saveReceipt("ready", true);
   console.log(JSON.stringify({ status: "ready", fixture: join(directory, "fixture.json"), frontend_url: frontendUrl,
-    api_url: apiUrl, frontend_dist: frontendArtifact.dist, model: "deterministic isolated fixture", operator_datastore_used: false }));
+    api_url: apiUrl, frontend_dist: frontendArtifact.dist, model: "deterministic isolated fixture",
+    surreal_version: installedSurrealVersion, operator_datastore_used: false }));
   return { receipt, close };
 } catch (error) {
   console.log(JSON.stringify({ status: "failed", directory, reason: error.message }));

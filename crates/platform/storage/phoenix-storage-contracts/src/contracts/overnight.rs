@@ -24,7 +24,7 @@ impl RunControlState {
             Self::Completed => "completed",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "running" => Self::Running,
             "paused" => Self::Paused,
@@ -42,23 +42,12 @@ impl RunControlState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RunBudget {
     pub max_seconds: i64,
     pub max_steps: i64,
     pub max_tokens: i64,
     pub max_cost_micros: i64,
-}
-
-impl Default for RunBudget {
-    fn default() -> Self {
-        Self {
-            max_seconds: 0,
-            max_steps: 0,
-            max_tokens: 0,
-            max_cost_micros: 0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

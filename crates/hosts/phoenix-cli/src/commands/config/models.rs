@@ -1076,7 +1076,7 @@ fn show_text(catalog: &Catalog, target: &str, explain: bool, json: bool) -> Resu
     let provider_line = provider_source.and_then(|lines| lines.base_url);
     let env_line = provider_source.and_then(|lines| lines.api_key_env);
     let provider_source_text = provider
-        .map(|provider| match provider_line {
+        .map(|_| match provider_line {
             Some(line) => format!("{PROVIDERS_FILE}:{line}"),
             None => PROVIDERS_FILE.to_string(),
         })

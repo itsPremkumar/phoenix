@@ -14,9 +14,7 @@ phoenix-agent.workspace = true
 phoenix-hooks.workspace = true
 phoenix-models.workspace = true
 phoenix-skills.workspace = true
-# The gated subsystems (code-mode/computer/multimodal) are never
-# referenced by this crate; keep them out of its standalone builds.
-phoenix-tools = { workspace = true, default-features = false }
+phoenix-tools.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 hex.workspace = true

@@ -247,7 +247,7 @@ fn load_config(path: &Path) -> KeybindingsConfig {
     bindings
 }
 
-fn write_json_object(path: &Path, entries: &OrderedConfig) -> Result<()> {
+fn write_json_object(entries: &OrderedConfig) -> Result<()> {
     let mut out = String::from("{\n");
     let count = entries.len();
     for (index, (key, value)) in entries.iter().enumerate() {
@@ -326,7 +326,7 @@ pub fn migrate_keybindings_file(agent_dir: &Path) -> Result<bool> {
     if !migrated {
         return Ok(false);
     }
-    write_json_object(&config_path, &config)?;
+    write_json_object(&config)?;
     Ok(true)
 }
 

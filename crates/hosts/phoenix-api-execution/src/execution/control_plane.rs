@@ -293,7 +293,7 @@ async fn propose_revision(
     Path(goal_id): Path<String>,
     Json(body): Json<ProposeRevisionBody>,
 ) -> Response {
-    let repo = match state.plan_evolution_repository {
+    let repo = match state.plan_evolution_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -307,7 +307,7 @@ async fn propose_revision(
 }
 
 async fn list_revisions(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
-    let repo = match state.plan_evolution_repository {
+    let repo = match state.plan_evolution_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -321,7 +321,7 @@ async fn apply_revision(
     State(state): State<AppState>,
     Path(revision_id): Path<String>,
 ) -> Response {
-    let repo = match state.plan_evolution_repository {
+    let repo = match state.plan_evolution_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -332,7 +332,7 @@ async fn apply_revision(
 }
 
 async fn plan_history(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
-    let repo = match state.plan_evolution_repository {
+    let repo = match state.plan_evolution_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -347,7 +347,7 @@ async fn set_assessment(
     Path(goal_id): Path<String>,
     Json(body): Json<SetAssessmentBody>,
 ) -> Response {
-    let repo = match state.assessment_repository {
+    let repo = match state.assessment_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -368,7 +368,7 @@ async fn set_assessment(
 }
 
 async fn get_assessment(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
-    let repo = match state.assessment_repository {
+    let repo = match state.assessment_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -388,7 +388,7 @@ async fn record_iteration(
     Path(goal_id): Path<String>,
     Json(body): Json<RecordIterationBody>,
 ) -> Response {
-    let repo = match state.assessment_repository {
+    let repo = match state.assessment_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -409,7 +409,7 @@ async fn record_iteration(
 }
 
 async fn list_iterations(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
-    let repo = match state.assessment_repository {
+    let repo = match state.assessment_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -424,7 +424,7 @@ async fn grant_scope(
     Path(scope_id): Path<String>,
     Json(body): Json<GrantScopeBody>,
 ) -> Response {
-    let repo = match state.scope_repository {
+    let repo = match state.scope_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -444,7 +444,7 @@ async fn grant_scope(
 }
 
 async fn list_grants(State(state): State<AppState>, Path(scope_id): Path<String>) -> Response {
-    let repo = match state.scope_repository {
+    let repo = match state.scope_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -459,7 +459,7 @@ async fn check_path(
     Path(scope_id): Path<String>,
     Json(body): Json<CheckScopeBody>,
 ) -> Response {
-    let repo = match state.scope_repository {
+    let repo = match state.scope_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -476,7 +476,7 @@ async fn check_external(
     Path(scope_id): Path<String>,
     Json(body): Json<CheckScopeBody>,
 ) -> Response {
-    let repo = match state.scope_repository {
+    let repo = match state.scope_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -495,7 +495,7 @@ async fn provision_worktree(
     State(state): State<AppState>,
     Json(body): Json<ProvisionWorktreeBody>,
 ) -> Response {
-    let repo = match state.worktree_repository {
+    let repo = match state.worktree_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -515,7 +515,7 @@ async fn provision_worktree(
 }
 
 async fn list_worktrees(State(state): State<AppState>, Path(scope_id): Path<String>) -> Response {
-    let repo = match state.worktree_repository {
+    let repo = match state.worktree_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -530,7 +530,7 @@ async fn record_worktree_changes(
     Path(worktree_id): Path<String>,
     Json(body): Json<RecordWorktreeChangesBody>,
 ) -> Response {
-    let repo = match state.worktree_repository {
+    let repo = match state.worktree_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -545,7 +545,7 @@ async fn integrate_worktree(
     Path(worktree_id): Path<String>,
     Json(body): Json<IntegrateWorktreeBody>,
 ) -> Response {
-    let repo = match state.worktree_repository {
+    let repo = match state.worktree_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -563,7 +563,7 @@ async fn save_snapshot(
     Path(session_id): Path<String>,
     Json(body): Json<SaveSnapshotBody>,
 ) -> Response {
-    let repo = match state.session_snapshot_repository {
+    let repo = match state.session_snapshot_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -582,7 +582,7 @@ async fn save_snapshot(
 }
 
 async fn list_snapshots(State(state): State<AppState>, Path(session_id): Path<String>) -> Response {
-    let repo = match state.session_snapshot_repository {
+    let repo = match state.session_snapshot_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -596,7 +596,7 @@ async fn current_snapshot(
     State(state): State<AppState>,
     Path(session_id): Path<String>,
 ) -> Response {
-    let repo = match state.session_snapshot_repository {
+    let repo = match state.session_snapshot_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -611,7 +611,7 @@ async fn record_import(
     State(state): State<AppState>,
     Json(body): Json<RecordImportBody>,
 ) -> Response {
-    let repo = match state.session_snapshot_repository {
+    let repo = match state.session_snapshot_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -634,7 +634,7 @@ async fn resolve_import(
     Path(import_id): Path<String>,
     Json(body): Json<ResolveImportBody>,
 ) -> Response {
-    let repo = match state.session_snapshot_repository {
+    let repo = match state.session_snapshot_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -648,11 +648,11 @@ async fn record_diagnostic(
     State(state): State<AppState>,
     Json(body): Json<DiagnosticBody>,
 ) -> Response {
-    let repo = match state.provider_diagnostics_repository {
+    let repo = match state.provider_diagnostics_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
-    let failure = body.failure_class.as_deref().map(FailureClass::from_str);
+    let failure = body.failure_class.as_deref().map(FailureClass::parse);
     match repo
         .record(
             &body.provider,
@@ -672,7 +672,7 @@ async fn record_diagnostic(
 }
 
 async fn set_route(State(state): State<AppState>, Json(body): Json<SetRouteBody>) -> Response {
-    let repo = match state.provider_diagnostics_repository {
+    let repo = match state.provider_diagnostics_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -686,7 +686,7 @@ async fn set_route(State(state): State<AppState>, Json(body): Json<SetRouteBody>
 }
 
 async fn get_route(State(state): State<AppState>, Path(capability): Path<String>) -> Response {
-    let repo = match state.provider_diagnostics_repository {
+    let repo = match state.provider_diagnostics_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -701,7 +701,7 @@ async fn recent_diagnostics(
     State(state): State<AppState>,
     Path(provider): Path<String>,
 ) -> Response {
-    let repo = match state.provider_diagnostics_repository {
+    let repo = match state.provider_diagnostics_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -716,7 +716,7 @@ async fn begin_recovery(
     Path(run_id): Path<String>,
     Json(body): Json<BeginRecoveryBody>,
 ) -> Response {
-    let repo = match state.run_recovery_repository {
+    let repo = match state.run_recovery_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -727,7 +727,7 @@ async fn begin_recovery(
 }
 
 async fn get_recovery(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let repo = match state.run_recovery_repository {
+    let repo = match state.run_recovery_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -743,11 +743,11 @@ async fn set_recovery_status(
     Path(recovery_id): Path<String>,
     Json(body): Json<SetRecoveryStatusBody>,
 ) -> Response {
-    let repo = match state.run_recovery_repository {
+    let repo = match state.run_recovery_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
-    let status = RecoveryStatus::from_str(&body.status);
+    let status = RecoveryStatus::parse(&body.status);
     match repo
         .set_status(&recovery_id, status, body.note.as_deref())
         .await
@@ -762,7 +762,7 @@ async fn record_ambiguous(
     Path(run_id): Path<String>,
     Json(body): Json<RecordAmbiguousBody>,
 ) -> Response {
-    let repo = match state.run_recovery_repository {
+    let repo = match state.run_recovery_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -780,7 +780,7 @@ async fn resolve_ambiguous(
     Path(outcome_id): Path<String>,
     Json(body): Json<ResolveAmbiguousBody>,
 ) -> Response {
-    let repo = match state.run_recovery_repository {
+    let repo = match state.run_recovery_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -795,7 +795,7 @@ async fn register_background(
     Path(run_id): Path<String>,
     Json(body): Json<RegisterBackgroundBody>,
 ) -> Response {
-    let repo = match state.overnight_run_repository {
+    let repo = match state.overnight_run_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -814,11 +814,11 @@ async fn set_background_state(
     Path(background_run_id): Path<String>,
     Json(body): Json<SetBackgroundStateBody>,
 ) -> Response {
-    let repo = match state.overnight_run_repository {
+    let repo = match state.overnight_run_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
-    let state_enum = RunControlState::from_str(&body.state);
+    let state_enum = RunControlState::parse(&body.state);
     match repo.set_state(&background_run_id, state_enum).await {
         Ok(background) => Json(json!(background)).into_response(),
         Err(error) => api_err(error),
@@ -830,7 +830,7 @@ async fn report_progress(
     Path(background_run_id): Path<String>,
     Json(body): Json<ReportProgressBody>,
 ) -> Response {
-    let repo = match state.overnight_run_repository {
+    let repo = match state.overnight_run_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -864,7 +864,7 @@ async fn get_background(
     State(state): State<AppState>,
     Path(background_run_id): Path<String>,
 ) -> Response {
-    let repo = match state.overnight_run_repository {
+    let repo = match state.overnight_run_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };
@@ -883,7 +883,7 @@ async fn list_progress(
     State(state): State<AppState>,
     Path(background_run_id): Path<String>,
 ) -> Response {
-    let repo = match state.overnight_run_repository {
+    let repo = match state.overnight_run_repository.clone() {
         Some(repo) => repo,
         None => return unavailable(),
     };

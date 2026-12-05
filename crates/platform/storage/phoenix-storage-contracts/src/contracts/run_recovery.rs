@@ -20,7 +20,7 @@ impl RecoveryStatus {
             Self::Failed => "failed",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "restoring" => Self::Restoring,
             "ready" => Self::Ready,

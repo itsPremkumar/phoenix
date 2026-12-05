@@ -14,18 +14,18 @@ pub mod server;
 
 pub use plugin::ApiPlugin;
 
-pub use phoenix_memory::cognition_engine::{self as cognition_plugin, CognitionPlugin};
 pub use phoenix_company::{self as company_plugin, CompanyPlugin};
 pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
 pub use phoenix_fleet::{self as fleet_plugin, FleetPlugin};
 pub use phoenix_governance::{self as governance_plugin, GovernancePlugin};
+pub use phoenix_memory::cognition_engine::{self as cognition_plugin, CognitionPlugin};
 pub use phoenix_workforce::{self as workforce_plugin, WorkforcePlugin};
 #[cfg(test)]
 mod approval_tests;
 pub use phoenix_api_kernel::background_jobs;
 mod frontend;
-pub use phoenix_api_kernel::http_security;
 pub use phoenix_api_company_workforce::workforce;
+pub use phoenix_api_kernel::http_security;
 pub use phoenix_api_kernel::workflow_executor;
 
 use axum::{
@@ -66,7 +66,7 @@ pub use phoenix_api_kernel::PeerDiscoveryRuntime;
 pub use phoenix_api_shared_helpers::{approval_json, parse_goal_task_ids, resolve_owner};
 
 pub use phoenix_api_kernel::{
-    AppState, Principal, RequireAuth, ScopedAppState, memory_owner_for_principal,
+    memory_owner_for_principal, AppState, AppStateFields, Principal, RequireAuth, ScopedAppState,
 };
 
 pub fn router(
@@ -589,28 +589,31 @@ pub fn router_with_extras(
             .as_ref()
             .map(|token| token.expose().to_string())
             .unwrap_or_default();
-        middleware::from_fn(
-            move |headers: HeaderMap, request: Request, next: Next| {
-                let guard_auth = guard_auth.clone();
-                let guard_token = guard_token.clone();
-                async move {
-                    reject_unauthenticated_api_fallback(
-                        headers,
-                        request,
-                        next,
-                        guard_auth,
-                        auth_enabled,
-                        guard_token,
-                    )
-                    .await
-                }
-            },
-        )
+        middleware::from_fn(move |headers: HeaderMap, request: Request, next: Next| {
+            let guard_auth = guard_auth.clone();
+            let guard_token = guard_token.clone();
+            async move {
+                reject_unauthenticated_api_fallback(
+                    headers,
+                    request,
+                    next,
+                    guard_auth,
+                    auth_enabled,
+                    guard_token,
+                )
+                .await
+            }
+        })
     });
     let app = app.layer(middleware::from_fn(security_headers));
     tracing::info!("API startup phase: middleware layered");
     let agent_runner_started_at = std::time::Instant::now();
-    let runner = AgentRunner::new(store.clone(), config.clone(), model_router.clone(), tools.clone());
+    let runner = AgentRunner::new(
+        store.clone(),
+        config.clone(),
+        model_router.clone(),
+        tools.clone(),
+    );
     let runner = if extras.memory_service.is_none() && memory_plugin_available {
         match extras.memory_repository.clone() {
             Some(repository) => runner.with_memory_repository(repository),
@@ -676,7 +679,8 @@ pub fn router_with_extras(
         extras.conversation_repository.clone(),
         extras.run_repository.clone(),
     ) {
-        if let Some(service) = tools.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
+        if let Some(service) =
+            tools.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
         {
             service.set_notification_runtime(std::sync::Arc::new(
                 routes::mcp_tasks::McpTaskAgentNotifier::new(runner.clone(), conversations, runs),
@@ -688,7 +692,7 @@ pub fn router_with_extras(
         "API startup phase: agent runner built"
     );
     let state_build_started_at = std::time::Instant::now();
-    let app_state = AppState {
+    let app_state = AppState::new(AppStateFields {
         store: store.clone(),
         background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
             std::sync::Arc::new(tokio::sync::Semaphore::new(background_job_capacity)),
@@ -778,13 +782,15 @@ pub fn router_with_extras(
         models: model_router,
         auth,
         automations: extras.automations.unwrap_or_else(|| {
-            phoenix_scheduler::automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+            phoenix_scheduler::automations::AutomationService::new(std::sync::Arc::new(
+                store.clone(),
+            ))
         }),
         capture: extras.capture,
         letta: extras.letta,
         graph: extras.graph,
         workflow_executor: extras.workflow_executor.clone(),
-    };
+    });
     tracing::info!(
         elapsed_ms = state_build_started_at.elapsed().as_millis() as u64,
         "API startup phase: application state constructed"
@@ -992,10 +998,11 @@ mod plugin_route_seam_e2e_tests {
         let mut config = phoenix_config::Config::default();
         config.auth.enabled = true;
         config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
-        let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-                .await
-                .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
@@ -1205,7 +1212,10 @@ mod fe13_api_fallback_auth_tests {
                 .status(),
             StatusCode::NOT_FOUND
         );
-        assert_eq!(get(&app, "/api", None).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            get(&app, "/api", None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
 
         // The shell carries no operator data and stays unauthenticated.
         let shell = get(&app, "/", None).await;
@@ -1246,13 +1256,9 @@ mod fe13_api_fallback_auth_tests {
         );
         // Unknown neighbours of that namespace are still auth-gated.
         assert_eq!(
-            get(
-                &app,
-                "/api/plugins/phoenix.test.fe13/v1/unregistered",
-                None
-            )
-            .await
-            .status(),
+            get(&app, "/api/plugins/phoenix.test.fe13/v1/unregistered", None)
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
     }
@@ -1289,7 +1295,7 @@ async fn reject_unauthenticated_api_fallback(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let is_api = path == "/api" || path.starts_with("/api/");
-    let mut response = next.run(request).await;
+    let response = next.run(request).await;
     if !is_api
         || (!auth_enabled && static_token.is_empty())
         || response.extensions().get::<ApiAuthChecked>().is_some()
@@ -1329,7 +1335,9 @@ async fn authenticate(
     auth: AuthService,
     ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
-    admin_group_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphAdminRepository>,
+    admin_group_repository: std::sync::Arc<
+        dyn phoenix_storage_surrealdb::GroupGraphAdminRepository,
+    >,
     auth_enabled: bool,
     voice_tickets: routes::voice_session::VoiceTickets,
     browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
@@ -1465,7 +1473,10 @@ async fn authenticate(
                 }
                 if let Some(room) = group_name_from_path(&path) {
                     let owner = memory_owner_for_principal(&principal);
-                    match group_repository.get_group_by_name_for_owner(room, &owner).await {
+                    match group_repository
+                        .get_group_by_name_for_owner(room, &owner)
+                        .await
+                    {
                         Ok(Some(_)) => {}
                         Ok(None) => {
                             // Rows written before owner scoping have no owner;
@@ -1682,9 +1693,7 @@ async fn vitals(State(state): State<AppState>) -> Response {
             let parent = std::path::Path::new(local).parent()?;
             (!parent.as_os_str().is_empty()).then(|| parent.to_path_buf())
         });
-    let disk = watched
-        .as_deref()
-        .and_then(phoenix_vitals::disk_space);
+    let disk = watched.as_deref().and_then(phoenix_vitals::disk_space);
     let sampled = tokio::task::spawn_blocking(|| {
         (phoenix_vitals::memory_usage(), phoenix_vitals::cpu_usage())
     })
@@ -2271,15 +2280,16 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
-    let (health, health_available, seams, seams_available) = match state.plugin_health_checker {
-        Some(checker) => (
-            checker.check().await,
-            true,
-            checker.seam_inventory().to_vec(),
-            true,
-        ),
-        None => (Vec::new(), false, Vec::new(), false),
-    };
+    let (health, health_available, seams, seams_available) =
+        match state.plugin_health_checker.clone() {
+            Some(checker) => (
+                checker.check().await,
+                true,
+                checker.seam_inventory().to_vec(),
+                true,
+            ),
+            None => (Vec::new(), false, Vec::new(), false),
+        };
     Json(json!({
         "data": state.plugin_statuses,
         "health": health,
@@ -3010,8 +3020,6 @@ async fn resume_interrupted_run(
     }
 }
 
-
-
 async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = routes::browser::require_permission(
         &state,
@@ -3363,7 +3371,10 @@ async fn control_thread_run_stream(
     };
     if !state.auth.allows(
         &principal,
-        phoenix_security::identity::Permission::new(phoenix_security::identity::Resource::Runs, action),
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            action,
+        ),
     ) {
         return api_error(
             StatusCode::FORBIDDEN,
@@ -3405,8 +3416,7 @@ async fn control_thread_run_stream(
         return stream_run_events(State(state), Path(raw_run_id), principal, headers).await;
     }
     match control.action.as_deref() {
-        Some("interrupt") => {
-        }
+        Some("interrupt") => {}
         Some("rollback") => {
             return api_error(
                 StatusCode::NOT_IMPLEMENTED,
@@ -3503,8 +3513,6 @@ async fn owned_ids(
         }
     }
 }
-
-
 
 async fn list_goals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Some(repository) = &state.task_repository {
@@ -5184,8 +5192,6 @@ async fn resolve_goal_task(
     }
 }
 
-
-
 pub(crate) fn goal_json(goal: GoalRow) -> Value {
     json!({"id":goal.id,"title":goal.title,"description":goal.description,"state":goal.state,"plan":goal.plan,"created_at":goal.created_at,"updated_at":goal.updated_at,"completed_at":goal.completed_at,"budget":goal.budget,"result":goal.result})
 }
@@ -6391,13 +6397,11 @@ mod tests {
         ] {
             let command = find(name);
             assert_eq!(
-                command["has_handler"],
-                true,
+                command["has_handler"], true,
                 "/{name} must report a native handler"
             );
             assert_eq!(
-                command["executable"],
-                true,
+                command["executable"], true,
                 "/{name} must be executable with the catalog enabled"
             );
         }
@@ -6426,8 +6430,7 @@ mod tests {
         let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(outcome["command"], "/loop start");
         assert_eq!(
-            outcome["data"]["created_goal_record"],
-            false,
+            outcome["data"]["created_goal_record"], false,
             "the fixture has no goal repository, so the handler must refuse honestly"
         );
 
@@ -9924,4 +9927,3 @@ mod tests {
         assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }
-

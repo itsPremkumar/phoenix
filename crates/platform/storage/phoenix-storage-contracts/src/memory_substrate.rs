@@ -339,7 +339,7 @@ fn validate_spatial(spatial: &SpatialPayload) -> SurrealResult<()> {
             spatial.kind
         )));
     }
-    if spatial.coordinates.len() < 2 || spatial.coordinates.len() % 2 != 0 {
+    if spatial.coordinates.len() < 2 || spatial.coordinates.len() & 1 != 0 {
         return Err(SurrealError::Record(
             "spatial coordinates must be a non-empty even-length list of [x, y] pairs".into(),
         ));
@@ -924,10 +924,7 @@ fn record_body(
         Some(valid_until) => Some(parse_datetime(valid_until)?),
         None => None,
     };
-    let supersedes = match supersedes {
-        Some(replaced) => Some(memory_id(replaced)),
-        None => None,
-    };
+    let supersedes = supersedes.map(memory_id);
     let mut affect = Object::new();
     affect.insert("valence", 0.0f64);
     affect.insert("arousal", 0.0f64);
@@ -980,7 +977,10 @@ fn record_body(
     // Derive expires_at from the retention deadline: the consolidation expiry
     // sweep reads only expires_at, so substrate-written records that kept the
     // deadline solely in valid_until were never reclaimed (logic audit L4).
-    body.insert("expires_at", valid_until.clone());
+    body.insert(
+        "expires_at",
+        valid_until.map(Value::Datetime).unwrap_or(Value::Null),
+    );
     body.insert("content_hash", Option::<String>::None);
     body.insert("superseded_by", Option::<String>::None);
     body.insert("metadata", Option::<Object>::None);
@@ -988,7 +988,10 @@ fn record_body(
     body.insert("category", value(category));
     body.insert("trust", value(req.trust));
     body.insert("asserted_at", asserted_at);
-    body.insert("valid_until", valid_until);
+    body.insert(
+        "valid_until",
+        valid_until.map(Value::Datetime).unwrap_or(Value::Null),
+    );
     body.insert("supersedes", supersedes);
     body.insert("source_span", optional(req.source_span.as_deref()));
     body.insert("predicate", optional(req.predicate.as_deref()));
@@ -1166,7 +1169,7 @@ impl MemorySubstrate {
                 vec![
                     ("owner", value(owner_id.to_string())),
                     ("scope", value(scope.to_string())),
-                    ("at", value(at_dt.clone())),
+                    ("at", value(at_dt)),
                     ("limit", value(capped)),
                 ],
             )
@@ -3451,6 +3454,11 @@ mod tests {
             body.get("expires_at"),
             Some(&Value::Null),
             "no deadline means no invented expiry"
+        );
+        assert_eq!(
+            body.get("valid_until"),
+            Some(&Value::Null),
+            "no deadline remains an explicit null"
         );
     }
 

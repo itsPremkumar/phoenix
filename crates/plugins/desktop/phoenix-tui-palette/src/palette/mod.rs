@@ -1,9 +1,10 @@
-mod config_shim;
 mod ids;
 mod rgb;
 
 #[cfg(feature = "ratatui")]
 mod adapt;
+#[cfg(feature = "ratatui")]
+mod config_shim;
 #[cfg(feature = "ratatui")]
 mod contrast;
 #[cfg(feature = "ratatui")]
@@ -36,7 +37,7 @@ pub use contrast::*;
 pub use detect::*;
 #[cfg(feature = "ratatui")]
 #[allow(unused_imports)]
-pub use grammar::{ChromeInk, SemanticFamily, chrome_style};
+pub use grammar::{chrome_style, ChromeInk, SemanticFamily};
 #[cfg(feature = "ratatui")]
 #[allow(unused_imports)]
 pub use osc11::*;

@@ -21,9 +21,7 @@ phoenix-pipeline.workspace = true
 phoenix-recipes.workspace = true
 phoenix-runtime.workspace = true
 phoenix-security.workspace = true
-# The gated subsystems (code-mode/computer/multimodal) are never
-# referenced by this crate; keep them out of its standalone builds.
-phoenix-tools = { workspace = true, default-features = false }
+phoenix-tools.workspace = true
 phoenix-learning.workspace = true
 
 phoenix-bot.workspace = true

@@ -5,11 +5,7 @@
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use axum::http::StatusCode;
-use axum::response::Response;
 use base64::Engine as _;
-use phoenix_api_kernel::api_error_json as api_error;
-use phoenix_api_kernel::AppState;
 use serde_json::{json, Value};
 // Canonical implementation lives in phoenix-security::credentials; the
 // former copies were byte-identical and moved verbatim. The module path is
@@ -19,16 +15,7 @@ pub use phoenix_security::credentials::decrypt_channel_secret;
 // Canonical implementation lives in phoenix-api-kernel::model_support; the
 // former copies were byte-identical and moved verbatim. The module path is
 // preserved so every call site is unchanged.
-pub use phoenix_api_kernel::model_support::{
-    consolidation_service, memory_plugin_service, model_detector,
-};
-
-
-
-
-
-
-
+pub use phoenix_api_kernel::model_support::consolidation_service;
 
 pub fn encrypt_channel_secret(
     secret: &str,
@@ -66,7 +53,3 @@ pub fn encrypt_channel_secret(
         "ciphertext": base64::engine::general_purpose::STANDARD.encode(ciphertext),
     }))
 }
-
-
-
-

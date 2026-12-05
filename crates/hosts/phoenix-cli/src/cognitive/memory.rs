@@ -1140,11 +1140,14 @@ async fn export(
         ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
     };
     let rows = memory.store().list_memory_records(&filter, 5_000).await?;
-    let records: Vec<serde_json::Value> = rows
+    let items = rows
         .into_iter()
-        .map(phoenix_memory::row_to_item)
-        .map(|item| serde_json::to_value(&item).unwrap_or(serde_json::Value::Null))
-        .collect();
+        .map(phoenix_memory::try_row_to_item)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let records: Vec<serde_json::Value> = items
+        .into_iter()
+        .map(serde_json::to_value)
+        .collect::<std::result::Result<_, _>>()?;
     let preference_service = plugin_service::<PreferenceService>(
         host,
         phoenix_memory::MemoryPlugin::PREFERENCES_SERVICE,

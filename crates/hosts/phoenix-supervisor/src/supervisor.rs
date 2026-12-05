@@ -144,12 +144,11 @@ impl Supervisor {
         // SL-03: wire the storage agent's real durability barrier into the
         // recovery call site. The fake `PRAGMA wal_checkpoint` path is gone.
         if let Some(store) = store.clone() {
-            recovery = recovery.with_checkpoint(crate::recovery::CheckpointAdapter::new(
-                move || {
+            recovery =
+                recovery.with_checkpoint(crate::recovery::CheckpointAdapter::new(move || {
                     let store = store.clone();
                     async move { store.checkpoint_database().await.map(|_| ()) }
-                },
-            ));
+                }));
         }
         let recovery = Some(recovery);
         let autopilot_suppressed = loaded.journal.kill_switch.is_some();
@@ -196,7 +195,7 @@ impl Supervisor {
 
     async fn loop_until_stopped(&mut self, shutdown: &CancellationToken) -> SupervisorOutcome {
         let mut attempt: u32 = 0;
-        let mut unhealthy_streak: u32 = 0;
+        let mut unhealthy_streak: u32;
         let mut healthy_streak: u32 = 0;
         let health_interval =
             Duration::from_secs(self.config.service.health_check_interval_seconds.max(1));
@@ -459,7 +458,8 @@ impl Supervisor {
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
                         self.engage_kill_switch(&crash_loop.summary).await;
-                        self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
+                        self.wait_before_restart(attempt.saturating_add(6), shutdown)
+                            .await;
                         // SL-05: the persisted marker (and its cooldown) is
                         // deliberately NOT cleared here; the watchdog owns it.
                         self.beat();
@@ -502,7 +502,8 @@ impl Supervisor {
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
                         self.engage_kill_switch(&crash_loop.summary).await;
-                        self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
+                        self.wait_before_restart(attempt.saturating_add(6), shutdown)
+                            .await;
                         // SL-05: the persisted marker (and its cooldown) is
                         // deliberately NOT cleared here; the watchdog owns it.
                         self.beat();
@@ -891,7 +892,10 @@ mod tests {
         assert_eq!(kill_switch_ttl(&service), Duration::from_secs(1200));
     }
 
-    fn supervisor_config(home: &std::path::Path, store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>) -> SupervisorConfig {
+    fn supervisor_config(
+        home: &std::path::Path,
+        store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
+    ) -> SupervisorConfig {
         SupervisorConfig {
             service: phoenix_config::ServiceConfig::default(),
             program: PathBuf::from("phoenix"),
@@ -931,7 +935,9 @@ mod tests {
             chrono::Duration::seconds(10),
             false,
         );
-        journal.save(&paths.journal_file).expect("persist the journal");
+        journal
+            .save(&paths.journal_file)
+            .expect("persist the journal");
 
         // A fresh process loads the engaged switch from disk before it probes
         // (or spawns) anything; this process has no health endpoint at all.
@@ -948,7 +954,8 @@ mod tests {
         assert!(!supervisor.autopilot_suppressed);
 
         // Reopen like another fresh process: the release itself must be durable.
-        let reloaded = Supervisor::new(supervisor_config(home, None)).expect("a reloaded supervisor");
+        let reloaded =
+            Supervisor::new(supervisor_config(home, None)).expect("a reloaded supervisor");
         assert!(
             !reloaded.autopilot_suppressed,
             "a released switch must stay released across restart"
@@ -982,7 +989,9 @@ mod tests {
             chrono::Duration::seconds(10),
             false,
         );
-        journal.save(&paths.journal_file).expect("persist the journal");
+        journal
+            .save(&paths.journal_file)
+            .expect("persist the journal");
 
         let mut supervisor =
             Supervisor::new(supervisor_config(home, Some(store.clone()))).expect("a supervisor");

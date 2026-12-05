@@ -7,10 +7,10 @@ use phoenix_config::Config;
 use phoenix_core::{
     ContentPart, PhoenixError, RiskLevel, RunId, ThreadId, ToolCall, ToolOutput, ToolSpec,
 };
-use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
+use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
-use phoenix_storage_surrealdb::{BotRepository, ConversationRepository, RunRepository};
+use phoenix_storage_surrealdb::{BotRepository, ConversationRepository};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -2222,8 +2222,12 @@ async fn create_batch(
         Err(BatchSubmissionError::Invalid(error)) => {
             phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, error)
         }
-        Err(BatchSubmissionError::Conflict(error)) => phoenix_api_kernel::api_error(StatusCode::CONFLICT, error),
-        Err(BatchSubmissionError::Storage(error)) => phoenix_api_kernel::parity_helpers::map_error(error),
+        Err(BatchSubmissionError::Conflict(error)) => {
+            phoenix_api_kernel::api_error(StatusCode::CONFLICT, error)
+        }
+        Err(BatchSubmissionError::Storage(error)) => {
+            phoenix_api_kernel::parity_helpers::map_error(error)
+        }
     }
 }
 fn command_batch_title(role: &str, objective: &str) -> String {
@@ -2292,7 +2296,10 @@ pub async fn enqueue_command_subagent(
         match persist_batch_submission(&state.config, &ledger, owner_id, &thread_id, input).await {
             Ok(record) => record,
             Err(BatchSubmissionError::Invalid(error)) => {
-                return Err(phoenix_api_kernel::api_error(StatusCode::UNPROCESSABLE_ENTITY, error))
+                return Err(phoenix_api_kernel::api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    error,
+                ))
             }
             Err(BatchSubmissionError::Conflict(error)) => {
                 return Err(phoenix_api_kernel::api_error(StatusCode::CONFLICT, error))
@@ -2597,7 +2604,10 @@ async fn retry_item(
         was_failed = reset_failed_item_for_retry(item);
     });
     if !was_failed {
-        return phoenix_api_kernel::api_error(StatusCode::CONFLICT, "only a failed item can be retried");
+        return phoenix_api_kernel::api_error(
+            StatusCode::CONFLICT,
+            "only a failed item can be retried",
+        );
     }
     body["cancel_requested"] = json!(false);
     body["paused"] = json!(false);

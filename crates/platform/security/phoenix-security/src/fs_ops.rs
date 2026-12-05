@@ -330,10 +330,7 @@ fn copy_file(
     if metadata.len() != expected_bytes {
         return Err(io_error(
             source_label.display().to_string(),
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "source changed while it was being copied",
-            ),
+            std::io::Error::other("source changed while it was being copied"),
         ));
     }
 

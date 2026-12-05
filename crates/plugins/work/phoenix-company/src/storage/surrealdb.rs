@@ -5,9 +5,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use super::repository::CompanyPluginRepository;
-use crate::domain::{
-    ApexDirective, CompanyRole, CompanySpec, Department, Employment, ReleaseTracker,
-};
+use crate::domain::{ApexDirective, CompanySpec, Employment, ReleaseTracker};
 
 pub struct SurrealCompanyStore {
     store: Store,

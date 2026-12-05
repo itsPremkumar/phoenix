@@ -34,39 +34,6 @@ pub struct CompanyBlueprint {
     pub seed_projects: Vec<String>,
 }
 
-fn role(
-    title: &str,
-    seniority: &str,
-    capabilities: &[&str],
-    responsibilities: &[&str],
-) -> BlueprintRole {
-    BlueprintRole {
-        title: title.to_string(),
-        seniority: seniority.to_string(),
-        capabilities: capabilities.iter().map(|value| value.to_string()).collect(),
-        responsibilities: responsibilities
-            .iter()
-            .map(|value| value.to_string())
-            .collect(),
-    }
-}
-
-fn department(name: &str, purpose: &str, roles: Vec<BlueprintRole>) -> BlueprintDepartment {
-    BlueprintDepartment {
-        name: name.to_string(),
-        purpose: purpose.to_string(),
-        roles,
-    }
-}
-
-fn room(name: &str, purpose: &str, mode: &str) -> BlueprintRoom {
-    BlueprintRoom {
-        name: name.to_string(),
-        purpose: purpose.to_string(),
-        mode: mode.to_string(),
-    }
-}
-
 /// Blueprints are loaded from persisted catalog data at startup, never
 /// compiled into the binary from external files.
 static BLUEPRINTS: OnceLock<Vec<CompanyBlueprint>> = OnceLock::new();

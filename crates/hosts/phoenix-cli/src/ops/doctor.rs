@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use phoenix_config::ports;
 use phoenix_config::{Config, ConfigError, ConfigLoadOptions};
 use phoenix_security::PathJail;
 use phoenix_storage_surrealdb::Store;
@@ -911,6 +910,7 @@ fn display_list<'a>(items: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_config::ports;
 
     fn test_config(dir: &Path) -> Config {
         Config {

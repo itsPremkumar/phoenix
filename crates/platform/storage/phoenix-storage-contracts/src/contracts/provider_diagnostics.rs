@@ -24,7 +24,7 @@ impl FailureClass {
             Self::Unknown => "unknown",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "transient" => Self::Transient,
             "rate_limited" => Self::RateLimited,

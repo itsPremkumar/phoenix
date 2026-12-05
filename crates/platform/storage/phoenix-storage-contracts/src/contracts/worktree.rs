@@ -24,7 +24,7 @@ impl WorktreeStatus {
             Self::Discarded => "discarded",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "active" => Self::Active,
             "ready" => Self::Ready,

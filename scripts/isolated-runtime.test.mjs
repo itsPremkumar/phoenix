@@ -30,19 +30,21 @@ test("fixture discovery requires an existing dedicated verification artifact, ne
   assert.throws(() => verificationFrontendArtifact(root, ".verification/verify-fixture"), /bytes do not match/);
 });
 
-test("fixture provider points at the origin because the adapter appends /v1/chat/completions", () => {
+test("fixture provider uses its origin and an isolated external SurrealDB endpoint", () => {
   const text = fixtureConfig({ apiPort: 61148, modelPort: 61150, frontendUrl: "http://127.0.0.1:61149",
-    datastore: "C:\\fixture\\datastore" });
+    surrealPort: 61152 });
   assert.match(text, /base_url = "http:\/\/127\.0\.0\.1:61150"/);
   assert.doesNotMatch(text, /base_url = "http:\/\/127\.0\.0\.1:61150\/v1"/);
-  assert.match(text, /path = 'C:\/fixture\/datastore'/);
+  assert.match(text, /endpoint = "ws:\/\/127\.0\.0\.1:61152"/);
+  assert.match(text, /password = "env:PHOENIX_FIXTURE_SURREAL_PASSWORD"/);
+  assert.doesNotMatch(text, /\bpath\s*=|mem:\/\/|surrealkv:\/\//i);
   assert.match(text, /\[auth\]\nenabled = true/);
   assert.match(text, /secure_cookies = false/, "plain HTTP is explicit and limited to the disposable loopback fixture");
 });
 
 test("tool fixtures grant writes only inside their own root, require approval and never enable shell", () => {
   const text = fixtureConfig({ apiPort: 61148, modelPort: 61150, frontendUrl: "http://127.0.0.1:61148",
-    datastore: "C:\\fixture\\datastore", workspace: "C:\\fixture\\workspace" });
+    surrealPort: 61152, workspace: "C:\\fixture\\workspace" });
   assert.match(text, /workspace_roots = \['C:\/fixture\/workspace'\]/);
   assert.match(text, /max_auto_risk = "read_only"/);
   assert.match(text, /allow_shell = false/);

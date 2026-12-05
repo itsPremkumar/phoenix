@@ -124,7 +124,7 @@ fn owner_scoped_fields() -> Vec<String> {
             let Some((_, after)) = rest.split_once(" ON TABLE ") else {
                 continue;
             };
-            let table = after.trim_start().split_whitespace().next().unwrap_or_default();
+            let table = after.split_whitespace().next().unwrap_or_default();
             if !table.is_empty() && !tables.iter().any(|existing| existing == table) {
                 tables.push(table.to_string());
             }
@@ -167,9 +167,7 @@ fn owner_unique_index_columns() -> std::collections::BTreeMap<String, Vec<String
                 .filter(|column| !column.is_empty())
                 .collect::<Vec<_>>();
             if listed.iter().any(|column| column == "owner_id") {
-                columns
-                    .entry(table.to_string())
-                    .or_insert(listed);
+                columns.entry(table.to_string()).or_insert(listed);
             }
         }
     }

@@ -69,10 +69,6 @@ impl TuiRuntimeAdapter {
             _statuses: statuses,
         }
     }
-
-    pub(crate) fn agent_and_store(&mut self) -> (&mut AgentRunner, &Store) {
-        (&mut self.agent, &self.store)
-    }
 }
 
 fn stream_event_from_runtime(event: phoenix_agent::AgentStreamEvent) -> Option<TuiStreamEvent> {

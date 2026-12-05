@@ -56,7 +56,7 @@ impl PlanRevisionStatus {
             Self::Superseded => "superseded",
         }
     }
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "applied" => Self::Applied,
             "rejected" => Self::Rejected,
@@ -115,10 +115,8 @@ pub fn is_dag_acyclic(nodes: &[String], edges: &[PlanEdge]) -> bool {
     let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut on_stack: std::collections::HashSet<String> = std::collections::HashSet::new();
     for node in nodes {
-        if !visited.contains(node) {
-            if has_cycle(node, &adjacency, &mut visited, &mut on_stack) {
-                return false;
-            }
+        if !visited.contains(node) && has_cycle(node, &adjacency, &mut visited, &mut on_stack) {
+            return false;
         }
     }
     true

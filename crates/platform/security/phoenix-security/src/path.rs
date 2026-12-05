@@ -6,6 +6,9 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+pub type DirectoryEntry = (OsString, &'static str);
+pub type BoundedDirectoryEntries = (Vec<DirectoryEntry>, bool);
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JailError {
     #[error("path contains a NUL byte")]
@@ -242,7 +245,7 @@ impl PathJail {
         &self,
         requested: impl AsRef<Path>,
         max_entries: usize,
-    ) -> Result<(Vec<(OsString, &'static str)>, bool), JailError> {
+    ) -> Result<BoundedDirectoryEntries, JailError> {
         let (directory, relative) = self.capability_path(requested.as_ref())?;
         let path = requested.as_ref().display().to_string();
         let opened = directory.open_dir_nofollow(&relative).map_err(|error| {

@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -253,7 +253,11 @@ async fn append_prompt_history(
         .append_prompt_history(&owner, body.session_id.as_deref(), &body.text)
         .await
     {
-        Ok(item) => (StatusCode::CREATED, Json(json!({ "ok": true, "data": item }))).into_response(),
+        Ok(item) => (
+            StatusCode::CREATED,
+            Json(json!({ "ok": true, "data": item })),
+        )
+            .into_response(),
         Err(err) => error_response(err),
     }
 }
@@ -557,8 +561,6 @@ async fn put_lane_state(
     }
 }
 
-
-
 #[derive(Debug)]
 pub struct SurrealPluginStateStore {
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
@@ -581,13 +583,14 @@ impl SurrealPluginStateStore {
 }
 
 impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
-    fn load(&self) -> std::result::Result<phoenix_plugins::RegistryState, phoenix_plugins::RegistryError> {
+    fn load(
+        &self,
+    ) -> std::result::Result<phoenix_plugins::RegistryState, phoenix_plugins::RegistryError> {
         let repo = self.unification.clone();
         let owner = self.owner_id.clone();
-        let rows = tokio::task::block_in_place(|| {
-            self.handle.block_on(repo.list_plugin_states(&owner))
-        })
-        .map_err(|e| phoenix_plugins::RegistryError::Io(e.to_string()))?;
+        let rows =
+            tokio::task::block_in_place(|| self.handle.block_on(repo.list_plugin_states(&owner)))
+                .map_err(|e| phoenix_plugins::RegistryError::Io(e.to_string()))?;
         let mut state = phoenix_plugins::RegistryState::default();
         for row in rows {
             if let Some(cfg) = row.config_json {
@@ -599,20 +602,27 @@ impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
         Ok(state)
     }
 
-    fn save(&self, state: &phoenix_plugins::RegistryState) -> std::result::Result<(), phoenix_plugins::RegistryError> {
+    fn save(
+        &self,
+        state: &phoenix_plugins::RegistryState,
+    ) -> std::result::Result<(), phoenix_plugins::RegistryError> {
         let repo = self.unification.clone();
         let owner = self.owner_id.clone();
         let entries: Vec<(String, bool, String)> = state
             .plugins
             .iter()
             .filter_map(|(id, pkg)| {
-                serde_json::to_string(pkg).ok().map(|json| (id.clone(), pkg.enabled, json))
+                serde_json::to_string(pkg)
+                    .ok()
+                    .map(|json| (id.clone(), pkg.enabled, json))
             })
             .collect();
         tokio::task::block_in_place(|| {
             self.handle.block_on(async move {
                 for (id, enabled, json) in entries {
-                    let _ = repo.upsert_plugin_state(&owner, &id, enabled, Some(&json)).await;
+                    let _ = repo
+                        .upsert_plugin_state(&owner, &id, enabled, Some(&json))
+                        .await;
                 }
             })
         });
@@ -652,7 +662,11 @@ impl SurrealRecipeStoreBackend {
 }
 
 impl phoenix_recipes::loader::RecipeStoreBackend for SurrealRecipeStoreBackend {
-    fn save(&self, slug: &str, yaml: &str) -> std::result::Result<(), phoenix_recipes::RecipeError> {
+    fn save(
+        &self,
+        slug: &str,
+        yaml: &str,
+    ) -> std::result::Result<(), phoenix_recipes::RecipeError> {
         let repo = self.unification.clone();
         let owner = self.owner_id.clone();
         let slug = slug.to_string();
@@ -726,7 +740,9 @@ impl phoenix_learning::ledger::LedgerBackend for SurrealLedgerBackend {
         .map_err(|e| phoenix_learning::ledger::LedgerError::Format(e.to_string()))?;
         let mut entries = Vec::new();
         for row in rows {
-            if let Ok(parsed) = serde_json::from_str::<phoenix_learning::ledger::LedgerEntry>(&row.body) {
+            if let Ok(parsed) =
+                serde_json::from_str::<phoenix_learning::ledger::LedgerEntry>(&row.body)
+            {
                 entries.push(parsed);
             }
         }
@@ -805,9 +821,11 @@ pub async fn wire_surreal_adapters(
     phoenix_recipes::loader::set_recipe_store_backend(std::sync::Arc::new(
         SurrealRecipeStoreBackend::new(unification.clone(), owner_id, handle.clone()),
     ));
-    phoenix_learning::ledger::set_ledger_backend(std::sync::Arc::new(
-        SurrealLedgerBackend::new(unification.clone(), owner_id, handle.clone()),
-    ));
+    phoenix_learning::ledger::set_ledger_backend(std::sync::Arc::new(SurrealLedgerBackend::new(
+        unification.clone(),
+        owner_id,
+        handle.clone(),
+    )));
     phoenix_models::model_catalog::cache::set_model_catalog_cache_backend(std::sync::Arc::new(
         SurrealModelCatalogCacheBackend::new(unification.clone(), owner_id, handle),
     ));

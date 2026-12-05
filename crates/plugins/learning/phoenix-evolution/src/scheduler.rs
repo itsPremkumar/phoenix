@@ -92,7 +92,9 @@ impl EvolutionScheduler {
         Arc::clone(&self.permits)
             .acquire_owned()
             .await
-            .map_err(|_| EvolutionError::BudgetExhausted("the scheduler closed its job slots".into()))
+            .map_err(|_| {
+                EvolutionError::BudgetExhausted("the scheduler closed its job slots".into())
+            })
     }
 
     pub fn available_permits(&self) -> usize {
@@ -165,7 +167,9 @@ impl EvolutionScheduler {
         }
         let _ = self
             .running
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| value.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                value.checked_sub(1)
+            });
         // A cancelled job stays cancelled even if the work ignores the signal
         // and later reports success.
         let state = if state != JobState::Cancelled
@@ -283,7 +287,9 @@ mod tests {
     fn cancelling_a_running_job_signals_it_and_stays_cancelled() {
         let scheduler = EvolutionScheduler::new(2);
         let handle = scheduler.claim("job-1", "skill:release").unwrap();
-        scheduler.cancel("job-1").expect("a running job can be cancelled");
+        scheduler
+            .cancel("job-1")
+            .expect("a running job can be cancelled");
         assert!(
             handle.is_cancelled(),
             "the running pipeline must observe the cancellation"

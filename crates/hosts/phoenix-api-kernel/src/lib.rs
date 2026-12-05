@@ -23,8 +23,8 @@
 pub mod auth;
 pub mod background_jobs;
 pub mod http_security;
-pub mod ownership;
 pub mod model_support;
+pub mod ownership;
 pub mod workflow_executor;
 
 use axum::extract::{FromRequestParts, Path, State};
@@ -121,6 +121,14 @@ impl PeerDiscoveryRuntime {
 
 #[derive(Clone)]
 pub struct AppState {
+    inner: std::sync::Arc<AppStateFields>,
+}
+
+/// Immutable application dependencies shared by every Axum state clone.
+/// `AppState` is cloned by middleware, routers, and background tasks; keeping
+/// this payload behind an `Arc` prevents those clones from duplicating the
+/// agent, tool registry, model router, and plugin metadata during startup.
+pub struct AppStateFields {
     pub store: Store,
     pub background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
     pub background_job_queue_admission: std::sync::Arc<tokio::sync::Semaphore>,
@@ -139,8 +147,7 @@ pub struct AppState {
     pub channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
     pub a2a_cards: CardRegistry,
     pub council_cases: CouncilRegistry,
-    pub capability_ledger:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
+    pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
     pub memory_repository_injected: bool,
     pub artifact_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
@@ -150,8 +157,7 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
     pub assessment_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
-    pub scope_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
+    pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     pub worktree_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
     pub session_snapshot_repository:
@@ -175,8 +181,7 @@ pub struct AppState {
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
     pub routing_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
-    pub task_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
+    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     pub mcp_task_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
     pub war_room_repository:
@@ -186,47 +191,37 @@ pub struct AppState {
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     pub delegation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
-    pub swarm_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
+    pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     pub agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
     pub bot_config_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
     pub managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
-    pub goal_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
+    pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
     pub goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
     pub tool_ledger_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
-    pub approval_repository:
-        std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
-    pub ownership_repository:
-        std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
-    pub usage_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
+    pub approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
+    pub ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
+    pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
     pub audit_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
-    pub cron_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
+    pub cron_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
     pub notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
     pub operations_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
-    pub repair_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
-    pub estop_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
+    pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
+    pub estop_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
     pub mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
-    pub skill_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
+    pub skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
     pub assistant_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
-    pub evolution_repository:
-        std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
+    pub evolution_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
     pub capability_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
     pub learning_repository:
@@ -239,10 +234,8 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     pub proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
-    pub peer_repository:
-        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
-    pub peer_discovery_runtime:
-        std::sync::Arc<PeerDiscoveryRuntime>,
+    pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
+    pub peer_discovery_runtime: std::sync::Arc<PeerDiscoveryRuntime>,
     pub peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
     pub subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
     pub health_repository:
@@ -258,8 +251,23 @@ pub struct AppState {
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
     /// Drives `/api/workflows` runs to terminal states by executing the graph
     /// against real tools and agent turns. `None` = ledger-only behavior.
-    pub workflow_executor:
-        Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
+    pub workflow_executor: Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
+}
+
+impl AppState {
+    pub fn new(fields: AppStateFields) -> Self {
+        Self {
+            inner: std::sync::Arc::new(fields),
+        }
+    }
+}
+
+impl Deref for AppState {
+    type Target = AppStateFields;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 impl AppState {
@@ -269,16 +277,13 @@ impl AppState {
         self.company_os_repository.clone()
     }
 
-    pub fn tasks(
-        &self,
-    ) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>> {
+    pub fn tasks(&self) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>> {
         self.task_repository.clone()
     }
 
     pub async fn database_health(&self) -> phoenix_core::Result<()> {
-        let timeout = std::time::Duration::from_secs(
-            self.config.service.health_check_timeout_seconds.max(1),
-        );
+        let timeout =
+            std::time::Duration::from_secs(self.config.service.health_check_timeout_seconds.max(1));
         match self.health_repository.as_ref() {
             Some(repository) => repository.health_check_with_timeout(timeout).await,
             None => self.store.health_check_with_timeout(timeout).await,
@@ -349,9 +354,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub fn bot_config(
-        &self,
-    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
+    pub fn bot_config(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         self.bot_config_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -418,9 +421,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub fn assistants(
-        &self,
-    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
+    pub fn assistants(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
         self.assistant_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -434,17 +435,13 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub fn learning(
-        &self,
-    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository> {
+    pub fn learning(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository> {
         self.learning_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub fn workflows(
-        &self,
-    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository> {
+    pub fn workflows(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository> {
         self.workflow_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -458,9 +455,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub fn groups(
-        &self,
-    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
+    pub fn groups(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph()
     }
 
@@ -479,22 +474,48 @@ impl AppState {
 }
 
 #[derive(Clone)]
-pub struct ScopedAppState(pub AppState);
+pub struct ScopedAppState(pub ScopedAppStateInner);
+
+#[derive(Clone)]
+pub struct ScopedAppStateInner {
+    base: AppState,
+    pub store: Store,
+    pub memory: MemoryService,
+    pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
+    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
+    pub mcp_task_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
+    pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
+    pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
+}
 
 impl Deref for ScopedAppState {
     type Target = AppState;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.0.base
+    }
+}
+
+impl Deref for ScopedAppStateInner {
+    type Target = AppState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.base
     }
 }
 
 impl ScopedAppState {
     fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
-        self.0
-            .task_repository
+        self.0.tasks()
+    }
+}
+
+impl ScopedAppStateInner {
+    fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
+        self.task_repository
             .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(self.0.store.clone()))
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 }
 
@@ -511,32 +532,38 @@ impl FromRequestParts<AppState> for ScopedAppState {
             .cloned()
             .unwrap_or_else(Principal::anonymous);
         let owner = memory_owner_for_principal(&principal);
-        let mut scoped = state.clone();
-        scoped.memory = state.memory.for_owner(&owner);
         // The facade store supports owner scoping; handlers using
         // `ScopedAppState` must not see another tenant's rows through it.
         // Installation-level callers keep using the original `AppState`.
-        scoped.store = state.store.scoped_to(&owner);
         // `GroupGraphRepository` has no `scoped_to` in its trait (see
         // contracts/group_graph_repository.rs) and `Repositories::scoped_to`
         // clones it unchanged, so endpoint lookups must use the explicit
         // `get_group_by_name_for_owner` / `*_for_owner` variants instead.
-        if let Some(repository) = state.swarm_repository.as_ref() {
-            scoped.swarm_repository = Some(repository.scoped_to(&owner));
-        }
-        if let Some(repository) = state.task_repository.as_ref() {
-            scoped.task_repository = Some(repository.scoped_to(&owner));
-        }
-        if let Some(repository) = state.mcp_task_repository.as_ref() {
-            scoped.mcp_task_repository = Some(repository.scoped_to(&owner));
-        }
-        if let Some(repository) = state.bot_repository.as_ref() {
-            scoped.bot_repository = Some(repository.scoped_to(&owner));
-        }
-        if let Some(ledger) = state.capability_ledger.as_ref() {
-            scoped.capability_ledger = Some(ledger.scoped_to(&owner));
-        }
-        Ok(ScopedAppState(scoped))
+        Ok(ScopedAppState(ScopedAppStateInner {
+            base: state.clone(),
+            store: state.store.scoped_to(&owner),
+            memory: state.memory.for_owner(&owner),
+            swarm_repository: state
+                .swarm_repository
+                .as_ref()
+                .map(|repository| repository.scoped_to(&owner)),
+            task_repository: state
+                .task_repository
+                .as_ref()
+                .map(|repository| repository.scoped_to(&owner)),
+            mcp_task_repository: state
+                .mcp_task_repository
+                .as_ref()
+                .map(|repository| repository.scoped_to(&owner)),
+            bot_repository: state
+                .bot_repository
+                .as_ref()
+                .map(|repository| repository.scoped_to(&owner)),
+            capability_ledger: state
+                .capability_ledger
+                .as_ref()
+                .map(|ledger| ledger.scoped_to(&owner)),
+        }))
     }
 }
 
@@ -590,8 +617,7 @@ pub struct Extras {
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     pub letta: Option<phoenix_memory::letta::LettaService>,
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
-    pub workflow_executor:
-        Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
+    pub workflow_executor: Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
     /// The parity HTTP surface (phoenix-api-parity). The host wires it here so
     /// it composes INSIDE the auth/security layer stack in `router_with_extras`
     /// — never merge it onto the finished router, that skips the layers.
@@ -845,7 +871,6 @@ pub fn api_error_json(status: StatusCode, message: impl Into<String>) -> Respons
     (status, Json(json!({"error": message.into()}))).into_response()
 }
 
-
 // ---------------------------------------------------------------------------
 // Route-family shared helpers.
 //
@@ -891,7 +916,6 @@ pub fn goal_json(goal: phoenix_storage_surrealdb::GoalRow) -> Value {
 fn task_json(task: TaskRow) -> Value {
     json!({"id":task.id,"goal_id":task.goal_id,"parent_id":task.parent_id,"title":task.title,"description":task.description,"role":task.role,"state":task.state,"priority":task.priority,"acceptance":task.acceptance,"result":task.result,"error":task.error,"attempts":task.attempts,"max_attempts":task.max_attempts,"model":task.model,"created_at":task.created_at,"updated_at":task.updated_at,"started_at":task.started_at,"ended_at":task.ended_at,"tokens_in":task.tokens_in,"tokens_out":task.tokens_out,"cost_micros":task.cost_micros,"owner_agent":task.owner_agent})
 }
-
 
 /// Serialize messages with their tool-invocation ledger receipts attached.
 pub async fn messages_with_tool_receipts(
@@ -1335,7 +1359,6 @@ async fn apply_goal_plan(
     }
 }
 
-
 /// Response and ledger helpers historically provided by `routes::parity`.
 ///
 /// This module is the single canonical implementation of the parity helper
@@ -1594,7 +1617,8 @@ pub mod parity_helpers {
     {
         let current = load(ledger, collection, id).await?;
         require_state(&current, allowed)?;
-        let updated = mutate_with_state(ledger, collection, id, Some(next_state), &mut apply).await?;
+        let updated =
+            mutate_with_state(ledger, collection, id, Some(next_state), &mut apply).await?;
         let events = ledger
             .record_event(
                 collection,
@@ -1690,7 +1714,6 @@ pub mod parity_helpers {
         }
     }
 }
-
 
 /// Shared permission check historically provided by `routes::browser`.
 pub fn require_permission(
@@ -2001,7 +2024,10 @@ mod error_profile_tests {
         let expected = json!({"error": message, "backend": "surrealdb", "durable": false});
         // The wrapper now delegates to unavailable_with; both must still emit
         // exactly these three keys and this exact sentence.
-        assert_eq!(error_body(ErrorProfile::SurrealUnavailable, message), expected);
+        assert_eq!(
+            error_body(ErrorProfile::SurrealUnavailable, message),
+            expected
+        );
         let via_wrapper = parity_helpers::unavailable(message);
         let via_profile = unavailable_with(ErrorProfile::SurrealUnavailable, message);
         assert_eq!(via_wrapper.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -2013,10 +2039,26 @@ mod error_profile_tests {
     #[tokio::test]
     async fn unavailable_with_body_is_exact_for_every_profile() {
         let expected = [
-            (ErrorProfile::Main, StatusCode::SERVICE_UNAVAILABLE, json!({"detail": "down"})),
-            (ErrorProfile::RouteFamily, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
-            (ErrorProfile::Graph, StatusCode::NOT_IMPLEMENTED, json!({"error": "down"})),
-            (ErrorProfile::Parity, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (
+                ErrorProfile::Main,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"detail": "down"}),
+            ),
+            (
+                ErrorProfile::RouteFamily,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "down"}),
+            ),
+            (
+                ErrorProfile::Graph,
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": "down"}),
+            ),
+            (
+                ErrorProfile::Parity,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "down"}),
+            ),
             (
                 ErrorProfile::Browser,
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -2027,8 +2069,16 @@ mod error_profile_tests {
                     "use": "/api/threads/{thread_id}/browser/*"
                 }),
             ),
-            (ErrorProfile::Autopilot, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
-            (ErrorProfile::SurrealRequired, StatusCode::SERVICE_UNAVAILABLE, json!({"error": "down"})),
+            (
+                ErrorProfile::Autopilot,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "down"}),
+            ),
+            (
+                ErrorProfile::SurrealRequired,
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "down"}),
+            ),
             (
                 ErrorProfile::SurrealUnavailable,
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -2045,9 +2095,16 @@ mod error_profile_tests {
     #[tokio::test]
     async fn main_api_error_body_and_status_contract() {
         let cases = [
-            (PhoenixError::Invalid("bad".into()), StatusCode::BAD_REQUEST, "invalid input: bad"),
             (
-                PhoenixError::NotFound { entity: "task", id: "t_1".into() },
+                PhoenixError::Invalid("bad".into()),
+                StatusCode::BAD_REQUEST,
+                "invalid input: bad",
+            ),
+            (
+                PhoenixError::NotFound {
+                    entity: "task",
+                    id: "t_1".into(),
+                },
                 StatusCode::NOT_FOUND,
                 "task not found: t_1",
             ),
@@ -2056,23 +2113,56 @@ mod error_profile_tests {
                 StatusCode::FORBIDDEN,
                 "permission denied: denied",
             ),
-            (PhoenixError::Conflict("c".into()), StatusCode::CONFLICT, "conflict: c"),
-            (PhoenixError::Config("x".into()), StatusCode::SERVICE_UNAVAILABLE, "configuration error: x"),
-            (PhoenixError::Unavailable("x".into()), StatusCode::SERVICE_UNAVAILABLE, "service unavailable: x"),
             (
-                PhoenixError::Provider { provider: "p".into(), message: "boom".into(), status: None, retryable: false },
+                PhoenixError::Conflict("c".into()),
+                StatusCode::CONFLICT,
+                "conflict: c",
+            ),
+            (
+                PhoenixError::Config("x".into()),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "configuration error: x",
+            ),
+            (
+                PhoenixError::Unavailable("x".into()),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service unavailable: x",
+            ),
+            (
+                PhoenixError::Provider {
+                    provider: "p".into(),
+                    message: "boom".into(),
+                    status: None,
+                    retryable: false,
+                },
                 StatusCode::BAD_GATEWAY,
                 "provider `p` failed: boom",
             ),
-            (PhoenixError::Timeout("t".into()), StatusCode::BAD_GATEWAY, "operation timed out: t"),
-            (PhoenixError::BudgetExhausted("b".into()), StatusCode::TOO_MANY_REQUESTS, "budget exhausted: b"),
             (
-                PhoenixError::ApprovalRequired { tool: "shell".into(), reason: "risk".into(), approval_id: "a".into() },
+                PhoenixError::Timeout("t".into()),
+                StatusCode::BAD_GATEWAY,
+                "operation timed out: t",
+            ),
+            (
+                PhoenixError::BudgetExhausted("b".into()),
+                StatusCode::TOO_MANY_REQUESTS,
+                "budget exhausted: b",
+            ),
+            (
+                PhoenixError::ApprovalRequired {
+                    tool: "shell".into(),
+                    reason: "risk".into(),
+                    approval_id: "a".into(),
+                },
                 StatusCode::FORBIDDEN,
                 "approval required for shell: risk",
             ),
             (
-                PhoenixError::UnsupportedCapability { model: "m".into(), capability: "tools".into(), detail: "d".into() },
+                PhoenixError::UnsupportedCapability {
+                    model: "m".into(),
+                    capability: "tools".into(),
+                    detail: "d".into(),
+                },
                 StatusCode::BAD_REQUEST,
                 "model `m` does not support tools: d",
             ),
@@ -2096,7 +2186,10 @@ mod error_profile_tests {
             retry_after_ms: 1500,
         });
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(response.headers()[header::RETRY_AFTER].to_str().unwrap(), "2");
+        assert_eq!(
+            response.headers()[header::RETRY_AFTER].to_str().unwrap(),
+            "2"
+        );
         assert_eq!(
             body_json(response).await,
             json!({"detail": "provider `p` rate limited (retry after 1500ms)"})
@@ -2127,11 +2220,9 @@ mod error_profile_tests {
 
         // The browser diagnostic mapper carries `detail` + `diagnostic`; no
         // profile reproduces it, so that mapper must remain local.
-        assert!(
-            error_body(ErrorProfile::Browser, "boom")
-                .get("diagnostic")
-                .is_none()
-        );
+        assert!(error_body(ErrorProfile::Browser, "boom")
+            .get("diagnostic")
+            .is_none());
     }
 
     #[tokio::test]
@@ -2147,7 +2238,9 @@ mod error_profile_tests {
             "detail and error bodies must never be merged"
         );
         assert!(
-            error_body(ErrorProfile::Parity, "x").get("detail").is_none(),
+            error_body(ErrorProfile::Parity, "x")
+                .get("detail")
+                .is_none(),
             "detail and error bodies must never be merged"
         );
     }

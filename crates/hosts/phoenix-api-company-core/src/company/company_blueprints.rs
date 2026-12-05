@@ -18,7 +18,10 @@ pub(crate) fn archetype_catalogue_rows() -> Vec<ArchetypeRow> {
 }
 
 pub(crate) fn known_archetypes() -> Vec<String> {
-    archetype_catalogue_rows().into_iter().map(|row| row.0).collect()
+    archetype_catalogue_rows()
+        .into_iter()
+        .map(|row| row.0)
+        .collect()
 }
 
 pub(crate) fn slugify_handle(raw: &str) -> String {
@@ -41,30 +44,6 @@ pub(crate) fn slugify_handle(raw: &str) -> String {
     }
     if slug.starts_with(|c: char| c.is_ascii_digit()) {
         slug.insert_str(0, "x-");
-    }
-    slug.chars().take(64).collect()
-}
-
-pub(crate) fn slugify_department(raw: &str) -> String {
-    let mut slug = String::new();
-    let mut pending_dash = false;
-    for character in raw.trim().to_lowercase().chars() {
-        if character.is_ascii_alphanumeric() {
-            slug.push(character);
-            pending_dash = false;
-        } else if character == '_' {
-            slug.push('_');
-            pending_dash = false;
-        } else if !slug.is_empty() && !pending_dash {
-            slug.push('-');
-            pending_dash = true;
-        }
-    }
-    while slug.ends_with('-') || slug.ends_with('_') {
-        slug.pop();
-    }
-    if slug.is_empty() {
-        slug.push_str("operations");
     }
     slug.chars().take(64).collect()
 }

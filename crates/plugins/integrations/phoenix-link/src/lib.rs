@@ -13,12 +13,14 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
+use nostr::filter::SingleLetterTag;
 use nostr::nips::nip17::PrivateDirectMessageBuilder;
 use nostr::nips::nip59::UnwrappedGift;
-use nostr::filter::SingleLetterTag;
 use nostr_sdk::prelude::*;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use phoenix_plugin_sdk::{
+    PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -70,7 +72,10 @@ impl PhoenixLinkClient {
     }
 
     fn keys(&self) -> Result<Keys> {
-        let secret = self.config.private_key.as_deref()
+        let secret = self
+            .config
+            .private_key
+            .as_deref()
             .ok_or_else(|| anyhow!("phoenix_link.private_key is not configured"))?;
         Keys::parse(secret).context("invalid secret key in [phoenix_link].private_key")
     }
@@ -128,7 +133,10 @@ impl PhoenixLinkClient {
         }
         if !ev.tags.iter().any(|t| {
             t.as_slice().first().map(|s| s == "d").unwrap_or(false)
-                && t.as_slice().get(1).map(|s| s.as_str() == PROFILE_D).unwrap_or(false)
+                && t.as_slice()
+                    .get(1)
+                    .map(|s| s.as_str() == PROFILE_D)
+                    .unwrap_or(false)
         }) {
             return None;
         }
@@ -169,7 +177,8 @@ impl PhoenixLinkClient {
             "handle": handle,
             "name": self.config.name,
             "client": format!("{}/{}", APP, VERSION),
-        }).to_string();
+        })
+        .to_string();
         let profile = EventBuilder::new(Kind::Custom(PROFILE_KIND), content)
             .tags([
                 Tag::parse(["d", PROFILE_D]).expect("valid tag"),
@@ -268,7 +277,11 @@ impl PhoenixLinkClient {
         }
         let keys = self.keys()?;
         let client = self.client().await?;
-        let topic = if topic.trim().is_empty() { self.config.board_topic.clone() } else { topic.to_string() };
+        let topic = if topic.trim().is_empty() {
+            self.config.board_topic.clone()
+        } else {
+            topic.to_string()
+        };
         let event = EventBuilder::new(Kind::Custom(BOARD_KIND), text)
             .tags([
                 Tag::parse(["t", APP]).expect("valid tag"),
@@ -346,12 +359,11 @@ fn board_spec() -> ToolSpec {
 }
 
 macro_rules! link_tool {
-    ($name:ident, $id:expr, $spec:ident, $body:expr) => {
+    ($name:ident, $spec:ident, $body:expr) => {
         struct $name {
             client: Arc<PhoenixLinkClient>,
         }
         impl $name {
-            pub const ID: &'static str = $id;
             pub fn new(client: Arc<PhoenixLinkClient>) -> Self {
                 Self { client }
             }
@@ -361,8 +373,12 @@ macro_rules! link_tool {
             // The tool id (`phoenix.link.send`) is not the owning plugin id.
             // The manifest validator checks that a tool's owner matches the
             // plugin that registered it, so report the plugin id here.
-            fn plugin_id(&self) -> &str { PhoenixLinkPlugin::ID }
-            fn spec(&self) -> ToolSpec { $spec() }
+            fn plugin_id(&self) -> &str {
+                PhoenixLinkPlugin::ID
+            }
+            fn spec(&self) -> ToolSpec {
+                $spec()
+            }
             async fn execute(&self, arguments: &Value) -> ToolOutput {
                 match $body(self.client.as_ref(), arguments).await {
                     Ok(value) => ToolOutput::ok(serde_json::to_string(&value).unwrap_or_default())
@@ -375,8 +391,14 @@ macro_rules! link_tool {
 }
 
 async fn do_send(client: &PhoenixLinkClient, args: &Value) -> Result<Value> {
-    let to = args.get("to").and_then(Value::as_str).ok_or_else(|| anyhow!("`to` is required"))?;
-    let text = args.get("text").and_then(Value::as_str).ok_or_else(|| anyhow!("`text` is required"))?;
+    let to = args
+        .get("to")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("`to` is required"))?;
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("`text` is required"))?;
     client.send_dm(to, text).await
 }
 
@@ -387,13 +409,16 @@ async fn do_inbox(client: &PhoenixLinkClient, args: &Value) -> Result<Value> {
 
 async fn do_board(client: &PhoenixLinkClient, args: &Value) -> Result<Value> {
     let topic = args.get("topic").and_then(Value::as_str).unwrap_or("");
-    let text = args.get("text").and_then(Value::as_str).ok_or_else(|| anyhow!("`text` is required"))?;
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("`text` is required"))?;
     client.post_board(topic, text).await
 }
 
-link_tool!(PhoenixLinkSendTool, "phoenix.link.send", send_spec, do_send);
-link_tool!(PhoenixLinkInboxTool, "phoenix.link.inbox", inbox_spec, do_inbox);
-link_tool!(PhoenixLinkBoardTool, "phoenix.link.board", board_spec, do_board);
+link_tool!(PhoenixLinkSendTool, send_spec, do_send);
+link_tool!(PhoenixLinkInboxTool, inbox_spec, do_inbox);
+link_tool!(PhoenixLinkBoardTool, board_spec, do_board);
 
 /// Build all three tools sharing one client.
 pub fn build_tools(client: PhoenixLinkConfig) -> Vec<Arc<dyn PhoenixTool>> {
@@ -422,25 +447,40 @@ impl PhoenixLinkPlugin {
     pub fn new(config: PhoenixLinkConfig) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("messaging", "external"));
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
         let tools = build_tools(config);
-        manifest.capabilities = tools.iter().map(|t| format!("tool.{}", t.spec().name)).collect();
+        manifest.capabilities = tools
+            .iter()
+            .map(|t| format!("tool.{}", t.spec().name))
+            .collect();
         Self { manifest, tools }
     }
 }
 
 #[async_trait]
 impl PhoenixPlugin for PhoenixLinkPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     fn validate_settings(&self, settings: &Value) -> Result<(), String> {
-        if settings.as_object().is_some_and(|o| o.is_empty()) { Ok(()) }
-        else { Err("phoenix link does not accept plugin settings; configure [phoenix_link] instead".into()) }
+        if settings.as_object().is_some_and(|o| o.is_empty()) {
+            Ok(())
+        } else {
+            Err(
+                "phoenix link does not accept plugin settings; configure [phoenix_link] instead"
+                    .into(),
+            )
+        }
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         for tool in &self.tools {
-            context.register_tool(tool.clone()).map_err(|e| e.to_string())?;
+            context
+                .register_tool(tool.clone())
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

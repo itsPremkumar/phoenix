@@ -118,9 +118,7 @@ impl Redactor {
 
 fn is_sensitive_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase().replace(['-', ' '], "_");
-    security_sensitive_keys()
-        .iter()
-        .any(|&name| name == k.as_str())
+    security_sensitive_keys().contains(&k.as_str())
 }
 
 #[cfg(test)]

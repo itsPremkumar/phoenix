@@ -148,8 +148,7 @@ pub fn apply(
         let outcome = match target.target_type {
             TargetType::AuthStoreApiKey => {
                 let provider = provider_of(target);
-                let changed = set_store_value(&mut store_value, &provider, value);
-                changed
+                set_store_value(&mut store_value, &provider, value)
             }
             TargetType::DotenvValue => {
                 let name = target.segments()[1].clone();
@@ -175,8 +174,7 @@ pub fn apply(
         .find(|snapshot| snapshot.path == store_path)
     {
         if let Some(previous) = &snapshot.contents {
-            if std::fs::read_to_string(store_path).ok().as_ref() != Some(previous) {
-            }
+            if std::fs::read_to_string(store_path).ok().as_ref() != Some(previous) {}
         }
     }
     if let Err(error) = write_store(store_path, &store_value) {

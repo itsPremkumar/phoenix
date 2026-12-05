@@ -57,13 +57,10 @@ pub fn normalize_path(path: &str) -> String {
 pub fn grant_covers(grant_target: &str, requested: &str, grant_access: &str, access: &str) -> bool {
     let grant_target = normalize_path(grant_target);
     let requested = normalize_path(requested);
-    let access_ok = match (grant_access, access) {
-        ("read_write", _) => true,
-        ("read", "read") => true,
-        ("write", "write") => true,
-        ("write", "read") => true,
-        _ => false,
-    };
+    let access_ok = matches!(
+        (grant_access, access),
+        ("read_write", _) | ("read", "read") | ("write", "write") | ("write", "read")
+    );
     if !access_ok {
         return false;
     }

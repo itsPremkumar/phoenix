@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -20,10 +20,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/workspace/fs/read", get(read_file))
         .route("/api/workspace/fs/validate", post(validate_path))
         .route("/api/workspace/fs/write", put(write_file))
-        .route(
-            "/api/workspace/fs/mkdir",
-            post(create_dir),
-        )
+        .route("/api/workspace/fs/mkdir", post(create_dir))
 }
 
 const MAX_PATH_BYTES: usize = 4096;
@@ -195,7 +192,10 @@ pub async fn read_file(
         Ok(jail) => jail,
         Err(response) => return response,
     };
-    let max_bytes = query.max_bytes.unwrap_or(256 * 1024).clamp(1, 2 * 1024 * 1024);
+    let max_bytes = query
+        .max_bytes
+        .unwrap_or(256 * 1024)
+        .clamp(1, 2 * 1024 * 1024);
     match jail.read_file(&query.path, max_bytes) {
         Ok(bytes) => Json(json!({
             "path": query.path,
