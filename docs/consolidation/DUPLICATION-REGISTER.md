@@ -179,8 +179,12 @@ Highest-priority frontend items:
   (`99f26c75`, `8a930c95`, `8f2fdb60`, `66a329df`, `61ee5bb2`, 2026-12-06; full
   `transpileModule`+data-URL pattern inventory examined), plus stub injection (`73bb7a49`
   `moduleUrl {stubs}` + `controllableHttpStubUrl`; `39fac50c` workflows/goals/network proof
-  migrations). Remainder: stub-injection batch 6 in flight; guard-on-code/`rewriteLibImports`
-  files still skipped — not fully closed.
+  migrations). Stub-injection batches 6–8 (`4e29b9e4`, `d773903c`, `e06cb873`, 2026-12-06)
+  migrated 28 more files (56 total on the shared helper); the unexamined inventory is
+  exhausted. Remainder: 24 examined-and-skipped strict-pattern files (recursive TSX/CJS
+  loaders, guard-on-code assertions, recorded globalThis transports, variant source-reload
+  harnesses, dynamic-import stubbing) — not expressible by the ESM helper, per-file reasons
+  in the batch reports.
 
 False positives recorded by the audit (leave alone): the Phoenix relay layer by design, the
 `LionPet` shim, the intentional editor-vs-readonly bot split, and same-name/different-endpoint
