@@ -21,27 +21,11 @@
 // node --test src/lib/*.test.mjs — no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const transpile = (src) =>
-  ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
+const STUB_URL = controllableHttpStubUrl();
 
-const STUB_URL = `data:text/javascript;charset=utf-8,${encodeURIComponent(`
-  let handler = () => { throw new Error("no stub configured"); };
-  export function setHttpHandler(fn) { handler = fn; }
-  export async function get(path) { return handler(path); }
-  export async function send(path, method, payload) { return handler(path, method, payload); }
-  export class ApiError extends Error {}
-  export function errMsg(e) { return e instanceof Error ? e.message : String(e); }
-`)}`;
-
-const source = await import("node:fs").then((fs) =>
-  fs.readFileSync(new URL("../../src/lib/context-window.ts", import.meta.url), "utf8"),
-);
-const code = transpile(source).replace(/from\s+"\.\/http"/, `from "${STUB_URL}"`);
-const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const mod = await import(moduleUrl("context-window", { stubs: { "./http": STUB_URL } }));
 const { toContextWindows, fetchContextWindows, bandLabel, bandTone, modelWindowView, windowSummaryText } = mod;
 
 const { setHttpHandler } = await import(STUB_URL);

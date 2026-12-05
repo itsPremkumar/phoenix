@@ -24,24 +24,14 @@
 //
 // Pure Node (node --test src/lib/*.test.mjs): no server, no DOM, no renderer.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const toDataUrl = (source) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-
-const source = readFileSync(new URL("../../src/lib/execution-modes-view.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-
-// `arena` is imported for TYPES only, so the transpile elides it. The stub is a
-// guard: a real value import would resolve against a nonexistent path and fail
+// `arena` is imported for TYPES only, so the shared loader's transpile elides
+// it; a real value import would resolve against a nonexistent path and fail
 // loudly rather than silently passing.
-const stubUrl = toDataUrl(`export const unusedStub = null;`);
 const { buildModeFamilies, liveFamilyCount, summarySentence } = await import(
-  toDataUrl(code.replace(/from\s+"\.\/arena"/, `from "${stubUrl}"`))
+  moduleUrl("execution-modes-view")
 );
 
 const byId = (families, id) => families.find((f) => f.id === id);

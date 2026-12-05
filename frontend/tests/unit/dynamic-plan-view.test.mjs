@@ -16,22 +16,15 @@
 // The fixtures below use those exact numbers. A test that invents round figures
 // can pass against a derivation that would fail on the real payload.
 
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
-import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (s) => `data:text/javascript;charset=utf-8,${encodeURIComponent(s)}`;
-
-const code = rewriteLibImports(ts.transpileModule(read("../../src/lib/dynamic-plan-view.ts"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText);
-// Wave 7.2: objectOr/measuredCount come from ./api-envelope (real module via
-// the shared rewrite), so the transpiled output is no longer self-contained.
+// Wave 7.2: objectOr/measuredCount come from ./api-envelope (the real module,
+// supplied through the shared loader's stub slot), so the transpiled output
+// is no longer self-contained.
 const { planToolAvailability, planProvisioning, planResourceView, measuredCount } = await import(
-  toDataUrl(code)
+  moduleUrl("dynamic-plan-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } })
 );
 
 // ---------------------------------------------------------------------------

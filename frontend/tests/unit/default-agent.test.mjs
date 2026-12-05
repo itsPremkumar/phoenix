@@ -16,40 +16,29 @@
 // avatar against `branding.icons` *and* the file on disk, and the component
 // tree against the literal it must no longer contain.
 //
-// Pure Node test (node --test src/lib/default-agent.test.mjs): transpiles the
-// source modules with the repo's own TypeScript compiler and reads files from
-// disk. No network, no browser, no bundler, no image decoding.
+// Pure Node test (node --test src/lib/default-agent.test.mjs): the shared
+// loader transpiles the source modules with the repo's own TypeScript
+// compiler and reads files from disk. No network, no browser, no bundler, no
+// image decoding.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const frontendRoot = path.resolve(fileURLToPath(new URL("../../src/..", import.meta.url)));
 const publicDir = path.join(frontendRoot, "public");
 const roots = ["components", "styles"].map((dir) => path.join(frontendRoot, "src", dir));
 
-const transpile = (source) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-
-const asDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-
 // `default-agent.ts` imports `./branding`, and a `data:` URL has no directory
 // against which a relative specifier resolves. Rather than mock the dependency
-// — which would test a stub instead of the values the app reads — the
-// dependency is transpiled first and its own data URL is spliced into the
-// import. Everything downstream is the shipped source.
-const brandingUrl = asDataUrl(transpile(readFileSync(new URL("../../src/lib/branding.ts", import.meta.url), "utf8")));
-const defaultAgentWired = transpile(readFileSync(new URL("../../src/lib/default-agent.ts", import.meta.url), "utf8")).replace(
-  'from "./branding"',
-  `from "${brandingUrl}"`,
-);
-const { branding } = await import(brandingUrl);
+// — which would test a stub instead of the values the app reads — the shared
+// loader's stub slot is given the real branding module's own URL. Everything
+// downstream is the shipped source.
+const { branding } = await import(moduleUrl("branding"));
 const { DEFAULT_AGENT_NAME, DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT, DEFAULT_AGENT_ROUTING_LINE } = await import(
-  asDataUrl(defaultAgentWired)
+  moduleUrl("default-agent", { stubs: { "./branding": moduleUrl("branding") } })
 );
 
 /** Every `.tsx` in the render layer, sorted so a failure list is stable. */
