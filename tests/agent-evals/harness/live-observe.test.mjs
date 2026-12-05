@@ -3,7 +3,9 @@ import { after, test } from "node:test";
 import http from "node:http";
 import { once } from "node:events";
 
-import { findCase, observationFromResponse, observeCase } from "./live-observe.mjs";
+import { readFileSync } from "node:fs";
+
+import { findCase, observationFromResponse, observeCase, probeBaseUrl } from "./live-observe.mjs";
 
 const servers = [];
 after(() => {
@@ -25,6 +27,22 @@ test("live case declares a real observation endpoint", () => {
   const live = findCase("LIVE-001-threads-live-read");
   assert.equal(live.observation.endpoint, "/api/threads");
   assert.equal(live.observation.row_path, "data");
+});
+
+test("probe base url derives from config/endpoints.json, with env overrides", () => {
+  const endpoints = JSON.parse(
+    readFileSync(new URL("../../../config/endpoints.json", import.meta.url), "utf8"),
+  );
+  assert.equal(probeBaseUrl({}), `http://${endpoints.host}:${endpoints.phoenix}`);
+  assert.equal(
+    probeBaseUrl({ PHOENIX_HOST: "phoenix.invalid", PHOENIX_PORT: "9" }),
+    "http://phoenix.invalid:9",
+  );
+  assert.equal(
+    probeBaseUrl({ PHOENIX_PROBE_BASE: "http://gateway.invalid:9/" }),
+    "http://gateway.invalid:9",
+    "explicit probe base wins and trailing slash is trimmed",
+  );
 });
 
 test("bridge derives observation from a real HTTP response, not from authored values", async () => {

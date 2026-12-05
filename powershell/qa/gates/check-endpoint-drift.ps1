@@ -33,6 +33,7 @@ $patterns = @(
     '^config/endpoints\.json$', '^crates/kernel/phoenix-config/src/ports\.rs$',
     '^frontend/src/lib/phoenix/endpoints\.ts$', '^llm(\.example)?\.yaml$',
     @{ File = '^apps/desktop/src/PhoenixApp\.cs$'; Literal = @('127\.0\.0\.1:8181') }, # reviewed probe URL only
+    @{ File = '^deploy/Dockerfile\.production$'; Literal = @('EXPOSE 8181') }, # reviewed EXPOSE pin for config/endpoints.json:phoenix; the same literal anywhere else still fails
     '^tests/cfg/crates/phoenix-api/src/routes/parity/peer_delivery_tests\.rs$', # test fixture
     '^tests/crates/phoenix-api/surreal_peers\.rs$', # test fixture
     '^powershell/qa/gates/check-endpoint-drift\.ps1$'
@@ -120,6 +121,8 @@ $patterns = @(
     '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/bun\.lock$', # generated lockfile
     '^Cargo\.toml$', # workspace dependency pin; bumped with versions.json by build tooling
     @{ File = '^crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions\.json$'; Literal = @('4\.0\.1') }, # recorded baseline value, not a source pin
+    @{ File = '^deploy/Dockerfile\.production$'; Literal = @('1\.4\.4', '1\.99\.1') }, # ARG defaults mirroring config/versions.json bun/rust
+    @{ File = '^frontend/Dockerfile$'; Literal = @('1\.4\.4') }, # oven/bun image tag mirroring config/versions.json bun
     '^scripts/production-build\.test\.mjs$', # test fixture
     '^powershell/qa/gates/check-endpoint-drift\.ps1$'
   ) }
@@ -186,7 +189,12 @@ function Test-AllowedLiteral([string]$file, [string]$text, $rule) {
 # One native `git grep` pass finds candidate lines; PowerShell then decides
 # which ones are approved. Scanning every file with Select-String is an order
 # of magnitude slower on a large checkout.
-$extensions = @('*.rs','*.ts','*.tsx','*.js','*.mjs','*.json','*.toml','*.yml','*.yaml','*.ps1','*.sh','*.py','*.cs','*.xml')
+# Dockerfile* coverage: 'Dockerfile*' matches a repo-root file and
+# '**/Dockerfile*' matches nested ones (a bare 'Dockerfile*' pathspec does not
+# descend). The existing phoenix-port EXPOSE rule and the versions.json-derived
+# tool-version rule already cover the literals inside them, so no new rule is
+# needed; the only reviewed occurrences above are exact (file, literal) pairs.
+$extensions = @('*.rs','*.ts','*.tsx','*.js','*.mjs','*.json','*.toml','*.yml','*.yaml','*.ps1','*.sh','*.py','*.cs','*.xml','Dockerfile*','**/Dockerfile*')
 $combined = (($rules | ForEach-Object { $_.Regex.ToString() }) -join '|')
 $candidates = git grep -P -n -I -e $combined -- @extensions
 $violations = @()

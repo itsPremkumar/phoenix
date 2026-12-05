@@ -32,7 +32,7 @@ function Invoke-WebRequest {
     if ($script:attempts -lt 3) { throw 'not yet' }
     return [pscustomobject]@{ StatusCode = 200 }
 }
-$ready = Wait-PhoenixHealth 'http://127.0.0.1:8181/api/health' -Attempts 5 -TimeoutSec 1
+$ready = Wait-PhoenixHealth (Get-PhoenixHealthUrl) -Attempts 5 -TimeoutSec 1
 Assert-True $ready 'third-attempt 200 becomes ready'
 Assert-True ($script:attempts -eq 3) 'stopped at the first 200'
 

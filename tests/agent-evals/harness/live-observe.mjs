@@ -39,6 +39,29 @@ export function observationFromResponse(caseObject, status, body) {
   };
 }
 
+// Running-gateway base URL. PHOENIX_PROBE_BASE is the explicit escape hatch;
+// otherwise derive host/port from config/endpoints.json (the phoenix service
+// port, not the dev-UI port scripts/phoenix-dev-url.mjs resolves), layered
+// with the same PHOENIX_HOST / PHOENIX_PORT overrides Phoenix.Config.ps1
+// applies. No endpoint literal is baked into this harness.
+export function probeBaseUrl(env = process.env) {
+  if (env.PHOENIX_PROBE_BASE) return env.PHOENIX_PROBE_BASE.replace(/\/$/, "");
+  let endpoints;
+  try {
+    endpoints = JSON.parse(
+      fs.readFileSync(new URL("../../../config/endpoints.json", import.meta.url), "utf8"),
+    );
+  } catch (error) {
+    throw new Error(`Cannot read config/endpoints.json: ${error.message}`);
+  }
+  const host = env.PHOENIX_HOST || endpoints.host;
+  const port = Number(env.PHOENIX_PORT || endpoints.phoenix);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("Invalid Phoenix host/port; check config/endpoints.json and PHOENIX_* overrides");
+  }
+  return `http://${host}:${port}`;
+}
+
 export async function observeCase(caseObject, baseUrl, fetchImpl = fetch) {
   const endpoint = caseObject.observation?.endpoint;
   if (!endpoint) throw new Error(`case ${caseObject.id} has no observation.endpoint`);
@@ -61,7 +84,7 @@ async function main() {
     console.error("usage: live-observe.mjs --case <id> [--out <file.json>]");
     process.exit(2);
   }
-  const base = process.env.PHOENIX_PROBE_BASE || "http://127.0.0.1:8181";
+  const base = probeBaseUrl();
   const input = await observeCase(findCase(caseId), base);
   const out = value("--out");
   const json = JSON.stringify(input, null, 2);

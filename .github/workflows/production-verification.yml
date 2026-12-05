@@ -171,9 +171,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Read tool versions from config/versions.json
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
       - name: Install the tested Rust toolchain and rustfmt
         env:
-          RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           rustup default $env:RUSTUP_TOOLCHAIN
