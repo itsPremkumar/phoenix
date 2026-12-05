@@ -13,13 +13,13 @@
 //               `501` and a reason, so the surface says so instead of
 //               rendering an empty success.
 //
-// Usage: node scripts/phoenix-coverage.mjs [--json]
+// Usage: bun scripts/phoenix-coverage.mjs [--json]
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const frontendRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
-const repoRoot = path.resolve(frontendRoot, "../..");
+const repoRoot = path.resolve(frontendRoot, "..");
 const apiRoot = path.join(frontendRoot, "src");
 
 /** Every source file under a directory, recursively. */

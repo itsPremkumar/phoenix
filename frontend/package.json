@@ -21,7 +21,7 @@
     "test:extra": "node --test tests/unit/reasoning-effort.test.mjs",
     "test:phoenix": "node --test tests/unit/phoenix/phoenix.test.mjs",
     "test:e2e": "playwright test",
-    "coverage:phoenix": "node scripts/phoenix-coverage.mjs",
+    "coverage:phoenix": "bun scripts/phoenix-coverage.mjs",
     "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra",
     "verify:release": "bun run verify && bun run test:e2e"
   },

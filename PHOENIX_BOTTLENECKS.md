@@ -91,7 +91,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 
 ### Phase 0 — Establish a safe, reproducible baseline
 
-1. Record the Git commit, worktree status, Rust toolchain, Node/pnpm versions, installed binary version, frontend bundle manifest, and the exact build command. Preserve unrelated user edits; never reset, clean, or overwrite them.
+1. Record the Git commit, worktree status, Rust toolchain, Node/Bun versions, installed binary version, frontend bundle manifest, and the exact build command. Preserve unrelated user edits; never reset, clean, or overwrite them.
 2. Record process IDs and listener ownership for Phoenix and SurrealDB. Probe service health endpoints rather than inferring readiness from a process or open port.
 3. Check configuration presence without printing values. Treat `phoenix.toml`, `.env`, and `operator.toml` as read-only; do not copy secrets into logs, reports, command arguments, screenshots, or commits.
 4. Capture baseline timings and resource use for Cargo phases (dependency compile, Phoenix crates, link, startup), API readiness, and frontend load. Use monotonic timestamps and phase-specific spans so a long operation is attributable.
@@ -107,7 +107,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
    - Type feedback: `cargo check --workspace --locked -j 1`.
    - Runnable binary: `cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`.
    - Changed-file format gate: repository `check-rust-format.ps1 -Changed`.
-   - Frontend: `pnpm --dir frontend verify`.
+   - Frontend: `bun --cwd frontend run verify` (Node 24 executes the current `node:test` suites).
    Note that `cargo check` artifacts (metadata only) do not warm the codegen a runnable build needs; the first real build after a check still pays most of the compilation cost, so run the build gate once rather than alternating check and build.
 4. Capture the complete command, exit code, elapsed time, failing crate, and compiler diagnostics. A command that is still running, has no final exit status, or only produced metadata is not a pass.
 5. If build time remains excessive after the warm build, inspect actual crate costs with `cargo tree --locked -e features -i <crate>` and `cargo tree --locked -d`; use `cargo metadata --locked --format-version 1` to map workspace ownership. Measure before changing features or profiles.
@@ -144,7 +144,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 3. Establish one documented realtime contract (SSE or WebSocket) for agent run events. Test initial snapshot, ordered event delivery, reconnect/resume or explicit resync, heartbeat/idle timeout, cancellation, and terminal states.
 4. Exercise browser flows: create conversation, submit prompt, stream response, cancel, reload, reopen persisted run, and show provider/database errors clearly. Capture browser console and failed network requests.
 5. Verify cross-layer correlation IDs from UI request through API, agent/provider call, persistence operation, and streamed event. Never log prompt or token content by default.
-6. Run frontend `pnpm verify` and Playwright `pnpm test:e2e` against the real built frontend and an isolated runtime fixture. Keep those tests separate from operator data.
+6. Run frontend `bun --cwd frontend run verify` and `bun --cwd frontend run test:e2e` against the real built frontend and an isolated runtime fixture. Keep those tests separate from operator data.
 
 **Gate:** a browser can submit a benign prompt, receive live output, persist/reload the conversation, and accurately display a failed or cancelled run.
 
@@ -173,7 +173,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 
 ### Phase 7 — Production readiness, deployment, and rollback
 
-1. Run repository CI gates serially on this host: frontend `pnpm --dir frontend verify`; production inventory and governance scripts; `cargo check --workspace --locked -j 1`; `cargo clippy --workspace --all-targets --locked -j 1`; `cargo nextest run --profile ci --workspace --locked -j 1`; `cargo test --workspace --doc --locked -j 1`; and `cargo doc --workspace --no-deps --locked -j 1`. Run only after confirming disk and memory capacity.
+1. Run repository CI gates serially on this host: frontend `bun --cwd frontend run verify`; production inventory and governance scripts; `cargo check --workspace --locked -j 1`; `cargo clippy --workspace --all-targets --locked -j 1`; `cargo nextest run --profile ci --workspace --locked -j 1`; `cargo test --workspace --doc --locked -j 1`; and `cargo doc --workspace --no-deps --locked -j 1`. Run only after confirming disk and memory capacity.
 2. Run isolated runtime verification, frontend artifact checks, and Playwright E2E. Preserve external SurrealDB architecture and isolate test data from operator data.
 3. Run dependency/security policy checks (`cargo deny`, `cargo audit`) and review new/changed dependency features. Address high-severity findings or document an owner and mitigation; do not suppress advisories silently.
 4. Stage release files in a versioned directory, verify hashes and manifests, then switch the service to the new binary/assets atomically. Keep the previous known-good binary and asset set available for rollback.

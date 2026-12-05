@@ -1,6 +1,6 @@
 # Heavy → lightweight dependency audit
 
-Date: 2026-11-30. Scope: all 170 `Cargo.toml` manifests, 110 unique external Rust crates,
+Date: 2026-11-30; frontend tooling status updated 2026-12-05. Scope: all 170 `Cargo.toml` manifests, 110 unique external Rust crates,
 `Cargo.lock`, frontend `package.json`, Docker/Tauri configs, and existing build docs
 (`BUILD_TIME_ANALYSIS.md`, `SURREALDB_ONLY_PLAN.md`, `KIRI_OPTION.md`).
 
@@ -9,7 +9,7 @@ Implementation plan: [2026-11-30-lightweight-swaps.md](superpowers/plans/2026-11
 
 ## Current state
 
-- Frontend is **React 19 + Vite 6 + pnpm 11**. There is no Next.js; the framework half of the
+- Frontend is **React 19 + Vite 6 + Bun 1.4.4**. Node 24 remains for the `node:test` suite. There is no Next.js; the framework half of the
   "Next.js → React + Bun" example is already done.
 - Database is **SurrealDB 4.0.1 only**. `Cargo.lock` contains zero `rusqlite`, `libsql`,
   `sqlx`, `redb`, `sled`, `rocksdb`, `mongodb`, `redis`. The `embedded-db` feature
@@ -28,7 +28,7 @@ Implementation plan: [2026-11-30-lightweight-swaps.md](superpowers/plans/2026-11
 | `qrcode` + `jsqr` (8 + 2 usages) | single small codec | low value | Follow-up |
 | Playwright 1.64 | `node:test` + `happy-dom` | `package.json:22,45,52` | Follow-up |
 | Tailwind CSS 3 + PostCSS | vanilla CSS | large rewrite | Follow-up |
-| pnpm/Node toolchain | **Bun** | `package.json:6-10`, Dockerfiles `corepack` steps | Follow-up |
+| pnpm package manager / frontend build commands | **Bun** | `frontend/package.json`, `frontend/bun.lock`, CI, setup scripts, Tauri and Dockerfiles | **Implemented**; Node 24 remains for `node:test` and repository QA scripts |
 | Tauri 2.12 shell | plain served SPA (`phoenix-web` already serves `dist/`) | `frontend/src-tauri/Cargo.toml:24-25` | Follow-up |
 
 ## Backend / Rust dependencies
@@ -106,8 +106,9 @@ container engine is an operator decision. Full details: `docs/KIRI_OPTION.md`.
 
 ## Verification of this change set
 
-- Frontend baseline and after: `pnpm typecheck` exit 0; `pnpm test` 3192/3192 pass.
-- Lockfile: `pnpm install --frozen-lockfile --offline` exit 0 after regeneration.
+- Bun migration: `bun install --frozen-lockfile`, `bun run typecheck`, `bun run build`, and `bun run verify` exit 0; 3,280 Node-based frontend tests pass.
+- Lockfile: `frontend/bun.lock` was generated from the existing pnpm lockfile; pnpm lock/config files were removed after the frozen Bun install passed.
+- Route coverage: `bun run coverage:phoenix --json` matches the Node output; its path calculation is corrected and the package script now runs Bun.
 - TLS before: `cargo tree -i native-tls -p phoenix-cli` showed `native-tls v0.2.18` via
   `hyper-tls v0.6.0` → `reqwest v0.12.28`.
 - TLS after: `cargo tree -i native-tls -p phoenix-cli` and `-i openssl -p phoenix-cli` both

@@ -37,7 +37,7 @@
 | Tray | `phoenix tray --status` → `icon: running`, `server: healthy (200)` |
 | Browser | `http://127.0.0.1:8181/` opens in Chromium, UI renders, 0 console errors |
 | Rust source | `cargo check -p phoenix-cli -j 1` → exit 0 (all fixes compile) |
-| Frontend | `pnpm -C frontend exec tsc --noEmit` → exit 0 |
+| Frontend | `bun --cwd frontend run typecheck` → exit 0 |
 | Known env gaps | Ollama not running (expected); auth disabled; voice setup missing |
 
 **Important limitation:** the running binary is the previously installed one. A full link
@@ -52,7 +52,7 @@ section 2 before claiming production readiness.
 
 Goal: freeze the environment so every later test is reproducible.
 
-1. Record versions: `phoenix --version`, `rustc --version`, `node --version`, `pnpm --version`,
+1. Record versions: `phoenix --version`, `rustc --version`, `node --version`, `bun --version`,
    `surreal-db.exe --version`.
 2. Record resolved config (no secrets): `phoenix doctor`, `phoenix config show --json` if
    available, `GET /api/health`, `GET /api/ready`.
@@ -249,7 +249,7 @@ Special checks:
 2. Install binary to `%APPDATA%\phoenix\bin\phoenix.exe` (keep backup), restart service + tray.
 3. Re-run sections 2 and 3 against the **new** binary — the source fixes are only live then.
 4. Release build: `.\start.ps1` (WMI-launched, release profile); verify `phoenix.exe --version`.
-5. Frontend: `pnpm -C frontend build`; verify served `frontend/dist`.
+5. Frontend: `bun --cwd frontend run build`; verify served `frontend/dist`.
 6. Package scripts: `scripts/package-production.test.mjs`, `production-build.test.mjs`,
    `production-inventory.test.mjs`, `verification-binary.test.mjs`.
 7. **Gate G13:** installed binary is the built one; all smoke checks green.
