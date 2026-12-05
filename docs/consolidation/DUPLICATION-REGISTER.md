@@ -111,9 +111,36 @@ Storage audit completed 2026-12-05 (`docs/consolidation/audits/storage-duplicati
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
-| DUP-29 | Core, parity and plugin route groups can expose overlapping endpoints | `phoenix-api` route composition; `docs/STATUS.md`: 839 endpoints | surface | M | One handler per endpoint; parity routes become adapters | audit — API/plugin audit in flight |
-| DUP-30 | 86 plugin definitions vs 36 reachable, 47 library-only, 12 unresolved | `docs/STATUS.md` generated inventory; `config/qa/plugin-reachability.json` | copy | M | Reachability gate: every definition either reachable or explicitly library-only | audit — do not delete "unreachable" plugins without the reachability report |
-| DUP-31 | 573 mirrored files, 10 at risk | `config/qa/mirror-manifest.json` | copy | L | Generated mirrors regenerated, never hand-edited | audit |
+| DUP-29 | True duplicate handlers/logic across API crates (goal-plan helpers byte-identical in `phoenix-api` and `phoenix-api-kernel`; `encrypt_channel_secret` cloned in execution + parity-rest; voice session re-implemented in core vs plugin) | Audit F01–F09 (see summary below) | logic | H | `phoenix_api_kernel` for goal/parity helpers; `phoenix_security::credentials` for channel-secret crypto; `phoenix-voice` routes for voice sessions | audit complete — delete local copies only after delegating to the kernel/security home |
+| DUP-30 | Unguarded duplicate plugin registration can crash startup if supply lists overlap | `phoenix-host-composition` extra-plugin branches re-register builtin plugins without a `contains` guard (only one branch guards); `PluginSet::register` rejects duplicate IDs | logic | H | Guard every extra-plugin branch with `contains`, as the existing guarded branch does | audit complete — behavior-preserving guard fix queued |
+| DUP-31 | Endpoint/plugin QA ledgers are stale generated copies (839 vs 1,565 distinct method+paths; QA "duplicate IDs" are checker misattributions) | `config/qa/endpoint-manifest.json` (2026-11-25, no generator); source extraction: 1,567 bindings / 1,565 distinct, 1 exact collision (test-only) | copy | M | Regenerate ledgers from source with a checked-in generator; fix checker const resolution | audit complete — regenerate, do not hand-edit |
+
+API/plugin audit completed 2026-12-05 (`docs/consolidation/audits/api-plugins-duplication.md`):
+25 rows — 9 true duplicates, 6 shims/alternate mounts, 3 stale generated copies, and
+7 false-positive groups that must not be "fixed". Key negative results: 1,565 distinct
+method+paths with only one exact collision (test-only `GET /api/live`); all 30 plugin
+namespaces distinct; zero literal duplicate plugin IDs in source.
+
+Highest-priority items:
+
+- **F01 Goal-plan logic (high):** `generate_goal_plan`/`apply_goal_plan`/`goal_json`/
+  `task_json` are byte-identical between `phoenix-api` and `phoenix-api-kernel`, and both
+  copies are live. Canonical home is the kernel; delete the `phoenix-api` copies.
+- **F02 Channel-secret encryption (high):** identical `encrypt_channel_secret` crypto in
+  execution and parity-rest while decrypt is already canonical in `phoenix_security`.
+  Move encrypt beside decrypt; keep the AAD string unchanged.
+- **F09 Latent startup crash (high):** unguarded duplicate-registration branches in
+  host-composition can turn a future supply-list overlap into a startup failure.
+  Guard every branch with `contains`.
+- **F05 Dead duplicate router constructors:** uncalled absolute `router()`s in graph-engine,
+  channels, company, superagent autopilot and voice crates (channels copies already diverged).
+  Delete the dead constructors; keep the live relative/plugin mounts.
+- **F16/F17 Stale test/endpoint mirrors:** `tests/cfg` mirrors are unwired and the endpoint
+  manifest misses ~46% of current bindings. Migrate unique at-risk tests into source first,
+  then delete mirrors; regenerate the endpoint manifest from source.
+- **Do not "fix" (class 2/4):** alias paths bound to one handler (health/ready/channels/agent-card),
+  the gateway enterprise 307 shim, the honest 501 unbound evolution router, QA duplicate-ID
+  misattributions (FP01), method-split "duplicates" (FP03), and workforce naming overlap (FP06).
 
 ## G. Frontend
 
