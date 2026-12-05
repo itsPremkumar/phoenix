@@ -24,7 +24,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/config.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'powershell/shared/Phoenix.Config.ps1')
 if ([string]::IsNullOrWhiteSpace($PhoenixUrl)) { $PhoenixUrl = Get-PhoenixUrl }
 $script:headers = @{ "Content-Type" = "application/json" }
 

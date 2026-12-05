@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) { $BaseUrl = Get-PhoenixUrl }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $built = Join-Path $repoRoot 'target\debug\phoenix.exe'

@@ -13,7 +13,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-. (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/config.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'powershell/shared/Phoenix.Config.ps1')
 
 # Seed files ship with the default owner ids baked into their SurrealQL. Read
 # the configured values so a custom owner scope is honoured at import time

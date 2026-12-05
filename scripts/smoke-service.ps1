@@ -11,7 +11,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $binary = if ($env:PHOENIX_BIN) { $env:PHOENIX_BIN } else { Join-Path $root 'target\debug\phoenix.exe' }
 if (-not (Test-Path $binary)) {

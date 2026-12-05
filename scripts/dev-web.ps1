@@ -30,7 +30,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 # Unspecified URLs and ports come from config/endpoints.json.
 if ([string]::IsNullOrWhiteSpace($PhoenixUrl)) { $PhoenixUrl = Get-PhoenixUrl }
 if ($Port -le 0) { $Port = $script:DevUiPort }

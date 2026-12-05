@@ -63,7 +63,7 @@ $repoRoot = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Cargo.toml")) {
 else {
     Split-Path -Parent $PSScriptRoot
 }
-. (Join-Path $repoRoot 'scripts/config.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 

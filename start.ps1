@@ -48,7 +48,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot
-. (Join-Path $repoRoot 'scripts/config.ps1')
+. (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 

@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'SilentlyContinue'
 
-. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/config.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'powershell/shared/Phoenix.Config.ps1')
 
 $appDataDir = Join-Path $env:APPDATA 'phoenix'
 $legacyBinDir = Join-Path $appDataDir 'bin'

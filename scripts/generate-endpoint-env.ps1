@@ -3,7 +3,7 @@
 param([string]$Output = "")
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
 
 if ([string]::IsNullOrWhiteSpace($Output)) {

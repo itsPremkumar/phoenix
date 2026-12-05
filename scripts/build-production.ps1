@@ -20,7 +20,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 # Build and verify the binary from the same shared target directory.
 $env:CARGO_TARGET_DIR = $script:TargetDir
 function Invoke-Checked {

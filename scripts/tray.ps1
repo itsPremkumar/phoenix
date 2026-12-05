@@ -32,7 +32,7 @@ $pidPath = Join-Path $StateDir 'tray.pid'
 # This asset is also deployed next to the app data, where no checkout exists.
 # When the repository is available, load its shared endpoint helpers; otherwise
 # use the host/port the launcher supplied.
-$configScript = Join-Path $WorkingDir 'scripts/config.ps1'
+$configScript = Join-Path $WorkingDir 'powershell/shared/Phoenix.Config.ps1'
 if (-not (Test-Path -LiteralPath $configScript)) {
     $assetConfig = Join-Path $PSScriptRoot 'config.ps1'
     if (Test-Path -LiteralPath $assetConfig) { $configScript = $assetConfig }

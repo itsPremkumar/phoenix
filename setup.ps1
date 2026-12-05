@@ -71,7 +71,7 @@ if (-not $env:ProgramFiles) {
 }
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $RepoRoot 'scripts/config.ps1')
+. (Join-Path $RepoRoot 'powershell/shared/Phoenix.Config.ps1')
 Set-Location $RepoRoot
 
 # Restore the standard executable/script suffixes for this setup process. Some

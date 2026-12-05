@@ -7,7 +7,7 @@
 
 $ErrorActionPreference = "Stop"
 
-. (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot '..\powershell\shared\Phoenix.Config.ps1')
 # Probe port is operator-controlled; never a literal that collides with a real install.
 $script:PhoenixProbePort = if ($env:PHOENIX_PROBE_PORT) {
     [int]$env:PHOENIX_PROBE_PORT

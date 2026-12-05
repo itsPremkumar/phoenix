@@ -42,18 +42,18 @@ $Repo = Resolve-PhoenixRepoSlug
 # used; the published one-liner (`irm .../install.ps1 | iex`) has no checkout,
 # so fetch the same three small files from the public repository into TEMP.
 # The GitHub URLs below are intentional public URLs, not machine paths.
-$configScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'scripts/config.ps1' } else { '' }
+$configScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'powershell/shared/Phoenix.Config.ps1' } else { '' }
 if ($configScript -and -not (Test-Path -LiteralPath $configScript)) { $configScript = Join-Path $PSScriptRoot 'config.ps1' }
 if (-not (Test-Path -LiteralPath $configScript)) {
     $configBoot = Join-Path $env:TEMP ("phoenix-config-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'scripts'), (Join-Path $configBoot 'config') | Out-Null
-    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/scripts/config.ps1" `
-        -OutFile (Join-Path $configBoot 'scripts/config.ps1') -UseBasicParsing
+    New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'powershell/shared'), (Join-Path $configBoot 'config') | Out-Null
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/powershell/shared/Phoenix.Config.ps1" `
+        -OutFile (Join-Path $configBoot 'powershell/shared/Phoenix.Config.ps1') -UseBasicParsing
     foreach ($name in @('endpoints.json', 'versions.json')) {
         Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/config/$name" `
             -OutFile (Join-Path $configBoot "config/$name") -UseBasicParsing
     }
-    $configScript = Join-Path $configBoot 'scripts/config.ps1'
+    $configScript = Join-Path $configBoot 'powershell/shared/Phoenix.Config.ps1'
 }
 . $configScript
 

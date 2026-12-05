@@ -40,18 +40,18 @@ $RawBase = "https://raw.githubusercontent.com/$RepoSlug/main"
 # checkout and as a standalone Tauri resource; in the latter case fetch the
 # three small config files from the public repository into TEMP. The GitHub URL
 # below is an intentional public URL, not a machine path.
-$configScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'scripts/config.ps1' } else { '' }
+$configScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'powershell/shared/Phoenix.Config.ps1' } else { '' }
 if ($configScript -and -not (Test-Path -LiteralPath $configScript)) { $configScript = Join-Path $PSScriptRoot 'config.ps1' }
 if (-not (Test-Path -LiteralPath $configScript)) {
     $configBoot = Join-Path $env:TEMP ("phoenix-config-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'scripts'), (Join-Path $configBoot 'config') | Out-Null
-    Invoke-WebRequest -Uri "$RawBase/scripts/config.ps1" `
-        -OutFile (Join-Path $configBoot 'scripts/config.ps1') -UseBasicParsing
+    New-Item -ItemType Directory -Force -Path (Join-Path $configBoot 'powershell/shared'), (Join-Path $configBoot 'config') | Out-Null
+    Invoke-WebRequest -Uri "$RawBase/powershell/shared/Phoenix.Config.ps1" `
+        -OutFile (Join-Path $configBoot 'powershell/shared/Phoenix.Config.ps1') -UseBasicParsing
     foreach ($name in @('endpoints.json', 'versions.json')) {
         Invoke-WebRequest -Uri "$RawBase/config/$name" `
             -OutFile (Join-Path $configBoot "config/$name") -UseBasicParsing
     }
-    $configScript = Join-Path $configBoot 'scripts/config.ps1'
+    $configScript = Join-Path $configBoot 'powershell/shared/Phoenix.Config.ps1'
 }
 . $configScript
 
