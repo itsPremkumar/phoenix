@@ -100,6 +100,36 @@ behavior in one subsystem; **L** = documentation/tooling noise only.
 | DUP-33 | Two deployed copies of the web build | Repo `frontend/dist` and `%APPDATA%\phoenix\frontend\dist` (currently byte-identical: same `index.html` hash, same 57 assets) | copy | M | One deployed copy via `PHOENIX_FRONTEND_DIR`, or atomic deploy of both | active — deployment decision, not code deletion |
 | DUP-34 | Further component/view duplication | Not yet verified | surface | M | Shared components in `frontend/src/lib` / `components` | audit — frontend audit in flight |
 
+Frontend audit completed 2026-12-05 (`docs/consolidation/audits/frontend-duplication.md`, 333 src
+files / 204 test files): 92 duplicate exported names, 220 duplicate type names, 26 exact
+duplicate-function clusters, 232 duplicate 6-line blocks, and 67 duplicate endpoint patterns.
+Highest-priority frontend items:
+
+- **Cloned lib template family:** `failureText` copied in five files (`completion.ts`,
+  `harness-lab.ts`, `mods.ts`, `sentinel.ts`, `side-effects.ts`), plus cloned
+  `clampLimit`/`assertReason` helpers; the sentinel copy has drifted. Canonical home:
+  `lib/http.ts` / `lib/api-envelope.ts`.
+- **Four-place view wiring:** the same 42 view ids are hand-listed in `NavTabs`,
+  `WORKSPACE_VIEW_IDS`, `WORKSPACE_TABS`, and ChatView imports/render cases. Canonical home:
+  one registry in `lib/workspace-view.ts` with metadata and component loaders.
+- **Popover behaviour copied eight times:** geometry is shared, but resize/scroll/
+  outside-click/Escape behaviour is re-implemented per menu. Extract a `useFloatingMenu` hook.
+- **Envelope/formatting helpers reinvented:** `asRecord`/`rows`/`optStr` variants, byte/duration/
+  count formatters with different units, and 104 inline error ternaries bypassing `errMsg`.
+- **DTO mirrors with drift:** project and group-activity type families copied between lib files
+  with different nullability; workspace-plugin types shadow canonical names.
+- **Same-screen panel pairs:** vitals/system screens and two company directories render overlapping
+  data through separate clients and components.
+- **Async state re-implemented per section:** ~70 `load` definitions, 55 cancellation flags,
+  and 35 polling intervals with no shared data hook.
+- **Dead react-query layer:** `lib/queries/memory.ts` has zero importers while the provider remains mounted.
+- **Test-loader duplication:** 133 of 204 test files re-implement the transpiler loader instead of
+  using shared `tests/support/test-modules.mjs`.
+
+False positives recorded by the audit (leave alone): the Phoenix relay layer by design, the
+`LionPet` shim, the intentional editor-vs-readonly bot split, and same-name/different-endpoint
+approval helpers.
+
 ## H. Build, config, scripts and deployment
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
