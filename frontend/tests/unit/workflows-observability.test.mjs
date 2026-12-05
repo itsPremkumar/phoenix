@@ -15,41 +15,12 @@
 // - Failures reject with the server's reason instead of resolving to an empty
 //   result that looks like "nothing was recorded".
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const httpStub = `
-let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    const rec = obj;
-    for (const k of keys) { if (rec[k] !== undefined && rec[k] !== null) return rec[k]; }
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const k of keys) {
-    if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
-  }
-  return [];
-}
-export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
-`;
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const stubUrl = toDataUrl(httpStub);
+const stubUrl = controllableHttpStubUrl();
 
-const source = readFileSync(new URL("../../src/lib/workflows.ts", import.meta.url), "utf8");
-let code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-code = code.replace(/from\s+"\.\/http"/, `from "${stubUrl}"`);
-
-const wf = await import(toDataUrl(code));
+const wf = await import(moduleUrl("workflows", { stubs: { "./http": stubUrl } }));
 const { setHttpHandler } = await import(stubUrl);
 
 const RUN = {

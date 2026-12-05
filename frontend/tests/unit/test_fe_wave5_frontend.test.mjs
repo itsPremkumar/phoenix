@@ -6,14 +6,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const read = (relative) => readFileSync(join(ROOT, relative), "utf8");
-const transpile = (source) => ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const toUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
 /* ── FE-02: 401 is expiry, 403 is permission ───────────────────────────── */
 
@@ -39,7 +35,7 @@ test("the session gate revalidates on visibility and on a published 401", () => 
 
 /* ── FE-03: tri-state preference reads ─────────────────────────────────── */
 
-const httpStub = toUrl(`
+const httpStub = stubUrl(`
 export function errMsg(err) { return err instanceof Error ? err.message : String(err); }
 export async function get(path) {
   if (globalThis.__FAIL_READS__) throw new Error("backend 500");
@@ -50,10 +46,7 @@ export async function send(path, method, payload) {
   globalThis.__LAST_WRITE__ = { path, payload };
 }
 `);
-const preferencesUrl = toUrl(
-  transpile(read("src/lib/preferences.ts").replace(/from "\.\/http"/g, `from "${httpStub}"`)),
-);
-const preferences = await import(preferencesUrl);
+const preferences = await import(moduleUrl("preferences", { stubs: { "./http": httpStub } }));
 
 test("a failed preference read carries a reason and does not look like 'unset'", async () => {
   globalThis.__FAIL_READS__ = true;
@@ -91,12 +84,12 @@ test("a rejected preference write exposes a rollback hook and rethrows", async (
 
 /* ── FE-05/06: bounded IndexedDB archive ───────────────────────────────── */
 
-const historyUrl = toUrl(transpile(
-  read("src/lib/history-store.ts")
-    .replace(/from "@\/types\/chat"/g, `from "${toUrl("export const ChatMessage = null; export const Thread = null;")}"`)
-    .replace(/from "@\/lib\/generated\/protocol"/g, `from "${toUrl('export const HISTORY_STORAGE_KEY = "alpha-chat-history";')}"`),
-));
-const history = await import(historyUrl);
+const history = await import(moduleUrl("history-store", {
+  stubs: {
+    "@/types/chat": stubUrl("export const ChatMessage = null; export const Thread = null;"),
+    "@/lib/generated/protocol": stubUrl('export const HISTORY_STORAGE_KEY = "alpha-chat-history";'),
+  },
+}));
 
 const thread = (id) => ({ thread_id: id, title: id, updated_at: new Date().toISOString() });
 const message = (id) => ({ id, role: "user", content: id, createdAt: new Date().toISOString() });
@@ -164,8 +157,7 @@ class FakeEventSource {
 }
 FakeEventSource.instances = [];
 globalThis.EventSource = FakeEventSource;
-const sseChannelUrl = toUrl(transpile(read("src/lib/sse-channel.ts")));
-const { subscribeSseChannel } = await import(sseChannelUrl);
+const { subscribeSseChannel } = await import(moduleUrl("sse-channel"));
 
 test("SSE subscriptions expose connecting/online/offline and refetch on reopen", () => {
   const statuses = [];

@@ -1,21 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const stub = `
-let handler = () => undefined;
-export function setHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET"); }
-export async function send(path, method, payload, timeout) { return handler(path, method, payload, timeout); }
-`;
-const stubUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(stub)}`;
-const source = readFileSync(new URL("../../src/lib/subagent-scenarios.ts", import.meta.url), "utf8");
-const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace(
-  /from\s+"\.\/http"/,
-  `from "${stubUrl}"`,
-);
-const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(js)}`);
+const stubUrl = controllableHttpStubUrl();
+const mod = await import(moduleUrl("subagent-scenarios", { stubs: { "./http": stubUrl } }));
 const { setHandler } = await import(stubUrl);
 
 test("the catalogue reads the shadow policy instead of assuming it", async () => {

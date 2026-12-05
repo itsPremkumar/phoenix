@@ -3,32 +3,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const httpStub = `
-let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    for (const key of keys) if (obj[key] !== undefined && obj[key] !== null) return obj[key];
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const key of keys) if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-  return [];
-}
-`;
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const stubUrl = toDataUrl(httpStub);
+const stubUrl = controllableHttpStubUrl();
 const source = readFileSync(new URL("../../src/lib/teamops.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText.replace(/from\s+"\.\/http"/, `from "${stubUrl}"`);
-const teamops = await import(toDataUrl(code));
+const teamops = await import(moduleUrl("teamops", { stubs: { "./http": stubUrl } }));
 const { setHttpHandler } = await import(stubUrl);
 
 test("only non-terminal, non-paused swarms need live refresh", () => {

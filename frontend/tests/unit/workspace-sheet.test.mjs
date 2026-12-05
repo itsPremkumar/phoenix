@@ -9,35 +9,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-
-async function transpile(name, dir = "../../src/lib/") {
-  const source = readFileSync(
-    new URL(`${dir}${name}.ts`, import.meta.url),
-    "utf8",
-  );
-  return ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-    },
-  }).outputText;
-}
-
-function dataUrl(code) {
-  return `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-}
+import { moduleUrl } from "../support/test-modules.mjs";
 
 // workspace-sheet.ts imports its classifiers from ./agent-ui at
-// runtime, so the sheet is loaded with that specifier rewritten to
-// the transpiled agent-ui module. `../types/chat` needs no stub:
-// the sheet imports it with `import type`, which transpiles away.
-const agentUiCode = await transpile("agent-ui");
-const sheetCode = (await transpile("workspace-sheet")).replaceAll(
-  'from "./agent-ui"',
-  `from "${dataUrl(agentUiCode)}"`,
+// runtime, so agent-ui is loaded first via its own `moduleUrl` and stubbed
+// into the sheet. `../types/chat` needs no stub: the sheet imports it with
+// `import type`, which transpiles away.
+const { collectWorkspaceContent } = await import(
+  moduleUrl("workspace-sheet", { stubs: { "./agent-ui": moduleUrl("agent-ui") } })
 );
-const { collectWorkspaceContent } = await import(dataUrl(sheetCode));
 
 const messages = [
   {

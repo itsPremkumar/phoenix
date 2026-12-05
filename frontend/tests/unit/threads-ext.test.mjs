@@ -1,32 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const httpStub = `
-let handler = () => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const key of keys) if (body && Array.isArray(body[key])) return body[key];
-  return [];
-}
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") for (const key of keys) {
-    if (obj[key] !== undefined && obj[key] !== null) return obj[key];
-  }
-  return fallback;
-}
-`;
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-const httpUrl = toDataUrl(httpStub);
-const source = readFileSync(new URL("../../src/lib/threads-ext.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText.replace(/from\s+"\.\/http"/, `from "${httpUrl}"`);
-const threads = await import(toDataUrl(compiled));
+const httpUrl = controllableHttpStubUrl();
+const threads = await import(moduleUrl("threads-ext", { stubs: { "./http": httpUrl } }));
 const { setHttpHandler } = await import(httpUrl);
 
 test("fetchGoal preserves the server's evaluation and continuation measurements", async () => {

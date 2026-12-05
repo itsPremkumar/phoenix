@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
 
 /*
  * Side-effect journal client contract.
@@ -22,11 +21,6 @@ import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
  */
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
 
 /* ── Recorded transport ────────────────────────────────────────────────── */
 
@@ -43,7 +37,7 @@ let responses = {};
  * `failureText` tests can tell "kept the server's words" from "fell back to
  * the shared paraphrase".
  */
-const httpStub = toDataUrl(`
+const httpStub = stubUrl(`
 export async function get(path, timeoutMs) {
   globalThis.__calls.push({ path, method: "GET", body: undefined });
   const entry = globalThis.__responses["GET " + path];
@@ -97,7 +91,12 @@ export function assertReason(reason, options) {
 `);
 
 const source = read("../../src/lib/side-effects.ts");
-const effectsUrl = toDataUrl(rewriteLibImports(transpile(source), { "./http": httpStub }));
+// `./api-envelope` is a real module supplied through the shared loader's stub
+// slot; the recording `./http` above remains the only transport the client
+// can use.
+const effectsUrl = moduleUrl("side-effects", {
+  stubs: { "./http": httpStub, "./api-envelope": moduleUrl("api-envelope") },
+});
 
 globalThis.__calls = calls;
 globalThis.__responses = responses;

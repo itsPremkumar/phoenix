@@ -17,12 +17,9 @@
 // Pure Node test: transpiles the real system.ts and rewires its imports to
 // data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 import { supervisionStubSource } from "../support/test-supervision-stub.mjs";
-
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
 /**
  * A probe dependency that returns a fixed value (or throws the server's reason).
@@ -71,7 +68,6 @@ function capabilities(overrides = {}) {
 
 /** Load the real `lib/system.ts` with every probe dependency stubbed. */
 async function loadProbeAll(deps) {
-  const source = readFileSync(new URL("../../src/lib/system.ts", import.meta.url), "utf8");
   const stubs = {
     // `/supervision/fleet` is the one route the watchdog probe reads RAW (it needs
     // the reserved keys, not just the worker list), so this stub answers THAT
@@ -98,11 +94,14 @@ async function loadProbeAll(deps) {
     multimodal: stub("getCapabilities", "return Promise.resolve(globalThis.__capabilities);"),
     ...deps,
   };
-  let code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
-  code = code.replace(/from "\.\/([a-z-]+)"/g, (_, dep) => `from "${toDataUrl(stubs[dep] ?? "export {};")}"`);
-  const mod = await import(toDataUrl(code));
+  // Every dependency above is imported by `system.ts` itself, so the shared
+  // loader's explicit stub slot replaces the old generic specifier rewrite:
+  // an override arrives as a different stub source (hence a different cache
+  // key and a fresh module), exactly as a different rewritten body did.
+  const specifierStubs = Object.fromEntries(
+    Object.entries(stubs).map(([dep, src]) => [`./${dep}`, src]),
+  );
+  const mod = await import(moduleUrl("system", { stubs: specifierStubs }));
   return mod.probeAll;
 }
 

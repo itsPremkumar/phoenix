@@ -19,24 +19,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
-const source = read("../../src/lib/subagent-catalog-view.ts");
-const code = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-  },
-}).outputText;
-// `subagents` is imported for the `SubagentDef` type only, so the transpile
-// elides it. The stub is a guard, not decoration: a real value import added here
-// would resolve against a nonexistent path and fail loudly.
-const stubUrl = toDataUrl(`export const unusedStub = null;`);
+// `subagents` is imported for the `SubagentDef` type only, so the shared
+// loader's transpile elides it; a real value import would resolve against a
+// nonexistent path and fail loudly rather than silently passing.
 const {
   sourceMeta,
   isKnownSource,
@@ -51,9 +41,7 @@ const {
   catalogCounts,
   countsSentence,
   rowCapabilityLine,
-} = await import(
-  toDataUrl(code.replace(/from\s+"\.\/subagents"/, `from "${stubUrl}"`))
-);
+} = await import(moduleUrl("subagent-catalog-view"));
 
 /** A definition with every field the server sends, so a test overrides one. */
 const full = (over = {}) => ({

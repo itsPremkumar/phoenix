@@ -2,35 +2,11 @@
 // with the run id the caller named, engine errors travel verbatim, and an
 // absent field is `null` — never a guessed zero.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
-const httpStub = `
-let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    for (const key of keys) if (obj[key] !== undefined && obj[key] !== null) return obj[key];
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const key of keys) if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-  return [];
-}
-`;
-const toDataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-const httpStubUrl = toDataUrl(httpStub);
-const source = ts
-  .transpileModule(readFileSync(new URL("../../src/lib/tasks.ts", import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  })
-  .outputText.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
-const tasks = await import(toDataUrl(source));
+const httpStubUrl = controllableHttpStubUrl();
+const tasks = await import(moduleUrl("tasks", { stubs: { "./http": httpStubUrl } }));
 const { setHttpHandler } = await import(httpStubUrl);
 
 test("fetchRunTasks asks for the named run and carries the projection through", async () => {

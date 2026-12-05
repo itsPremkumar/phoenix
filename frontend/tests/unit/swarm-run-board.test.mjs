@@ -15,46 +15,25 @@
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
-
-const transpile = (at) =>
-  ts.transpileModule(read(new URL(at, import.meta.url)), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 
 // ---------------------------------------------------------------------------
 // The real chain runs here: board → teamops.ts (real projections) → a stubbed
-// http layer borrowed from lib/teamops.test.mjs's own harness. The projections
-// under test (`swarmProgress`, `swarmProgressLabel`, `isTerminalSwarmStatus`)
-// are pure, so the stub never fires for them; its job is only to satisfy the
-// import so `listSwarms` etc. exist without a server.
+// http layer. The projections under test (`swarmProgress`,
+// `swarmProgressLabel`, `isTerminalSwarmStatus`) are pure, so the stub never
+// fires for them; its job is only to satisfy the import so `listSwarms` etc.
+// exist without a server. teamops is loaded first via its own `moduleUrl`,
+// then stubbed into the board — the same dependency-first pattern as
+// kanban-board.
 // ---------------------------------------------------------------------------
 
-const httpStub = `
-let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
-export function setHttpHandler(fn) { handler = fn; }
-export async function get(path) { return handler(path, "GET", undefined); }
-export async function send(path, method, payload) { return handler(path, method, payload); }
-export function pick(obj, keys, fallback) {
-  if (obj && typeof obj === "object") {
-    for (const key of keys) if (obj[key] !== undefined && obj[key] !== null) return obj[key];
-  }
-  return fallback;
-}
-export function asList(body, keys) {
-  if (Array.isArray(body)) return body;
-  for (const key of keys) if (body && typeof body === "object" && Array.isArray(body[key])) return body[key];
-  return [];
-}
-`;
-
-const stubUrl = toDataUrl(httpStub);
-const teamopsUrl = toDataUrl(transpile("../../src/lib/teamops.ts").replace(/from\s+"\.\/http"/, `from "${stubUrl}"`));
-const boardUrl = toDataUrl(transpile("../../src/lib/swarm-run-board.ts").replace(`from "@/lib/teamops"`, `from "${teamopsUrl}"`));
-const { swarmRunRows, swarmRecoveryBanner } = await import(boardUrl);
+const stubUrl = controllableHttpStubUrl();
+const teamopsUrl = moduleUrl("teamops", { stubs: { "./http": stubUrl } });
+const { swarmRunRows, swarmRecoveryBanner } = await import(
+  moduleUrl("swarm-run-board", { stubs: { "@/lib/teamops": teamopsUrl } })
+);
 
 // ---------------------------------------------------------------------------
 // swarmRunRows: which swarms belong on the chat board

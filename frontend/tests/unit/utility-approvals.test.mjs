@@ -1,19 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const urls = new Map();
-function moduleUrl(name) {
-  if (urls.has(name)) return urls.get(name);
-  let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
-  source = source.replace(/from "\.\/([a-z-]+)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
-  const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-  const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
-  urls.set(name, url);
-  return url;
-}
-const client = await import(moduleUrl("utilities"));
+// The old loader resolved every `./dep` of utilities recursively; its actual
+// closure is utilities -> ./http -> ./api-client, so load http first via its
+// own moduleUrl (which rewires ./api-client itself) and stub it into
+// utilities. The tests stub globalThis.fetch, so the real transport chain
+// must stay real — no stubbed transport is introduced here.
+const client = await import(moduleUrl("utilities", { stubs: { "./http": moduleUrl("http") } }));
 const row = { id: "apr_fixture", run_id: "run_fixture", thread_id: "thr_fixture", tool: "fs_write", call_id: "call_fixture",
   argument_digest: "a".repeat(64), risk: "mutating", state: "pending", reason: "Review this exact call",
   decision_scope: null, created_at: "2026-11-01T00:00:00Z", expires_at: null, decided_at: null, actor: null };

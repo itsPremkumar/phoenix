@@ -15,23 +15,14 @@
 //
 // Each test names the payload that would make a plausible wrong word appear.
 
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import ts from "typescript";
-import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
-
-const code = rewriteLibImports(ts.transpileModule(read("../../src/lib/swarm-structure-view.ts"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText);
-
-// Wave 7.2: objectOr/measuredCount come from ./api-envelope (real module via
-// the shared rewrite), so the transpiled output is no longer self-contained.
+// Wave 7.2: objectOr/measuredCount come from ./api-envelope (the real module,
+// supplied through the shared loader's stub slot).
 const { swarmTaskRows, swarmLeaderView, swarmTeamView, swarmEventRows, swarmStructureView, swarmTelemetryView, swarmModeBadge, measuredCount, isDisplayableSummary } =
-  await import(toDataUrl(code));
+  await import(moduleUrl("swarm-structure-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } }));
 
 // ---------------------------------------------------------------------------
 // Fixtures shaped exactly like the live payload
