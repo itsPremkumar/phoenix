@@ -58,6 +58,7 @@
     { "code": "E_SCHEMA_VERSION", "invariant": "I8", "engines": ["rust"], "severity": "error", "message": "unsupported schema version" },
     { "code": "E_MODEL_ID_EMPTY", "invariant": "I1", "engines": ["rust"], "severity": "error", "message": "empty canonical model id" },
     { "code": "E_UPSTREAM_NAME_EMPTY", "invariant": "I1", "engines": ["rust"], "severity": "error", "message": "empty upstream name" },
+    { "code": "E_LIMIT_INVALID", "invariant": "I8", "engines": ["js"], "severity": "error", "message": "invalid context/output limit" },
     { "code": "E_PRICE_INVALID", "invariant": "I9", "engines": ["rust"], "severity": "error", "message": "invalid price value" },
     { "code": "E_PRICE_KEY_COLLISION", "invariant": "I6", "engines": ["js"], "severity": "error", "message": "case-insensitive duplicate pricing key" },
     { "code": "E_PROVIDER_ID_EMPTY", "invariant": "I2", "engines": ["rust"], "severity": "error", "message": "empty provider id" },

@@ -1,6 +1,6 @@
 //! GENERATED FILE - DO NOT EDIT.
 //! Produced by scripts/generate-model-rules.mjs from
-//! config/spec/model-config-invariants.json (SHA-256: be26f3419b49f6f6a9a598f9ee8763d504b32176d51b2a181f99276fd7c6ded8).
+//! config/spec/model-config-invariants.json (SHA-256: 0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9).
 //! Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
 pub const ENV_NAME_PATTERN: &str = "^[A-Z0-9][A-Z0-9_]*$";
@@ -197,6 +197,13 @@ pub static CODES: &[RuleCode] = &[
         engines: &["rust"],
         severity: "error",
         message: "empty upstream name",
+    },
+    RuleCode {
+        code: "E_LIMIT_INVALID",
+        invariant: "I8",
+        engines: &["js"],
+        severity: "error",
+        message: "invalid context/output limit",
     },
     RuleCode {
         code: "E_PRICE_INVALID",

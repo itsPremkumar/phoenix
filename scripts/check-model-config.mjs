@@ -465,8 +465,11 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
         );
       }
       for (const field of ["context_window", "max_output_tokens"]) {
+        // Zero is the schema's representation for an unavailable canonical
+        // limit (the Rust validator allows it for the same reason); only a
+        // negative, non-integer or missing limit is E_LIMIT_INVALID.
         if (!Number.isSafeInteger(model[field]) || model[field] < 0) {
-          add("E_SCHEMA", PATHS.models, `${model.canonical_id}.${field} must be a non-negative integer`);
+          add("E_LIMIT_INVALID", PATHS.models, `${model.canonical_id}.${field} must be a non-negative integer`);
         }
       }
       const capabilities = model.capabilities ?? {};

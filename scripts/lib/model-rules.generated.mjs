@@ -1,9 +1,9 @@
 // GENERATED FILE - DO NOT EDIT.
 // Produced by scripts/generate-model-rules.mjs from
-// config/spec/model-config-invariants.json (SHA-256: be26f3419b49f6f6a9a598f9ee8763d504b32176d51b2a181f99276fd7c6ded8).
+// config/spec/model-config-invariants.json (SHA-256: 0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9).
 // Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
-export const SPEC_SHA256 = "be26f3419b49f6f6a9a598f9ee8763d504b32176d51b2a181f99276fd7c6ded8";
+export const SPEC_SHA256 = "0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9";
 export const ENV_NAME_PATTERN = "^[A-Z0-9][A-Z0-9_]*$";
 export const PROVIDER_ID_PATTERN = "^[a-z0-9][a-z0-9_.-]*$";
 export const CAPABILITY_STATES = [
@@ -190,6 +190,13 @@ export const CODES = [
     engines: ["rust"],
     severity: "error",
     message: "empty upstream name",
+  },
+  {
+    code: "E_LIMIT_INVALID",
+    invariant: "I8",
+    engines: ["js"],
+    severity: "error",
+    message: "invalid context/output limit",
   },
   {
     code: "E_PRICE_INVALID",
