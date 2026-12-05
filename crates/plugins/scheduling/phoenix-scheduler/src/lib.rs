@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::kernel::features::{CatchUpPolicy, ClaimBatch};
 
 pub mod automations;
+pub mod dispatch_policy;
 pub use phoenix_scheduler_cron::cron;
 pub mod plugin;
 pub mod schedule;
@@ -258,13 +259,15 @@ impl Scheduler {
             .await?
             .into_iter()
             .filter(|job| {
-                if !self.config.catch_up_missed {
-                    return true;
-                }
-                job.next_run_at
-                    .parse::<DateTime<Utc>>()
-                    .map(|at| now.signed_duration_since(at) <= grace)
-                    .unwrap_or(true)
+                // R3.4: the pure dispatch decision owns the grace rule.
+                // `catch_up_missed=false` claims regardless of age, so it
+                // maps to catch-up allowed; `true` bounds claims to the
+                // grace window. An unparseable stamp keeps the old
+                // claim-anyway outcome.
+                job.next_run_at.parse::<DateTime<Utc>>().map_or(true, |at| {
+                    crate::dispatch_policy::decide(None, now, at, !self.config.catch_up_missed, grace)
+                        .due
+                })
             })
             // The configured parallelism is a claim bound, not just a display
             // value: a months-old backlog must not be dispatched in one tick.
@@ -328,9 +331,7 @@ impl Scheduler {
                 };
                 expr.next_after(from)
             }
-            "once" => {
-                None
-            }
+            "once" => None,
             _ => None,
         }
     }
@@ -573,7 +574,10 @@ mod tests {
     #[tokio::test]
     async fn a_late_tick_does_not_shift_an_interval_jobs_phase() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         let scheduled = job.next_run_at.parse::<DateTime<Utc>>().unwrap();
         // 40 seconds late, still inside the default 120-second grace window.
         let now = scheduled + Duration::seconds(40);
@@ -598,7 +602,10 @@ mod tests {
         };
         let scheduler = Scheduler::new(store, config);
         for _ in 0..3 {
-            scheduler.create_job(&request("every 1m"), None).await.unwrap();
+            scheduler
+                .create_job(&request("every 1m"), None)
+                .await
+                .unwrap();
         }
         let future = Utc::now() + Duration::minutes(10);
         assert_eq!(scheduler.claim_due(future).await.unwrap().len(), 2);
@@ -609,13 +616,13 @@ mod tests {
 
 /// Kernel type surface for the consolidated scheduler.
 pub mod kernel;
-/// Canonical pluggable scheduling feature surface.
-pub use crate::kernel::features::SchedulerFeature;
-/// Claim-time policy bundle.
-pub use crate::kernel::features::ClaimPolicy;
 /// Retry/backoff curve data type.
 pub use crate::kernel::features::BackoffPolicy;
-/// Terminal/dead-letter policy data type.
-pub use crate::kernel::features::TerminalPolicy;
+/// Claim-time policy bundle.
+pub use crate::kernel::features::ClaimPolicy;
 /// Manual-trigger mode data type.
 pub use crate::kernel::features::ManualMode;
+/// Canonical pluggable scheduling feature surface.
+pub use crate::kernel::features::SchedulerFeature;
+/// Terminal/dead-letter policy data type.
+pub use crate::kernel::features::TerminalPolicy;
