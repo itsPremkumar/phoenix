@@ -45,6 +45,18 @@ const LEGACY_SCHEMA_INIT_ENV: &str = "PHOENIX_LEGACY_SCHEMA_INIT";
 /// Optional override for the location of `owner.json`.
 const OWNER_FILE_ENV: &str = "PHOENIX_OWNER_FILE";
 
+/// `auto` (default) applies pending migrations at startup. `validate` refuses
+/// to start when a non-empty ledger has pending migrations, so an operator can
+/// make migration an explicit release step (`phoenix db migrate`). An empty
+/// database always bootstraps, so first-run installs keep working.
+pub const MIGRATE_ON_START_ENV: &str = "PHOENIX_SCHEMA_MIGRATE_ON_START";
+
+fn migrate_on_start_is_validate_only() -> bool {
+    std::env::var(MIGRATE_ON_START_ENV)
+        .map(|value| value.trim().eq_ignore_ascii_case("validate"))
+        .unwrap_or(false)
+}
+
 /// A database that cannot answer a trivial probe within this window is
 /// unhealthy. The trait implementation must fail closed on timeout — an
 /// `Ok(())` here would let the supervisor report a wedged store as green.
@@ -273,6 +285,30 @@ pub struct SurrealEngine {
     database: String,
 }
 
+/// Read-only migration state for preflight checks (`phoenix db status`).
+/// It is produced by the same verification code the server runs at startup,
+/// so the check and the boot decision cannot disagree.
+#[derive(Debug, Clone)]
+pub struct MigrationStatus {
+    pub applied: Vec<migrations::AppliedMigration>,
+    /// Highest migration version this binary carries.
+    pub supported_latest: u32,
+    /// Embedded migrations the database has not recorded yet.
+    pub pending: Vec<u32>,
+    /// Why the database cannot be used by this binary, if it cannot.
+    pub drift: Option<migrations::MigrationDrift>,
+}
+
+impl MigrationStatus {
+    pub fn is_compatible(&self) -> bool {
+        self.drift.is_none()
+    }
+
+    pub fn database_latest(&self) -> u32 {
+        self.applied.iter().map(|row| row.version).max().unwrap_or(0)
+    }
+}
+
 impl SurrealEngine {
     pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
         const OPEN_STACK_BYTES: usize = 64 * 1024 * 1024;
@@ -311,6 +347,56 @@ impl SurrealEngine {
     /// restore immediately before it is published as the active store.
     pub async fn open_for_verification(config: &SurrealConfig) -> SurrealResult<Self> {
         Self::open_uninitialized(config).await
+    }
+
+    /// Inspect the migration ledger without applying anything. Safe on a
+    /// database whose schema is older, newer or incompatible with this binary.
+    pub async fn migration_status(&self) -> SurrealResult<MigrationStatus> {
+        let applied = self.read_applied_migrations().await?;
+        let owners = resolve_owner_values();
+        let embedded = migrations::all_embedded_migrations(owners.as_config());
+        let drift = migrations::verify_applied_migrations(&applied, &embedded).err();
+        let remote = matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. });
+        let applicable: Vec<migrations::Migration> = migrations::migrations(owners.as_config())
+            .into_iter()
+            .filter(|migration| migration.kind != MigrationKind::ServerPermissions || remote)
+            .collect();
+        let pending = migrations::pending_migrations(&applied, &applicable)
+            .into_iter()
+            .map(|migration| migration.version)
+            .collect();
+        let supported_latest = embedded
+            .iter()
+            .map(|migration| migration.version)
+            .max()
+            .unwrap_or(0);
+        Ok(MigrationStatus {
+            applied,
+            supported_latest,
+            pending,
+            drift,
+        })
+    }
+
+    async fn read_applied_migrations(&self) -> SurrealResult<Vec<migrations::AppliedMigration>> {
+        let rows: Vec<SchemaVersionRecord> = self
+            .query("SELECT version, name, checksum FROM schema_version ORDER BY version;")
+            .await?;
+        let mut applied = Vec::with_capacity(rows.len());
+        for row in rows {
+            let version = u32::try_from(row.version).map_err(|_| {
+                SurrealError::Query(format!(
+                    "invalid schema_version row {}: version {} is out of range",
+                    row.name, row.version
+                ))
+            })?;
+            applied.push(migrations::AppliedMigration {
+                version,
+                name: row.name,
+                checksum: row.checksum,
+            });
+        }
+        Ok(applied)
     }
 
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
@@ -553,23 +639,7 @@ impl SurrealEngine {
             self.execute_schema_statement(statement).await?;
         }
 
-        let rows: Vec<SchemaVersionRecord> = self
-            .query("SELECT version, name, checksum FROM schema_version ORDER BY version;")
-            .await?;
-        let mut applied = Vec::with_capacity(rows.len());
-        for row in rows {
-            let version = u32::try_from(row.version).map_err(|_| {
-                SurrealError::Query(format!(
-                    "invalid schema_version row {}: version {} is out of range",
-                    row.name, row.version
-                ))
-            })?;
-            applied.push(migrations::AppliedMigration {
-                version,
-                name: row.name,
-                checksum: row.checksum,
-            });
-        }
+        let applied = self.read_applied_migrations().await?;
 
         // DDL uses the same resolver as `configured_owner()`, so a changed
         // owner.json cannot produce a migration/default mismatch.
@@ -597,6 +667,15 @@ impl SurrealEngine {
             })
             .collect();
         let pending = migrations::pending_migrations(&applied, &applicable);
+
+        if migrate_on_start_is_validate_only() && !applied.is_empty() && !pending.is_empty() {
+            return Err(SurrealError::Query(format!(
+                "the database has {} pending schema migration(s) and {MIGRATE_ON_START_ENV} is \
+                 `validate`: run `phoenix db migrate` as an explicit release step, or unset the \
+                 variable to migrate on start",
+                pending.len()
+            )));
+        }
 
         for migration in pending {
             self.apply_migration(migration).await?;

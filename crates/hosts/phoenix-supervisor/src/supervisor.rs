@@ -20,6 +20,42 @@ const POLL_INTERVAL_MS: u64 = 500;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
+/// How recently the server log must have been written for a boot to count as
+/// still in progress after the configured startup grace has elapsed.
+const STARTUP_PROGRESS_WINDOW: Duration = Duration::from_secs(60);
+
+/// Hard cap on progress-extended startup. A server that logs forever without
+/// becoming ready is still restarted eventually.
+const STARTUP_PROGRESS_MAX: Duration = Duration::from_secs(600);
+
+/// Whether a boot should still be treated as starting rather than hung.
+///
+/// The configured startup grace alone is too short on slow hosts: a real boot
+/// can take minutes, and restarting it at 30 s guarantees it can never finish.
+/// While the server keeps writing its startup log, keep waiting; the hard cap
+/// keeps a log-spamming failure bounded.
+fn startup_still_progressing(
+    elapsed: Duration,
+    grace: Duration,
+    log_age: Option<Duration>,
+    progress_window: Duration,
+    progress_max: Duration,
+) -> bool {
+    if elapsed < grace {
+        return true;
+    }
+    if elapsed >= progress_max {
+        return false;
+    }
+    log_age.is_some_and(|age| age < progress_window)
+}
+
+/// A schema incompatibility is terminal: the same binary fails the same way
+/// against the same database, so restarting only hides the deployment error.
+fn is_terminal_exit(exit: &Exit) -> bool {
+    exit.code == Some(crate::EXIT_SCHEMA_INCOMPATIBLE)
+}
+
 /// The local datastore sidecar writes its PID here on spawn and removes it on
 /// graceful shutdown. A stale marker means a forced kill may have left a lock
 /// behind (SL-12); `surreal_sidecar.rs` owns the write side of this contract.
@@ -306,9 +342,7 @@ impl Supervisor {
                             }
                         }
                         if last_health.elapsed() >= health_interval {
-                            let starting = started_at.elapsed()
-                                < Duration::from_secs(self.config.service.startup_grace_seconds);
-                            if !starting {
+                            if !self.startup_in_progress(started_at) {
                                 if let Some(probe) = &self.probe {
                                     let report = probe.probe().await;
                                     self.last_health = Some(report.clone());
@@ -487,9 +521,14 @@ impl Supervisor {
                     self.run_recovery_pass().await;
                     if !self.should_restart_for(&exit) {
                         return SupervisorOutcome::PolicyRefused {
-                            reason: format!(
-                                "{reason}; the restart policy does not allow a restart"
-                            ),
+                            reason: if is_terminal_exit(&exit) {
+                                format!(
+                                    "{reason}; the database schema is incompatible with this \
+                                     binary, so a restart cannot help"
+                                )
+                            } else {
+                                format!("{reason}; the restart policy does not allow a restart")
+                            },
                             exit,
                             starts: self.journal.total_starts,
                         };
@@ -520,11 +559,30 @@ impl Supervisor {
     }
 
     fn should_restart_for(&self, exit: &Exit) -> bool {
+        if is_terminal_exit(exit) {
+            return false;
+        }
         match self.config.service.restart_policy {
             RestartPolicy::Never => false,
             RestartPolicy::Always => true,
             RestartPolicy::OnFailure => !exit.is_clean(),
         }
+    }
+
+    /// A server that keeps writing its startup log is still starting, not
+    /// hung; see [`startup_still_progressing`].
+    fn startup_in_progress(&self, started_at: Instant) -> bool {
+        let log_age = std::fs::metadata(&self.paths.server_log)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok());
+        startup_still_progressing(
+            started_at.elapsed(),
+            Duration::from_secs(self.config.service.startup_grace_seconds),
+            log_age,
+            STARTUP_PROGRESS_WINDOW,
+            STARTUP_PROGRESS_MAX,
+        )
     }
 
     async fn wait_before_restart(&self, attempt: u32, shutdown: &CancellationToken) {
@@ -872,6 +930,61 @@ mod tests {
         assert_eq!(backoff_attempt_after_healthy(9, 2, 2), 0);
         // A misconfigured target of zero must not disable the reset entirely.
         assert_eq!(backoff_attempt_after_healthy(9, 2, 0), 0);
+    }
+
+    #[test]
+    fn a_schema_incompatible_exit_is_terminal() {
+        let exit = Exit {
+            code: Some(crate::EXIT_SCHEMA_INCOMPATIBLE),
+            signal: None,
+            ran: Duration::from_secs(3),
+        };
+        assert!(is_terminal_exit(&exit));
+        let ordinary = Exit {
+            code: Some(1),
+            signal: None,
+            ran: Duration::from_secs(3),
+        };
+        assert!(!is_terminal_exit(&ordinary));
+    }
+
+    #[test]
+    fn startup_extends_past_the_grace_only_while_the_log_keeps_moving() {
+        let grace = Duration::from_secs(30);
+        let window = Duration::from_secs(60);
+        let max = Duration::from_secs(600);
+        // Inside the configured grace: always starting.
+        assert!(startup_still_progressing(
+            Duration::from_secs(10),
+            grace,
+            None,
+            window,
+            max
+        ));
+        // Past the grace but the server is still writing its startup log.
+        assert!(startup_still_progressing(
+            Duration::from_secs(120),
+            grace,
+            Some(Duration::from_secs(5)),
+            window,
+            max
+        ));
+        // Past the grace with a silent log: hung, restart it.
+        assert!(!startup_still_progressing(
+            Duration::from_secs(120),
+            grace,
+            Some(Duration::from_secs(90)),
+            window,
+            max
+        ));
+        // The hard cap wins even over a chatty log.
+        assert!(!startup_still_progressing(
+            Duration::from_secs(601),
+            grace,
+            Some(Duration::from_secs(1)),
+            window,
+            max
+        ));
     }
 
     #[test]

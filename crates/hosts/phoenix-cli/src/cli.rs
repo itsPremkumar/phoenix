@@ -72,6 +72,7 @@ pub enum Command {
     Letta(LettaArgs),
     Backup(DatabaseBackupArgs),
     Restore(DatabaseRestoreArgs),
+    Db(DbArgs),
     #[command(visible_alias = "cron")]
     Automations(AutomationsArgs),
     Captures(CapturesArgs),
@@ -848,6 +849,27 @@ pub struct DatabaseRestoreArgs {
     /// Atomically switch the verified restore into the active local datastore.
     #[arg(long)]
     pub activate: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DbArgs {
+    #[command(subcommand)]
+    pub command: DbSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DbSubcommand {
+    /// Report the database's applied migrations and whether this binary can use it (read-only).
+    Status,
+    /// Apply pending schema migrations with the same runner the server uses.
+    Migrate {
+        /// Write a verified logical backup to this directory before applying anything.
+        #[arg(long)]
+        backup: Option<String>,
+        /// Apply without taking a backup (refused unless this is set or --backup is given).
+        #[arg(long)]
+        no_backup: bool,
+    },
 }
 
 #[derive(Debug, Args)]

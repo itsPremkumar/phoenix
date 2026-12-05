@@ -71,7 +71,7 @@ pub async fn run_restore(path: String, activate: bool) -> Result<()> {
     restore_with_config(&config, Path::new(&path), activate).await
 }
 
-fn load_config() -> Result<Config> {
+pub(crate) fn load_config() -> Result<Config> {
     match Config::load() {
         Ok(config) => Ok(config),
         Err(ConfigError::NotFound(_)) => Ok(Config::default()),

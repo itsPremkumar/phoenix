@@ -49,6 +49,22 @@ fn report(error: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+/// True when the error chain reports that the database schema is incompatible
+/// with this binary. The message is produced by the migration runner in
+/// `phoenix-surreal-engine`; matching it keeps the classification independent
+/// of how many layers wrap the error on its way to `main`.
+fn schema_incompatibility(error: &(dyn std::error::Error + 'static)) -> bool {
+    const MARKER: &str = "schema migration drift detected";
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if error.to_string().contains(MARKER) {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
 async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
@@ -60,7 +76,16 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         None | Some(cli::Command::Serve(_)) => {
             let config = phoenix_config::Config::load()?;
-            serve::run(config).await
+            match serve::run(config).await {
+                Ok(()) => Ok(()),
+                Err(error) if schema_incompatibility(&*error) => {
+                    // Terminal: the supervisor must not restart this binary
+                    // against this database. It exits with a code it recognizes.
+                    eprintln!("error: {error:#}");
+                    std::process::exit(phoenix_supervisor::EXIT_SCHEMA_INCOMPATIBLE);
+                }
+                Err(error) => Err(error),
+            }
         }
         Some(cli::Command::Exec(args)) => match exec::run(args).await {
             Ok(0) => Ok(()),
@@ -813,6 +838,13 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Db(args)) => match db::run(args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                report(error);
+            }
+        },
         Some(cli::Command::Insights(args)) => match insights::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {

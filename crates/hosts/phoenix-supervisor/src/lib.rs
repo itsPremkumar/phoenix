@@ -22,6 +22,11 @@ pub use supervisor::{
     Supervisor, SupervisorConfig, SupervisorError, SupervisorOutcome, SIDECAR_PID_FILE,
 };
 
+/// Exit code a server uses for a terminal schema/configuration
+/// incompatibility (the database and the binary disagree). The supervisor does
+/// not restart on this code: a restart cannot change either side.
+pub const EXIT_SCHEMA_INCOMPATIBLE: i32 = 78;
+
 pub async fn shutdown_signal() {
     #[cfg(unix)]
     {

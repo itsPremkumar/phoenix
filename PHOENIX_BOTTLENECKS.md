@@ -182,6 +182,25 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 
 **Gate:** the release is reproducible, observable, reversible, and passes real runtime checks—not only compilation.
 
+## Release sequence (implemented 2026-12-05)
+
+The migration path is now an explicit, inspectable release step instead of an implicit side effect of starting the server:
+
+1. **Build one artifact from the intended revision** and keep it identifiable:
+   `cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`
+2. **Preflight, read-only** (never touches the database):
+   `phoenix db status`
+   - exit 0: database and binary agree, nothing pending
+   - exit 1: usable, but pending migrations exist
+   - exit 2: incompatible (database ahead of the binary, renamed or changed migration, checksum drift) - stop and fix the deployment
+   It reuses the exact verification code the server runs at boot (`verify_applied_migrations` over the full embedded set), so the check and the boot decision cannot disagree.
+3. **Back up before mutating.** `phoenix backup <dir>` writes a logical backup through the SurrealDB WebSocket client. `surreal export` is *not* a working alternative on this build ("The protocol or storage engine does not support backups on this architecture"); a file-level copy with the store stopped is the fallback and must be verified byte-for-byte.
+4. **Migrate explicitly** with the same runner the server uses:
+   `phoenix db migrate --backup <dir>` (refuses without `--backup` or `--no-backup`; refuses outright when the preflight is incompatible).
+5. **Start the matching server.** Startup keeps its mandatory compatibility check. Set `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` to make startup validation-only when the ledger is non-empty; an empty database still bootstraps so first-run installs work.
+6. **Supervisor behavior.** A server that exits with code `78` (`EXIT_SCHEMA_INCOMPATIBLE`) is a terminal deployment error: the supervisor records it and does not restart the same binary against the same database. Transient failures keep their health-based restarts.
+7. **One registration.** Exactly one service registration and one supervisor per machine; installed binary copies must be updated together (see P0).
+
 ## Cross-cutting safety rules
 
 - Never embed a database, use `mem://`, or make an in-process store the fallback for production or tests.
