@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Eye, Plus, RefreshCw, Trash2, X } from "lucide-react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
   BotModelConfigView,
   clearBotModelConfig,
@@ -57,8 +58,6 @@ interface EditorState {
   saved: ModelConfigDraft;
   view: BotModelConfigView;
 }
-
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** Source labels rendered verbatim — an unknown one is shown, not replaced. */
 function SourceChip({ source }: { source: string }) {
@@ -239,7 +238,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
       setPhase({ kind: "ready" });
     } catch (err) {
       setState(null);
-      setPhase({ kind: "error", reason: reasonOf(err) });
+      setPhase({ kind: "error", reason: errMsg(err) });
     }
   }, [name]);
 
@@ -274,7 +273,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         setIssues(err.issues);
         setActionError(err.message);
       } else {
-        setActionError(reasonOf(err));
+        setActionError(errMsg(err));
       }
     } finally {
       setBusy(null);

@@ -83,7 +83,7 @@ export function BotRoutinesPanel({
       setRanNow(routineName);
       await onChanged();
     } catch (err) {
-      setRunError(err instanceof Error ? err.message : String(err));
+      setRunError(errMsg(err));
     } finally {
       setBusy(null);
     }

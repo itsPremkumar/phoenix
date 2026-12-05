@@ -74,7 +74,7 @@ test("a rejected save surfaces the Gateway's issues instead of a status line", (
   assert.match(panel, /setIssues\(err\.issues\)/);
   assert.match(panel, /The Gateway rejected this configuration/);
   // And it must not swallow a non-validation failure into the same bucket.
-  assert.match(panel, /setActionError\(reasonOf\(err\)\)/);
+  assert.match(panel, /setActionError\(errMsg\(err\)\)/);
 });
 
 // ---------------------------------------------------------------- honesty

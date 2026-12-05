@@ -12,6 +12,7 @@ import {
   type CapabilityScope,
 } from "@/lib/bot-capabilities";
 import type { DetailState } from "@/lib/bot-detail";
+import { errMsg } from "@/lib/http";
 import { Notice, Row, TagList } from "./detail-primitives";
 
 type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
@@ -95,7 +96,7 @@ export function CapabilityScopePanel({
       if (err instanceof CapabilityRefusalError) {
         setRefusal({ message: err.message, violations: err.violations });
       } else {
-        setRefusal({ message: err instanceof Error ? err.message : String(err), violations: [] });
+        setRefusal({ message: errMsg(err), violations: [] });
       }
     } finally {
       setSaving(false);

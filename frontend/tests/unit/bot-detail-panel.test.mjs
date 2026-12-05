@@ -88,7 +88,7 @@ test("a successful save shows the server's profile, not the draft", () => {
 });
 
 test("a failed save surfaces the server's reason rather than a generic failure", () => {
-  assert.match(panel, /err instanceof Error \? err\.message : String\(err\)/);
+  assert.match(panel, /setError\(errMsg\(err\)\)/);
   assert.match(panel, /<ErrorBox message=\{error\}/, "the reason must be rendered");
 });
 

@@ -49,6 +49,7 @@ import {
   readProjectRailRows,
   type ProjectRailRow,
 } from "@/lib/chat-shell";
+import { errMsg } from "@/lib/http";
 import { MeasuredCount, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
@@ -169,7 +170,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
       setRowsError(null);
     } catch (error) {
       if (generationRef.current !== generation) return;
-      setRowsError(error instanceof Error ? error.message : String(error));
+      setRowsError(errMsg(error));
     } finally {
       if (generationRef.current === generation) setRefreshing(false);
     }

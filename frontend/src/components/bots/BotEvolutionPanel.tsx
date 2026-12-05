@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
+import { errMsg } from "@/lib/http";
 
 interface Proposal {
   id: string;
@@ -44,8 +45,6 @@ interface SuggestedSkill {
   name: string;
   steps?: string[];
 }
-
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 async function jsonGet<T>(path: string): Promise<T> {
   const res = await apiFetch(path);
@@ -114,7 +113,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
       revisionsRes.status === "fulfilled" ? (revisionsRes.value.data ?? []) : [],
     );
     if (proposalsRes.status === "rejected" && revisionsRes.status === "rejected") {
-      setError(errText(proposalsRes.reason));
+      setError(errMsg(proposalsRes.reason));
     }
     setLoading(false);
   }, [name]);
@@ -131,7 +130,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
       await load();
       onChanged?.();
     } catch (err) {
-      setError(errText(err));
+      setError(errMsg(err));
     } finally {
       setBusy(false);
     }
@@ -149,7 +148,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         await load();
         onChanged?.();
       } catch (err) {
-        setError(errText(err));
+        setError(errMsg(err));
       } finally {
         setBusy(false);
       }

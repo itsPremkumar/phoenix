@@ -13,6 +13,7 @@ import {
   type BotFieldSpec,
 } from "@/lib/bot-fields";
 import { updateBotProfile } from "@/lib/bots";
+import { errMsg } from "@/lib/http";
 import { Btn, ErrorBox } from "@/components/ui";
 import { BotSubagentPresetControl } from "./BotSubagentPresetControl";
 import type { BotProfile } from "@/types/bots";
@@ -74,7 +75,7 @@ export function BotDetailPanel({ bot, onSaved }: BotDetailPanelProps) {
         setError("The Gateway accepted the request but returned no profile to show.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errMsg(err));
     } finally {
       setSaving(false);
     }
