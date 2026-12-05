@@ -1,6 +1,5 @@
-use chrono::{
-    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,
-};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use phoenix_scheduler_cron::cron::CronSchedule;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -52,43 +51,75 @@ pub struct CronExpr {
 
 impl CronExpr {
     pub fn next_after(&self, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let mut candidate = (from + Duration::minutes(1))
-            .with_second(0)
-            .and_then(|value| value.with_nanosecond(0))
-            .unwrap_or(from);
-        let limit = from + Duration::days(366 * 5);
-        while candidate <= limit {
-            if self.matches(candidate) {
-                return Some(candidate);
-            }
-            candidate += Duration::minutes(1);
-        }
-        None
+        self.to_canonical()?.next_after(from)
     }
 
     pub fn matches(&self, at: DateTime<Utc>) -> bool {
-        let minute = at.minute();
-        let hour = at.hour();
-        let day = at.day();
-        let month = at.month();
-        let weekday = at.weekday().num_days_from_sunday();
-        if !self.minutes.contains(&minute)
-            || !self.hours.contains(&hour)
-            || !self.months.contains(&month)
-        {
-            return false;
-        }
-        let day_restricted = self.days_of_month.len() < 31;
-        let weekday_restricted = self.days_of_week.len() < 7;
-        match (day_restricted, weekday_restricted) {
-            (false, false) => true,
-            (true, false) => self.days_of_month.contains(&day),
-            (false, true) => self.days_of_week.contains(&weekday),
-            (true, true) => {
-                self.days_of_month.contains(&day) || self.days_of_week.contains(&weekday)
-            }
-        }
+        self.to_canonical()
+            .is_some_and(|schedule| schedule.matches(at))
     }
+
+    /// R3.2 delegation: this legacy type keeps its field vectors and its
+    /// day-of-week numbering (0 = Sunday … 6 = Saturday), but next-fire and
+    /// matching are computed by the canonical `CronSchedule` in UTC. A full
+    /// day-of-month/day-of-week vector becomes `*`, which matches the old
+    /// length-based restricted inference exactly. Unrepresentable vectors
+    /// (empty or out of range) yield `None`, preserving the old
+    /// never-matching outcome.
+    fn to_canonical(&self) -> Option<CronSchedule> {
+        let minutes = canonical_field(&self.minutes, 0, 59)?;
+        let hours = canonical_field(&self.hours, 0, 23)?;
+        let days_of_month = canonical_field(&self.days_of_month, 1, 31)?;
+        let months = canonical_field(&self.months, 1, 12)?;
+        let days_of_week = canonical_weekday_field(&self.days_of_week)?;
+        CronSchedule::parse(
+            &format!("{minutes} {hours} {days_of_month} {months} {days_of_week}"),
+            "UTC",
+        )
+        .ok()
+    }
+}
+
+/// Render a legacy field vector as a canonical cron field: the full range
+/// becomes `*`; anything else becomes a sorted, de-duplicated list.
+fn canonical_field(values: &[u32], min: u32, max: u32) -> Option<String> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted: Vec<u32> = values.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if sorted == (min..=max).collect::<Vec<u32>>() {
+        return Some("*".to_string());
+    }
+    Some(
+        sorted
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+/// Like [`canonical_field`] for the day-of-week vector, shifting legacy
+/// numbering (0 = Sunday) into canonical numbering (1 = Sunday).
+fn canonical_weekday_field(values: &[u32]) -> Option<String> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted: Vec<u32> = values.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if sorted == (0..=6).collect::<Vec<u32>>() {
+        return Some("*".to_string());
+    }
+    Some(
+        sorted
+            .iter()
+            .map(|value| (value + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    )
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -286,46 +317,61 @@ pub fn parse_cron(text: &str) -> Result<CronExpr, ScheduleError> {
     if fields.len() != 5 {
         return Err(ScheduleError::NotACron(text.to_string()));
     }
-    let minutes = parse_cron_field(fields[0], 0, 59)?;
-    let hours = parse_cron_field(fields[1], 0, 23)?;
-    let days_of_month = parse_cron_field(fields[2], 1, 31)?;
-    let months = parse_cron_field(fields[3], 1, 12)?;
-    let days_of_week = parse_cron_field(fields[4], 0, 6)?;
+    // R3.2: parsing delegates to the canonical engine. Only the day-of-week
+    // field is translated (legacy 0 = Sunday → canonical 1 = Sunday) so
+    // stored expressions keep their meaning; numeric range/list/step values
+    // shift with it, while `*` and weekday names pass through unchanged.
+    let day_of_week = translate_legacy_weekday_field(fields[4]);
+    let expression = format!(
+        "{} {} {} {} {}",
+        fields[0], fields[1], fields[2], fields[3], day_of_week
+    );
+    let schedule = CronSchedule::parse(&expression, "UTC")
+        .map_err(|_| ScheduleError::NotACron(text.to_string()))?;
     Ok(CronExpr {
-        minutes,
-        hours,
-        days_of_month,
-        months,
-        days_of_week,
+        minutes: schedule.minutes(),
+        hours: schedule.hours(),
+        days_of_month: schedule.days_of_month(),
+        months: schedule.months(),
+        days_of_week: schedule
+            .days_of_week()
+            .iter()
+            .map(|value| value - 1)
+            .collect(),
     })
 }
 
-fn parse_cron_field(field: &str, min: u32, max: u32) -> Result<Vec<u32>, ScheduleError> {
-    let field = field.trim();
-    if field == "*" {
-        return Ok((min..=max).collect());
-    }
-    let mut values = Vec::new();
-    for part in field.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            return Err(ScheduleError::NotACron(field.to_string()));
-        }
-        let value: u32 = part
-            .parse()
-            .map_err(|_| ScheduleError::NotACron(field.to_string()))?;
-        if value < min || value > max {
-            return Err(ScheduleError::NotACron(field.to_string()));
-        }
-        if !values.contains(&value) {
-            values.push(value);
+/// Shift numeric day-of-week tokens from legacy numbering (0 = Sunday …
+/// 6 = Saturday) to canonical numbering (1 = Sunday … 7 = Saturday).
+/// `*` and weekday names are left alone; step counts are untouched.
+fn translate_legacy_weekday_field(field: &str) -> String {
+    fn shift(token: &str) -> String {
+        match token.trim().parse::<u32>() {
+            Ok(value) => (value + 1).to_string(),
+            Err(_) => token.to_string(),
         }
     }
-    if values.is_empty() {
-        return Err(ScheduleError::NotACron(field.to_string()));
-    }
-    values.sort_unstable();
-    Ok(values)
+    field
+        .split(',')
+        .map(|item| {
+            let (base, step) = match item.split_once('/') {
+                Some((base, step)) => (base, Some(step)),
+                None => (item, None),
+            };
+            let translated = if base == "*" || base == "?" {
+                base.to_string()
+            } else if let Some((from, to)) = base.split_once('-') {
+                format!("{}-{}", shift(from), shift(to))
+            } else {
+                shift(base)
+            };
+            match step {
+                Some(step) => format!("{translated}/{step}"),
+                None => translated,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub fn parse_instant(text: &str) -> Result<Schedule, ScheduleError> {
@@ -605,6 +651,37 @@ mod tests {
         assert_eq!(expr.hours, vec![21]);
         assert_eq!(expr.minutes, vec![30]);
         assert_eq!(expr.days_of_week, vec![5]);
+    }
+
+    #[test]
+    fn the_legacy_parser_delegates_to_the_canonical_engine() {
+        // R3.2: steps and ranges the old list-only parser refused now parse
+        // through CronSchedule, with legacy day-of-week numbering preserved
+        // (0 = Sunday .. 6 = Saturday) at this API boundary.
+        let every_five = parse_cron("*/5 * * * *").unwrap();
+        assert_eq!(
+            every_five.next_after(at("2026-01-01T00:00:00Z")),
+            Some(at("2026-01-01T00:05:00Z"))
+        );
+
+        // 1-5 stays Monday-Friday in legacy numbering, not canonical Sun-Thu.
+        let weekdays = parse_cron("0 9 * * 1-5").unwrap();
+        assert_eq!(
+            weekdays.next_after(at("2026-01-02T10:00:00Z")),
+            Some(at("2026-01-05T09:00:00Z"))
+        );
+
+        // 0 stays Sunday in legacy numbering (canonical rejects 0 outright).
+        let sunday = parse_cron("30 2 * * 0").unwrap();
+        assert_eq!(
+            sunday.next_after(at("2026-01-03T00:00:00Z")),
+            Some(at("2026-01-04T02:30:00Z"))
+        );
+        assert!(sunday.matches(at("2026-01-04T02:30:00Z")));
+        assert!(!sunday.matches(at("2026-01-05T02:30:00Z")));
+
+        // 7 was refused by the legacy parser (max 6) and stays refused.
+        assert!(parse_cron("0 9 * * 7").is_err());
     }
 
     #[test]
