@@ -31,7 +31,7 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.match(read("deploy/Dockerfile.production"), /COPY frontend\/package\.json frontend\/bun\.lock/);
   assert.match(read("deploy/Dockerfile.production"), /WORKDIR \/src\/frontend/);
   assert.match(read("deploy/Dockerfile.production"), /bun install --frozen-lockfile/);
-  const script = read("scripts/build-production.ps1");
+  const script = read("powershell/build/build-production.ps1");
   assert.match(script, /\$LASTEXITCODE -ne 0/);
   assert.match(script, /--frozen-lockfile/);
   assert.match(script, /--bin', 'phoenix'/);

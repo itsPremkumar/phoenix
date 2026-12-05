@@ -58,7 +58,7 @@ function Get-PhoenixUrl {
     }
     if (-not $port) {
         # .endpoints.env is generated from config/endpoints.json by
-        # scripts/generate-endpoint-env.ps1 and is gitignored.
+        # powershell/build/generate-endpoint-env.ps1 and is gitignored.
         $launcherDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
         $envCandidates = @(
             (Join-Path (Get-Location) '.endpoints.env'),

@@ -178,7 +178,7 @@ cargo mutants -p <crate-name> -- --locked
 cargo bench -p <crate-name> --locked
 ```
 
-The installer script installs stable tools with `./scripts/install-rust-tools.ps1`.
+The installer script installs stable tools with `./powershell/build/install-rust-tools.ps1`.
 Pass `-IncludeAdvanced` to install Miri/nightly, cargo-fuzz, cargo-llvm-cov,
 and cargo-mutants. LLVM coverage and mutation testing use stable toolchains;
 Miri, cargo-fuzz, and sanitizer builds require nightly. Rust sanitizer support

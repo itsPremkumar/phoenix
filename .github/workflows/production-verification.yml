@@ -235,7 +235,7 @@ jobs:
           rustup default $env:RUSTUP_TOOLCHAIN
       - name: Build a new checksummed package (no installation/deployment)
         shell: pwsh
-        run: ./scripts/build-production.ps1 -Release
+        run: ./powershell/build/build-production.ps1 -Release
       - uses: actions/upload-artifact@v4
         with:
           name: phoenix-windows-release-build
