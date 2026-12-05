@@ -543,7 +543,6 @@ pub fn router_with_extras(
         .merge(routes::company::router())
         .merge(routes::collaboration::router())
         .merge(routes::cognitive::router())
-        .merge(routes::evolution::router())
         .merge(routes::governance::router())
         .merge(routes::integrations::router())
         .merge(routes::execution::router())
@@ -566,47 +565,6 @@ pub fn router_with_extras(
         elapsed_ms = api_routes_started_at.elapsed().as_millis() as u64,
         "API startup phase: route groups merged"
     );
-    let frontend_dir = frontend_directory();
-    let frontend_path = std::path::Path::new(&frontend_dir);
-    let app = if frontend_path.join("index.html").exists() {
-        frontend::attach(app, frontend_path)
-    } else {
-        // FE-01: an installed server must never redirect to a dev server that
-        // may not exist. Serve an explicit diagnostic instead.
-        frontend::attach_missing(app, frontend_path)
-    };
-    tracing::info!("API startup phase: frontend fallback attached");
-    // FE-13: the shell is attached after the auth layer, so its fallback is
-    // NOT wrapped by it. Without this guard an unknown `/api/*` path would be
-    // answered with an anonymous 404 and leak nothing about the auth boundary
-    // (or worse, look like a public endpoint). Re-apply the same credential
-    // policy to `/api/*` responses the auth layer did not handle. The shell
-    // itself is deliberately left unauthenticated: HTML/JS/CSS carry no
-    // operator data; the HttpOnly session cookie is verified by `/api/*`.
-    let app = app.layer({
-        let guard_auth = auth_for_middleware.clone();
-        let guard_token = api_token
-            .as_ref()
-            .map(|token| token.expose().to_string())
-            .unwrap_or_default();
-        middleware::from_fn(move |headers: HeaderMap, request: Request, next: Next| {
-            let guard_auth = guard_auth.clone();
-            let guard_token = guard_token.clone();
-            async move {
-                reject_unauthenticated_api_fallback(
-                    headers,
-                    request,
-                    next,
-                    guard_auth,
-                    auth_enabled,
-                    guard_token,
-                )
-                .await
-            }
-        })
-    });
-    let app = app.layer(middleware::from_fn(security_headers));
-    tracing::info!("API startup phase: middleware layered");
     let agent_runner_started_at = std::time::Instant::now();
     let runner = AgentRunner::new(
         store.clone(),
@@ -795,18 +753,48 @@ pub fn router_with_extras(
         elapsed_ms = state_build_started_at.elapsed().as_millis() as u64,
         "API startup phase: application state constructed"
     );
-    // `from_fn` middlewares cannot extract `State<T>`; publish the resolved
-    // state as a request extension so route-layer RBAC guards can read it.
+    let app =
+        app.merge(routes::evolution::router(app_state.clone()).layer(auth_middleware.clone()));
+    tracing::info!("API startup phase: evolution routes merged");
+    let frontend_dir = frontend_directory();
+    let frontend_path = std::path::Path::new(&frontend_dir);
+    let app = if frontend_path.join("index.html").exists() {
+        frontend::attach(app, frontend_path)
+    } else {
+        // Installed servers report a missing build without redirecting to a dev server.
+        frontend::attach_missing(app, frontend_path)
+    };
+    tracing::info!("API startup phase: frontend fallback attached");
+    // Protect unknown API paths handled by the frontend shell fallback.
+    let app = app.layer({
+        let guard_auth = auth_for_middleware.clone();
+        let guard_token = api_token
+            .as_ref()
+            .map(|token| token.expose().to_string())
+            .unwrap_or_default();
+        middleware::from_fn(move |headers: HeaderMap, request: Request, next: Next| {
+            let guard_auth = guard_auth.clone();
+            let guard_token = guard_token.clone();
+            async move {
+                reject_unauthenticated_api_fallback(
+                    headers,
+                    request,
+                    next,
+                    guard_auth,
+                    auth_enabled,
+                    guard_token,
+                )
+                .await
+            }
+        })
+    });
+    let app = app.layer(middleware::from_fn(security_headers));
+    tracing::info!("API startup phase: middleware layered");
     let state_attach_started_at = std::time::Instant::now();
     let app = app.with_state(app_state.clone());
     tracing::info!(
         elapsed_ms = state_attach_started_at.elapsed().as_millis() as u64,
         "API startup phase: application state cloned into router"
-    );
-    let app = app.layer(axum::Extension(app_state.clone()));
-    tracing::info!(
-        elapsed_ms = state_attach_started_at.elapsed().as_millis() as u64,
-        "API startup phase: application state attached"
     );
     tracing::info!("API startup phase: application state attached");
     routes::parity::peer_discovery::start_responder(app_state.clone());

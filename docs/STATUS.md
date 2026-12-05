@@ -2,8 +2,8 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-05T00:36:14.339Z
-Commit: 49eb893daa0ce025f1df39d9039901edb86c8515
+Generated: 2026-12-05T00:48:06.885Z
+Commit: d4de7a995ade3769f6ddf6f129f3e4d100de8357
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 

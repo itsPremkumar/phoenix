@@ -33,7 +33,7 @@ fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
     )
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/api/skills", get(list_skills))
         .route("/api/skills/reload", post(reload))
@@ -106,17 +106,19 @@ pub fn router() -> Router<AppState> {
         // Every write here (install, edit, delete, pin, promote, ...) mutates
         // durable skill state. The API auth layer only checks identity, so a
         // read-only `viewer` could otherwise call all of these endpoints.
-        .route_layer(middleware::from_fn(require_skills_permission))
+        .route_layer(middleware::from_fn_with_state(
+            state,
+            require_skills_permission,
+        ))
 }
 
 async fn require_skills_permission(
-    axum::Extension(state): axum::Extension<AppState>,
+    State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
-    // `Principal` implements `FromRequestParts<AppState>` only, while
-    // `from_fn` middlewares run with state `()`. The auth layer has already
-    // placed the principal in the request extensions, so read it there.
+    // The auth layer has already placed the principal in request extensions;
+    // this stateful middleware receives AppState directly.
     let principal = request
         .extensions()
         .get::<phoenix_security::identity::Principal>()

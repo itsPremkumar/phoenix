@@ -6,9 +6,9 @@ pub mod learning;
 pub mod recipes;
 pub mod skills;
 
-use phoenix_api_kernel::AppState;
 use async_trait::async_trait;
 use axum::Router;
+use phoenix_api_kernel::AppState;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 #[derive(Default)]
@@ -52,12 +52,12 @@ impl PhoenixPlugin for EvolutionApiPlugin {
     }
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .merge(evolution::router())
         .merge(evolution_adaptive::router())
         .merge(learning::router())
-        .merge(skills::router())
+        .merge(skills::router(state))
         .merge(recipes::router())
         .merge(harness::router())
         .merge(adaptive::router())
