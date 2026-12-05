@@ -30,6 +30,7 @@ import {
   WarRoomAggregate,
 } from "@/lib/project-inspector";
 import { errMsg } from "@/lib/http";
+import { useAsyncRead } from "@/lib/use-async-read";
 import { absoluteStamp, parseTime } from "@/lib/time";
 import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
 import {
@@ -516,28 +517,13 @@ function ProjectRoomsPanel(props: {
   projectId: string;
   onOpenRoom?: (name: string) => void;
 }) {
-  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
-  const [view, setView] = useState<ProjectRoomsView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    setState("loading");
-    projectRooms(props.projectId)
-      .then((value) => {
-        if (!alive) return;
-        setView(value);
-        setState("ok");
-      })
-      .catch((err) => {
-        if (!alive) return;
-        setError(errMsg(err));
-        setState("failed");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [props.projectId]);
+  const { read } = useAsyncRead<ProjectRoomsView>({
+    load: () => projectRooms(props.projectId),
+    deps: [props.projectId],
+  });
+  const state = read.state === "error" ? "failed" : read.state;
+  const view = read.state === "ok" ? read.value : null;
+  const error = read.state === "error" ? read.reason : null;
 
   return (
     <Panel

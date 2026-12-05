@@ -24,19 +24,15 @@
  * shortcuts, not the feature.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Badge, Btn, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { fetchBotTemplates, forgeBot, type BotForgeResult } from "@/lib/bots";
+import { useAsyncRead } from "@/lib/use-async-read";
 import type { BotTemplate } from "@/types/bots";
 
-type TemplateRead =
-  | { state: "loading" }
-  | { state: "ok"; value: BotTemplate[] }
-  | { state: "error"; reason: string };
-
 export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [templates, setTemplates] = useState<TemplateRead>({ state: "loading" });
+  const { read: templates } = useAsyncRead<BotTemplate[]>({ load: fetchBotTemplates });
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [template, setTemplate] = useState("");
@@ -46,16 +42,6 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [result, setResult] = useState<BotForgeResult | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchBotTemplates()
-      .then((value) => !cancelled && setTemplates({ state: "ok", value }))
-      .catch((err) => !cancelled && setTemplates({ state: "error", reason: errMsg(err) }));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const pickTemplate = (slug: string) => {
     setTemplate(slug);
