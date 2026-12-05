@@ -17,13 +17,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const toDataUrl = (s) => `data:text/javascript;charset=utf-8,${encodeURIComponent(s)}`;
 
-const code = ts.transpileModule(read("../../src/lib/run-verification-view.ts"), {
+const code = rewriteLibImports(ts.transpileModule(read("../../src/lib/run-verification-view.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+}).outputText);
 const {
   nodeVerificationViews,
   runAcceptanceView,

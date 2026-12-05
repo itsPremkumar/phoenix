@@ -1,6 +1,8 @@
-import { errMsg, get, send } from "./http";
-import { optStr, optNum, optBool } from "./api-envelope";
+import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
+import { optCounts, optStr, optNum, optBool } from "./api-envelope";
 import { absoluteStamp, relTime } from "./time";
+
+export { failureText };
 
 /**
  * The mod kernel client — `GET|POST /mods/*`.
@@ -59,7 +61,7 @@ export const HOLDS_LIMIT_DEFAULT = 100;
 export const HOLDS_LIMIT_MAX = 500;
 
 /** `HoldDecisionRequest.reason` — `Field(default="", max_length=2000)`. */
-export const HOLD_REASON_MAX_LENGTH = 2000;
+export const HOLD_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
 
 /** The four decisions a hold can carry, from `approvals.HoldDecision`. */
 export const HOLD_DECISIONS = ["pending", "approved", "rejected", "expired"] as const;
@@ -265,18 +267,6 @@ function optStrList(v: unknown): string[] | null {
   return v as string[];
 }
 
-/** A counter table, or `null` — same unreadable-rule as `optStrList`. */
-function optCounts(v: unknown): Record<string, number> | null {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const source = v as Rec;
-  const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value !== "number" || !Number.isFinite(value)) return null;
-    out[key] = value;
-  }
-  return out;
-}
-
 function optRecord(v: unknown): Rec | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null;
 }
@@ -469,19 +459,14 @@ export function manifestList(record: Rec | null, key: string): string[] | null {
 // Request shaping
 // ---------------------------------------------------------------------------
 
-function clamp(limit: number | null | undefined, fallback: number, max: number): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
-  return Math.min(max, Math.max(1, Math.round(limit)));
-}
-
 /** Clamp onto the audit route's own `ge=1, le=1000` window. */
 export function clampAuditLimit(limit: number | null | undefined): number {
-  return clamp(limit, AUDIT_LIMIT_DEFAULT, AUDIT_LIMIT_MAX);
+  return clampLimit(limit, AUDIT_LIMIT_DEFAULT, AUDIT_LIMIT_MAX);
 }
 
 /** Clamp onto the holds route's own `ge=1, le=500` window. */
 export function clampHoldsLimit(limit: number | null | undefined): number {
-  return clamp(limit, HOLDS_LIMIT_DEFAULT, HOLDS_LIMIT_MAX);
+  return clampLimit(limit, HOLDS_LIMIT_DEFAULT, HOLDS_LIMIT_MAX);
 }
 
 /**
@@ -529,9 +514,7 @@ export function buildHoldsPath(query: HoldQuery = {}): string {
  * rejects anyway.
  */
 export function assertHoldReason(reason: string): void {
-  if (reason.length > HOLD_REASON_MAX_LENGTH) {
-    throw new Error(`reason must be at most ${HOLD_REASON_MAX_LENGTH} characters (got ${reason.length})`);
-  }
+  sharedAssertReason(reason, { maxLength: HOLD_REASON_MAX_LENGTH });
 }
 
 /** Refuse a verdict verb the router does not have, naming the two it does. */
@@ -539,20 +522,6 @@ export function assertHoldVerb(verb: string): asserts verb is HoldVerb {
   if (!(HOLD_VERBS as readonly string[]).includes(verb)) {
     throw new Error(`unknown hold verb ${JSON.stringify(verb)}; expected one of ${JSON.stringify([...HOLD_VERBS])}`);
   }
-}
-
-/**
- * The sentence a failure renders.
- *
- * `errMsg` swaps a 401/403/404 detail for a generic sentence — correct for an
- * incidental call, wrong here: an admin refusal, a missing audit mod's `503`
- * and an approval-gated command's `409` each carry the server's own words, and
- * those *are* the answer. So an `Error` carrying a numeric status keeps its
- * message verbatim and everything else falls back to the shared helper.
- */
-export function failureText(err: unknown): string {
-  if (err instanceof Error && err.message && typeof (err as { status?: unknown }).status === "number") return err.message;
-  return errMsg(err);
 }
 
 // ---------------------------------------------------------------------------

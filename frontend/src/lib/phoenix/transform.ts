@@ -21,7 +21,13 @@
 
 import { toolStatus } from "./sse";
 
-/** A JSON object, or an empty record for anything else. */
+/**
+ * A JSON object, or an empty record for anything else.
+ *
+ * Intentionally the `{}` default (like `objectOr` in `../api-envelope`),
+ * NOT `api-envelope`'s `record`, which returns `null`: relay callers index
+ * the result directly, so the null default must not leak in here.
+ */
 export function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)

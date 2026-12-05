@@ -76,6 +76,31 @@ export function errMsg(err) {
   }
   return "Something went wrong.";
 }
+export const REASON_MIN_LENGTH = 1;
+export const REASON_MAX_LENGTH = 2000;
+export function failureText(err, options) {
+  if (err instanceof Error) {
+    const status = err.status;
+    if (options && options.verbatimStatus === "http-error") {
+      if (typeof status === "number" && status >= 400) return err.message;
+    } else if (err.message && typeof status === "number") return err.message;
+  }
+  return errMsg(err);
+}
+export function clampLimit(limit, fallback, max) {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
+  return Math.min(max, Math.max(1, Math.round(limit)));
+}
+export function assertReason(reason, options) {
+  const label = (options && options.label) || "reason";
+  const maxLength = options && options.maxLength !== undefined ? options.maxLength : REASON_MAX_LENGTH;
+  const minLength = options && options.minLength !== undefined ? options.minLength : 0;
+  if (minLength > 0) {
+    if (reason.length < minLength || reason.length > maxLength) throw new Error(label + " must be " + minLength + "–" + maxLength + " characters (got " + reason.length + ")");
+    return;
+  }
+  if (reason.length > maxLength) throw new Error(label + " must be at most " + maxLength + " characters (got " + reason.length + ")");
+}
 `);
 
 /* `lib/time.ts` is pure, so the shared helper supplies the real implementation

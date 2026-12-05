@@ -111,6 +111,84 @@ export function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong.";
 }
 
+export interface FailureTextOptions {
+  /**
+   * Which status-carrying errors keep their message verbatim:
+   * - `"any"` (default): any numeric status, but only a non-empty message
+   *   (completion/harness-lab/mods/side-effects semantics).
+   * - `"http-error"`: status >= 400, even for an empty message
+   *   (sentinel.ts semantics — an empty 403 renders "", not errMsg's paraphrase).
+   */
+  verbatimStatus?: "any" | "http-error";
+}
+
+/**
+ * The sentence a failure renders when the server's own words *are* the answer.
+ *
+ * `errMsg` swaps a 401/403/404 detail for a generic sentence — right for an
+ * incidental call, wrong for a deliberate refusal. So an `Error` carrying a
+ * numeric status keeps its message verbatim and everything else falls back
+ * to `errMsg`.
+ */
+export function failureText(err: unknown, options?: FailureTextOptions): string {
+  if (err instanceof Error) {
+    const status = (err as { status?: unknown }).status;
+    if (options?.verbatimStatus === "http-error") {
+      if (typeof status === "number" && status >= 400) return err.message;
+    } else if (err.message && typeof status === "number") {
+      return err.message;
+    }
+  }
+  return errMsg(err);
+}
+
+/**
+ * Clamp a caller's limit onto a server `ge=1, le=max` window, falling back
+ * to the server's default for anything that is not a finite number rather
+ * than omitting it (which could earn an unbounded page).
+ */
+export function clampLimit(limit: number | null | undefined, fallback: number, max: number): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
+  return Math.min(max, Math.max(1, Math.round(limit)));
+}
+
+/** The server's reason bound shared by the cancel/block/reconcile fields. */
+export const REASON_MIN_LENGTH = 1;
+export const REASON_MAX_LENGTH = 2000;
+
+export interface AssertReasonOptions {
+  /** Name interpolated into the refusal. Defaults to `"reason"`. */
+  label?: string;
+  /**
+   * Minimum length. `0` (default) refuses only over-long reasons with an
+   * "at most" message (harness-lab/mods); a positive minimum refuses empty
+   * reasons too, with a "min–max" range message (completion/side-effects).
+   */
+  minLength?: number;
+  /** Maximum length. Defaults to `REASON_MAX_LENGTH`. */
+  maxLength?: number;
+}
+
+/**
+ * Refuse a reason the server would 422, naming the bound. Length is the raw
+ * string's, exactly as the server measures it — no trimming.
+ */
+export function assertReason(reason: string, options?: AssertReasonOptions): void {
+  const label = options?.label ?? "reason";
+  const maxLength = options?.maxLength ?? REASON_MAX_LENGTH;
+  const minLength = options?.minLength ?? 0;
+  const length = reason.length;
+  if (minLength > 0) {
+    if (length < minLength || length > maxLength) {
+      throw new Error(`${label} must be ${minLength}–${maxLength} characters (got ${length})`);
+    }
+    return;
+  }
+  if (length > maxLength) {
+    throw new Error(`${label} must be at most ${maxLength} characters (got ${length})`);
+  }
+}
+
 /** Pick the first present key from a record (tolerates backend shape drift). */
 export function pick<T>(obj: unknown, keys: string[], fallback: T): T {
   if (obj && typeof obj === "object") {

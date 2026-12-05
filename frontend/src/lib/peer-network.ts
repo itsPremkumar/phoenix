@@ -2,6 +2,9 @@
 // The UI never invents peer state: every list, status, and delivery receipt is
 // read from the Gateway, and failed requests reject with its detail.
 import { get, send, asList, pick } from "./http";
+// Local `record()` semantics were "a nested object, or {}" — the canonical
+// `objectOr`. (api-envelope's own `record` returns null instead; not this.)
+import { objectOr as record } from "./api-envelope";
 
 export type PeerConversationMode =
   | "direct"
@@ -135,10 +138,6 @@ function str(record: Record<string, unknown>, key: string, fallback = ""): strin
 function nullableStr(record: Record<string, unknown>, key: string): string | null {
   const value = record[key];
   return typeof value === "string" ? value : null;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function toPeer(raw: Record<string, unknown>): Peer {

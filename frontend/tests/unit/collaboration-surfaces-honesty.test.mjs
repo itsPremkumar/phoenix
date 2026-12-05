@@ -20,6 +20,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
@@ -772,7 +773,8 @@ const teamopsProgressUrl = toUrl(transpile(read("../../src/lib/teamops-progress.
  * message does not name the module.
  */
 const swarmStructureViewUrl = toUrl(
-  transpile(read("../../src/lib/swarm-structure-view.ts")),
+  // Wave 7.2: objectOr/measuredCount now come from ./api-envelope.
+  rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))),
 );
 const teamopsUrl = toUrl(compileTs("teamops", { http: httpStubUrl }));
 // The run-scoped task projection client (3.5), whose only import is ./http.

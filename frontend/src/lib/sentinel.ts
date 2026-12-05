@@ -33,7 +33,7 @@ import {
   get,
   send,
   pick,
-  errMsg,
+  failureText as sharedFailureText,
 } from "./http";
 import {
   getSentinelReports,
@@ -315,7 +315,14 @@ function toEscalation(raw: Record<string, unknown>): SentinelEscalation {
   };
 }
 
-/** Refuse a limit the server would 422, naming the bound instead of sending it. */
+/**
+ * Refuse a limit the server would 422, naming the bound instead of sending it.
+ *
+ * Deliberately NOT the shared `clampLimit` in `./http`: that one soft-clamps
+ * (rounds, floors at 1, falls back on garbage), while this window refuses
+ * out-of-range input and floors fractional limits — the behaviour the
+ * Sentinel reads have always shipped, preserved verbatim.
+ */
 export function clampLimit(limit: number, max = MAX_ANALYTICS_LIMIT): number {
   if (!Number.isFinite(limit)) return DEFAULT_ANALYTICS_LIMIT;
   const floored = Math.floor(limit);
@@ -421,15 +428,13 @@ async function decideEscalation(
  * The server's own words for a refusal.
  *
  * `errMsg` paraphrases 401/403/404 on purpose — right for an incidental read,
- * wrong for the answer to a deliberate write. This keeps an `Error` carrying a
- * numeric `status` verbatim and falls back to `errMsg` for anything else.
+ * wrong for the answer to a deliberate write. This keeps an `Error` carrying
+ * a numeric `status` >= 400 verbatim (even an empty message) and falls back
+ * to `errMsg` for anything else — sentinel's drift on the shared helper,
+ * selected via `verbatimStatus: "http-error"`.
  */
 export function failureText(err: unknown): string {
-  if (err instanceof Error) {
-    const status = (err as Error & { status?: number }).status;
-    if (typeof status === "number" && status >= 400) return err.message;
-  }
-  return errMsg(err);
+  return sharedFailureText(err, { verbatimStatus: "http-error" });
 }
 
 /* ── Pure view helpers (the panel holds no sentence of its own) ──────────── */

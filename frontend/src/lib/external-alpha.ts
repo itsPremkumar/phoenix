@@ -19,6 +19,9 @@
 //     is what `peer-network.test.mjs` pins with a throwing `fetch`.
 import { apiFetch } from "./api-client";
 import { get, send, asList, errMsg, pick } from "./http";
+// Local `record()` semantics were "a nested object, or {}" — the canonical
+// `objectOr`. (api-envelope's own `record` returns null instead; not this.)
+import { objectOr as record } from "./api-envelope";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
 
@@ -174,10 +177,6 @@ function numOrNull(record: Record<string, unknown>, key: string): number | null 
 
 function bool(record: Record<string, unknown>, key: string): boolean {
   return record[key] === true;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function strings(value: unknown): string[] {

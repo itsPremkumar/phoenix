@@ -69,6 +69,31 @@ export function errMsg(err) {
   }
   return "Something went wrong.";
 }
+export const REASON_MIN_LENGTH = 1;
+export const REASON_MAX_LENGTH = 2000;
+export function failureText(err, options) {
+  if (err instanceof Error) {
+    const status = err.status;
+    if (options && options.verbatimStatus === "http-error") {
+      if (typeof status === "number" && status >= 400) return err.message;
+    } else if (err.message && typeof status === "number") return err.message;
+  }
+  return errMsg(err);
+}
+export function clampLimit(limit, fallback, max) {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
+  return Math.min(max, Math.max(1, Math.round(limit)));
+}
+export function assertReason(reason, options) {
+  const label = (options && options.label) || "reason";
+  const maxLength = options && options.maxLength !== undefined ? options.maxLength : REASON_MAX_LENGTH;
+  const minLength = options && options.minLength !== undefined ? options.minLength : 0;
+  if (minLength > 0) {
+    if (reason.length < minLength || reason.length > maxLength) throw new Error(label + " must be " + minLength + "–" + maxLength + " characters (got " + reason.length + ")");
+    return;
+  }
+  if (reason.length > maxLength) throw new Error(label + " must be at most " + maxLength + " characters (got " + reason.length + ")");
+}
 `);
 
 const source = read("../../src/lib/side-effects.ts");
@@ -492,7 +517,9 @@ test("failureText falls back to errMsg for anything without a status", () => {
 
 test("the client talks to the gateway only through get/send", () => {
   assert.ok(!/\bfetch\s*\(/.test(source), "components and clients must not call fetch directly");
-  assert.match(source, /import \{ errMsg, get, send \} from "\.\/http";/);
+  // Wave 7.2: the failure/clamp/assert helpers now come from ./http too
+  // (canonical home), so the pin names them instead of the old errMsg import.
+  assert.match(source, /import \{ assertReason as sharedAssertReason, clampLimit as sharedClampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send \} from "\.\/http";/);
 });
 
 test("the client never coerces a missing count to zero", () => {

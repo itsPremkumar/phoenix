@@ -1,5 +1,7 @@
-import { errMsg, get, send } from "./http";
+import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
 import { optStr, optNum, optBool } from "./api-envelope";
+
+export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
 /**
  * The completion-engine client — `GET|POST /completion/*`.
@@ -151,10 +153,6 @@ export const SCOPE_LIMIT_MAX = 500;
 /** The server's event bounds (`Query(ge=1, le=2000)`, default 200). */
 export const EVENT_LIMIT_DEFAULT = 200;
 export const EVENT_LIMIT_MAX = 2000;
-
-/** The server's reason bound for cancel/block (`Field(min_length=1, max_length=2000)`). */
-export const REASON_MIN_LENGTH = 1;
-export const REASON_MAX_LENGTH = 2000;
 
 // ---------------------------------------------------------------------------
 // Wire shapes
@@ -975,16 +973,12 @@ export function mapApprovalBrief(raw: unknown): ApprovalBrief {
 
 /** Clamp a caller's limit onto the server's own `ge=1, le=500` window. */
 export function clampScopeLimit(limit: number | null | undefined): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit))
-    return SCOPE_LIMIT_DEFAULT;
-  return Math.min(SCOPE_LIMIT_MAX, Math.max(1, Math.round(limit)));
+  return clampLimit(limit, SCOPE_LIMIT_DEFAULT, SCOPE_LIMIT_MAX);
 }
 
 /** Clamp a caller's limit onto the server's own `ge=1, le=2000` window. */
 export function clampEventLimit(limit: number | null | undefined): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit))
-    return EVENT_LIMIT_DEFAULT;
-  return Math.min(EVENT_LIMIT_MAX, Math.max(1, Math.round(limit)));
+  return clampLimit(limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
 }
 
 /**
@@ -1009,12 +1003,7 @@ function assertFilter(
 
 /** Refuse a reason the server would 422, naming the bound. */
 export function assertReason(reason: string): void {
-  const length = reason.length;
-  if (length < REASON_MIN_LENGTH || length > REASON_MAX_LENGTH) {
-    throw new Error(
-      `reason must be ${REASON_MIN_LENGTH}–${REASON_MAX_LENGTH} characters (got ${length})`,
-    );
-  }
+  sharedAssertReason(reason, { minLength: REASON_MIN_LENGTH, maxLength: REASON_MAX_LENGTH });
 }
 
 /** Build `GET /completion/scopes?…`, omitting empty filters and clamping `limit`. */
@@ -1061,24 +1050,6 @@ function assertReviewVerdict(verdict: string): void {
       `unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...REVIEW_VERDICTS])}`,
     );
   }
-}
-
-/**
- * The sentence a failure renders.
- *
- * `errMsg` swaps a 401/403/404 detail for a generic sentence — correct for an
- * incidental call, wrong here: every mutation is admin-gated and the refusal
- * ("completion mutations require an administrator") *is* the answer. So an
- * `Error` carrying a numeric status keeps its message verbatim.
- */
-export function failureText(err: unknown): string {
-  if (
-    err instanceof Error &&
-    err.message &&
-    typeof (err as { status?: unknown }).status === "number"
-  )
-    return err.message;
-  return errMsg(err);
 }
 
 /** A refusal that carries the engine's own machine-readable code, if any. */

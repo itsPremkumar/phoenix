@@ -135,6 +135,38 @@ export function record(value: unknown): Row | null {
   return asRecord(value)
 }
 
+/**
+ * A nested object, or `{}` — unlike `record`/`asRecord` above, which return
+ * `null`, callers of this reader index the result directly without a guard.
+ * (phoenix/transform.ts keeps its own `{}`-returning `record` for the same
+ * reason; the two defaults must not be conflated.)
+ */
+export function objectOr(value: unknown): Record<string, unknown> {
+  return asRecord(value) ?? {}
+}
+
+/** A finite non-negative count, or `null` for "not reported". `0` is preserved. */
+export function measuredCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+/**
+ * A counter table, or `null`. Strict: the key was absent, it was not a
+ * record, or at least one value was not a finite number — any of those is
+ * unreadable rather than a partial table, so it never degrades to `{}` or
+ * drops the bad entry the way `countMap` does.
+ */
+export function optCounts(value: unknown): Record<string, number> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  const out: Record<string, number> = {}
+  for (const [key, entry] of Object.entries(value as Row)) {
+    if (typeof entry !== "number" || !Number.isFinite(entry)) return null
+    out[key] = entry
+  }
+  return out
+}
+
 export function countMap(value: unknown): Record<string, number> {
   const rec = asRecord(value)
   if (!rec) return {}

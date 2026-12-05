@@ -53,17 +53,9 @@
  * 2400-line section's import graph.
  */
 
-/** A finite non-negative count, or `null` for "not reported". `0` is preserved. */
-export function measuredCount(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return value;
-}
+import { measuredCount, objectOr } from "./api-envelope";
 
-function objectOr(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
+export { measuredCount };
 
 function stringOr(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;

@@ -20,14 +20,16 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const toDataUrl = (s) => `data:text/javascript;charset=utf-8,${encodeURIComponent(s)}`;
 
-const code = ts.transpileModule(read("../../src/lib/dynamic-plan-view.ts"), {
+const code = rewriteLibImports(ts.transpileModule(read("../../src/lib/dynamic-plan-view.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-// The module imports nothing, so the transpiled output is self-contained.
+}).outputText);
+// Wave 7.2: objectOr/measuredCount come from ./api-envelope (real module via
+// the shared rewrite), so the transpiled output is no longer self-contained.
 const { planToolAvailability, planProvisioning, planResourceView, measuredCount } = await import(
   toDataUrl(code)
 );

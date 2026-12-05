@@ -60,14 +60,9 @@ export type Tone = "blue" | "amber" | "green" | "red" | "gray";
  */
 const TOOL_CALL_SENTINELS = ["tool_call", "minimax", "<tool", "</tool", "<|", "assistant\n"];
 
-/** A nested object, or `{}`. Key presence is not enough: `{ token_usage: undefined }`
- * has the key AND no value, so `t.token_usage.foo` would throw on a payload that
- * merely skipped the field. */
-function objectOr(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
+import { measuredCount, objectOr } from "./api-envelope";
+
+export { measuredCount };
 
 function has(obj: unknown, key: string): boolean {
   return typeof obj === "object" && obj !== null && key in (obj as Record<string, unknown>);
@@ -75,12 +70,6 @@ function has(obj: unknown, key: string): boolean {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
-}
-
-/** A finite non-negative count, or `null` for "not reported". `0` is preserved. */
-export function measuredCount(value: unknown): number | null {
-  if (!isFiniteNumber(value) || value < 0) return null;
-  return value;
 }
 
 /**

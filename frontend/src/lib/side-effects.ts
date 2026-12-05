@@ -1,5 +1,7 @@
-import { errMsg, get, send } from "./http";
-import { optStr, optNum, optBool } from "./api-envelope";
+import { assertReason as sharedAssertReason, clampLimit as sharedClampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
+import { optCounts, optStr, optNum, optBool } from "./api-envelope";
+
+export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
 /**
  * The effect journal client — `GET|POST /side-effects/*`.
@@ -53,10 +55,6 @@ export type ReconcileVerdict = (typeof RECONCILE_VERDICTS)[number];
 /** The server's list bounds (`Query(ge=1, le=500)`, default 50). */
 export const SIDE_EFFECT_LIMIT_DEFAULT = 50;
 export const SIDE_EFFECT_LIMIT_MAX = 500;
-
-/** The server's reason bound (`Field(min_length=1, max_length=2000)`). */
-export const REASON_MIN_LENGTH = 1;
-export const REASON_MAX_LENGTH = 2000;
 
 /**
  * The headline counts. `by_status` / `by_level` are `null` when the Gateway
@@ -153,25 +151,6 @@ function rec(v: unknown): Rec {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
 }
 
-/**
- * A count table, or `null`.
- *
- * `null` covers three cases that must not become `{}`: the key was absent, it
- * was not an object, or at least one value was not a finite number. A table
- * with a hole in it is not a partial answer to "how many are unknown" — it is
- * an unreadable one, and the view says so.
- */
-function optCounts(v: unknown): Record<string, number> | null {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const source = v as Rec;
-  const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value !== "number" || !Number.isFinite(value)) return null;
-    out[key] = value;
-  }
-  return out;
-}
-
 /** Map one projected ledger row. Pure; exported for tests. */
 export function mapEntry(raw: unknown): SideEffectEntry {
   const e = rec(raw);
@@ -253,8 +232,7 @@ export function mapReconcileResult(raw: unknown): ReconcileResult {
  * bounded page instead of an unbounded one.
  */
 export function clampLimit(limit: number | null | undefined): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit)) return SIDE_EFFECT_LIMIT_DEFAULT;
-  return Math.min(SIDE_EFFECT_LIMIT_MAX, Math.max(1, Math.round(limit)));
+  return sharedClampLimit(limit, SIDE_EFFECT_LIMIT_DEFAULT, SIDE_EFFECT_LIMIT_MAX);
 }
 
 /**
@@ -288,40 +266,11 @@ export function buildListPath(query: SideEffectListQuery = {}): string {
   return `/side-effects?${params.toString()}`;
 }
 
-/**
- * Refuse a reason the server would 422, naming the bound.
- *
- * The length is the **raw** string's, exactly as Pydantic measures it — no
- * trimming, because trimming here and not there would let a whitespace-only
- * reason through this check and be refused by the server.
- */
-function assertReason(reason: string): void {
-  const length = reason.length;
-  if (length < REASON_MIN_LENGTH || length > REASON_MAX_LENGTH) {
-    throw new Error(`reason must be ${REASON_MIN_LENGTH}–${REASON_MAX_LENGTH} characters (got ${length})`);
-  }
-}
-
 /** Refuse a verdict the server does not accept, naming the allowed set. */
 function assertVerdict(verdict: string): void {
   if (!(RECONCILE_VERDICTS as readonly string[]).includes(verdict)) {
     throw new Error(`unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...RECONCILE_VERDICTS])}`);
   }
-}
-
-/**
- * The sentence a failure renders.
- *
- * `errMsg` swaps a 401/403/404 detail for a generic sentence — correct for an
- * incidental call, wrong here: a reconciliation refusal carries the ledger's
- * own words (`already settled by …`, `reconciliation requires an
- * administrator …`), and those *are* the answer. So an `Error` that carries a
- * numeric status keeps its message verbatim, and everything else falls back to
- * the shared helper.
- */
-export function failureText(err: unknown): string {
-  if (err instanceof Error && err.message && typeof (err as { status?: unknown }).status === "number") return err.message;
-  return errMsg(err);
 }
 
 // ---------------------------------------------------------------------------
@@ -352,7 +301,7 @@ export async function fetchSideEffect(toolCallId: string): Promise<SideEffectEnt
  */
 export async function reconcileSideEffect(toolCallId: string, verdict: string, reason: string): Promise<ReconcileResult> {
   assertVerdict(verdict);
-  assertReason(reason);
+  sharedAssertReason(reason, { minLength: REASON_MIN_LENGTH, maxLength: REASON_MAX_LENGTH });
   const raw = await send<unknown>(`/side-effects/${encodeURIComponent(toolCallId)}/reconcile`, "POST", { verdict, reason });
   return mapReconcileResult(raw);
 }

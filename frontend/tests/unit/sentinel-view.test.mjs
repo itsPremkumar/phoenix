@@ -194,7 +194,10 @@ test("a refused decision keeps the server's own words", () => {
   // wrong for the answer to a deliberate write.
   assert.match(section, /failureText\(e\)/);
   assert.doesNotMatch(section, /errMsg\(e\)/);
-  assert.match(client, /if \(typeof status === "number" && status >= 400\) return err\.message/);
+  // Wave 7.2: the >= 400 guard moved into the shared failureText in
+  // lib/http.ts; sentinel selects it via verbatimStatus: "http-error"
+  // (behaviour pinned in shared-http-helpers.test.mjs).
+  assert.match(client, /sharedFailureText\(err, \{ verbatimStatus: "http-error" \}\)/);
 });
 
 test("authorisation is never inferred client-side", () => {

@@ -1,0 +1,126 @@
+// shared-http-helpers.test.mjs — Wave 7.2: the canonical failure/clamp/assert
+// helpers in lib/http.ts and the envelope readers in lib/api-envelope.ts.
+//
+// These pin the exact behaviour the five former clones carried, including
+// sentinel.ts's drifted `failureText` (status >= 400, even for an empty
+// message) which survives as the `verbatimStatus: "http-error"` option, and
+// the two assertReason message shapes (range vs at-most) the clones used.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { stubModuleUrl } from "../support/transitive-import-stubs.mjs";
+
+const http = await import(stubModuleUrl("./http"));
+const envelope = await import(stubModuleUrl("./api-envelope"));
+const { ApiError, failureText, clampLimit, assertReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } = http;
+const { objectOr, measuredCount, optCounts } = envelope;
+
+const withStatus = (status, message) => Object.assign(new Error(message), { status });
+
+/* ── failureText: the default (any numeric status, non-empty message) ───── */
+
+test("failureText keeps a status-carrying refusal verbatim", () => {
+  assert.equal(failureText(new ApiError(403, "completion mutations require an administrator")), "completion mutations require an administrator");
+  assert.equal(failureText(withStatus(404, "no harness bundle 'b1' is stored")), "no harness bundle 'b1' is stored");
+  assert.equal(failureText(withStatus(401, "session refused")), "session refused");
+  assert.equal(failureText(withStatus(0, "boom")), "boom");
+});
+
+test("failureText falls back to errMsg without a usable status message", () => {
+  assert.equal(failureText(new Error("network down")), "network down");
+  assert.equal(failureText("boom"), "Something went wrong.");
+  assert.equal(failureText(null), "Something went wrong.");
+  // Empty message: the default clone fell through to errMsg's paraphrase.
+  assert.equal(
+    failureText(new ApiError(403, "")),
+    "Not allowed — your account lacks permission for this action, or the feature is disabled.",
+  );
+  assert.equal(failureText(new ApiError(500, "")), "");
+});
+
+/* ── failureText: sentinel's drift, via verbatimStatus: "http-error" ────── */
+
+test('failureText with verbatimStatus "http-error" preserves sentinel semantics', () => {
+  const sentinel = (err) => failureText(err, { verbatimStatus: "http-error" });
+  assert.equal(sentinel(withStatus(403, "admin only")), "admin only");
+  // The drift: status >= 400 wins even with an empty message (errMsg would
+  // have paraphrased the 403 instead).
+  assert.equal(sentinel(new ApiError(403, "")), "");
+  assert.equal(sentinel(withStatus(500, "")), "");
+  // Below 400 the message only survives through errMsg, as before.
+  assert.equal(sentinel(new ApiError(0, "Request timed out")), "Request timed out");
+  assert.equal(sentinel(withStatus(399, "odd status")), "odd status");
+  assert.equal(sentinel(new Error("plain")), "plain");
+  assert.equal(sentinel("boom"), "Something went wrong.");
+});
+
+/* ── clampLimit: the soft clamp every clone shared ──────────────────────── */
+
+test("clampLimit falls back for non-finite input and rounds/clamps otherwise", () => {
+  assert.equal(clampLimit(undefined, 200, 2000), 200);
+  assert.equal(clampLimit(null, 50, 500), 50);
+  assert.equal(clampLimit(Number.NaN, 100, 500), 100);
+  assert.equal(clampLimit(Number.POSITIVE_INFINITY, 50, 500), 50);
+  assert.equal(clampLimit("5", 50, 500), 50);
+  assert.equal(clampLimit(0, 200, 2000), 1);
+  assert.equal(clampLimit(-9, 200, 2000), 1);
+  assert.equal(clampLimit(12.6, 200, 2000), 13);
+  assert.equal(clampLimit(12.4, 200, 2000), 12);
+  assert.equal(clampLimit(2000, 200, 2000), 2000);
+  assert.equal(clampLimit(2001, 200, 2000), 2000);
+  assert.equal(clampLimit(501, 50, 500), 500);
+});
+
+/* ── assertReason: both historical message shapes ───────────────────────── */
+
+test("assertReason exposes the shared reason bounds", () => {
+  assert.equal(REASON_MIN_LENGTH, 1);
+  assert.equal(REASON_MAX_LENGTH, 2000);
+});
+
+test("assertReason default refuses only an over-long reason (harness/mods shape)", () => {
+  assert.doesNotThrow(() => assertReason(""));
+  assert.doesNotThrow(() => assertReason("x".repeat(2000)));
+  assert.throws(() => assertReason("x".repeat(2001)), /reason must be at most 2000 characters \(got 2001\)/);
+  assert.throws(() => assertReason("x".repeat(2001), { label: "outcome" }), /outcome must be at most 2000 characters \(got 2001\)/);
+});
+
+test("assertReason with minLength refuses empty and over-long alike (completion/side-effects shape)", () => {
+  const ranged = (reason) => assertReason(reason, { minLength: REASON_MIN_LENGTH });
+  assert.doesNotThrow(() => ranged("x"));
+  assert.doesNotThrow(() => ranged("x".repeat(2000)));
+  assert.throws(() => ranged(""), /reason must be 1–2000 characters \(got 0\)/);
+  assert.throws(() => ranged("x".repeat(2001)), /reason must be 1–2000 characters \(got 2001\)/);
+});
+
+/* ── api-envelope: objectOr / measuredCount / optCounts ─────────────────── */
+
+test("objectOr returns the record itself or an empty record", () => {
+  const row = { a: 1 };
+  assert.equal(objectOr(row), row);
+  for (const value of [null, undefined, [], "x", 42, true]) {
+    assert.deepEqual(objectOr(value), {}, `objectOr(${String(value)})`);
+  }
+});
+
+test("measuredCount preserves zero and refuses negative or unmeasured values", () => {
+  assert.equal(measuredCount(0), 0);
+  assert.equal(measuredCount(3), 3);
+  assert.equal(measuredCount(-1), null);
+  assert.equal(measuredCount(Number.NaN), null);
+  assert.equal(measuredCount(Number.POSITIVE_INFINITY), null);
+  assert.equal(measuredCount("3"), null);
+  assert.equal(measuredCount(null), null);
+  assert.equal(measuredCount(undefined), null);
+});
+
+test("optCounts is strict: one unreadable value makes the whole table null", () => {
+  assert.deepEqual(optCounts({ a: 1 }), { a: 1 });
+  assert.deepEqual(optCounts({}), {});
+  assert.equal(optCounts(null), null);
+  assert.equal(optCounts(undefined), null);
+  assert.equal(optCounts([]), null);
+  assert.equal(optCounts("x"), null);
+  assert.equal(optCounts({ a: 1, b: "x" }), null);
+  assert.equal(optCounts({ a: Number.NaN }), null);
+  assert.equal(optCounts({ a: Number.POSITIVE_INFINITY }), null);
+});

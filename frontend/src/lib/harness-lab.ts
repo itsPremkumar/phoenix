@@ -1,5 +1,7 @@
-import { errMsg, get, send } from "./http";
+import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
 import { optStr, optNum, optBool } from "./api-envelope";
+
+export { failureText };
 
 /**
  * The recursive-harness-improvement client — `/api/harness/*`.
@@ -80,7 +82,7 @@ export const HARNESS_BUDGET_LIMIT_DEFAULT = 200;
 export const HARNESS_BUDGET_LIMIT_MAX = 2000;
 
 /** The request-body text bounds the server enforces (`Field(max_length=…)`). */
-export const HARNESS_REASON_MAX_LENGTH = 2000;
+export const HARNESS_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
 export const HARNESS_TASK_MAX_LENGTH = 20000;
 export const HARNESS_OUTCOME_MAX_LENGTH = 4000;
 export const HARNESS_RUN_ID_MAX_LENGTH = 128;
@@ -820,30 +822,24 @@ export function mapCancelReceipt(raw: unknown): HarnessCancelReceipt {
 // Request shaping
 // ---------------------------------------------------------------------------
 
-/** Clamp a count onto one of the route's own windows, falling back to its default. */
-function clampCount(limit: number | null | undefined, fallback: number, max: number): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
-  return Math.min(max, Math.max(1, Math.round(limit)));
-}
-
 /** Clamp a run-list limit onto `ge=1, le=500`. */
 export function clampRunLimit(limit: number | null | undefined): number {
-  return clampCount(limit, HARNESS_RUN_LIMIT_DEFAULT, HARNESS_RUN_LIMIT_MAX);
+  return clampLimit(limit, HARNESS_RUN_LIMIT_DEFAULT, HARNESS_RUN_LIMIT_MAX);
 }
 
 /** Clamp an event-journal limit onto `ge=1, le=2000`. */
 export function clampEventLimit(limit: number | null | undefined): number {
-  return clampCount(limit, HARNESS_EVENT_LIMIT_DEFAULT, HARNESS_EVENT_LIMIT_MAX);
+  return clampLimit(limit, HARNESS_EVENT_LIMIT_DEFAULT, HARNESS_EVENT_LIMIT_MAX);
 }
 
 /** Clamp an experience-list limit onto `ge=1, le=500`. */
 export function clampExperienceLimit(limit: number | null | undefined): number {
-  return clampCount(limit, HARNESS_EXPERIENCE_LIMIT_DEFAULT, HARNESS_EXPERIENCE_LIMIT_MAX);
+  return clampLimit(limit, HARNESS_EXPERIENCE_LIMIT_DEFAULT, HARNESS_EXPERIENCE_LIMIT_MAX);
 }
 
 /** Clamp a budget-ledger limit onto `ge=1, le=2000`. */
 export function clampBudgetLimit(limit: number | null | undefined): number {
-  return clampCount(limit, HARNESS_BUDGET_LIMIT_DEFAULT, HARNESS_BUDGET_LIMIT_MAX);
+  return clampLimit(limit, HARNESS_BUDGET_LIMIT_DEFAULT, HARNESS_BUDGET_LIMIT_MAX);
 }
 
 /**
@@ -854,9 +850,7 @@ export function clampBudgetLimit(limit: number | null | undefined): number {
  * with trailing spaces through this check and be refused by the server.
  */
 export function assertReason(reason: string, label = "reason"): void {
-  if (reason.length > HARNESS_REASON_MAX_LENGTH) {
-    throw new Error(`${label} must be at most ${HARNESS_REASON_MAX_LENGTH} characters (got ${reason.length})`);
-  }
+  sharedAssertReason(reason, { label, maxLength: HARNESS_REASON_MAX_LENGTH });
 }
 
 /** Refuse a text field outside the server's `min_length`/`max_length` bounds. */
@@ -916,21 +910,6 @@ export function buildBundleDiffPath(bundleId: string, options: HarnessDiffOption
   if (options.includeContents === false) params.set("include_contents", "false");
   const suffix = params.toString();
   return `/harness/bundles/${encodeURIComponent(bundleId)}/diff${suffix ? `?${suffix}` : ""}`;
-}
-
-/**
- * The sentence a failure renders.
- *
- * `errMsg` swaps a 401/403/404 detail for a generic sentence — correct for an
- * incidental call, wrong here: a promotion refusal carries the server's own
- * words ("no operator approval is recorded …", "the regression suite has not
- * been run"), and those *are* the answer. So an `Error` that carries a numeric
- * status keeps its message verbatim, and everything else falls back to the
- * shared helper.
- */
-export function failureText(err: unknown): string {
-  if (err instanceof Error && err.message && typeof (err as { status?: unknown }).status === "number") return err.message;
-  return errMsg(err);
 }
 
 // ---------------------------------------------------------------------------
