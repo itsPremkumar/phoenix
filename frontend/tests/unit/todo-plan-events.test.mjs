@@ -22,16 +22,11 @@
 //   7. there is deliberately no `failed` status -- the model never reports one,
 //      so the UI must not be able to draw one.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/sse-reducer.ts", import.meta.url), "utf8");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
 const { createSseState, reduceSse, streamMessages, streamTodos, emptyTodoPlan } = await import(
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
+  moduleUrl("sse-reducer")
 );
 
 const OPEN = { event: "metadata", data: { run_id: "run-1" } };

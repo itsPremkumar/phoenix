@@ -5,13 +5,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (relative) => ts.transpileModule(read(relative), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const clock = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(transpile("../../src/lib/time.ts"))}`);
+const clock = await import(moduleUrl("time"));
 const { stampOr, absoluteStamp } = clock;
 
 const ISO = "2026-09-27T14:32:05.000Z";

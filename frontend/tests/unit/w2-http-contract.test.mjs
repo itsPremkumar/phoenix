@@ -6,18 +6,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (code) => ts.transpileModule(code, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const toUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
-
-const apiClientUrl = toUrl(transpile(read("../../src/lib/api-client.ts")));
-const httpSource = read("../../src/lib/http.ts")
-  .replace(/from "\.\/api-client"/g, `from "${apiClientUrl}"`);
-const http = await import(toUrl(transpile(httpSource)));
+const http = await import(moduleUrl("http"));
 const { req, get, send, errMsg, ApiError, DEFAULT_TIMEOUT_MS, SESSION_EXPIRED_EVENT } = http;
 
 function restoreGlobals() {

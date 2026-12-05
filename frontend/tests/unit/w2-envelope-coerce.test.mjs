@@ -7,13 +7,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (relative) => ts.transpileModule(read(relative), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const envelope = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(transpile("../../src/lib/api-envelope.ts"))}`);
+const envelope = await import(moduleUrl("api-envelope"));
 const { optStr, optNum, optBool } = envelope;
 
 test("the strict defaults never coerce a missing or wrong-typed field", () => {

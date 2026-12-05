@@ -7,26 +7,12 @@
 //   - tool output is indented, not fenced, so embedded fences
 //     cannot break the document.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-async function loadModule(name) {
-  const source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-    },
-  }).outputText;
-  return import(
-    `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`
-  );
-}
-
-const search = await loadModule("transcript-search");
+const search = await import(moduleUrl("transcript-search"));
 const { findTranscriptMatches, matchFieldLabel } = search;
-const exp = await loadModule("transcript-export");
+const exp = await import(moduleUrl("transcript-export"));
 const { exportToolCall, exportMessage, exportTranscript, exportFilename } = exp;
 
 /* ------------------------- findTranscriptMatches ------------------------- */
