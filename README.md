@@ -69,7 +69,7 @@ to cargo commands.
 | `phoenix capabilities --deep` | probe CLI surfaces, API families, store round-trips and a live agent turn |
 | `phoenix exec "<task>"` | run one agent turn from the shell |
 | `phoenix tui` | terminal UI |
-| `scripts/dev-web.ps1` | build the debug binary, reuse a healthy gateway, start the Vite UI on `:3000` |
+| `powershell/dev/dev-web.ps1` | build the debug binary, reuse a healthy gateway, start the Vite UI on `:3000` |
 
 Ports come from [`config/endpoints.json`](config/endpoints.json): gateway `8181`,
 dev UI `3000`, SurrealDB `8000`, OTLP `4318`. `127.0.0.1` is the only default
