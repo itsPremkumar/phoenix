@@ -15,6 +15,7 @@ Inspect the working directory for manifest files. **Multiple manifests = polyglo
 |---|---|---|
 | `Cargo.toml` | Rust | `cargo clippy`, `cargo test`, `cargo audit`, `cargo outdated`, `cargo tree` |
 | `package.json` + `package-lock.json` | Node (npm) | `npm audit`, `npm outdated`, `npx eslint`, `npx tsc --noEmit` (if TS) |
+| `package.json` + `bun.lock` / `bun.lockb` | Node (bun) | `bun audit`, `bun outdated` (or `bunx npm-check-updates`), `bunx eslint`, `bunx tsc --noEmit` (if TS) |
 | `package.json` + `pnpm-lock.yaml` | Node (pnpm) | `pnpm audit`, `pnpm outdated`, `pnpm exec eslint` |
 | `package.json` + `yarn.lock` | Node (yarn) | `yarn npm audit`, `yarn outdated`, `yarn eslint` |
 | `pyproject.toml` / `requirements*.txt` / `Pipfile.lock` | Python | `ruff check`, `pip-audit`, `pytest --co`, `mypy` |

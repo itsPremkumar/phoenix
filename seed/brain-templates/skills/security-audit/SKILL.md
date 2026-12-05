@@ -15,6 +15,7 @@ Inspect the working directory for manifest files. Multiple manifests = monorepo 
 |---|---|---|
 | `Cargo.toml` | Rust | `cargo audit` |
 | `package.json` + `package-lock.json` | Node (npm) | `npm audit --json` |
+| `package.json` + `bun.lock` / `bun.lockb` | Node (bun) | `bun audit --json` (or `bunx audit-ci --json` on older Bun) |
 | `package.json` + `pnpm-lock.yaml` | Node (pnpm) | `pnpm audit --json` |
 | `package.json` + `yarn.lock` | Node (yarn) | `yarn npm audit --json` (yarn 2+) or `yarn audit --json` (yarn classic) |
 | `pyproject.toml` / `poetry.lock` / `requirements*.txt` / `Pipfile.lock` | Python | `pip-audit` (preferred) or `safety check --json` |

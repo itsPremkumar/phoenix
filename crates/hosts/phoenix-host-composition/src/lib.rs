@@ -670,7 +670,12 @@ async fn build_tooling_with_inner(
         }
     }
     let mut external_plugin_statuses = Vec::new();
-    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+    // A missing plugin directory means external plugins were never installed:
+    // there is no catalog to miss, so stay quiet. An existing directory without
+    // a catalog is a real misconfiguration and is still reported below.
+    if let Some(directory) =
+        phoenix_plugins::default_plugin_directory().filter(|directory| directory.is_dir())
+    {
         // External plugins are mounted only through the pinned SHA-256 catalog.
         // The old discover_report + mount_all_in path launched arbitrary trees
         // without verification; it is deliberately gone (PA-03).

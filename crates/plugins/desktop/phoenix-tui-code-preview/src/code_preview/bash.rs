@@ -346,8 +346,13 @@ fn simplify_runner_command(line: &str) -> Option<String> {
             }
         }
     }
-    if words.first().map(String::as_str) == Some("pnpm") {
-        let cwd_index = words.iter().position(|w| w == "-C" || w == "--dir");
+    if matches!(
+        words.first().map(String::as_str),
+        Some("pnpm") | Some("bun") | Some("bunx")
+    ) {
+        let cwd_index = words
+            .iter()
+            .position(|w| w == "-C" || w == "--dir" || w == "--cwd");
         let cwd = cwd_index.and_then(|i| words.get(i + 1)).cloned();
         if let Some(ci) = cwd_index {
             let rest: Vec<String> = words
@@ -518,7 +523,7 @@ pub(crate) fn bash_line_score(line: &str, index: usize) -> usize {
     if words.first().is_some_and(|w| {
         matches!(
             w.as_str(),
-            "rm" | "mv" | "cp" | "git" | "npm" | "pnpm" | "pytest" | "vitest"
+            "rm" | "mv" | "cp" | "git" | "npm" | "pnpm" | "bun" | "bunx" | "pytest" | "vitest"
         )
     }) {
         score += 20;

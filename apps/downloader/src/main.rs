@@ -173,7 +173,7 @@ try {
         $form.Hide()
         $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$localSetup`"" -PassThru -Wait
         if ($proc.ExitCode -ne 0) {
-            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and pnpm are installed."
+            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and Bun are installed."
         }
         $form.Close()
         exit 0
@@ -196,7 +196,7 @@ try {
         $form.Hide()
         $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$extracted`"" -PassThru -Wait
         if ($proc.ExitCode -ne 0) {
-            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and pnpm are installed."
+            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and Bun are installed."
         }
         $form.Close()
         exit 0

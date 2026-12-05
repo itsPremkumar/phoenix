@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::{ServiceArgs, ServiceSubcommand};
 
-const SUPERVISOR_TASK: &str = "com.phoenix.agent";
+pub(crate) const SUPERVISOR_TASK: &str = "com.phoenix.agent";
 
 /// SL-11: explicit escape hatch for a single command when `service.enabled`
 /// is false. There is no CLI flag in `ServiceArgs`, so the override is an

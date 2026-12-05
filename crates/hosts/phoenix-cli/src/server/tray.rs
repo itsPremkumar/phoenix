@@ -194,6 +194,28 @@ pub(crate) fn spawn_detached_with_env(
     }
 }
 
+/// Whether any Phoenix supervisor is already running on this machine,
+/// regardless of service scope. The tray runs in the operator's session with
+/// the per-user home, while the boot-time service lives under the system home
+/// (`%ProgramData%\phoenix`). Checking only the local home is how the tray used
+/// to start a second supervisor (and a second server on the same port) beside
+/// the SYSTEM task.
+fn supervisor_is_running() -> bool {
+    let mut homes = vec![phoenix_supervisor::state::state_home()];
+    if let Some(system) = phoenix_supervisor::service::system_state_home() {
+        if !homes.contains(&system) {
+            homes.push(system);
+        }
+    }
+    homes.into_iter().any(|home| {
+        let paths = phoenix_supervisor::state::ServicePaths::new(home);
+        std::fs::read_to_string(&paths.lock_file)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .is_some_and(phoenix_supervisor::state::process_is_alive)
+    })
+}
+
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     let paths =
         phoenix_supervisor::state::ServicePaths::new(phoenix_supervisor::state::state_home());
@@ -210,6 +232,21 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
         .is_some()
     {
         return false;
+    }
+    if supervisor_is_running() {
+        // A supervisor in some scope owns the agent; it restarts its own server.
+        return false;
+    }
+    if cfg!(windows)
+        && Command::new("schtasks")
+            .args(["/Run", "/TN", crate::server::service::SUPERVISOR_TASK])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    {
+        return true;
     }
     let Ok(cwd) = std::env::current_dir() else {
         return false;
