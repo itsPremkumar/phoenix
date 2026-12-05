@@ -1,0 +1,88 @@
+{
+  "_fixture": {
+    "purpose": "Golden cost vectors for old-stack (phoenix-ai-types models::calculate_cost_values) vs new-stack (phoenix-provider-contracts cost::calculate_cost_values / CostMath) vs phoenix-models registry estimate_cost. Rates/tokens/expected values are copied from the existing tests in crates/contracts/phoenix-provider-contracts/src/cost.rs (full-breakdown, cache-write-override, cached-input/chat/free corpus, anthropic blend, reported-cost BYOK cases); expected_registry_estimate is the deterministic registry arithmetic for those same inputs (fresh input = saturating_sub(input, cache_read), cache_write ignored). Compare with absolute tolerance 1e-9 (see docs/consolidation/provider-parity.md).",
+    "synthetic": true,
+    "contains_secrets": false
+  },
+  "cases": [
+    {
+      "name": "full-breakdown",
+      "rates": { "input": 10.0, "output": 50.0, "cache_read": 1.0, "cache_write": 12.5 },
+      "tokens": { "input": 1000000, "output": 100000, "cache_read": 10000, "cache_write": 20000 },
+      "cache_write_override": null,
+      "expected_breakdown": { "input": 10.0, "output": 5.0, "cache_read": 0.01, "cache_write": 0.25, "total": 15.26 },
+      "expected_registry_estimate": 14.91
+    },
+    {
+      "name": "cache-write-override",
+      "rates": { "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 12.5 },
+      "tokens": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 1000000 },
+      "cache_write_override": 2.0,
+      "expected_breakdown": { "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 2.0, "total": 2.0 },
+      "expected_registry_estimate": null
+    },
+    {
+      "name": "cached-input",
+      "rates": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 },
+      "tokens": { "input": 10000, "output": 1000, "cache_read": 8000, "cache_write": 500 },
+      "cache_write_override": null,
+      "expected_breakdown": { "input": 0.03, "output": 0.015, "cache_read": 0.0024, "cache_write": 0.001875, "total": 0.049275 },
+      "expected_registry_estimate": 0.0234
+    },
+    {
+      "name": "chat-no-cache",
+      "rates": { "input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 10.0 },
+      "tokens": { "input": 1200, "output": 340, "cache_read": 0, "cache_write": 0 },
+      "cache_write_override": null,
+      "expected_breakdown": { "input": 0.003, "output": 0.0034, "cache_read": 0.0, "cache_write": 0.0, "total": 0.0064 },
+      "expected_registry_estimate": 0.0064
+    },
+    {
+      "name": "free-model",
+      "rates": { "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0 },
+      "tokens": { "input": 9999, "output": 9999, "cache_read": 1, "cache_write": 1 },
+      "cache_write_override": null,
+      "expected_breakdown": { "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0, "total": 0.0 },
+      "expected_registry_estimate": null
+    }
+  ],
+  "anthropic_cache_cases": [
+    {
+      "name": "blend-5m-1h",
+      "input_cost": 10.0,
+      "duration": "5m",
+      "creation": { "ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 3000 },
+      "expected_cache_write_cost": 18.125,
+      "expected_get_costs_1h": { "cache_read": 1.0, "cache_write": 20.0 }
+    },
+    {
+      "name": "no-creation-fallback-5m",
+      "input_cost": 10.0,
+      "duration": "5m",
+      "creation": null,
+      "expected_cache_write_cost": 12.5
+    }
+  ],
+  "reported_cost_cases": [
+    {
+      "name": "plain-cost",
+      "raw_usage": { "cost": 0.07 },
+      "expected": 0.07
+    },
+    {
+      "name": "zero-cost-ignored",
+      "raw_usage": { "cost": 0.0 },
+      "expected": null
+    },
+    {
+      "name": "byok-with-upstream",
+      "raw_usage": { "cost": 0.003, "is_byok": true, "cost_details": { "upstream_inference_cost": 0.2 } },
+      "expected": 0.203
+    },
+    {
+      "name": "byok-without-upstream",
+      "raw_usage": { "cost": 0.003, "is_byok": true },
+      "expected": null
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "_fixture": {
+    "purpose": "Loopback-server cases for CatalogFetcher::fetch_with / with_limits. The controller test serves each response from a local wiremock/TCP server (the fetcher takes an arbitrary URL), calls fetch_with(url, etag, extra_headers), and asserts the outcome plus the headers the server received. body_file is read from this same directory and served verbatim. No external network, no secrets.",
+    "synthetic": true,
+    "contains_secrets": false
+  },
+  "cases": [
+    {
+      "name": "fresh-200-with-etag",
+      "request": { "etag": null, "extra_headers": [], "max_bytes": 1048576, "timeout_ms": 5000 },
+      "response": {
+        "status": 200,
+        "headers": { "ETag": "\"parity-etag-1\"", "Content-Type": "application/json" },
+        "body_file": "catalog-v1-pinning.json"
+      },
+      "expected": {
+        "outcome": "Fresh",
+        "etag": "\"parity-etag-1\"",
+        "body_file": "catalog-v1-pinning.json",
+        "request_headers": { "accept": "application/json", "cache-control": "no-cache" },
+        "request_count": 1
+      }
+    },
+    {
+      "name": "not-modified-304",
+      "request": { "etag": "\"parity-etag-1\"", "extra_headers": [], "max_bytes": 1048576, "timeout_ms": 5000 },
+      "response": { "status": 304, "headers": {}, "body": "" },
+      "expected": {
+        "outcome": "NotModified",
+        "request_headers": {
+          "accept": "application/json",
+          "cache-control": "no-cache",
+          "if-none-match": "\"parity-etag-1\""
+        },
+        "request_count": 1
+      }
+    },
+    {
+      "name": "extra-headers-forwarded",
+      "request": {
+        "etag": null,
+        "extra_headers": [["x-parity-fixture", "fixture-1"]],
+        "max_bytes": 1048576,
+        "timeout_ms": 5000
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "body_file": "catalog-v1-pinning.json"
+      },
+      "expected": {
+        "outcome": "Fresh",
+        "request_headers": {
+          "accept": "application/json",
+          "cache-control": "no-cache",
+          "x-parity-fixture": "fixture-1"
+        },
+        "request_count": 1
+      }
+    },
+    {
+      "name": "redirect-refused",
+      "request": { "etag": null, "extra_headers": [], "max_bytes": 1048576, "timeout_ms": 5000 },
+      "response": {
+        "status": 302,
+        "headers": { "Location": "http://127.0.0.1:9/elsewhere" },
+        "body": ""
+      },
+      "expected": {
+        "outcome": "TransportError",
+        "message_contains": "Catalog request refused a redirect",
+        "request_count": 1
+      }
+    },
+    {
+      "name": "status-500",
+      "request": { "etag": null, "extra_headers": [], "max_bytes": 1048576, "timeout_ms": 5000 },
+      "response": { "status": 500, "headers": {}, "body": "parity fixture server error" },
+      "expected": { "outcome": "StatusError", "status": 500, "request_count": 1 }
+    },
+    {
+      "name": "oversized-content-length",
+      "request": { "etag": null, "extra_headers": [], "max_bytes": 64, "timeout_ms": 5000 },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Length": "128" },
+        "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected": {
+        "outcome": "TransportError",
+        "message_contains": "Catalog is too large",
+        "request_count": 1
+      }
+    }
+  ]
+}

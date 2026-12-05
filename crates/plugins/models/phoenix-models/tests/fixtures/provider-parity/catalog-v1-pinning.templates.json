@@ -1,0 +1,33 @@
+{
+  "_fixture": {
+    "purpose": "Helper input for the catalog pinning parity test. This file is NOT fed to the catalog parser directly: the test builds PinnedTemplates::from_models(...) from the templates array (zero cost, context/max 1, headers from this file), mirroring the existing helper in model_catalog/pinning.rs tests. Pair with catalog-v1-pinning.json in the same directory.",
+    "synthetic": true,
+    "contains_secrets": false
+  },
+  "templates": [
+    {
+      "id": "known-parity",
+      "provider": "parity-prov",
+      "api": "openai-completions",
+      "baseUrl": "https://parity-prov.example/v1",
+      "headers": { "User-Agent": "parity-template/1" }
+    },
+    {
+      "id": "exact-parity",
+      "provider": "parity-prov",
+      "api": "openai-completions",
+      "baseUrl": "https://parity-prov.example/v1",
+      "headers": { "User-Agent": "parity-exact/2" }
+    }
+  ],
+  "expected_pinned": [
+    { "id": "known-parity", "headers": { "User-Agent": "parity-template/1" } },
+    { "id": "exact-parity", "headers": { "User-Agent": "parity-exact/2" } }
+  ],
+  "expected_plain_parse_ids": [
+    "known-parity",
+    "exact-parity",
+    "unknown-parity",
+    "inference-parity"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "models": [
+    {
+      "canonical_id": "parity/model-a",
+      "provider": "parity-prov",
+      "upstream_name": "parity-model-a-upstream",
+      "display_name": "Parity Model A",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "cost_per_million": { "input": 1, "output": 2, "cache_read": 0.1, "cache_write": 1.25 },
+      "tags": ["vision", "reasoning"],
+      "enabled": true
+    },
+    {
+      "canonical_id": "parity/model-disabled",
+      "provider": "parity-prov",
+      "upstream_name": "parity-model-disabled-upstream",
+      "display_name": "Parity Model Disabled",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "cost_per_million": { "input": 1, "output": 2, "cache_read": 0.1, "cache_write": 1.25 },
+      "tags": [],
+      "enabled": false
+    },
+    {
+      "canonical_id": "parity/model-negative-cost",
+      "provider": "parity-prov",
+      "upstream_name": "parity-model-negative-upstream",
+      "display_name": "Parity Model Negative",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "cost_per_million": { "input": -1, "output": 2, "cache_read": 0.1, "cache_write": 1.25 },
+      "tags": [],
+      "enabled": true
+    },
+    {
+      "canonical_id": "parity/model-no-provider",
+      "upstream_name": "parity-model-no-provider-upstream",
+      "display_name": "Parity Model No Provider",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "cost_per_million": { "input": 1, "output": 2, "cache_read": 0.1, "cache_write": 1.25 },
+      "tags": [],
+      "enabled": true
+    }
+  ]
+}

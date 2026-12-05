@@ -1,0 +1,21 @@
+{
+  "providers": [
+    {
+      "id": "parity-prov",
+      "display_name": "Parity Provider",
+      "wire_protocol": "openai_compatible",
+      "api_key_env": "PARITY_PROVIDER_API_KEY",
+      "base_url": "https://parity-prov.example/v1",
+      "timeout_ms": 120000
+    },
+    {
+      "id": "parity-local",
+      "display_name": "Parity Local",
+      "wire_protocol": "parity-unknown-wire",
+      "api_key_env": "PARITY_LOCAL_API_KEY",
+      "base_url": "http://127.0.0.1:9/v1",
+      "timeout_ms": 1500,
+      "auth_type": "none"
+    }
+  ]
+}

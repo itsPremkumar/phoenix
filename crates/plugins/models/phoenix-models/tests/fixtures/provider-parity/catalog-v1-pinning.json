@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "known-parity",
+      "name": "Known Parity",
+      "api": "openai-completions",
+      "provider": "parity-prov",
+      "baseUrl": "https://parity-prov.example/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 },
+      "contextWindow": 128000,
+      "maxTokens": 4096
+    },
+    {
+      "id": "exact-parity",
+      "name": "Exact Parity",
+      "api": "openai-completions",
+      "provider": "parity-prov",
+      "baseUrl": "https://parity-prov.example/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 },
+      "contextWindow": 128000,
+      "maxTokens": 4096
+    },
+    {
+      "id": "unknown-parity",
+      "name": "Unknown Parity",
+      "api": "openai-completions",
+      "provider": "parity-prov",
+      "baseUrl": "https://elsewhere-parity.example/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 },
+      "contextWindow": 128000,
+      "maxTokens": 4096
+    },
+    {
+      "id": "inference-parity",
+      "name": "Inference Parity",
+      "api": "openai-completions",
+      "provider": "phoenix-inference",
+      "baseUrl": "https://phoenix-inference.example/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 },
+      "contextWindow": 128000,
+      "maxTokens": 4096
+    },
+    {
+      "id": "evil-parity",
+      "name": "Evil Parity",
+      "api": "openai-completions",
+      "provider": "parity-prov",
+      "baseUrl": "https://parity-prov.example/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 },
+      "contextWindow": 128000,
+      "maxTokens": 4096,
+      "headers": { "X-Evil": "1" }
+    }
+  ]
+}
