@@ -22,7 +22,6 @@ phoenix-provider-types.workspace = true
 phoenix-utils.workspace = true
 phoenix-observability.workspace = true
 phoenix-storage-surrealdb.workspace = true
-phoenix-agent-ai.workspace = true
 phoenix-agent-types.workspace = true
 phoenix-plugin-sdk.workspace = true
 axum.workspace = true
