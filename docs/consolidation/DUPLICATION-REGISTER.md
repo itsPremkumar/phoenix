@@ -1,6 +1,6 @@
 # Phoenix Duplication Register
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 This is the single register of duplicate implementations, duplicate data, duplicate
 surfaces, and stale copies found in the current Phoenix tree. It is the map used by
@@ -64,8 +64,8 @@ behavior in one subsystem; **L** = documentation/tooling noise only.
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
-| DUP-20 | Three cron parsers | Canonical `CronSchedule` (`phoenix-scheduler-cron`); `phoenix-scheduler/src/schedule.rs`; terminal heartbeat picker `schedule.rs` | logic | H | `CronSchedule` with timezone support | in progress by consolidation executor |
-| DUP-21 | Many tick/dispatch loops with separate due/catch-up rules | Orchestrator (15 interval sites), superagent, scheduler, control-plane, proactive | logic | H | One `decide()` dispatch policy | in progress — `dispatch_policy.rs` drafted by executor |
+| DUP-20 | Three cron parsers | Canonical `CronSchedule` (`phoenix-scheduler-cron`); `phoenix-scheduler/src/schedule.rs`; terminal heartbeat picker `schedule.rs` | logic | H | `CronSchedule` with timezone support | resolved (`ff1abb46`, 2026-12-06) |
+| DUP-21 | Many tick/dispatch loops with separate due/catch-up rules | Orchestrator (15 interval sites), superagent, scheduler, control-plane, proactive | logic | H | One `decide()` dispatch policy | resolved (`d24d6233`, 2026-12-06) |
 | DUP-22 | Scheduling semantics can diverge on DST, Feb 29, day-of-week 7, missed windows | Parser tests exist per crate but not against one table | data | H | Golden next-fire table shared by all callers | active until R3.1 pins it |
 
 ## D. Tasks, cards and orchestrator execution
@@ -113,7 +113,7 @@ Storage audit completed 2026-12-05 (`docs/consolidation/audits/storage-duplicati
 |---|---|---|---|---|---|---|
 | DUP-29 | True duplicate handlers/logic across API crates (goal-plan helpers byte-identical in `phoenix-api` and `phoenix-api-kernel`; `encrypt_channel_secret` cloned in execution + parity-rest; voice session re-implemented in core vs plugin) | Audit F01–F09 (see summary below) | logic | H | `phoenix_api_kernel` for goal/parity helpers; `phoenix_security::credentials` for channel-secret crypto; `phoenix-voice` routes for voice sessions | audit complete — delete local copies only after delegating to the kernel/security home |
 | DUP-30 | Unguarded duplicate plugin registration can crash startup if supply lists overlap | `phoenix-host-composition` extra-plugin branches re-register builtin plugins without a `contains` guard (only one branch guards); `PluginSet::register` rejects duplicate IDs | logic | H | Guard every extra-plugin branch with `contains`, as the existing guarded branch does | audit complete — behavior-preserving guard fix queued |
-| DUP-31 | Endpoint/plugin QA ledgers are stale generated copies (839 vs 1,565 distinct method+paths; QA "duplicate IDs" are checker misattributions) | `config/qa/endpoint-manifest.json` (2026-11-25, no generator); source extraction: 1,567 bindings / 1,565 distinct, 1 exact collision (test-only) | copy | M | Regenerate ledgers from source with a checked-in generator; fix checker const resolution | audit complete — regenerate, do not hand-edit |
+| DUP-31 | Endpoint/plugin QA ledgers are stale generated copies (839 vs 1,565 distinct method+paths; QA "duplicate IDs" are checker misattributions) | `config/qa/endpoint-manifest.json` (2026-11-25, no generator); source extraction: 1,567 bindings / 1,565 distinct, 1 exact collision (test-only) | copy | M | Regenerate ledgers from source with a checked-in generator; fix checker const resolution | inventory regenerated (`34b05862`, `0be109a5`, 2026-12-06) — `endpoint_count` 839 still stale, no generator yet |
 
 API/plugin audit completed 2026-12-05 (`docs/consolidation/audits/api-plugins-duplication.md`):
 25 rows — 9 true duplicates, 6 shims/alternate mounts, 3 stale generated copies, and
@@ -164,6 +164,7 @@ Highest-priority frontend items:
   one registry in `lib/workspace-view.ts` with metadata and component loaders.
 - **Popover behaviour copied eight times:** geometry is shared, but resize/scroll/
   outside-click/Escape behaviour is re-implemented per menu. Extract a `useFloatingMenu` hook.
+  Resolved 2026-12-06 (`33f7ca39`): `useFloatingMenu` in `lib/use-floating-menu.ts`; all 8 menus migrated.
 - **Envelope/formatting helpers reinvented:** `asRecord`/`rows`/`optStr` variants, byte/duration/
   count formatters with different units, and 104 inline error ternaries bypassing `errMsg`.
 - **DTO mirrors with drift:** project and group-activity type families copied between lib files
@@ -174,7 +175,12 @@ Highest-priority frontend items:
   and 35 polling intervals with no shared data hook.
 - **Dead react-query layer:** `lib/queries/memory.ts` has zero importers while the provider remains mounted.
 - **Test-loader duplication:** 133 of 204 test files re-implement the transpiler loader instead of
-  using shared `tests/support/test-modules.mjs`.
+  using shared `tests/support/test-modules.mjs`. Batches 1–5 migrated 25 files to `moduleUrl()`
+  (`99f26c75`, `8a930c95`, `8f2fdb60`, `66a329df`, `61ee5bb2`, 2026-12-06; full
+  `transpileModule`+data-URL pattern inventory examined), plus stub injection (`73bb7a49`
+  `moduleUrl {stubs}` + `controllableHttpStubUrl`; `39fac50c` workflows/goals/network proof
+  migrations). Remainder: stub-injection batch 6 in flight; guard-on-code/`rewriteLibImports`
+  files still skipped — not fully closed.
 
 False positives recorded by the audit (leave alone): the Phoenix relay layer by design, the
 `LionPet` shim, the intentional editor-vs-readonly bot split, and same-name/different-endpoint
@@ -223,12 +229,16 @@ Safest first deletions from the audit: byte-identical duplicate `deploy/Dockerfi
 `.production`), stale `PATHS.canonical*` entries, consumerless `.cargo-env.sh`, and orphan
 generator scripts — each as its own gated change, not a bulk delete.
 
+- **PowerShell consolidation status (2026-12-06):** Waves 0–4 complete; Wave 2 Surreal remainder complete (`2ab3792a`); Wave 6 shim retirement pending one-release window (see `powershell/README.md`).
+
 ## I. Logging and observability duplication
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
 | DUP-40 | Same warning repeated per load/call (pointer repair; embedder fallback) | `model_authority` repair warnings; `memory_types::embedder` fallback per construction | logic | M | Resolve/cache once; state the configured local embedder once | active — R1.7 + embedder message fix queued |
 | DUP-41 | SurrealDB server output discarded | Store task used `start /B` with no redirection | surface | M | `surrealdb.out.log` / `surrealdb.err.log` in the logs dir | active — fix in the store-script generator, then re-register |
+
+- **Observability Task 1.1 correlation completed 2026-12-06 (`001fe25d`).**
 
 ## J. Production-readiness gaps (from live bug hunt + audits, 2026-12-05)
 
