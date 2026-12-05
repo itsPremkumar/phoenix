@@ -1,5 +1,5 @@
 import { ApiClientError, apiUrl, createApiClient, GATEWAY_BASE } from "./api-client";
-import { asRecord } from "./api-envelope";
+import { asRecord, optNum } from "./api-envelope";
 
 /**
  * The capability scoping client: `GET`/`PUT /api/bots/{name}/capabilities`.
@@ -96,18 +96,17 @@ export interface CapabilityScope {
 }
 
 const asString = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
-const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const asList = (v: unknown): string[] | null =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
 function normalizeCeiling(raw: unknown): CapabilityCeiling | null {
   const row = asRecord(raw);
   if (!row) return null;
   return {
-    schema_version: asNumber(row.schema_version),
-    max_capability_rank: asNumber(row.max_capability_rank),
+    schema_version: optNum(row.schema_version),
+    max_capability_rank: optNum(row.max_capability_rank),
     allowed_capabilities: asList(row.allowed_capabilities),
-    max_live_profiles: asNumber(row.max_live_profiles),
-    max_total_profiles: asNumber(row.max_total_profiles),
+    max_live_profiles: optNum(row.max_live_profiles),
+    max_total_profiles: optNum(row.max_total_profiles),
     source: asString(row.source),
   };
 }
@@ -138,7 +137,7 @@ function normalizeChange(raw: unknown): CapabilityChange | null {
     effective_capabilities: asList(row.effective_capabilities),
     epoch_before: asString(row.epoch_before),
     epoch_moved: row.epoch_moved === true,
-    version_before: asNumber(row.version_before),
+    version_before: optNum(row.version_before),
     note: asString(row.note),
   };
 }
@@ -158,7 +157,7 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
     ? row.known_capabilities
         .map((entry) => asRecord(entry))
         .filter((entry): entry is Record<string, unknown> => entry !== null)
-        .map((entry) => ({ name: typeof entry.name === "string" ? entry.name : "", rank: asNumber(entry.rank) }))
+        .map((entry) => ({ name: typeof entry.name === "string" ? entry.name : "", rank: optNum(entry.rank) }))
         .filter((entry) => entry.name !== "")
     : [];
   const enforcement: Record<string, string> = {};
@@ -179,7 +178,7 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
     known,
     declared: normalizeDeclared(row.declared),
     epoch: asString(row.epoch),
-    version: asNumber(row.version),
+    version: optNum(row.version),
     enforcement,
     change: normalizeChange(row.changed),
   };

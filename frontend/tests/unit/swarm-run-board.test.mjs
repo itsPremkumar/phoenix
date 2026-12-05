@@ -30,7 +30,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 // ---------------------------------------------------------------------------
 
 const stubUrl = controllableHttpStubUrl();
-const teamopsUrl = moduleUrl("teamops", { stubs: { "./http": stubUrl } });
+const teamopsUrl = moduleUrl("teamops", { stubs: { "./http": stubUrl, "./api-envelope": moduleUrl("api-envelope") } });
 const { swarmRunRows, swarmRecoveryBanner } = await import(
   moduleUrl("swarm-run-board", { stubs: { "@/lib/teamops": teamopsUrl } })
 );

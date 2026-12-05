@@ -18,7 +18,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const compiled = new Map(
-  ["comm", "http", "api-client", "inbox", "group-activity"].map((name) => [
+  ["comm", "http", "api-client", "inbox", "group-activity", "api-envelope"].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -27,8 +27,15 @@ const compiled = new Map(
 );
 
 /** `group-activity` is pure, so it loads its real implementation. */
+const envelope = {};
+new Function("exports", "require", compiled.get("api-envelope"))(envelope, (dependency) => {
+  throw new Error(`Unexpected dependency: ${dependency}`);
+});
 const groupActivity = {};
-new Function("exports", compiled.get("group-activity"))(groupActivity);
+new Function("exports", "require", compiled.get("group-activity"))(groupActivity, (dependency) => {
+  if (dependency === "./api-envelope") return envelope;
+  throw new Error(`Unexpected dependency: ${dependency}`);
+});
 
 class FakeApiError extends Error {
   constructor(status, message) {

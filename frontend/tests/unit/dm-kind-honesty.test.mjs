@@ -21,7 +21,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const compiled = new Map(
-  ["inbox", "comm", "group-activity"].map((name) => [
+  ["inbox", "comm", "group-activity", "api-envelope"].map((name) => [
     name,
     ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -92,8 +92,15 @@ function inboxClient(responder) {
  */
 function commClient({ roster, inboxRows }) {
   const exports = {};
+  const envelope = {};
+  new Function("exports", "require", compiled.get("api-envelope"))(envelope, (dependency) => {
+    throw new Error(`Unexpected dependency: ${dependency}`);
+  });
   const groupActivity = {};
-  new Function("exports", compiled.get("group-activity"))(groupActivity);
+  new Function("exports", "require", compiled.get("group-activity"))(groupActivity, (dependency) => {
+    if (dependency === "./api-envelope") return envelope;
+    throw new Error(`Unexpected dependency: ${dependency}`);
+  });
   const inbox = {
     __esModule: true,
     fetchRoster: async () => roster,

@@ -1006,10 +1006,10 @@ function dataStub() {
 const STUB_URL = dataStub();
 const { setHttpHandler } = await import(STUB_URL);
 
-const teamopsCode = transpile(read("../../src/lib/teamops.ts")).replace(
-  /from\s+"\.\/http"/,
-  `from "${STUB_URL}"`,
-);
+const envelopeCode = transpile(read("../../src/lib/api-envelope.ts"));
+const teamopsCode = transpile(read("../../src/lib/teamops.ts"))
+  .replace(/from\s+"\.\/http"/, `from "${STUB_URL}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`);
 
 const teamops = await load(teamopsCode);
 

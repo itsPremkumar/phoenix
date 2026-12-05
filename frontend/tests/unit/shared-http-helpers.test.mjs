@@ -155,3 +155,38 @@ test("the consolidated clients import asRecord and keep no local copy", () => {
     assert.equal(/\bfunction\s+record\s*\(/.test(source), false, `${name}.ts no longer defines record`);
   }
 });
+
+/* ── api-envelope: optNum/optStr/optBool (slice 2 — exact-duplicate locals) ── */
+
+test("the slice-2 clients import the canonical scalar readers and keep no exact local copy", () => {
+  const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+  // Each local below was verified input-class identical to the canonical
+  // strict reader (finite-check number, boolean check, string check), so the
+  // consolidation deletes it rather than re-exporting it. Divergent locals are
+  // deliberately absent from this list: bot-capabilities' and
+  // bot-working-status's `asString` map "" to null where optStr preserves it,
+  // and memory's trimmed-text readers reject whitespace-only strings.
+  const expectations = [
+    ["bot-capabilities", ["optNum"], [/\bconst\s+asNumber\b/]],
+    ["bot-detail", ["optNum", "optStr", "optBool"], [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/]],
+    ["bot-routines", ["optNum", "optStr", "optBool"], [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/]],
+    ["bot-working-status", ["optNum", "optBool"], [/\bconst\s+asBool\b/, /\bconst\s+asCount\b/]],
+    ["group-activity", ["optNum"], [/\bfunction\s+asNumber\s*\(/]],
+    ["teamops", ["optNum"], [/\bconst\s+asNumber\b/, /\bconst\s+numberOrNull\b/]],
+    ["memory", ["optNum", "optBool"], [/\bfunction\s+asBool\s*\(/, /\bfunction\s+asFiniteNumber\s*\(/, /\bfunction\s+asNullableNumber\s*\(/]],
+  ];
+  for (const [name, imports, forbidden] of expectations) {
+    const source = read(`../../src/lib/${name}.ts`);
+    const envelopeImport = source.match(/import\s*\{([^}]*)\}\s*from\s*"\.\/api-envelope"/);
+    assert.ok(envelopeImport, `${name}.ts imports api-envelope`);
+    for (const imported of imports) {
+      assert.match(envelopeImport[1], new RegExp(`\\b${imported}\\b`), `${name}.ts imports canonical ${imported}`);
+    }
+    for (const pattern of forbidden) {
+      assert.equal(pattern.test(source), false, `${name}.ts no longer defines ${pattern.source}`);
+    }
+  }
+  // The divergent empty-string readers stay local by design (see above).
+  assert.match(read("../../src/lib/bot-capabilities.ts"), /\bconst\s+asString\b/, "bot-capabilities keeps its empty-string-rejecting asString");
+  assert.match(read("../../src/lib/bot-working-status.ts"), /\bconst\s+asString\b/, "bot-working-status keeps its empty-string-rejecting asString");
+});

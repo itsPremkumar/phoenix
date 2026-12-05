@@ -25,7 +25,7 @@
  */
 
 import { apiFetch } from "./api-client";
-import { asRecord } from "./api-envelope";
+import { asRecord, optBool, optNum, optStr } from "./api-envelope";
 import { normalizeBot } from "./bots";
 import {
   fetchPauseState,
@@ -266,10 +266,6 @@ export interface BotOrgPosition {
   total_bots: number | null;
 }
 
-const asString = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const asBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
-
 /**
  * Read a list honestly: `null` when the key is absent or not an array, so
  * "the Gateway sent no list" stays distinguishable from "the list is empty".
@@ -367,16 +363,16 @@ export function normalizeInbox(raw: Record<string, unknown>): BotInbox {
   const messages = Array.isArray(raw.messages) ? (raw.messages as BotInboxMessage[]) : [];
   return {
     messages,
-    unread_count: asNumber(raw.unread_count),
+    unread_count: optNum(raw.unread_count),
   };
 }
 
 /** Map `GET /api/bots/{name}/chat` onto a typed shape (exported for tests). */
 export function normalizeChat(raw: Record<string, unknown>): BotChatHistory {
   return {
-    bot_name: asString(raw.bot_name),
-    canonical_thread_id: asString(raw.canonical_thread_id),
-    unread_count: asNumber(raw.unread_count),
+    bot_name: optStr(raw.bot_name),
+    canonical_thread_id: optStr(raw.canonical_thread_id),
+    unread_count: optNum(raw.unread_count),
     recent: asList<BotInboxMessage>(raw.recent),
   };
 }
@@ -387,9 +383,9 @@ function normalizeUnreadable(raw: unknown): BotUnreadableRow[] | null {
   return list.map((row) => {
     const obj = asRecord(row) ?? {};
     return {
-      id: asString(obj.id) ?? "",
-      name: asString(obj.name) ?? "",
-      reason: asString(obj.reason) ?? "",
+      id: optStr(obj.id) ?? "",
+      name: optStr(obj.name) ?? "",
+      reason: optStr(obj.reason) ?? "",
     };
   });
 }
@@ -398,24 +394,24 @@ function normalizeUnreadable(raw: unknown): BotUnreadableRow[] | null {
 export function normalizeProjects(raw: Record<string, unknown>): BotProjects {
   const list = asList<unknown>(raw.projects);
   return {
-    bot: asString(raw.bot) ?? "",
+    bot: optStr(raw.bot) ?? "",
     projects:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              id: asString(obj.id) ?? "",
-              name: asString(obj.name) ?? "",
-              status: asString(obj.status) ?? "",
-              role: asString(obj.role) ?? "",
-              member_status: asString(obj.member_status) ?? "",
-              updated_at: asString(obj.updated_at),
+              id: optStr(obj.id) ?? "",
+              name: optStr(obj.name) ?? "",
+              status: optStr(obj.status) ?? "",
+              role: optStr(obj.role) ?? "",
+              member_status: optStr(obj.member_status) ?? "",
+              updated_at: optStr(obj.updated_at),
             };
           }),
     unreadable: normalizeUnreadable(raw.unreadable),
-    memory_scoped: asString(raw.memory_scoped),
-    memory_note: asString(raw.memory_note),
+    memory_scoped: optStr(raw.memory_scoped),
+    memory_note: optStr(raw.memory_note),
   };
 }
 
@@ -426,29 +422,29 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
   // never blank merely because of an envelope difference.
   const list = asList<unknown>(raw.rooms) ?? asList<unknown>(raw.data);
   return {
-    bot: asString(raw.bot) ?? "",
+    bot: optStr(raw.bot) ?? "",
     rooms:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              name: asString(obj.name) ?? "",
-              room_id: asString(obj.room_id) ?? "",
-              project_id: asString(obj.project_id),
-              mode: asString(obj.mode) ?? "",
-              lifecycle: asString(obj.lifecycle) ?? "",
+              name: optStr(obj.name) ?? "",
+              room_id: optStr(obj.room_id) ?? "",
+              project_id: optStr(obj.project_id),
+              mode: optStr(obj.mode) ?? "",
+              lifecycle: optStr(obj.lifecycle) ?? "",
               origins: asList<string>(obj.origins) ?? [],
-              effective: asBool(obj.effective) ?? false,
-              direct_count: asNumber(obj.direct_count),
-              effective_count: asNumber(obj.effective_count),
-              parent_count: asNumber(obj.parent_count),
+              effective: optBool(obj.effective) ?? false,
+              direct_count: optNum(obj.direct_count),
+              effective_count: optNum(obj.effective_count),
+              parent_count: optNum(obj.parent_count),
               path: asList<string>(obj.path) ?? [],
             };
           }),
     unreadable: normalizeUnreadable(raw.unreadable),
-    rooms_checked: asNumber(raw.rooms_checked),
-    note: asString(raw.note),
+    rooms_checked: optNum(raw.rooms_checked),
+    note: optStr(raw.note),
   };
 }
 
@@ -456,32 +452,32 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
 export function normalizeCompanies(raw: Record<string, unknown>): BotCompanies {
   const list = asList<unknown>(raw.companies);
   return {
-    bot: asString(raw.bot) ?? "",
+    bot: optStr(raw.bot) ?? "",
     companies:
       list === null
         ? null
         : list.map((row) => {
             const obj = asRecord(row) ?? {};
             return {
-              company_id: asString(obj.company_id) ?? "",
-              name: asString(obj.name) ?? "",
-              archetype: asString(obj.archetype) ?? "",
-              state: asString(obj.state) ?? "",
-              created_at: asString(obj.created_at),
+              company_id: optStr(obj.company_id) ?? "",
+              name: optStr(obj.name) ?? "",
+              archetype: optStr(obj.archetype) ?? "",
+              state: optStr(obj.state) ?? "",
+              created_at: optStr(obj.created_at),
               employment: asRecord(obj.employment) ?? {},
               role: asRecord(obj.role),
               unit: asRecord(obj.unit),
             };
           }),
-    companies_checked: asNumber(raw.companies_checked),
-    note: asString(raw.note),
+    companies_checked: optNum(raw.companies_checked),
+    note: optStr(raw.note),
   };
 }
 
 /** Map `GET /api/bots/events` (exported for tests). */
 export function normalizeEvents(raw: Record<string, unknown>): BotOrgEvents {
   const list = asList<unknown>(raw.events);
-  const count = asNumber(raw.count);
+  const count = optNum(raw.count);
   return {
     events: list === null ? null : (list as BotOrgEvent[]),
     count,
@@ -495,18 +491,18 @@ export function normalizeEvents(raw: Record<string, unknown>): BotOrgEvents {
 /** Map `GET /api/bots/{name}/performance` (exported for tests). */
 export function normalizePerformance(raw: Record<string, unknown>): BotPerformance {
   return {
-    bot_name: asString(raw.bot_name),
-    display_name: asString(raw.display_name),
-    role: asString(raw.role),
-    department: asString(raw.department),
-    reputation_score: asNumber(raw.reputation_score),
-    reputation_tier: asString(raw.reputation_tier),
-    success_rate_percent: asNumber(raw.success_rate_percent),
-    basis: asString(raw.basis),
-    total_runs: asNumber(raw.total_runs),
-    completed_runs: asNumber(raw.completed_runs),
-    failed_runs: asNumber(raw.failed_runs),
-    avg_duration_seconds: asNumber(raw.avg_duration_seconds),
+    bot_name: optStr(raw.bot_name),
+    display_name: optStr(raw.display_name),
+    role: optStr(raw.role),
+    department: optStr(raw.department),
+    reputation_score: optNum(raw.reputation_score),
+    reputation_tier: optStr(raw.reputation_tier),
+    success_rate_percent: optNum(raw.success_rate_percent),
+    basis: optStr(raw.basis),
+    total_runs: optNum(raw.total_runs),
+    completed_runs: optNum(raw.completed_runs),
+    failed_runs: optNum(raw.failed_runs),
+    avg_duration_seconds: optNum(raw.avg_duration_seconds),
   };
 }
 
@@ -516,7 +512,7 @@ function findTreeEntry(rows: unknown, key: string): Record<string, unknown> | nu
   for (const row of rows) {
     const node = asRecord(row);
     if (node === null) continue;
-    if (asString(node.name)?.trim().toLowerCase() === key) return node;
+    if (optStr(node.name)?.trim().toLowerCase() === key) return node;
     const nested = findTreeEntry(node.subordinates, key);
     if (nested !== null) return nested;
   }
@@ -532,13 +528,13 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
   const graphNode =
     nodes === null
       ? null
-      : nodes.map(asRecord).find((n) => n !== null && asString(n?.id)?.trim().toLowerCase() === key) ?? null;
+      : nodes.map(asRecord).find((n) => n !== null && optStr(n?.id)?.trim().toLowerCase() === key) ?? null;
 
   // `tree` is root-first, so reaching the top-level array at all is what makes
   // the bot a root; finding it only after descending says the opposite.
   const top = asList<unknown>(raw.tree);
   const topNode =
-    top === null ? null : top.map(asRecord).find((n) => n !== null && asString(n?.name)?.trim().toLowerCase() === key) ?? null;
+    top === null ? null : top.map(asRecord).find((n) => n !== null && optStr(n?.name)?.trim().toLowerCase() === key) ?? null;
   const treeEntry = topNode ?? findTreeEntry(raw.tree, key);
 
   const subs = treeEntry === null ? null : asList<unknown>(treeEntry.subordinates);
@@ -546,7 +542,7 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
     subs === null
       ? null
       : subs
-          .map((row) => asString(asRecord(row)?.name))
+          .map((row) => optStr(asRecord(row)?.name))
           .filter((n): n is string => n !== null);
 
   return {
@@ -554,17 +550,17 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
       graphNode === null
         ? null
         : {
-            id: asString(graphNode.id) ?? "",
-            label: asString(graphNode.label) ?? "",
-            role: asString(graphNode.role) ?? "",
-            department: asString(graphNode.department) ?? "",
-            status: asString(graphNode.status) ?? "",
+            id: optStr(graphNode.id) ?? "",
+            label: optStr(graphNode.label) ?? "",
+            role: optStr(graphNode.role) ?? "",
+            department: optStr(graphNode.department) ?? "",
+            status: optStr(graphNode.status) ?? "",
           },
     // A bot the chart omits entirely is neither a root nor a subordinate; both
     // readings would be guesses about a chart that never mentioned it.
     is_root: treeEntry === null ? null : topNode !== null,
     direct_reports: directReports,
-    total_bots: asNumber(raw.total_bots),
+    total_bots: optNum(raw.total_bots),
   };
 }
 

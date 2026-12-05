@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { optNum } from "./api-envelope";
 
 /* ---------- Group rooms ---------- */
 
@@ -66,13 +67,12 @@ export interface GroupRoster {
  */
 export function normalizeGroupRoster(raw: Record<string, unknown>): GroupRoster {
   const asList = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
-  const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     room: typeof raw.room === "string" ? raw.room : null,
     effective: asList(raw.effective),
     direct: asList(raw.direct),
-    directCount: asNumber(raw.direct_count),
-    effectiveCount: asNumber(raw.effective_count),
+    directCount: optNum(raw.direct_count),
+    effectiveCount: optNum(raw.effective_count),
   };
 }
 
@@ -148,8 +148,6 @@ export interface WorkerFleet {
 export async function listWorkers(limit = 500): Promise<WorkerFleet> {
   const raw = await get<Record<string, unknown>>(`/workers?limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`);
   const data = Array.isArray(raw.data) ? raw.data : [];
-  const numberOrNull = (value: unknown): number | null =>
-    typeof value === "number" && Number.isFinite(value) ? value : null;
   const summary = raw.summary && typeof raw.summary === "object"
     ? raw.summary as Record<string, unknown>
     : {};
@@ -164,20 +162,20 @@ export async function listWorkers(limit = 500): Promise<WorkerFleet> {
         state: typeof row.state === "string" ? row.state : "state not reported",
         liveness,
         lastHeartbeatAt: typeof row.last_heartbeat_at === "string" ? row.last_heartbeat_at : null,
-        secondsSinceHeartbeat: numberOrNull(row.seconds_since_heartbeat),
+        secondsSinceHeartbeat: optNum(row.seconds_since_heartbeat),
         dispatchable: row.dispatchable === true,
         pausedReason: typeof row.paused_reason === "string" ? row.paused_reason : null,
       };
     }),
     summary: {
-      reported: numberOrNull(summary.reported),
-      onlineHeartbeat: numberOrNull(summary.online_heartbeat),
-      staleHeartbeat: numberOrNull(summary.stale_heartbeat),
-      livenessUnknown: numberOrNull(summary.liveness_unknown),
-      limit: numberOrNull(summary.limit),
+      reported: optNum(summary.reported),
+      onlineHeartbeat: optNum(summary.online_heartbeat),
+      staleHeartbeat: optNum(summary.stale_heartbeat),
+      livenessUnknown: optNum(summary.liveness_unknown),
+      limit: optNum(summary.limit),
       truncated: typeof summary.truncated === "boolean" ? summary.truncated : null,
     },
-    staleAfterSeconds: numberOrNull(raw.stale_after_seconds),
+    staleAfterSeconds: optNum(raw.stale_after_seconds),
   };
 }
 

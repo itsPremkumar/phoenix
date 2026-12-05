@@ -42,8 +42,10 @@ const botsCode = (await read("../../src/lib/bots.ts")).replace(
   /from\s+"\.\/api-client"/,
   `from "${dataUrl(apiClientStub)}"`,
 );
+const envelopeCode = await read("../../src/lib/api-envelope.ts");
 const workingCode = (await read("../../src/lib/bot-working-status.ts"))
   .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`)
   .replace(/from\s+"\.\/time"/, `from "${dataUrl(timeCode)}"`);
 // The filters module imports the status module by specifier, so the stub for
 // `./bot-working-status` has to be the compiled real one.

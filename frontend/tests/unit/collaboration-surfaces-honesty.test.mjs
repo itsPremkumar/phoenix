@@ -82,6 +82,8 @@ const agentsStubUrl = toUrl(`
 const sseChannelStubUrl = toUrl(`
   export function subscribeSseChannel() { return () => {}; }
 `);
+// The real canonical envelope module, for the clients that read scalars through it.
+const canonicalEnvelopeUrl = toUrl(transpile(read("../../src/lib/api-envelope.ts")));
 
 const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
@@ -99,7 +101,7 @@ const compileTs = (name, deps = {}) => {
 const kanbanUrl = toUrl(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
 const kanban = await load(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
 const board = await load(compileTs("kanban-board", { kanban: kanbanUrl }));
-const teamops = await load(compileTs("teamops", { http: httpStubUrl }));
+const teamops = await load(compileTs("teamops", { http: httpStubUrl, "api-envelope": canonicalEnvelopeUrl }));
 const subagents = await load(compileTs("subagents", { http: httpStubUrl }));
 // The real classifier, not a stub: the sections below branch on what it
 // returns, so a stub would test the stub. Only its `./http` dependency is
@@ -776,7 +778,7 @@ const swarmStructureViewUrl = toUrl(
   // Wave 7.2: objectOr/measuredCount now come from ./api-envelope.
   rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))),
 );
-const teamopsUrl = toUrl(compileTs("teamops", { http: httpStubUrl }));
+const teamopsUrl = toUrl(compileTs("teamops", { http: httpStubUrl, "api-envelope": canonicalEnvelopeUrl }));
 // The run-scoped task projection client (3.5), whose only import is ./http.
 const runTasksUrl = toUrl(compileTs("tasks", { http: httpStubUrl }));
 // The mention composer (2.6) and its two lib deps, as data URLs.

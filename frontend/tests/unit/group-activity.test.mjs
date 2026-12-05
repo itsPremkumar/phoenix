@@ -9,7 +9,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
+import { moduleUrl } from "../support/test-modules.mjs";
+
+// `group-activity` now imports the canonical scalar reader from
+// `./api-envelope`; supply the real module through the shared loader (the
+// direct `.ts` import cannot resolve the extensionless specifier).
+const {
   ACTIVITY_STATES,
   activityHeadline,
   activityTone,
@@ -22,7 +27,9 @@ import {
   toRoomActivity,
   toWorkClaim,
   urgencyRank,
-} from "../../src/lib/group-activity.ts";
+} = await import(
+  moduleUrl("group-activity", { stubs: { "./api-envelope": moduleUrl("api-envelope") } })
+);
 
 function agent(overrides = {}) {
   return toAgentActivity({

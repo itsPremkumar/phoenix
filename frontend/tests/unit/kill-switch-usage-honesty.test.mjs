@@ -65,8 +65,14 @@ export function pick(obj, keys, fallback) {
 const http = makeHttp();
 const httpModule = await import(http.url);
 
+const envelopeUrl = toDataUrl(transpile(read("../../src/lib/api-envelope.ts")));
+
 async function load(file) {
-  const url = toDataUrl(transpile(read(file)).replace(/from\s+"\.\/http"/, `from "${http.url}"`));
+  const url = toDataUrl(
+    transpile(read(file))
+      .replace(/from\s+"\.\/http"/, `from "${http.url}"`)
+      .replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`),
+  );
   return import(url);
 }
 
@@ -200,7 +206,7 @@ export function asList() { return []; }
 export function pick(o, k, f) { return f; }
 `;
   const url = toDataUrl(stub);
-  const teamops = await import(toDataUrl(transpile(read("../../src/lib/teamops.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`)));
+  const teamops = await import(toDataUrl(transpile(read("../../src/lib/teamops.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`).replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`)));
   await assert.rejects(() => teamops.groupMessages("no-such-room"), /404/);
   // Same stub against the channels client, so a swapped import cannot make this
   // assertion pass vacuously.

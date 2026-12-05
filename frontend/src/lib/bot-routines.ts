@@ -1,5 +1,5 @@
 import { get, send } from "./http";
-import { asRecord } from "./api-envelope";
+import { asRecord, optBool, optNum, optStr } from "./api-envelope";
 
 /**
  * Bot routines: `GET`/`POST /api/bots/{name}/routines` and
@@ -91,22 +91,18 @@ export interface BotRoutineDeleted {
   task_deletion: string | null;
 }
 
-const asString = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const asBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
-
 /** Map the joined task record (exported for tests). `null` when not a record. */
 export function normalizeRoutineTask(raw: unknown): BotRoutineTask | null {
   const row = asRecord(raw);
   if (row === null) return null;
   return {
-    id: asString(row.id),
-    status: asString(row.status),
-    next_run_at: asString(row.next_run_at),
-    last_run_at: asString(row.last_run_at),
-    last_run_id: asString(row.last_run_id),
-    last_error: asString(row.last_error),
-    run_count: asNumber(row.run_count),
+    id: optStr(row.id),
+    status: optStr(row.status),
+    next_run_at: optStr(row.next_run_at),
+    last_run_at: optStr(row.last_run_at),
+    last_run_id: optStr(row.last_run_id),
+    last_error: optStr(row.last_error),
+    run_count: optNum(row.run_count),
   };
 }
 
@@ -117,28 +113,28 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
   // Rust routine_json emits {id,name,steps,trigger,state,runs,...} — the flat
   // row. Older shapes carried schedule/action/enabled directly. Accept both.
   const steps = row.steps;
-  const action = asString(row.action) ?? (Array.isArray(steps) ? asString(steps[0]) : undefined);
+  const action = optStr(row.action) ?? (Array.isArray(steps) ? optStr(steps[0]) : undefined);
   const trigger = asRecord(row.trigger) ?? {};
   const spec = asRecord(trigger.spec) ?? asRecord(row.schedule_spec);
   const scheduleType =
-    asString(row.schedule_type) ??
-    (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : asString(trigger.kind));
+    optStr(row.schedule_type) ??
+    (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : optStr(trigger.kind));
   return {
     // A nameless row is kept rather than dropped so a malformed entry cannot
     // silently shrink the list; the page renders the blank verbatim.
-    name: asString(row.name) ?? "",
+    name: optStr(row.name) ?? "",
     // `schedule` is the stored human label only; derivation from the spec is
     // routineScheduleLine's job. Deriving here broke its cron: fallback.
-    schedule: asString(row.schedule),
+    schedule: optStr(row.schedule),
     action: action ?? null,
-    enabled: row.enabled !== undefined ? asBool(row.enabled) : asString(row.state) === "active",
-    task_id: asString(row.task_id),
-    owner_user_id: asString(row.owner_user_id),
+    enabled: row.enabled !== undefined ? optBool(row.enabled) : optStr(row.state) === "active",
+    task_id: optStr(row.task_id),
+    owner_user_id: optStr(row.owner_user_id),
     schedule_type: scheduleType,
     schedule_spec: spec,
-    timezone: asString(row.timezone) ?? asString(trigger.timezone) ?? null,
+    timezone: optStr(row.timezone) ?? optStr(trigger.timezone) ?? null,
     task: normalizeRoutineTask(row.task),
-    task_error: asString(row.task_error),
+    task_error: optStr(row.task_error),
   };
 }
 
@@ -147,7 +143,7 @@ export function normalizeBotRoutines(raw: unknown): BotRoutines {
   const row = asRecord(raw);
   const list = row !== null && Array.isArray(row.routines) ? row.routines : null;
   return {
-    bot: row === null ? null : asString(row.bot_name),
+    bot: row === null ? null : optStr(row.bot_name),
     routines:
       list === null
         ? null
@@ -189,9 +185,9 @@ export async function deleteBotRoutine(name: string, routine: string): Promise<B
   const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routine)}`, "DELETE");
   const row = asRecord(raw);
   return {
-    routine: row === null ? null : asString(row.routine),
-    removed: row === null ? null : asBool(row.removed),
-    task_deletion: row === null ? null : asString(row.task_deletion),
+    routine: row === null ? null : optStr(row.routine),
+    removed: row === null ? null : optBool(row.removed),
+    task_deletion: row === null ? null : optStr(row.task_deletion),
   };
 }
 

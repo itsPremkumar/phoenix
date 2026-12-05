@@ -115,7 +115,13 @@ commCode = commCode.replace(/from\s+"\.\/inbox"/, `from "${inboxUrl}"`);
 // `group-activity` is a pure derivation module with no transport, so the real
 // implementation is inlined as-is. Stubbing it would make the envelope
 // mapping under test vacuous, which is the opposite of what this harness is for.
-const groupActivityUrl = toDataUrl(transpile(read("../../src/lib/group-activity.ts")));
+const envelopeUrl = toDataUrl(transpile(read("../../src/lib/api-envelope.ts")));
+const groupActivityUrl = toDataUrl(
+  transpile(read("../../src/lib/group-activity.ts")).replace(
+    /from\s+"\.\/api-envelope"/,
+    `from "${envelopeUrl}"`,
+  ),
+);
 commCode = commCode.replace(/from\s+"\.\/group-activity"/, `from "${groupActivityUrl}"`);
 const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`);
 commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
@@ -125,6 +131,7 @@ const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toData
 
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));
 teamopsCode = teamopsCode.replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`);
+teamopsCode = teamopsCode.replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`);
 const { orgEvents } = await import(toDataUrl(teamopsCode));
 
 const { fetchRoster } = await import(inboxUrl);

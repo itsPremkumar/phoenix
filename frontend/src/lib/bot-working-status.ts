@@ -35,6 +35,7 @@
  */
 
 import { apiFetch } from "./api-client";
+import { optBool, optNum } from "./api-envelope";
 import type { BotProfile } from "@/types/bots";
 import { isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./time";
 
@@ -96,10 +97,6 @@ export type ReadResult<T> =
 
 const asString = (v: unknown): string | null =>
   typeof v === "string" && v.length > 0 ? v : null;
-const asBool = (v: unknown): boolean | null =>
-  typeof v === "boolean" ? v : null;
-const asCount = (v: unknown): number | null =>
-  typeof v === "number" && Number.isFinite(v) ? v : null;
 
 /* -------------------------------------------------------------------------- */
 /* Reader                                                                     */
@@ -113,12 +110,12 @@ export function normalizeHealthRow(raw: unknown): BotHealthRow | null {
     bot_name: asString(r.bot_name),
     status: asString(r.status),
     liveness: asString(r.liveness),
-    is_responsive: asBool(r.is_responsive),
+    is_responsive: optBool(r.is_responsive),
     active_task_id: asString(r.active_task_id),
     last_heartbeat: asString(r.last_heartbeat),
-    seconds_since_heartbeat: asCount(r.seconds_since_heartbeat),
-    heartbeat_parse_error: asBool(r.heartbeat_parse_error),
-    lease_expired: asBool(r.lease_expired),
+    seconds_since_heartbeat: optNum(r.seconds_since_heartbeat),
+    heartbeat_parse_error: optBool(r.heartbeat_parse_error),
+    lease_expired: optBool(r.lease_expired),
   };
 }
 
@@ -142,16 +139,16 @@ export function normalizeHealthOverview(
   return {
     timestamp: asString(raw.timestamp),
     summary: {
-      total: asCount(summaryRaw.total),
-      healthy: asCount(summaryRaw.healthy),
-      stale: asCount(summaryRaw.stale),
-      stalled: asCount(summaryRaw.stalled),
-      dead: asCount(summaryRaw.dead),
-      sleeping: asCount(summaryRaw.sleeping),
-      suspended: asCount(summaryRaw.suspended),
-      archived: asCount(summaryRaw.archived),
+      total: optNum(summaryRaw.total),
+      healthy: optNum(summaryRaw.healthy),
+      stale: optNum(summaryRaw.stale),
+      stalled: optNum(summaryRaw.stalled),
+      dead: optNum(summaryRaw.dead),
+      sleeping: optNum(summaryRaw.sleeping),
+      suspended: optNum(summaryRaw.suspended),
+      archived: optNum(summaryRaw.archived),
     },
-    fleet_health_score: asCount(raw.fleet_health_score),
+    fleet_health_score: optNum(raw.fleet_health_score),
     bots: rows,
     stalled_workers: Array.isArray(raw.stalled_workers)
       ? raw.stalled_workers
@@ -276,7 +273,7 @@ function normalizeWorkRun(raw: unknown): BotWorkRun | null {
     status: asString(r.status) ?? "status not reported",
     model_name: asString(r.model_name),
     started_at: asString(r.started_at),
-    elapsed_seconds: asCount(r.elapsed_seconds),
+    elapsed_seconds: optNum(r.elapsed_seconds),
   };
 }
 
@@ -305,7 +302,7 @@ export function normalizeWorkReport(raw: Record<string, unknown>): BotWorkReport
   }
   const countsRaw = (raw.counts ?? {}) as Record<string, unknown>;
   const counts = {} as BotWorkCounts;
-  for (const key of WORK_COUNT_KEYS) counts[key] = asCount(countsRaw[key]);
+  for (const key of WORK_COUNT_KEYS) counts[key] = optNum(countsRaw[key]);
   return {
     reported: raw.reported !== false,
     reason: asString(raw.reason),
@@ -391,9 +388,9 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
       ok: true,
       value: {
         active:
-          asBool(raw.global_kill_switch_active) ??
-          asBool(raw.active) ??
-          asBool(dataObj.active),
+          optBool(raw.global_kill_switch_active) ??
+          optBool(raw.active) ??
+          optBool(dataObj.active),
         reason: asString(raw.reason) ?? asString(dataObj.reason),
         paused,
       },

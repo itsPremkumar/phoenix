@@ -59,8 +59,10 @@ export async function apiFetch(path) {
 `;
 
 const timeCode = transpile(read("../../src/lib/time.ts"));
+const envelopeCode = transpile(read("../../src/lib/api-envelope.ts"));
 const statusCode = transpile(read("../../src/lib/bot-working-status.ts"))
   .replace(/from\s+"\.\/api-client"/, `from "${dataUrl(apiClientStub)}"`)
+  .replace(/from\s+"\.\/api-envelope"/, `from "${dataUrl(envelopeCode)}"`)
   .replace(/from\s+"\.\/time"/, `from "${dataUrl(timeCode)}"`);
 
 const status = await load(statusCode);

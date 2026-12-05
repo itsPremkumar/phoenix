@@ -25,6 +25,8 @@
  *   this build happens to know.
  */
 
+import { optNum } from "./api-envelope";
+
 export type ActivityState =
   | "working"
   | "idle"
@@ -151,10 +153,6 @@ function asTime(value: unknown): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function asNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 function asStringOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -227,7 +225,7 @@ export function toActivityEvidence(raw: unknown): ActivityEvidence | null {
     detail: asStringOrNull(r.detail),
     run: toRunFact(r.run),
     last_heartbeat_at: asTime(r.last_heartbeat_at),
-    seconds_since_heartbeat: asNumber(r.seconds_since_heartbeat),
+    seconds_since_heartbeat: optNum(r.seconds_since_heartbeat),
   };
 }
 
@@ -299,17 +297,17 @@ export function toRoomActivity(raw: unknown): RoomActivity {
   return {
     room: String(asStringOrNull(r.room) ?? ""),
     agents: Array.isArray(r.agents) ? r.agents.map(toAgentActivity) : [],
-    count: asNumber(r.count),
+    count: optNum(r.count),
     by_activity: toCounts(r.by_activity),
     by_tone: toCounts(r.by_tone),
     claims: Array.isArray(r.claims) ? r.claims.map(toWorkClaim) : [],
-    live_claim_count: asNumber(r.live_claim_count),
+    live_claim_count: optNum(r.live_claim_count),
     conflicts: Array.isArray(r.conflicts) ? r.conflicts.map(toSoftConflict) : [],
     orphaned: Array.isArray(r.orphaned) ? r.orphaned.map(toWorkClaim) : [],
     members: asStringArray(r.members),
-    direct_count: asNumber(r.direct_count),
+    direct_count: optNum(r.direct_count),
     effective_members: asStringArray(r.effective_members),
-    effective_count: asNumber(r.effective_count),
+    effective_count: optNum(r.effective_count),
   };
 }
 
