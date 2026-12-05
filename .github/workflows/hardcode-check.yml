@@ -93,8 +93,7 @@ jobs:
         # No -ReportOnly / no continue-on-error: any command failing fails this job.
         run: |
           node scripts/check-model-config.mjs
-          node scripts/generate-model-config.mjs --check
-          node scripts/generate-model-rules.mjs --check
+          node scripts/model-config.mjs check
           node --test tests/qa-gates/model-config.test.mjs
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
