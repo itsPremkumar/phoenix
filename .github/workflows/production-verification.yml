@@ -74,7 +74,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check endpoint drift (no hardcoded topology ports)
         shell: pwsh
-        run: ./scripts/check-endpoint-drift.ps1
+        run: ./powershell/qa/gates/check-endpoint-drift.ps1
 
       - name: Validate Cargo workspace metadata
         run: cargo metadata --locked --format-version 1 --no-deps
@@ -87,13 +87,13 @@ jobs:
         # check (no build), and it writes config/qa/plugin-reachability.json.
         # No -ReportOnly and no continue-on-error: a dead plugin fails the job.
         shell: pwsh
-        run: ./scripts/qa-plugin-reachability.ps1
+        run: ./powershell/qa/gates/qa-plugin-reachability.ps1
 
       - name: Check parity mirror drift (blocking)
         # The checker no longer lets -ReportOnly swallow unresolved re-exports
         # or empty stub modules; no waiver is passed here.
         shell: pwsh
-        run: ./scripts/check-parity-drift.ps1
+        run: ./powershell/qa/gates/check-parity-drift.ps1
 
       - name: DELETE GATE check - no deletion without a signed packet (blocking)
         # W0 governance: a registered deletion candidate with an UNCOVERED
@@ -101,7 +101,7 @@ jobs:
         # failed smoke or un-migrated format/route delta fails this job.
         # No -ReportOnly and no continue-on-error.
         shell: pwsh
-        run: ./scripts/qa-delete-gate.ps1 --check-all
+        run: ./powershell/qa/gates/qa-delete-gate.ps1 --check-all
 
       - name: QA gate negative controls (blocking)
         # W2 governance: a gate that cannot fail is not a gate. The self-test
@@ -182,16 +182,16 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ github.event_name }}' -eq 'pull_request') {
-            ./scripts/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.pull_request.base.sha }}'
+            ./powershell/qa/gates/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.pull_request.base.sha }}'
           } elseif ('${{ github.event.before }}' -ne '' -and '${{ github.event.before }}' -ne '0000000000000000000000000000000000000000') {
-            ./scripts/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.before }}'
+            ./powershell/qa/gates/check-rust-format.ps1 -Changed -ChangedFrom '${{ github.event.before }}'
           } else {
-            ./scripts/check-rust-format.ps1 -Changed
+            ./powershell/qa/gates/check-rust-format.ps1 -Changed
           }
       - name: Report legacy workspace formatting drift without changing files
         shell: pwsh
         run: |
-          ./scripts/check-rust-format.ps1 -All *> $env:TEMP\phoenix-rustfmt.log
+          ./powershell/qa/gates/check-rust-format.ps1 -All *> $env:TEMP\phoenix-rustfmt.log
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Workspace formatting needs follow-up; see the full diff below."
             Get-Content $env:TEMP\phoenix-rustfmt.log

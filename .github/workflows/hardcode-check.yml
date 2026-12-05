@@ -53,14 +53,14 @@ jobs:
         # re-entering tracked source. Endpoint drift inside this script is only
         # informational; this step fails the job on hard findings.
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/verify-hardcodes.ps1
+        run: powershell -ExecutionPolicy Bypass -File powershell/qa/gates/verify-hardcodes.ps1
 
       - name: Endpoint / config drift check (blocking)
         # HC-18: planted topology, owner, model-id, version and repo literals
         # must fail the job. The checker's allow-list contains only reviewed
         # source-of-truth and fixture files.
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1
+        run: powershell -ExecutionPolicy Bypass -File powershell/qa/gates/check-endpoint-drift.ps1
 
       - name: Plugin format and status doc consistency (blocking)
         # W0 governance: a plugin ID, route, tool, service key or health endpoint
@@ -68,7 +68,7 @@ jobs:
         # docs/STATUS.md must be the generated document. No -ReportOnly and no
         # continue-on-error.
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/qa-plugin-format.ps1
+        run: powershell -ExecutionPolicy Bypass -File powershell/qa/gates/qa-plugin-format.ps1
 
       - uses: actions/setup-node@v4
         with:
