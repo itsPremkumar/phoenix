@@ -9,9 +9,133 @@ const urls = new Map();
 // harness in `tests/unit` does — so the URL resolves from nested data URLs.
 const lucideReactUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
 
-export function moduleUrl(name) {
-  if (urls.has(name)) return urls.get(name);
+const transpile = (source) => ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText;
+
+const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+
+/**
+ * Wrap stub source text as a `data:` module URL, using the same transpile and
+ * base64 encoding `moduleUrl` applies to real lib modules. Deterministic:
+ * the same source always yields the same URL, hence the same module instance.
+ */
+export function stubUrl(source) {
+  return toDataUrl(transpile(source));
+}
+
+/** A stub value is either a ready `data:` URL or stub source text to wrap. */
+function resolveStub(value) {
+  if (typeof value !== "string") {
+    throw new TypeError(`moduleUrl stub values must be strings, got ${typeof value}`);
+  }
+  return value.startsWith("data:") ? value : stubUrl(value);
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Shared controllable `./http` stub for the client tests.
+ *
+ * The loaders this serves (workflows, goals, network, tasks, teamops, ...)
+ * all carried the same hand-copied stub: a handler the test installs with
+ * `setHttpHandler(fn)`, `get`/`send` delegating to it as
+ * `handler(path, method, payload, timeoutMs)`, and faithful `pick`/`asList`
+ * envelope helpers. This stub exports that whole surface — plus the
+ * `setHandler` spelling the arena/subagent loaders use, `errMsg`, `ApiError`,
+ * `DEFAULT_TIMEOUT_MS` and `GATEWAY_BASE` for the modules that import them —
+ * so one instance serves every client whose `./http` imports are among them.
+ * ESM named-import strictness means a name the stub lacks fails the import,
+ * so the superset is deliberate; `extraExports` (extra stub source text,
+ * appended verbatim) covers a module needing a name outside the core surface.
+ *
+ * The handler default throws: a call made before the test installs a handler
+ * is a test bug and must say so, not silently resolve to a fabricated value.
+ * `errMsg` is the simplified stub version the client loaders carried (the
+ * real `http.ts` paraphrases 401/403/404 `ApiError`s); clients that assert
+ * those sentences load the real `http` module instead.
+ *
+ * Usage mirrors the loaders it serves — the test imports the same URL the
+ * module under test was rewired to, so both share one handler:
+ *
+ *   const httpUrl = controllableHttpStubUrl();
+ *   const client = await import(moduleUrl("workflows", { stubs: { "./http": httpUrl } }));
+ *   const { setHttpHandler } = await import(httpUrl);
+ */
+export function controllableHttpStubUrl(extraExports = "") {
+  const source = `
+let handler = (path, method, payload) => { throw new Error("no stub response configured"); };
+export function setHttpHandler(fn) { handler = fn; }
+export function setHandler(fn) { handler = fn; }
+export async function get(path, timeoutMs) { return handler(path, "GET", undefined, timeoutMs); }
+export async function send(path, method, payload, timeoutMs) { return handler(path, method, payload, timeoutMs); }
+export function pick(obj, keys, fallback) {
+  if (obj && typeof obj === "object") {
+    for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null) return obj[k]; }
+  }
+  return fallback;
+}
+export function asList(body, keys) {
+  if (Array.isArray(body)) return body;
+  for (const k of keys) {
+    if (body && typeof body === "object" && Array.isArray(body[k])) return body[k];
+  }
+  return [];
+}
+export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
+export class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+export const DEFAULT_TIMEOUT_MS = 60000;
+export const GATEWAY_BASE = "/api";
+${extraExports}
+`;
+  return stubUrl(source);
+}
+
+/** Short alias for `controllableHttpStubUrl` — the same shared stub instance. */
+export function controllableStub(extraExports = "") {
+  return controllableHttpStubUrl(extraExports);
+}
+
+/**
+ * Transpiled `data:` URL for a `src/lib` module.
+ *
+ * `options.stubs` maps an import specifier exactly as written in the module
+ * (usually `"./http"`) to a replacement: a `data:` URL used verbatim, or stub
+ * source text, which is wrapped with `stubUrl`. Stubs are applied to the
+ * named module's own imports before the built-in rewrites below, so a stub
+ * wins over the real dependency; they are not propagated into dependencies
+ * the loader resolves itself. The cache key includes the resolved stubs, so
+ * a stubbed load never poisons the plain one-argument load (or vice versa),
+ * and a stub specifier the module never imports throws instead of silently
+ * falling through to the real module.
+ */
+export function moduleUrl(name, options = {}) {
+  const stubs = options?.stubs ?? {};
+  if (typeof stubs !== "object" || stubs === null || Array.isArray(stubs)) {
+    throw new TypeError("moduleUrl options.stubs must be an object mapping specifiers to stub URLs or stub source");
+  }
+  const stubEntries = Object.entries(stubs).map(([specifier, value]) => [specifier, resolveStub(value)]);
+  const cacheKey = stubEntries.length ? `${name}\0${JSON.stringify(stubEntries)}` : name;
+  if (urls.has(cacheKey)) return urls.get(cacheKey);
   let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
+  const unmatched = [];
+  for (const [specifier, url] of stubEntries) {
+    let matched = false;
+    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
+    source = source.replace(pattern, () => {
+      matched = true;
+      return `from "${url}"`;
+    });
+    if (!matched) unmatched.push(specifier);
+  }
+  if (unmatched.length > 0) {
+    throw new Error(
+      `moduleUrl("${name}"): stub for ${JSON.stringify(unmatched[0])} never matched an import in src/lib/${name}.ts — `
+      + "stubs are keyed by the specifier exactly as written in the module",
+    );
+  }
   // Pure modules with no imports are loaded directly; modules whose relative
   // imports must resolve to the transpiled form get rewritten. A type-only
   // `import type` erases during transpile, so `@/types/chat` needs no entry
@@ -23,9 +147,8 @@ export function moduleUrl(name) {
   if (name === "ui-catalog") {
     source = source.replace(/from "lucide-react"/g, () => `from "${lucideReactUrl}"`);
   }
-  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-  const url = `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`;
-  urls.set(name, url);
+  const url = toDataUrl(transpile(source));
+  urls.set(cacheKey, url);
   return url;
 }
 
