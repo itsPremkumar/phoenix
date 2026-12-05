@@ -201,6 +201,42 @@ impl CronSchedule {
         self.timezone
     }
 
+    /// Sorted minute values this schedule fires on.
+    pub fn minutes(&self) -> Vec<u32> {
+        self.minute.values().collect()
+    }
+
+    /// Sorted hour values this schedule fires on.
+    pub fn hours(&self) -> Vec<u32> {
+        self.hour.values().collect()
+    }
+
+    /// Sorted day-of-month values this schedule fires on.
+    pub fn days_of_month(&self) -> Vec<u32> {
+        self.day_of_month.values().collect()
+    }
+
+    /// Sorted month values this schedule fires on.
+    pub fn months(&self) -> Vec<u32> {
+        self.month.values().collect()
+    }
+
+    /// Sorted day-of-week values in canonical numbering (1 = Sunday …
+    /// 7 = Saturday), matching the parser's input numbering.
+    pub fn days_of_week(&self) -> Vec<u32> {
+        self.day_of_week.values().map(|value| value + 1).collect()
+    }
+
+    /// Whether the day-of-month field restricts firing (`*` is unrestricted).
+    pub fn day_of_month_restricted(&self) -> bool {
+        self.day_of_month.restricted
+    }
+
+    /// Whether the day-of-week field restricts firing (`*` is unrestricted).
+    pub fn day_of_week_restricted(&self) -> bool {
+        self.day_of_week.restricted
+    }
+
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         let local = after.with_timezone(&self.timezone);
         let after_naive = local.naive_local();
@@ -536,7 +572,10 @@ mod tests {
         let schedule = sched("30 1 * * *", "America/New_York");
         let after = at("2026-11-01T06:00:00Z");
         let next = schedule.next_after(after).expect("a fire time");
-        assert!(next > after, "next run must be strictly after the reference");
+        assert!(
+            next > after,
+            "next run must be strictly after the reference"
+        );
         assert_eq!(next, at("2026-11-01T06:30:00Z"));
     }
 
@@ -823,5 +862,129 @@ mod tests {
             Err(CronError::WrongFieldCount { found: 6 })
         ));
         assert!(CronSchedule::parse("0 0 L * *", "UTC").is_err());
+    }
+
+    /// R3.1 golden characterization: exact next-fire instants for the
+    /// canonical engine across the time zones and calendar edges the
+    /// consolidation must not change. Values are UTC instants; the local
+    /// wall-clock reading is noted per case (existing targeted tests above
+    /// pin the same instants for DST and leap day; this table is the single
+    /// regression surface later parser delegations compare against).
+    #[test]
+    fn golden_next_fire_cases_across_timezones_and_calendar_edges() {
+        // (expression, timezone, strictly-after anchor, expected next fire)
+        let cases: &[(&str, &str, &str, Option<&str>)] = &[
+            // UTC: plain daily.
+            (
+                "0 9 * * *",
+                "UTC",
+                "2026-01-01T10:00:00Z",
+                Some("2026-01-02T09:00:00Z"),
+            ),
+            // UTC: exactly on a fire instant advances to the next day.
+            (
+                "0 9 * * *",
+                "UTC",
+                "2026-01-01T09:00:00Z",
+                Some("2026-01-02T09:00:00Z"),
+            ),
+            // UTC: step cadence across an hour boundary.
+            (
+                "*/15 * * * *",
+                "UTC",
+                "2026-01-01T00:45:00Z",
+                Some("2026-01-01T01:00:00Z"),
+            ),
+            // Asia/Kolkata is a fixed UTC+05:30 (no DST): 09:00 local = 03:30Z.
+            (
+                "0 9 * * *",
+                "Asia/Kolkata",
+                "2026-01-01T00:00:00Z",
+                Some("2026-01-01T03:30:00Z"),
+            ),
+            // Asia/Kolkata: 03:30 local = 22:00Z on the previous UTC day.
+            (
+                "30 3 * * *",
+                "Asia/Kolkata",
+                "2026-01-01T00:00:00Z",
+                Some("2026-01-01T22:00:00Z"),
+            ),
+            // Asia/Kolkata: exactly on the local fire instant advances a day.
+            (
+                "0 9 * * *",
+                "Asia/Kolkata",
+                "2026-01-01T03:30:00Z",
+                Some("2026-01-02T03:30:00Z"),
+            ),
+            // America/New_York spring-forward: 09:00 local stays 09:00 across
+            // the transition (EST 14:00Z before, EDT 13:00Z after).
+            (
+                "0 9 * * *",
+                "America/New_York",
+                "2026-03-07T12:00:00Z",
+                Some("2026-03-07T14:00:00Z"),
+            ),
+            (
+                "0 9 * * *",
+                "America/New_York",
+                "2026-03-09T12:00:00Z",
+                Some("2026-03-09T13:00:00Z"),
+            ),
+            // America/New_York spring gap: 02:30 does not exist on 2026-03-08,
+            // so that day is skipped entirely.
+            (
+                "30 2 * * *",
+                "America/New_York",
+                "2026-03-07T12:00:00Z",
+                Some("2026-03-09T06:30:00Z"),
+            ),
+            // America/New_York fall-back: 01:30 occurs twice on 2026-11-01;
+            // fires once at the earlier (EDT) occurrence.
+            (
+                "30 1 * * *",
+                "America/New_York",
+                "2026-11-01T00:00:00Z",
+                Some("2026-11-01T05:30:00Z"),
+            ),
+            // Leap day: 2026/2027 have no Feb 29; next fire is 2028-02-29.
+            (
+                "0 0 29 2 *",
+                "UTC",
+                "2026-03-01T00:00:00Z",
+                Some("2028-02-29T00:00:00Z"),
+            ),
+            // Day-of-week 7 is Saturday and 1 is Sunday (0 is rejected; see
+            // day_of_week_zero_is_rejected_rather_than_aliased).
+            (
+                "0 3 * * 7",
+                "UTC",
+                "2026-10-01T00:00:00Z",
+                Some("2026-10-03T03:00:00Z"),
+            ),
+            (
+                "0 3 * * 1",
+                "UTC",
+                "2026-10-01T00:00:00Z",
+                Some("2026-10-04T03:00:00Z"),
+            ),
+            // Unsatisfiable expression never fires inside the lookahead.
+            ("0 0 30 2 *", "UTC", "2026-01-01T00:00:00Z", None),
+        ];
+        for (expression, timezone, anchor, expected) in cases {
+            let schedule = sched(expression, timezone);
+            let actual = schedule.next_after(at(anchor));
+            let expected_instant = expected.map(at);
+            assert_eq!(
+                actual, expected_instant,
+                "next-fire mismatch for {expression:?} in {timezone} after {anchor}"
+            );
+            // Every golden fire instant must also satisfy `matches`.
+            if let Some(instant) = actual {
+                assert!(
+                    schedule.matches(instant),
+                    "matches() disagrees with next_after for {expression:?} in {timezone} at {instant}"
+                );
+            }
+        }
     }
 }
