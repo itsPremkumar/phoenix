@@ -44,7 +44,7 @@ $stringPattern   = '"([^"]+)"'
 
 # Shared "production text" + balanced-block helpers: one definition for both
 # QA gates (see powershell/qa/lib/qa-source-scan.ps1).
-. (Join-Path $PSScriptRoot '..\..\..\scripts\lib\qa-source-scan.ps1')
+. (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
 
 function Get-RelativePath([string]$full) {
     if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
