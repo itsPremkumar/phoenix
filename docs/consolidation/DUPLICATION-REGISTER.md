@@ -80,9 +80,32 @@ behavior in one subsystem; **L** = documentation/tooling noise only.
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
-| DUP-26 | `TaskRecord` defined in two crates | `phoenix-storage-core-repos/src/repositories/core.rs`; `phoenix-durable-core/src/task.rs` | data | M | One record type (verify fields/order first) | audit — storage audit in flight |
-| DUP-27 | Many repository crates plus a Store facade with compat stubs | `crates/platform/storage/*` (core/work/memory/governance/evolution/company/swarm repos); facade `unavailable()` stubs reported historically (~163 stubs, ~10 on live paths) | logic + shim | H | Typed repositories per family; stubs either implemented or deleted with their callers | audit — storage audit in flight; do not delete on report alone |
-| DUP-28 | Schema bootstrap DDL in more than one place | `phoenix-surreal-engine` `SCHEMA_VERSION_DDL` + `schema::all_statements()`; `config/migrations/*.surql` | copy | H | Versioned migration files (append-only) | audit — verify generated vs hand-written copies before touching |
+| DUP-26 | Task representation mirrored in three shapes (storage row, contract DTO, manual conversion) — **corrected by audit:** storage `TaskRecord` is defined once; the durable-core namesake is an unrelated checkpoint record | `phoenix-storage-core-repos/src/repositories/core.rs:176`; `phoenix-storage-records/src/records/core_records.rs:137` (`TaskRow`); conversion `phoenix-storage-work-repos/.../task_repository.rs:123` | data | M | `TaskRecord` as the storage row; one `From` conversion beside the DTO | audit complete — mirror is real, duplicate-definition premise refuted |
+| DUP-27 | Facade `Store` re-implements every repository trait beside the real `Surreal*` impls, exposes most operations twice (inherent + trait), and carries 140 `unavailable()` stubs: **31 live** with production callers, 104 dead, 5 false-positive names | `phoenix-storage-facade/src/compat/store/*` (56 trait impls vs 784/774 dual-surface methods, 445 overlapping names); live clusters in project-instructions, engines memory, kanban, browser resume, resumable runs | logic + shim | H | The `Surreal*Repository` impls via `SurrealRepositories`; implement live stubs on owning repos, delete dead inherent methods | audit complete (`docs/consolidation/audits/storage-duplication.md`) — implement-or-delete per stub with caller evidence |
+| DUP-28 | Schema DDL duplication — **mostly refuted by audit:** `.surql` migration files are already the single source; inline `SCHEMA_VERSION_DDL` is the necessary bootstrap exception | `config/migrations/*.surql` (275 tables); `phoenix-surreal-engine/src/connection/mod.rs:68` bootstrap DDL | copy | L | Versioned migration files (append-only) | resolved as stated — remaining exceptions are deliberate (audit S-18…S-21) |
+
+Storage audit completed 2026-12-05 (`docs/consolidation/audits/storage-duplication.md`):
+24 findings (S-01…S-24) — 10 true duplicates, 7 shims, 1 live-stub row (31 methods),
+2 dead-stub rows (109 bodies + 1 stub impl), 4 false positives. Highest-priority items:
+
+- **Split-brain project tables (S-11, high):** legacy `project*` vs canonical
+  `phoenix_project*` are both read/written; unification exists only as staged,
+  boot-gated migrations 0026-0029. Apply only through the existing opt-in +
+  attestation path; any later drop needs a new append-only migration >101.
+- **Four writers for the `task` table (S-09, high):** core store, work-repos trait repo
+  (also queries directly), task_dispatch free functions, and a copy-pasted
+  task/task_dep/task_route triple repeated four times in proactive_repository.
+  Canonical target: core store as the only writer.
+- **Live stubs (S-06, high):** 31 facade methods always error despite live callers
+  (project instructions, engines memory, kanban, browser resume, resumable runs).
+  Implement on the owning repository or delete method+callers; new tables require
+  a new migration — never edit applied files.
+- **Dual facade surfaces (S-01…S-03, high):** inherent + trait methods with identical
+  bodies, two 63-field `Repositories` structs, and `scoped_to` silently cloning
+  instead of owner-scoping 15 fields. One struct, one surface.
+- Refuted/watch items: schema DDL is already single-sourced (S-18); all 74 memory
+  trait defaults are overridden (S-22); several same-name structs target different
+  tables (S-23); micro-projections are intentionally narrow (S-24).
 
 ## F. API routes and plugins
 
