@@ -114,6 +114,7 @@ import {
   buildMentionRows,
 } from "@/lib/agent-mentions";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
+import { useAsyncRead } from "@/lib/use-async-read";
 import { runCouncil, CouncilStrategy } from "@/lib/deliberation";
 import {
   clockTime,
@@ -654,30 +655,31 @@ export function MessagesSection(props: {
    * `null` means "not read yet" and a failed read keeps the map empty, which
    * renders initials — the honest fallback, never a placeholder portrait.
    */
-  const [botAvatars, setBotAvatars] = useState<Record<string, string> | null>(
-    null,
-  );
-  useEffect(() => {
-    let cancelled = false;
-    fetchBots()
-      .then((bots) => {
-        if (cancelled) return;
+  // The transform (and the failure fallback) stay inside the load, exactly as
+  // the hand-rolled effect had them: a failed read resolves to a fresh `{}`
+  // created once at settle time — the same object identity `setBotAvatars({})`
+  // produced — so `avatarByName`'s memo deps see the same values as before.
+  // Deriving `{}` at render instead would mint a new object on every render
+  // and bust that memo each time. Cancellation still applies at settle time
+  // inside the hook, so a superseded failure is swallowed just as before.
+  const { read: botAvatarsRead } = useAsyncRead<Record<string, string>>({
+    load: async () => {
+      try {
+        const bots = await fetchBots();
         const map: Record<string, string> = {};
         bots.forEach((b) => {
           const a = typeof b.avatar === "string" ? b.avatar.trim() : "";
           if (a) map[b.name] = a;
         });
-        setBotAvatars(map);
-      })
-      .catch(() => {
+        return map;
+      } catch {
         // A failed avatar read must not blank the conversations: the initials
         // fallback is the honest answer, so the failure is simply not applied.
-        if (!cancelled) setBotAvatars({});
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+        return {};
+      }
+    },
+  });
+  const botAvatars = botAvatarsRead.state === "ok" ? botAvatarsRead.value : null;
 
   const avatarByName = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1645,37 +1647,30 @@ export function MessagesSection(props: {
    * resolution — it has the room's roster, the member departments for `@role:`,
    * and the fan-out ceiling. The client mirror is used only for DMs.
    */
-  const [serverTagStatus, setServerTagStatus] = useState<MentionPreviewResponse | null>(null);
-  const [serverPreviewError, setServerPreviewError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!sel || sel.kind !== "group") return;
-    if (countMentionTokens(draft) === 0) {
-      setServerTagStatus(null);
-      setServerPreviewError(null);
-      return;
-    }
-    // The previous draft's resolution must never stand in for this one, and a
-    // superseded read must never land: clear first, then let the cleanup
-    // cancel whatever this run replaces. An in-flight flag is deliberately NOT
-    // a dependency of this effect — a setState in its own dependency array
-    // re-ran the effect, fired the cleanup, and discarded the response the run
-    // had just requested, so the strip said "checking with the room…" forever
-    // and a failure could never surface.
-    let cancelled = false;
-    setServerTagStatus(null);
-    setServerPreviewError(null);
-    previewMentions(sel.name, draft, OPERATOR)
-      .then((res) => {
-        if (!cancelled) setServerTagStatus(res);
-      })
-      .catch((err) => {
-        if (!cancelled) setServerPreviewError(errMsg(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sel, draft]);
+  // The previous draft's resolution must never stand in for this one, and a
+  // superseded read must never land. The hook owns both halves now: its
+  // effect resets the read to loading on a `[sel, draft]` change — the same
+  // effect point at which the hand-rolled version cleared both states,
+  // before the new load settles — and its cleanup cancels the run it
+  // replaces. An in-flight flag is deliberately NOT a dependency here,
+  // exactly as before: a setState in its own dependency array re-ran the
+  // effect, fired the cleanup, and discarded the response the run had just
+  // requested, so the strip said "checking with the room…" forever and a
+  // failure could never surface. While disabled (not a group room, or no
+  // mention tokens) the hook retains its last settled read, so the
+  // derivations below gate on `previewEnabled` to reproduce the old
+  // tokenless clear: both names read null until the enabled load settles.
+  const previewRoomName = sel?.kind === "group" ? sel.name : null;
+  const previewEnabled = previewRoomName !== null && countMentionTokens(draft) > 0;
+  const { read: serverPreview } = useAsyncRead<MentionPreviewResponse>({
+    load: () => previewMentions(previewRoomName ?? "", draft, OPERATOR),
+    deps: [sel, draft],
+    enabled: previewEnabled,
+  });
+  const serverTagStatus =
+    previewEnabled && serverPreview.state === "ok" ? serverPreview.value : null;
+  const serverPreviewError =
+    previewEnabled && serverPreview.state === "error" ? serverPreview.reason : null;
 
   /** The authoritative status: server in a room, client mirror in a DM. */
   const authoritativeStatus = sel?.kind === "group" ? serverTagStatus : tagStatus;

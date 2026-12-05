@@ -211,7 +211,10 @@ test("polling stays out of this slice: no interval, no pollMs option", () => {
 // Delegation: the two proof-migration sites. BotCreateDialog (mount-once)
 // keeps its `templates.state` / `.value` / `.reason` reads verbatim;
 // ProjectRoomsPanel (load-on-projectId-change) keeps its legacy
-// state/view/error names as derivations of the read.
+// state/view/error names as derivations of the read. Slice 2 adds the three
+// remaining exact fits from the slice-1 inventory (SettingsSection's voice
+// report, MessagesSection's bot avatars and room mention preview), each
+// keeping its existing names as derivations too.
 // ---------------------------------------------------------------------------
 
 test("BotCreateDialog delegates its template read and keeps no cancelled flag", () => {
@@ -243,4 +246,79 @@ test("ProjectRoomsPanel delegates its per-project read and keeps its legacy name
   assert.match(panel, /read\.state === "error" \? "failed" : read\.state/, "the panel's 'failed' state name is derived, not renamed");
   assert.match(panel, /const view = read\.state === "ok" \? read\.value : null;/);
   assert.match(panel, /const error = read\.state === "error" \? read\.reason : null;/);
+});
+
+test("SettingsSection delegates its voice report read, preserving the inline-ternary reason", () => {
+  const source = read("components/sections/SettingsSection.tsx");
+  const slice = source.slice(
+    source.indexOf("// Voice & Speakers: observed multimodal capabilities"),
+    source.indexOf("// System & connectivity state"),
+  );
+  assert.ok(slice.length > 0, "the voice slice must be found");
+  assert.match(source, /from "@\/lib\/use-async-read"/, "SettingsSection must import the shared hook");
+  assert.match(slice, /useAsyncRead<CapabilitiesReport>\(\{/, "the capabilities read goes through the hook");
+  assert.match(slice, /load: getCapabilities,/);
+  // The site converted errors with `instanceof Error ? message : String(err)`,
+  // not `errMsg` — that exact wording is preserved via `toReason`.
+  assert.match(
+    slice,
+    /toReason: \(err\) => \(err instanceof Error \? err\.message : String\(err\)\),/,
+    "the original ternary wording is kept, not silently replaced by errMsg's",
+  );
+  assert.doesNotMatch(slice, /let alive/, "the hand-rolled alive flag is deleted");
+  assert.doesNotMatch(slice, /setVoiceReport/, "the separate data/error states are deleted");
+  // Legacy names preserved as derivations, so the render below is untouched:
+  assert.match(slice, /const voiceReport = voiceReportRead\.state === "ok" \? voiceReportRead\.value : null;/);
+  assert.match(slice, /const voiceReportError = voiceReportRead\.state === "error" \? voiceReportRead\.reason : null;/);
+  assert.match(source, /voiceReportError \? \(/, "the error branch still renders off the derived name");
+  assert.match(source, /!voiceReport \? \(/, "the loading skeleton still keys off the derived name");
+});
+
+test("MessagesSection delegates its bot avatar read, keeping the transform and the {} fallback inside the load", () => {
+  const source = read("components/sections/MessagesSection.tsx");
+  const slice = source.slice(
+    source.indexOf("Profile pictures, read from"),
+    source.indexOf("const avatarByName"),
+  );
+  assert.ok(slice.length > 0, "the avatar slice must be found");
+  assert.match(source, /from "@\/lib\/use-async-read"/, "MessagesSection must import the shared hook");
+  assert.match(slice, /useAsyncRead<Record<string, string>>\(\{/, "the avatar read goes through the hook");
+  // Transform-in-load, as the hand-rolled effect had it:
+  assert.match(slice, /const bots = await fetchBots\(\);/);
+  assert.match(slice, /if \(a\) map\[b\.name\] = a;/);
+  // The failure fallback stays inside the load (a fresh `{}` once per settle,
+  // the same identity the old `setBotAvatars({})` minted) — NOT derived at
+  // render, where a fresh object per render would bust `avatarByName`'s memo.
+  assert.match(slice, /return \{\};/, "a failed read still resolves to the empty map inside the load");
+  assert.doesNotMatch(slice, /let cancelled/, "the hand-rolled cancellation boilerplate is deleted");
+  assert.doesNotMatch(slice, /\[botAvatars, setBotAvatars\] = useState/, "the separate avatar state is deleted");
+  // Legacy name preserved as a derivation, so the memo below is untouched:
+  assert.match(slice, /const botAvatars = botAvatarsRead\.state === "ok" \? botAvatarsRead\.value : null;/);
+});
+
+test("MessagesSection delegates its room mention preview, preserving the clear-first semantics by derivation", () => {
+  const source = read("components/sections/MessagesSection.tsx");
+  const slice = source.slice(
+    source.indexOf("Server-side mention preview for group rooms"),
+    source.indexOf("const authoritativeStatus"),
+  );
+  assert.ok(slice.length > 0, "the preview slice must be found");
+  assert.match(slice, /useAsyncRead<MentionPreviewResponse>/, "the preview read goes through the hook");
+  assert.match(slice, /previewMentions\(previewRoomName \?\? "", draft, OPERATOR\)/, "the room preview still calls the same server route copy");
+  assert.match(slice, /deps: \[sel, draft\]/, "a selection or draft change re-reads (and resets), as the [sel, draft] effect did");
+  assert.match(slice, /enabled: previewEnabled/, "the group/tokens guard is the hook's enabled gate");
+  assert.doesNotMatch(slice, /let cancelled/, "the hand-rolled cancellation boilerplate is deleted");
+  assert.doesNotMatch(slice, /setServerTagStatus|setServerPreviewError/, "the separate status/error states are deleted");
+  // Clear-first by derivation: while disabled the hook retains its last
+  // settled read, so both legacy names gate on `previewEnabled` — the old
+  // tokenless clear — and from the hook's loading reset they read null/null
+  // until the new load settles, exactly as the old clear-first effect did.
+  assert.match(
+    slice,
+    /const serverTagStatus =\s*\n?\s*previewEnabled && serverPreview\.state === "ok" \? serverPreview\.value : null;/,
+  );
+  assert.match(
+    slice,
+    /const serverPreviewError =\s*\n?\s*previewEnabled && serverPreview\.state === "error" \? serverPreview\.reason : null;/,
+  );
 });

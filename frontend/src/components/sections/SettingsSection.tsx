@@ -76,6 +76,7 @@ import { Section, StatCard, Badge, Btn, Field, inputCls, EmptyState, ErrorBox, N
 import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
 import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
+import { useAsyncRead } from "@/lib/use-async-read";
 import { readAutoplayEnabled, writeAutoplayEnabled } from "@/lib/voice";
 import { checkForEvolutionUpdate, getEvolutionUpdateState, requestEvolutionUpdate, type EvolutionUpdateState } from "@/lib/evolution";
 
@@ -153,24 +154,20 @@ export function SettingsSection({
   }, [currentModel]);
 
   // Voice & Speakers: observed multimodal capabilities + local autoplay preference.
-  const [voiceReport, setVoiceReport] = useState<CapabilitiesReport | null>(null);
-  const [voiceReportError, setVoiceReportError] = useState<string | null>(null);
   const [voiceAutoplay, setVoiceAutoplay] = useState(false);
 
   useEffect(() => {
     setVoiceAutoplay(readAutoplayEnabled());
-    let alive = true;
-    getCapabilities()
-      .then((report) => {
-        if (alive) setVoiceReport(report);
-      })
-      .catch((err: unknown) => {
-        if (alive) setVoiceReportError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      alive = false;
-    };
   }, []);
+
+  // `toReason` preserves this read's original inline-ternary wording exactly
+  // (the hook's `errMsg` default would change the non-Error text).
+  const { read: voiceReportRead } = useAsyncRead<CapabilitiesReport>({
+    load: getCapabilities,
+    toReason: (err) => (err instanceof Error ? err.message : String(err)),
+  });
+  const voiceReport = voiceReportRead.state === "ok" ? voiceReportRead.value : null;
+  const voiceReportError = voiceReportRead.state === "error" ? voiceReportRead.reason : null;
 
   // System & connectivity state
   const [probes, setProbes] = useState<Probe[]>([]);

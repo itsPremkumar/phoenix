@@ -1534,21 +1534,29 @@ test("the room preview read is never cancelled by its own in-flight flag", () =>
   // the response the run had just requested: the strip said "checking with
   // the room…" forever and a failure could never surface. The cleanup may
   // cancel superseded reads only — never the read it just started.
+  //
+  // Repointed (slice 2): the read now delegates to `useAsyncRead`, which owns
+  // the cancelled flag and its cleanup flip exactly once in
+  // `lib/use-async-read.ts` (pinned in use-async-read.test.mjs). The pins
+  // below assert delegation with the same intent — no in-flight flag here,
+  // superseded reads still cancelled (by the hook), re-reads keyed only on
+  // the selection and the draft — rather than the deleted inline effect text.
   const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
-  assert.match(code, /previewMentions\(sel\.name, draft, OPERATOR\)/);
+  assert.match(code, /previewMentions\(previewRoomName \?\? "", draft, OPERATOR\)/);
   assert.doesNotMatch(
     code,
     /serverPreviewLoading/,
     "an in-flight flag must not be a dependency of the effect that sets it",
   );
-  const at = code.indexOf("previewMentions(sel.name");
-  const effectTail = code.slice(at, at + 900);
-  assert.match(effectTail, /cancelled = true/, "superseded reads must still be cancelled");
-  assert.match(
-    effectTail,
-    /\}, \[sel, draft\]\);/,
-    "the effect re-runs on the selection or the draft, nothing else",
+  const slice = code.slice(
+    code.indexOf("const previewRoomName"),
+    code.indexOf("const authoritativeStatus"),
   );
+  assert.ok(slice.length > 0, "the preview slice must be found");
+  assert.match(slice, /useAsyncRead<MentionPreviewResponse>/, "the preview read goes through the shared hook");
+  assert.doesNotMatch(slice, /let cancelled/, "the site keeps no private cancelled flag — the hook owns it");
+  assert.match(slice, /deps: \[sel, draft\]/, "the read re-runs on the selection or the draft, nothing else");
+  assert.match(slice, /enabled: previewEnabled/, "the group/tokens guard gates the load, not an in-flight flag");
 });
 
 /* ══ 13. Recorded as CORRECT — pinned so they cannot silently regress ═══ */
