@@ -141,6 +141,21 @@ test("the shipped example and production profile parse and stay within the Confi
   assert.equal(documents["deploy/phoenix.production.toml"].database.engine, "surreal");
 });
 
+test("the shipped README exists and documents every staged path", () => {
+  // packageProduction copies this file into every package as README.md; a
+  // missing source would fail a real packaging run (the fixture cannot hide it).
+  const path = join(ROOT, "docs/implementation/PRODUCTION_PACKAGING.md");
+  assert.ok(existsSync(path), "docs/implementation/PRODUCTION_PACKAGING.md must exist");
+  const readme = readFileSync(path, "utf8");
+  for (const staged of [
+    "config/models.toml", "config/providers.toml", "config/operator/models.example.toml",
+    "config/generated/model-catalog.json", "config/generated/model-pricing.json",
+    "config/catalogs/voice_models.json", "start.ps1", "start.sh", "build-manifest.json",
+  ]) {
+    assert.ok(readme.includes(staged), `README must document the staged path ${staged}`);
+  }
+});
+
 test("templates document every runtime-config environment name", () => {
   const names = [
     "PHOENIX_DEFAULT_MODEL", "PHOENIX_ENABLE_PLUGINS", "PHOENIX_DISABLE_PLUGINS",
