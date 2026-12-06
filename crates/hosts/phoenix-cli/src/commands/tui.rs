@@ -98,6 +98,9 @@ fn resolve_key(
 #[cfg(unix)]
 fn suspend_and_resume(terminal: &mut DefaultTerminal) {
     ratatui::restore();
+    // SAFETY: `raise` has no memory-safety preconditions; SIGTSTP is a valid signal
+    // constant and the terminal has already been restored to cooked mode, so the
+    // process can safely stop here and resume when the shell sends SIGCONT.
     unsafe {
         libc::raise(libc::SIGTSTP);
     }

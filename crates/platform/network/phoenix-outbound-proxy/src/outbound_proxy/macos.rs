@@ -39,6 +39,9 @@ type ProxyDictionary = CFDictionary<CFString, CFType>;
 type ProxyArray = CFArray<ProxyDictionary>;
 
 #[repr(C)]
+// SAFETY: C callback ABI: the function pointer fields are invoked by CFNetwork with
+// the exact signatures declared here, and each is either null or a valid C function
+// pointer.
 struct CFStreamClientContext {
     version: CFIndex,
     info: *mut c_void,
@@ -47,10 +50,14 @@ struct CFStreamClientContext {
     copy_description: Option<unsafe extern "C" fn(*mut c_void) -> CFStringRef>,
 }
 
+// SAFETY: C callback ABI: CFNetwork invokes this with a valid array or error object;
+// the callback must not unwind across the FFI boundary.
 type CFProxyAutoConfigurationResultCallback =
     unsafe extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef);
 
 #[link(name = "CFNetwork", kind = "framework")]
+// SAFETY: Every declaration matches the documented CFNetwork C ABI; the statics are
+// immutable globals and each function is called with valid CoreFoundation objects.
 unsafe extern "C" {
     static kCFProxyTypeKey: CFStringRef;
     static kCFProxyHostNameKey: CFStringRef;
@@ -77,6 +84,68 @@ unsafe extern "C" {
         callback: CFProxyAutoConfigurationResultCallback,
         client_context: *mut CFStreamClientContext,
     ) -> CFRunLoopSourceRef;
+}
+
+// The CFNetwork proxy dictionary uses these exported constants as immutable keys.
+// Each accessor is the single reviewed unsafe read of its global; callers stay safe.
+fn proxy_type_key() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeKey }
+}
+
+fn proxy_host_name_key() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyHostNameKey }
+}
+
+fn proxy_port_number_key() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyPortNumberKey }
+}
+
+fn proxy_auto_config_url_key() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyAutoConfigurationURLKey }
+}
+
+fn proxy_auto_config_script_key() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyAutoConfigurationJavaScriptKey }
+}
+
+fn proxy_type_none() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeNone }
+}
+
+fn proxy_type_http() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeHTTP }
+}
+
+fn proxy_type_https() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeHTTPS }
+}
+
+fn proxy_type_socks() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeSOCKS }
+}
+
+fn proxy_type_auto_config_url() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeAutoConfigurationURL }
+}
+
+fn proxy_type_auto_config_script() -> CFStringRef {
+    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
+    unsafe { kCFProxyTypeAutoConfigurationJavaScript }
+}
+
+fn run_loop_default_mode() -> CFStringRef {
+    // SAFETY: CoreFoundation exports this immutable global constant for the process lifetime.
+    unsafe { kCFRunLoopDefaultMode }
 }
 
 pub(super) fn resolve(request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
@@ -115,19 +184,17 @@ pub(super) fn configuration(request_url: &str) -> MacosSystemProxyConfiguration 
     (&proxies)
         .into_iter()
         .find_map(|proxy| {
-            let proxy_type = cf_string_value(&proxy, unsafe { kCFProxyTypeKey })?;
-            if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeAutoConfigurationURL })
-                || cf_string_equals(&proxy_type, unsafe {
-                    kCFProxyTypeAutoConfigurationJavaScript
-                })
+            let proxy_type = cf_string_value(&proxy, proxy_type_key())?;
+            if cf_string_equals(&proxy_type, proxy_type_auto_config_url())
+                || cf_string_equals(&proxy_type, proxy_type_auto_config_script())
             {
                 Some(MacosSystemProxyConfiguration::Automatic)
-            } else if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeHTTP })
-                || cf_string_equals(&proxy_type, unsafe { kCFProxyTypeHTTPS })
+            } else if cf_string_equals(&proxy_type, proxy_type_http())
+                || cf_string_equals(&proxy_type, proxy_type_https())
             {
                 Some(MacosSystemProxyConfiguration::Manual)
             } else {
-                cf_string_equals(&proxy_type, unsafe { kCFProxyTypeNone })
+                cf_string_equals(&proxy_type, proxy_type_none())
                     .then_some(MacosSystemProxyConfiguration::Direct)
             }
         })
@@ -143,6 +210,8 @@ fn copy_proxies_for_url(
     target_url: &CFURL,
     settings: &CFDictionary<CFString, CFType>,
 ) -> Option<ProxyArray> {
+    // SAFETY: Both arguments are valid CoreFoundation objects borrowed for the call;
+    // the returned array follows the create rule and is adopted below.
     let proxies = unsafe {
         CFNetworkCopyProxiesForURL(
             target_url.as_concrete_TypeRef(),
@@ -152,6 +221,8 @@ fn copy_proxies_for_url(
     if proxies.is_null() {
         None
     } else {
+        // SAFETY: The non-null array was returned under the create rule, so this value
+        // takes ownership of exactly that reference.
         Some(unsafe { ProxyArray::wrap_under_create_rule(proxies) })
     }
 }
@@ -191,49 +262,49 @@ fn proxy_entry_decision(
     target_url: &CFURL,
     origin: &RequestOrigin,
 ) -> ProxyEntryDecision {
-    let Some(proxy_type) = cf_string_value(proxy, unsafe { kCFProxyTypeKey }) else {
+    let Some(proxy_type) = cf_string_value(proxy, proxy_type_key()) else {
         return ProxyEntryDecision::Unavailable;
     };
 
-    if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeNone }) {
+    if cf_string_equals(&proxy_type, proxy_type_none()) {
         return ProxyEntryDecision::Direct;
     }
 
-    if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeHTTP }) {
+    if cf_string_equals(&proxy_type, proxy_type_http()) {
         return concrete_proxy_entry(proxy, "http");
     }
 
-    if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeHTTPS }) {
+    if cf_string_equals(&proxy_type, proxy_type_https()) {
         return concrete_proxy_entry(proxy, "http");
     }
 
-    if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeSOCKS }) {
+    if cf_string_equals(&proxy_type, proxy_type_socks()) {
         return ProxyEntryDecision::UnsupportedScheme;
     }
 
-    if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeAutoConfigurationURL }) {
-        let Some(pac_url) = cf_url_value(proxy, unsafe { kCFProxyAutoConfigurationURLKey }) else {
+    if cf_string_equals(&proxy_type, proxy_type_auto_config_url()) {
+        let Some(pac_url) = cf_url_value(proxy, proxy_auto_config_url_key()) else {
             return ProxyEntryDecision::Unavailable;
         };
         return pac_decision(execute_pac_url(&pac_url, target_url), target_url, origin);
     }
 
-    if cf_string_equals(&proxy_type, unsafe {
-        kCFProxyTypeAutoConfigurationJavaScript
-    }) {
-        let Some(script) =
-            cf_string_value(proxy, unsafe { kCFProxyAutoConfigurationJavaScriptKey })
-        else {
+    if cf_string_equals(&proxy_type, proxy_type_auto_config_script()) {
+        let Some(script) = cf_string_value(proxy, proxy_auto_config_script_key()) else {
             return ProxyEntryDecision::Unavailable;
         };
         return pac_decision(
-            execute_pac(|callback, context| unsafe {
-                CFNetworkExecuteProxyAutoConfigurationScript(
-                    script.as_concrete_TypeRef(),
-                    target_url.as_concrete_TypeRef(),
-                    callback,
-                    context,
-                )
+            execute_pac(|callback, context| {
+                // SAFETY: All CoreFoundation arguments are valid objects borrowed for
+                // the call and the callback/context live until the run loop returns.
+                unsafe {
+                    CFNetworkExecuteProxyAutoConfigurationScript(
+                        script.as_concrete_TypeRef(),
+                        target_url.as_concrete_TypeRef(),
+                        callback,
+                        context,
+                    )
+                }
             }),
             target_url,
             origin,
@@ -267,13 +338,17 @@ fn pac_decision(
 }
 
 fn execute_pac_url(pac_url: &CFURL, target_url: &CFURL) -> Result<ProxyArray, RouteFailureClass> {
-    execute_pac(|callback, context| unsafe {
-        CFNetworkExecuteProxyAutoConfigurationURL(
-            pac_url.as_concrete_TypeRef(),
-            target_url.as_concrete_TypeRef(),
-            callback,
-            context,
-        )
+    execute_pac(|callback, context| {
+        // SAFETY: Both URLs are valid CoreFoundation objects borrowed for the call and
+        // the callback/context remain valid until the run loop returns.
+        unsafe {
+            CFNetworkExecuteProxyAutoConfigurationURL(
+                pac_url.as_concrete_TypeRef(),
+                target_url.as_concrete_TypeRef(),
+                callback,
+                context,
+            )
+        }
     })
 }
 
@@ -297,9 +372,11 @@ fn execute_pac(
         return Err(RouteFailureClass::ProxyResolutionUnavailable);
     }
 
+    // SAFETY: The source was returned under the create rule; this value adopts that
+    // single reference and releases it when dropped.
     let source = unsafe { CFRunLoopSource::wrap_under_create_rule(source) };
     let run_loop = CFRunLoop::get_current();
-    let mode = unsafe { kCFRunLoopDefaultMode };
+    let mode = run_loop_default_mode();
     run_loop.add_source(&source, mode);
 
     let started_at = Instant::now();
@@ -308,6 +385,8 @@ fn execute_pac(
     }
 
     if state.result.is_none() {
+        // SAFETY: `source` is a live run-loop source owned by this frame; invalidating
+        // it is allowed because it is removed from the run loop immediately after.
         unsafe { CFRunLoopSourceInvalidate(source.as_concrete_TypeRef()) };
     }
     run_loop.remove_source(&source, mode);
@@ -316,15 +395,23 @@ fn execute_pac(
         .unwrap_or(Err(RouteFailureClass::ConnectTimeout))
 }
 
+/// # Safety
+///
+/// `client` must be the `PacRunLoopState` pointer passed in `CFStreamClientContext`,
+/// which stays alive until the run loop stops.
 unsafe extern "C" fn pac_result_callback(
     client: *mut c_void,
     proxies: CFArrayRef,
     error: CFErrorRef,
 ) {
+    // SAFETY: The callback contract guarantees `client` points to the live
+    // `PacRunLoopState` created by `execute_pac` on this thread.
     let state = unsafe { &mut *client.cast::<PacRunLoopState>() };
     state.result = if !error.is_null() || proxies.is_null() {
         Some(Err(RouteFailureClass::ProxyResolutionUnavailable))
     } else {
+        // SAFETY: The array is non-null and owned by the caller for the callback's
+        // duration; the get rule keeps a retained reference beyond it.
         Some(Ok(unsafe { ProxyArray::wrap_under_get_rule(proxies) }))
     };
     CFRunLoop::get_current().stop();
@@ -335,7 +422,7 @@ struct PacRunLoopState {
 }
 
 fn concrete_proxy_entry(proxy: &ProxyDictionary, proxy_scheme: &str) -> ProxyEntryDecision {
-    let Some(host) = cf_string_value(proxy, unsafe { kCFProxyHostNameKey })
+    let Some(host) = cf_string_value(proxy, proxy_host_name_key())
         .map(|host| host.to_string())
         .filter(|host| !host.is_empty())
     else {
@@ -343,7 +430,7 @@ fn concrete_proxy_entry(proxy: &ProxyDictionary, proxy_scheme: &str) -> ProxyEnt
     };
 
     let host = bracket_ipv6_host(&host);
-    let url = match cf_i32_value(proxy, unsafe { kCFProxyPortNumberKey }) {
+    let url = match cf_i32_value(proxy, proxy_port_number_key()) {
         Some(port) if port > 0 => format!("{proxy_scheme}://{host}:{port}"),
         _ => format!("{proxy_scheme}://{host}"),
     };
@@ -373,7 +460,11 @@ fn cf_i32_value(proxy: &ProxyDictionary, key: CFStringRef) -> Option<i32> {
 
 fn cf_url_value(proxy: &ProxyDictionary, key: CFStringRef) -> Option<CFURL> {
     proxy.find(key).and_then(|value| {
+        // SAFETY: `value` is a live CFType borrowed from the dictionary; both type-ID
+        // queries only inspect it.
         if unsafe { CFGetTypeID(value.as_CFTypeRef()) == CFURLGetTypeID() } {
+            // SAFETY: The type check above established that the value is a CFURL; the
+            // get rule retains it for the lifetime of the returned wrapper.
             Some(unsafe { CFURL::wrap_under_get_rule(value.as_CFTypeRef() as CFURLRef) })
         } else {
             value
@@ -384,11 +475,15 @@ fn cf_url_value(proxy: &ProxyDictionary, key: CFStringRef) -> Option<CFURL> {
 }
 
 fn cf_string_equals(value: &CFString, expected: CFStringRef) -> bool {
+    // SAFETY: `value` is a live CFString and `expected` is one of the immutable
+    // CFNetwork constants, valid for the process lifetime; CFEqual only compares them.
     unsafe { CFEqual(value.as_CFTypeRef(), expected as CFTypeRef) != 0 }
 }
 
 fn cf_url(value: &str) -> Option<CFURL> {
     let value = CFString::new(value);
+    // SAFETY: The default allocator is valid, the CFString is borrowed for the call and
+    // the null base URL is allowed; the result is adopted under the create rule below.
     let url = unsafe {
         CFURLCreateWithString(
             kCFAllocatorDefault,
@@ -399,6 +494,8 @@ fn cf_url(value: &str) -> Option<CFURL> {
     if url.is_null() {
         None
     } else {
+        // SAFETY: The non-null URL was returned under the create rule, so this wrapper
+        // takes ownership of exactly that reference.
         Some(unsafe { CFURL::wrap_under_create_rule(url) })
     }
 }

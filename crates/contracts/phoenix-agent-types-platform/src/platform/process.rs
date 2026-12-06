@@ -34,11 +34,17 @@ fn ps_process_start_id(pid: u32) -> Option<String> {
 #[cfg(target_vendor = "apple")]
 fn ps_process_start_id(pid: u32) -> Option<String> {
     let start = darwin::kinfo_proc(pid).ok().flatten()?.p_starttime.tv_sec;
+    // SAFETY: `libc::tm` is a plain C struct for which the all-zero bit pattern is a
+    // valid value; `gmtime_r` fully initializes it on success.
     let mut civil: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `start` is a live `time_t` and `civil` is a writable `libc::tm`; `gmtime_r`
+    // writes into it and returns null on failure, which is checked.
     if unsafe { libc::gmtime_r(&raw const start, &raw mut civil) }.is_null() {
         return None;
     }
     let mut buffer = [0u8; 64];
+    // SAFETY: `buffer` is a 64-byte writable array, the format and `civil` are valid
+    // C pointers for the call, and the locale argument may be null.
     let written = unsafe {
         libc::strftime_l(
             buffer.as_mut_ptr().cast(),
@@ -87,6 +93,8 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     let mut buffer = [0u8; 4 * libc::PATH_MAX as usize];
     #[allow(clippy::cast_possible_truncation)]
     let buffer_len = buffer.len() as u32;
+    // SAFETY: `buffer` is a live PATH_MAX array and `pid` is converted to the C `pid_t`;
+    // `proc_pidpath` writes at most `buffer_len` bytes into it.
     let written =
         unsafe { libc::proc_pidpath(pid as libc::pid_t, buffer.as_mut_ptr().cast(), buffer_len) };
     if written <= 0 {
@@ -143,6 +151,8 @@ pub fn process_executable_path(_pid: u32) -> Option<std::path::PathBuf> {
 
 #[cfg(unix)]
 pub fn stop_own_process_group() -> anyhow::Result<()> {
+    // SAFETY: `kill(0, SIGTSTP)` targets this process group; signal numbers are plain
+    // integers and the call has no memory-safety preconditions.
     if unsafe { libc::kill(0, libc::SIGTSTP) } != 0 {
         anyhow::bail!(
             "stopping the process group failed: {}",
@@ -158,6 +168,8 @@ extern "C" fn swallow_sigint(_signal: libc::c_int) {}
 #[cfg(unix)]
 pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
     let handler: extern "C" fn(libc::c_int) = swallow_sigint;
+    // SAFETY: `handler` is a valid `extern "C"` function pointer with the signal-handler
+    // ABI and `signal` only installs it for the current process.
     if unsafe { libc::signal(libc::SIGINT, handler as libc::sighandler_t) } == libc::SIG_ERR {
         anyhow::bail!(
             "ignoring SIGINT for suspend failed: {}",
@@ -169,6 +181,8 @@ pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
 
 #[cfg(unix)]
 pub fn restore_default_sigint() -> anyhow::Result<()> {
+    // SAFETY: `SIG_DFL` is the documented default-disposition constant and `signal`
+    // only changes this process's SIGINT handler.
     if unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) } == libc::SIG_ERR {
         anyhow::bail!(
             "restoring the default SIGINT after suspend failed: {}",
@@ -198,6 +212,8 @@ fn pid_exists(pid: u32) -> std::io::Result<bool> {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return Ok(false);
     };
+    // SAFETY: `kill(pid, 0)` only probes existence; `pid` is a converted `pid_t` and the
+    // call has no memory-safety preconditions.
     if unsafe { libc::kill(pid, 0) } == 0 {
         return Ok(true);
     }
@@ -275,8 +291,12 @@ mod darwin {
             return Ok(None);
         };
         let mut name = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+        // SAFETY: `KinfoProc` is a C-layout struct of integers, pointers and a byte
+        // array; all-zero is a valid bit pattern and `sysctl` fills it below.
         let mut info: KinfoProc = unsafe { std::mem::zeroed() };
         let mut length = std::mem::size_of::<KinfoProc>();
+        // SAFETY: `name` is a live 4-element MIB array, `info`/`length` are valid
+        // out-parameters sized to `KinfoProc`, and the old-value pointers are null.
         let status = unsafe {
             libc::sysctl(
                 name.as_mut_ptr(),
@@ -319,6 +339,8 @@ mod winapi {
 
     type Handle = *mut c_void;
 
+    // SAFETY: These are the documented Win32 process APIs; call sites below pass
+    // handles obtained from `OpenProcess` and valid out-parameters.
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit_handle: i32, process_id: usize) -> Handle;
         fn CloseHandle(handle: Handle) -> i32;
@@ -340,11 +362,15 @@ mod winapi {
     }
 
     pub(crate) fn open_process(access: u32, pid: u32) -> Option<Handle> {
+        // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is null
+        // or an owned process handle, checked here.
         let handle = unsafe { OpenProcess(access, 0, pid as usize) };
         (!handle.is_null()).then_some(handle)
     }
 
     pub(crate) fn close_handle(handle: Handle) {
+        // SAFETY: `handle` is an owned, live handle from `open_process`; the caller
+        // gives up ownership and never uses it again.
         unsafe { CloseHandle(handle) };
     }
 
@@ -353,6 +379,8 @@ mod winapi {
         buffer: *mut u16,
         size: *mut u32,
     ) -> i32 {
+        // SAFETY: The caller guarantees `handle` is live and `buffer`/`size` describe a
+        // valid writable UTF-16 buffer and its capacity.
         unsafe { QueryFullProcessImageNameW(handle, 0, buffer, size) }
     }
 
@@ -361,6 +389,8 @@ mod winapi {
         let mut exit = FileTime::default();
         let mut kernel = FileTime::default();
         let mut user = FileTime::default();
+        // SAFETY: `handle` is a live process handle and all four out-parameters are
+        // valid, distinct `FileTime` values on this stack frame.
         let ok = unsafe {
             GetProcessTimes(
                 handle,
@@ -375,9 +405,12 @@ mod winapi {
 
     pub(crate) fn is_still_active(pid: u32) -> bool {
         let Some(handle) = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid) else {
+            // SAFETY: `GetLastError` reads thread-local state set by the failed call
+            // immediately above and has no preconditions.
             return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
         };
         let mut exit_code = 0;
+        // SAFETY: `handle` is live and `exit_code` is a valid `u32` out-parameter.
         let ok = unsafe { GetExitCodeProcess(handle, std::ptr::from_mut(&mut exit_code)) };
         close_handle(handle);
         ok != 0 && exit_code == STILL_ACTIVE
@@ -515,8 +548,12 @@ mod darwin_process_record_tests {
         assert_eq!(live.map(process_start_id), live.map(ps_lstart_identity));
         assert!(is_process_alive(pid).unwrap());
         child.kill().unwrap();
+        // SAFETY: `libc::siginfo_t` is a C-layout struct with a valid all-zero bit
+        // pattern; `waitid` initializes it below.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         assert_eq!(
+            // SAFETY: `info` is a live out-parameter and `pid` is the child just killed;
+            // `waitid` with WNOWAIT only observes that child's state.
             unsafe {
                 libc::waitid(
                     libc::P_PID,
@@ -542,7 +579,11 @@ mod suspend_shield_tests {
     use super::*;
 
     fn sigint_disposition() -> &'static str {
+        // SAFETY: `libc::sigaction` is a C-layout struct with a valid all-zero bit
+        // pattern; the query below fills it.
         let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: `action` is a live out-parameter and a null new-handler means "query
+        // only"; `sigaction` does not install anything here.
         unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &raw mut action) };
         let handler = action.sa_sigaction;
         if handler == libc::SIG_DFL {
@@ -569,6 +610,8 @@ mod suspend_shield_tests {
             "default",
             "the resume restored the default disposition"
         );
+        // SAFETY: Restores the disposition observed at the start of the test using the
+        // documented SIG_IGN/SIG_DFL constants; no memory is involved.
         unsafe {
             libc::signal(
                 libc::SIGINT,

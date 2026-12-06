@@ -136,6 +136,9 @@ fn resolve_with_winhttp_options(
         lpszProxy: ptr::null_mut(),
         lpszProxyBypass: ptr::null_mut(),
     };
+    // SAFETY: `session` owns a live WinHTTP handle, `request_url` is a null-terminated
+    // wide string that outlives the call, and `options`/`proxy_info` are valid
+    // initialized out-parameters.
     let ok = unsafe {
         WinHttpGetProxyForUrl(
             session.0,
@@ -187,6 +190,8 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
         lpszProxy: ptr::null_mut(),
         lpszProxyBypass: ptr::null_mut(),
     };
+    // SAFETY: `raw` is a fully initialized out-structure on this stack frame; the API
+    // only fills its fields and transfers ownership of any returned wide strings.
     let ok = unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut raw) };
     if ok == FALSE {
         let error = last_error();
@@ -246,6 +251,8 @@ impl GlobalWideString {
         if self.0.is_null() {
             return None;
         }
+        // SAFETY: `self.0` is a non-null, null-terminated wide string owned by this
+        // value (allocated by the WinHTTP API) and lives until the read completes.
         let string = unsafe { wide_ptr_to_string(self.0) };
         if string.is_empty() {
             None
@@ -258,6 +265,8 @@ impl GlobalWideString {
 impl Drop for GlobalWideString {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: `self.0` is a non-null pointer allocated by the WinHTTP API with
+            // `GlobalAlloc`; this value owns it and frees it exactly once.
             unsafe {
                 GlobalFree(self.0.cast::<c_void>());
             }
@@ -270,6 +279,8 @@ struct WinHttpSession(*mut c_void);
 impl WinHttpSession {
     fn open() -> Option<Self> {
         let agent = wide_null("Codex");
+        // SAFETY: `agent` is a null-terminated wide string that outlives the call and
+        // the remaining arguments are documented null/default values.
         let handle = unsafe {
             WinHttpOpen(
                 agent.as_ptr(),
@@ -290,6 +301,8 @@ impl WinHttpSession {
 impl Drop for WinHttpSession {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: `self.0` is a live WinHTTP session handle owned by this value and
+            // is closed exactly once here.
             unsafe {
                 WinHttpCloseHandle(self.0);
             }
@@ -319,16 +332,24 @@ fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// # Safety
+///
+/// `ptr` must point to a null-terminated UTF-16 string that stays valid for the call.
 unsafe fn wide_ptr_to_string(ptr: PWSTR) -> String {
     let mut len = 0;
+    // SAFETY: The caller guarantees `ptr` is a valid null-terminated string, so each
+    // `ptr.add(len)` stays in bounds until the terminator is reached.
     while unsafe { *ptr.add(len) } != 0 {
         len += 1;
     }
+    // SAFETY: `ptr` is valid for `len` initialized UTF-16 elements, as established by
+    // the scan above, and is not mutated during the copy.
     let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
     String::from_utf16_lossy(slice)
 }
 
 fn last_error() -> u32 {
+    // SAFETY: `GetLastError` reads thread-local state and has no preconditions.
     unsafe { GetLastError() }
 }
 

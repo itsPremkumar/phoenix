@@ -153,6 +153,9 @@ pub fn is_elevated() -> bool {
     use windows_sys::Win32::Security::TokenElevation;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process; the
+    // token handle is closed exactly once below and both out-parameters are live stack
+    // locals with the size passed to `GetTokenInformation`.
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(
@@ -172,7 +175,7 @@ pub fn is_elevated() -> bool {
             size,
             &mut size,
         ) != 0;
-        let _ = windows_sys::Win32::Foundation::CloseHandle(token);
+        windows_sys::Win32::Foundation::CloseHandle(token);
         ok && elevation != 0
     }
 }
@@ -260,14 +263,22 @@ pub fn revoke_all_grants() -> Result<usize, SandboxError> {
 }
 
 pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxError> {
+    let path = std::env::var_os("PATH");
+    resolve_executable_with_path(program, path.as_deref())
+}
+
+fn resolve_executable_with_path(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<std::path::PathBuf, SandboxError> {
     let candidate = std::path::Path::new(program);
     if candidate.components().count() > 1 {
         return Ok(candidate.to_path_buf());
     }
-    let path = std::env::var_os("PATH").ok_or_else(|| {
+    let path = path.ok_or_else(|| {
         SandboxError::Backend(format!("cannot resolve `{program}`: PATH is not set"))
     })?;
-    for directory in std::env::split_paths(&path) {
+    for directory in std::env::split_paths(path) {
         let full = directory.join(program);
         if full.is_file() {
             return Ok(full);
@@ -427,6 +438,9 @@ fn run_sandboxed_with_policy(
         SandboxScope::DangerFullAccess => unreachable!("checked above"),
     }
 
+    // SAFETY: `spawn_restricted` requires that each restricting SID is a valid SID
+    // string and that the command/writable roots outlive the call; all arguments are
+    // borrowed from this frame for its duration.
     unsafe {
         spawn_restricted(
             command,
@@ -437,6 +451,11 @@ fn run_sandboxed_with_policy(
     }
 }
 
+/// # Safety
+///
+/// `command` must be non-empty when it names a program, and every entry of
+/// `restricting_sids` must be a valid SID string; the returned SID pointers are freed
+/// before this function returns.
 unsafe fn spawn_restricted(
     command: &[String],
     restricting_sids: &[String],
@@ -466,6 +485,10 @@ unsafe fn spawn_restricted(
     result
 }
 
+/// # Safety
+///
+/// Every pointer in `sid_pointers` must be a valid SID allocated with
+/// `ConvertStringSidToSidW` and remain valid for the duration of the call.
 unsafe fn spawn_restricted_inner(
     command: &[String],
     sid_pointers: &[*mut c_void],
@@ -614,6 +637,8 @@ unsafe fn spawn_restricted_inner(
         Some(std::thread::spawn(move || {
             use std::io::Read;
             use std::os::windows::io::FromRawHandle as _;
+            // SAFETY: `read_handle` is the owning read end of the pipe created for this
+            // child; the handle is moved into the thread and `File` closes it on drop.
             let mut file = unsafe { std::fs::File::from_raw_handle(read_handle as *mut c_void) };
             let mut buffer = Vec::new();
             let _ = file.read_to_end(&mut buffer);
@@ -644,6 +669,8 @@ unsafe fn spawn_restricted_inner(
 }
 
 pub fn ensure_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
+    // SAFETY: `sid_to_pointer` returns a SID owned by this frame which is freed exactly
+    // once below; `ensure_ace` only reads that SID while modifying the root's DACL.
     unsafe {
         let sid_pointer = sid_to_pointer(sid)?;
         let result = ensure_ace(sid_pointer, root);
@@ -656,6 +683,8 @@ pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> 
     if !root.exists() {
         return Ok(());
     }
+    // SAFETY: `sid_to_pointer` returns a SID owned by this frame which is freed exactly
+    // once below; `remove_aces` only reads that SID while rewriting the root's DACL.
     unsafe {
         let sid_pointer = sid_to_pointer(sid)?;
         let result = remove_aces(sid_pointer, root);
@@ -664,6 +693,9 @@ pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> 
     }
 }
 
+/// # Safety
+///
+/// The returned pointer is an owned SID that the caller must release with `LocalFree`.
 unsafe fn sid_to_pointer(sid: &str) -> Result<*mut c_void, SandboxError> {
     let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
     let mut pointer: *mut c_void = std::ptr::null_mut();
@@ -676,6 +708,9 @@ unsafe fn sid_to_pointer(sid: &str) -> Result<*mut c_void, SandboxError> {
     Ok(pointer)
 }
 
+/// # Safety
+///
+/// `sid` must point to a valid SID that stays alive for the call.
 unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {
     let wide: Vec<u16> = root
         .to_string_lossy()
@@ -796,6 +831,9 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
     Ok(())
 }
 
+/// # Safety
+///
+/// `sid` must point to a valid SID that stays alive for the call.
 unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {
     let wide: Vec<u16> = root
         .to_string_lossy()
@@ -1007,13 +1045,17 @@ mod tests {
         let mut entries: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
         entries.push(dir.path().to_path_buf());
         let with_program = std::env::join_paths(entries).unwrap();
-        unsafe { std::env::set_var("PATH", &with_program) };
-        let resolved = resolve_executable("phoenix-test-tool").unwrap();
+        let resolved =
+            resolve_executable_with_path("phoenix-test-tool", Some(with_program.as_os_str()))
+                .unwrap();
         assert_eq!(
             std::fs::canonicalize(resolved).unwrap(),
             std::fs::canonicalize(&program).unwrap()
         );
-        unsafe { std::env::set_var("PATH", path) };
-        assert!(resolve_executable("phoenix-test-tool-that-does-not-exist").is_err());
+        assert!(resolve_executable_with_path(
+            "phoenix-test-tool-that-does-not-exist",
+            Some(path.as_os_str())
+        )
+        .is_err());
     }
 }

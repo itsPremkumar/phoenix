@@ -874,8 +874,11 @@ mod windows {
         if pid == 0 {
             return Probe::Gone;
         }
+        // SAFETY: `OpenProcess` has no memory-safety preconditions; any pid value is
+        // accepted and the result is either a valid owned handle or null, checked below.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
+            // SAFETY: `GetLastError` reads thread-local state and has no preconditions.
             return match unsafe { GetLastError() } {
                 ERROR_INVALID_PARAMETER => Probe::Gone,
                 ERROR_ACCESS_DENIED => Probe::Unreadable,
@@ -883,7 +886,11 @@ mod windows {
             };
         }
         let mut exit_code: u32 = 0;
+        // SAFETY: `handle` is a live process handle opened above and `exit_code` is a
+        // valid `u32` out-parameter for the duration of the call.
         let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+        // SAFETY: `handle` is owned by this function and is not used again after this
+        // close; `CloseHandle` accepts any valid, non-null handle exactly once.
         unsafe { CloseHandle(handle) };
         if ok == 0 {
             return Probe::Unreadable;
@@ -903,14 +910,19 @@ mod windows {
         if pid == 0 {
             return None;
         }
+        // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is null
+        // or an owned handle, checked below.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
             return None;
         }
         let mut buffer = [0u16; 1024];
         let mut size = buffer.len() as u32;
+        // SAFETY: `handle` is a live process handle, `buffer` is a valid 1024-element
+        // `u16` array, and `size` is initialized to its capacity.
         let written =
             unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
+        // SAFETY: `handle` is owned here and closed exactly once; it is not used after.
         unsafe { CloseHandle(handle) };
         if written == 0 {
             return None;

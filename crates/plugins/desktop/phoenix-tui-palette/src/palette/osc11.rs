@@ -236,7 +236,13 @@ fn query_terminal_inner(
     let in_fd = stdin.as_raw_fd();
     let out_fd = stdout.as_raw_fd();
 
-    let both_tty = unsafe { libc::isatty(in_fd) == 1 && libc::isatty(out_fd) == 1 };
+    // SAFETY: `in_fd` is the process's own stdin descriptor, which stays open for the
+    // process lifetime; `isatty` only inspects a descriptor.
+    let stdin_tty = unsafe { libc::isatty(in_fd) == 1 };
+    // SAFETY: `out_fd` is the process's own stdout descriptor, which stays open for the
+    // process lifetime; `isatty` only inspects a descriptor.
+    let stdout_tty = unsafe { libc::isatty(out_fd) == 1 };
+    let both_tty = stdin_tty && stdout_tty;
     if !both_tty {
         return None;
     }
@@ -297,6 +303,8 @@ fn read_terminal_byte(fd: std::os::fd::RawFd, deadline: std::time::Instant) -> O
             return None;
         }
         let mut byte = 0u8;
+        // SAFETY: `byte` is a live one-byte buffer and `fd` is a valid stdin descriptor
+        // borrowed for this call; `read` writes at most one byte into it.
         let count = unsafe { libc::read(fd, std::ptr::addr_of_mut!(byte).cast(), 1) };
         if count == 1 {
             return Some(byte);
@@ -322,6 +330,8 @@ fn wait_readable(fd: std::os::fd::RawFd, timeout: std::time::Duration) -> bool {
     let millis = i32::try_from(timeout.as_millis())
         .unwrap_or(i32::MAX)
         .max(1);
+    // SAFETY: `pollfd` is a live, initialized one-element array and `poll` only reads
+    // and writes within that single element for the duration of the call.
     let rc = unsafe { libc::poll(std::ptr::addr_of_mut!(pollfd), 1, millis) };
     rc > 0 && (pollfd.revents & libc::POLLIN) != 0
 }

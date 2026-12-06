@@ -36,6 +36,8 @@ const SET_RLIMIT_CORE_FAILED_EXIT_CODE: i32 = 7;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn pre_main_hardening_linux() {
+    // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` only changes process-wide kernel state; all
+    // arguments are plain integers with no pointer or lifetime requirements.
     let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     if ret_code != 0 {
         eprintln!(
@@ -52,6 +54,8 @@ pub(crate) fn pre_main_hardening_linux() {
 
 #[cfg(target_os = "linux")]
 pub fn disable_process_dumping() -> std::io::Result<()> {
+    // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` only changes process-wide kernel state; all
+    // arguments are plain integers with no pointer or lifetime requirements.
     let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     if ret_code == 0 {
         Ok(())
@@ -69,6 +73,8 @@ pub(crate) fn pre_main_hardening_bsd() {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn pre_main_hardening_macos() {
+    // SAFETY: `ptrace(PT_DENY_ATTACH)` is a mac-only kernel request with plain integer
+    // arguments; the null pointer is explicitly allowed for this request.
     let ret_code = unsafe { libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0) };
     if ret_code == -1 {
         eprintln!(
@@ -90,6 +96,8 @@ fn set_core_file_size_limit_to_zero() {
         rlim_max: 0,
     };
 
+    // SAFETY: `rlim` is a fully initialized `libc::rlimit` on this stack frame and
+    // `setrlimit` only reads it for the duration of the call.
     let ret_code = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &rlim) };
     if ret_code != 0 {
         eprintln!(
@@ -107,6 +115,9 @@ pub(crate) fn pre_main_hardening_windows() {
 #[cfg(unix)]
 fn remove_env_vars_with_prefix(prefix: &[u8]) {
     for key in env_keys_with_prefix(std::env::vars_os(), prefix) {
+        // SAFETY: `remove_env_vars_with_prefix` runs in pre-main hardening, before any
+        // other thread exists, so no concurrent reader can observe the environment
+        // mutation; `key` is an owned key from the current environment.
         unsafe {
             std::env::remove_var(key);
         }

@@ -97,12 +97,18 @@ pub fn resolve_theme_setting(
 }
 
 pub fn resolve_user_theme(value: &str) -> Result<Option<(ThemeId, UiTheme)>, String> {
+    resolve_user_theme_in(&user_themes_dir()?, value)
+}
+
+fn resolve_user_theme_in(
+    themes_dir: &Path,
+    value: &str,
+) -> Result<Option<(ThemeId, UiTheme)>, String> {
     let Some(selector) = normalize_user_theme_selector(value)? else {
         return Ok(None);
     };
     let slug = selector.trim_start_matches(USER_THEME_PREFIX);
-    let themes_dir = user_themes_dir()?;
-    reject_symlink_directory(&themes_dir)?;
+    reject_symlink_directory(themes_dir)?;
     let path = themes_dir.join(format!("{slug}.json"));
     let mut file = open_theme_file(&path)?;
     let metadata = file
@@ -150,13 +156,17 @@ pub fn list_user_theme_options() -> Vec<UserThemeOption> {
     let Ok(themes_dir) = user_themes_dir() else {
         return Vec::new();
     };
-    let Ok(metadata) = fs::symlink_metadata(&themes_dir) else {
+    list_user_theme_options_in(&themes_dir)
+}
+
+fn list_user_theme_options_in(themes_dir: &Path) -> Vec<UserThemeOption> {
+    let Ok(metadata) = fs::symlink_metadata(themes_dir) else {
         return Vec::new();
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Vec::new();
     }
-    let Ok(entries) = fs::read_dir(&themes_dir) else {
+    let Ok(entries) = fs::read_dir(themes_dir) else {
         return Vec::new();
     };
 
@@ -172,7 +182,9 @@ pub fn list_user_theme_options() -> Vec<UserThemeOption> {
             let selector = normalize_user_theme_selector(&format!("{USER_THEME_PREFIX}{slug}"))
                 .ok()
                 .flatten()?;
-            let (base, theme) = resolve_user_theme(&selector).ok().flatten()?;
+            let (base, theme) = resolve_user_theme_in(themes_dir, &selector)
+                .ok()
+                .flatten()?;
             Some(UserThemeOption {
                 selector,
                 base,
@@ -291,39 +303,6 @@ fn apply_colors(theme: &mut UiTheme, colors: &UserThemeColors) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::{OsStr, OsString};
-    use std::sync::{Mutex, MutexGuard, OnceLock};
-
-    fn lock_test_env() -> MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    struct EnvVarGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvVarGuard {
-        fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-            let previous = std::env::var_os(key);
-            unsafe { std::env::set_var(key, value) };
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvVarGuard {
-        fn drop(&mut self) {
-            unsafe {
-                match self.previous.take() {
-                    Some(value) => std::env::set_var(self.key, value),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-        }
-    }
 
     #[test]
     fn selector_rejects_paths_and_accepts_bounded_slugs() {
@@ -338,9 +317,7 @@ mod tests {
 
     #[test]
     fn user_theme_loads_fixed_file_and_rejects_unknown_fields() {
-        let _lock = lock_test_env();
         let temp = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("CODEWHALE_HOME", temp.path());
         let themes = temp.path().join("themes");
         fs::create_dir(&themes).unwrap();
         fs::write(
@@ -348,7 +325,9 @@ mod tests {
             r##"{"schema_version":1,"base":"dark","colors":{"accent_primary":"#123456"}}"##,
         )
         .unwrap();
-        let (base, theme) = resolve_user_theme("custom:ocean").unwrap().unwrap();
+        let (base, theme) = resolve_user_theme_in(&themes, "custom:ocean")
+            .unwrap()
+            .unwrap();
         assert_eq!(base, ThemeId::Whale);
         assert_eq!(theme.accent_primary, Color::Rgb(0x12, 0x34, 0x56));
 
@@ -357,29 +336,25 @@ mod tests {
             r##"{"schema_version":1,"base":"dark","colors":{"mystery":"#123456"}}"##,
         )
         .unwrap();
-        assert!(resolve_user_theme("custom:bad").is_err());
+        assert!(resolve_user_theme_in(&themes, "custom:bad").is_err());
     }
 
     #[cfg(unix)]
     #[test]
     fn user_theme_refuses_symlink_files() {
         use std::os::unix::fs::symlink;
-        let _lock = lock_test_env();
         let temp = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("CODEWHALE_HOME", temp.path());
         let themes = temp.path().join("themes");
         fs::create_dir(&themes).unwrap();
         let outside = temp.path().join("outside.json");
         fs::write(&outside, "{}").unwrap();
         symlink(&outside, themes.join("linked.json")).unwrap();
-        assert!(resolve_user_theme("custom:linked").is_err());
+        assert!(resolve_user_theme_in(&themes, "custom:linked").is_err());
     }
 
     #[test]
     fn list_user_theme_options_keeps_only_valid_sorted_overlays() {
-        let _lock = lock_test_env();
         let temp = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("CODEWHALE_HOME", temp.path());
         let themes = temp.path().join("themes");
         fs::create_dir(&themes).unwrap();
         let valid = r##"{"schema_version":1,"base":"dark","colors":{}}"##;
@@ -388,7 +363,7 @@ mod tests {
         fs::write(themes.join("broken.json"), "not json").unwrap();
         fs::write(themes.join("notes.txt"), valid).unwrap();
 
-        let options = list_user_theme_options();
+        let options = list_user_theme_options_in(&themes);
 
         assert_eq!(
             options

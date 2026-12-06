@@ -72,12 +72,18 @@ pub fn restart_output() {
         return;
     };
     let fd = tty.as_raw_fd();
+    // SAFETY: `libc::termios` is a plain C struct of integers and a byte array for which
+    // the all-zero bit pattern is a valid value; `tcgetattr` initializes it below.
     let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is the live descriptor owned by `tty` and `attrs` is a valid,
+    // writable `termios` for the duration of the call.
     if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
         return;
     }
     let restored = attrs;
     attrs.c_iflag &= !libc::IXON;
+    // SAFETY: `fd` is live and both `attrs` and `restored` are initialized `termios`
+    // values that outlive each `tcsetattr` call.
     unsafe {
         if libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) == 0 {
             let _ = libc::tcsetattr(fd, libc::TCSANOW, &raw const restored);
@@ -95,7 +101,11 @@ pub fn ensure_cooked_tty() -> TtyCooked {
         return TtyCooked::Unavailable;
     };
     let fd = tty.as_raw_fd();
+    // SAFETY: `libc::termios` is a plain C struct whose all-zero bit pattern is valid;
+    // `tcgetattr` initializes it below.
     let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is the live descriptor owned by `tty` and `attrs` is a valid,
+    // writable `termios` for the duration of the call.
     if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
         return TtyCooked::Unavailable;
     }
@@ -103,6 +113,7 @@ pub fn ensure_cooked_tty() -> TtyCooked {
         return TtyCooked::AlreadyCooked;
     }
     make_sane(&mut attrs);
+    // SAFETY: `fd` is live and `attrs` is an initialized `termios` that outlives the call.
     if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) } != 0 {
         let _ = io::Write::write_all(
             &mut io::stderr(),

@@ -29,13 +29,20 @@ impl ProcessTree {
     pub fn terminate(&self) {
         #[cfg(windows)]
         if let Some(job) = &self.job {
+            // SAFETY: `job` owns a live job-object handle created by
+            // `CreateJobObjectW`; `TerminateJobObject` only uses that handle.
             unsafe {
-                windows_sys::Win32::System::JobObjects::TerminateJobObject(job.0, 1);
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(
+                    job.0 as windows_sys::Win32::Foundation::HANDLE,
+                    1,
+                );
             }
         }
         #[cfg(unix)]
         if let Some(pgid) = self.pgid {
             if pgid > 0 {
+                // SAFETY: `kill` has no memory-safety preconditions; `pgid` is the
+                // process group created for this tree and SIGKILL is a valid signal.
                 let result = unsafe { libc::kill(-pgid, libc::SIGKILL) };
                 if result != 0 {
                     let error = io::Error::last_os_error();
@@ -49,7 +56,7 @@ impl ProcessTree {
 }
 
 #[cfg(windows)]
-struct JobHandle(windows_sys::Win32::Foundation::HANDLE);
+struct JobHandle(isize);
 
 #[cfg(windows)]
 impl JobHandle {
@@ -65,6 +72,9 @@ impl JobHandle {
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
+        // SAFETY: Every handle returned by the Win32 calls below is checked before use
+        // and closed exactly once on every error path; the initialized
+        // `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` is passed with its exact size.
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() || job == INVALID_HANDLE_VALUE {
@@ -98,23 +108,20 @@ impl JobHandle {
                 CloseHandle(job);
                 return Err(error);
             }
-            Ok(Self(job))
+            Ok(Self(job as isize))
         }
     }
 }
 
 #[cfg(windows)]
-unsafe impl Send for JobHandle {}
-#[cfg(windows)]
-unsafe impl Sync for JobHandle {}
-
-#[cfg(windows)]
 impl Drop for JobHandle {
     fn drop(&mut self) {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+        if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE as isize {
+            // SAFETY: `self.0` is the job handle this value owns and it is closed
+            // exactly once here; no copy of the handle escapes the type.
             unsafe {
-                CloseHandle(self.0);
+                CloseHandle(self.0 as windows_sys::Win32::Foundation::HANDLE);
             }
         }
     }
@@ -143,6 +150,13 @@ mod tests {
     #[test]
     fn an_invalid_pid_cannot_be_attached() {
         assert!(ProcessTree::attach(0xFFFF_FFFE).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_handle_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<JobHandle>();
     }
 
     #[cfg(windows)]
@@ -177,6 +191,8 @@ mod tests {
             wait_for_exit(&mut child),
             "the shell survived the process-group kill"
         );
+        // SAFETY: `kill` has no memory-safety preconditions; the child id is a live
+        // process-group leader and signal 0 only probes existence.
         let result = unsafe { libc::kill(-(child.id() as libc::pid_t), 0) };
         assert_eq!(result, -1);
     }

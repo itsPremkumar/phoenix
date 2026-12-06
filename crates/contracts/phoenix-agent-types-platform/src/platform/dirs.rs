@@ -150,7 +150,9 @@ mod tests {
             .map(|(name, _)| (*name, std::env::var_os(name)))
             .collect();
         for (name, value) in names {
-            #[allow(unsafe_op_in_unsafe_fn)]
+            // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
+            // tests; `name`/`value` are plain borrowed data and no other thread in this
+            // test binary reads or writes the same variables concurrently.
             unsafe {
                 match value {
                     Some(value) => std::env::set_var(name, value),
@@ -160,7 +162,8 @@ mod tests {
         }
         body();
         for (name, value) in previous {
-            #[allow(unsafe_op_in_unsafe_fn)]
+            // SAFETY: Same invariant as above: the lock is held until this restore
+            // completes and the previous values are owned `OsString`s.
             unsafe {
                 match value {
                     Some(value) => std::env::set_var(name, value),

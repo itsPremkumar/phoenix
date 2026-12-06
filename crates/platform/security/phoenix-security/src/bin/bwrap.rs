@@ -5,6 +5,9 @@ fn main() {
     use std::os::raw::c_char;
     use std::os::unix::ffi::OsStrExt;
 
+    // SAFETY: `bwrap_main` is the C entry point of the linked bubblewrap binary; it
+    // expects a null-terminated argv of C string pointers, all of which are owned by
+    // `cstrings` and outlive the call.
     unsafe extern "C" {
         fn bwrap_main(argc: libc::c_int, argv: *const *const c_char) -> libc::c_int;
     }
@@ -22,6 +25,8 @@ fn main() {
         .collect::<Vec<*const c_char>>();
     argv_ptrs.push(std::ptr::null());
 
+    // SAFETY: `argv_ptrs` is a null-terminated array of pointers into `cstrings`, which
+    // stays alive until after the call; the count matches the number of arguments.
     let exit_code = unsafe { bwrap_main(cstrings.len() as libc::c_int, argv_ptrs.as_ptr()) };
     std::process::exit(exit_code);
 }

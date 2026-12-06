@@ -68,6 +68,10 @@ impl WatchdogSupervisor {
                 );
                 if let Some(pid) = job.pid {
                     #[cfg(unix)]
+                    // SAFETY: `kill` has no memory-safety preconditions; the pid came from a
+                    // spawned background job and the signal is a valid libc constant. A stale
+                    // pid can only make the call fail with ESRCH, which is intentionally
+                    // ignored because the job is already being reaped.
                     unsafe {
                         libc::kill(pid as i32, libc::SIGKILL);
                     }

@@ -26,7 +26,14 @@ pub fn color_capability() -> ColorCapability {
 }
 
 fn fragile_glyph_cache_terminal() -> bool {
-    if let Ok(raw) = std::env::var("JCODE_GLYPH_SAFE_MODE") {
+    fragile_glyph_cache_terminal_from(
+        std::env::var("JCODE_GLYPH_SAFE_MODE").ok().as_deref(),
+        std::env::var("TERM_PROGRAM").ok().as_deref(),
+    )
+}
+
+fn fragile_glyph_cache_terminal_from(safe_mode: Option<&str>, term_program: Option<&str>) -> bool {
+    if let Some(raw) = safe_mode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => return true,
             "0" | "false" | "no" | "off" => return false,
@@ -38,12 +45,12 @@ fn fragile_glyph_cache_terminal() -> bool {
         return false;
     }
 
-    match std::env::var("TERM_PROGRAM") {
-        Ok(tp) => {
+    match term_program {
+        Some(tp) => {
             let tp = tp.to_ascii_lowercase();
             tp == "vscode" || tp == "apple_terminal"
         }
-        Err(_) => false,
+        None => false,
     }
 }
 
@@ -220,72 +227,28 @@ mod tests {
 #[cfg(test)]
 mod fragile_glyph_tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    fn temp_env_scope(vars: &[(&str, Option<&str>)], body: impl FnOnce()) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let saved: Vec<(String, Option<String>)> = vars
-            .iter()
-            .map(|(k, _)| ((*k).to_string(), std::env::var(k).ok()))
-            .collect();
-        for (k, v) in vars {
-            match v {
-                Some(val) => unsafe { std::env::set_var(k, val) },
-                None => unsafe { std::env::remove_var(k) },
-            }
-        }
-        body();
-        for (k, v) in saved {
-            match v {
-                Some(val) => unsafe { std::env::set_var(&k, val) },
-                None => unsafe { std::env::remove_var(&k) },
-            }
-        }
-    }
 
     #[test]
     fn override_off_forces_truecolor() {
-        temp_env_scope(
-            &[
-                ("JCODE_GLYPH_SAFE_MODE", Some("off")),
-                ("TERM_PROGRAM", Some("vscode")),
-            ],
-            || assert!(!fragile_glyph_cache_terminal()),
-        );
+        assert!(!fragile_glyph_cache_terminal_from(
+            Some("off"),
+            Some("vscode")
+        ));
     }
 
     #[test]
     fn override_on_forces_quantize() {
-        temp_env_scope(&[("JCODE_GLYPH_SAFE_MODE", Some("on"))], || {
-            assert!(fragile_glyph_cache_terminal())
-        });
+        assert!(fragile_glyph_cache_terminal_from(Some("on"), None));
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn detects_vscode_and_apple_terminal() {
-        temp_env_scope(
-            &[
-                ("JCODE_GLYPH_SAFE_MODE", None),
-                ("TERM_PROGRAM", Some("vscode")),
-            ],
-            || assert!(fragile_glyph_cache_terminal()),
-        );
-        temp_env_scope(
-            &[
-                ("JCODE_GLYPH_SAFE_MODE", None),
-                ("TERM_PROGRAM", Some("Apple_Terminal")),
-            ],
-            || assert!(fragile_glyph_cache_terminal()),
-        );
-        temp_env_scope(
-            &[
-                ("JCODE_GLYPH_SAFE_MODE", None),
-                ("TERM_PROGRAM", Some("ghostty")),
-            ],
-            || assert!(!fragile_glyph_cache_terminal()),
-        );
+        assert!(fragile_glyph_cache_terminal_from(None, Some("vscode")));
+        assert!(fragile_glyph_cache_terminal_from(
+            None,
+            Some("Apple_Terminal")
+        ));
+        assert!(!fragile_glyph_cache_terminal_from(None, Some("ghostty")));
     }
 }

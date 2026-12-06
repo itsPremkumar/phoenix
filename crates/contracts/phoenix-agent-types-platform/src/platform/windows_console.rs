@@ -18,6 +18,8 @@ mod winapi {
 
     type Handle = *mut c_void;
 
+    // SAFETY: These are the documented Win32 console entry points; every call site
+    // below passes a handle obtained from `GetStdHandle` and valid out-parameters.
     unsafe extern "system" {
         fn GetStdHandle(which: i32) -> Handle;
         fn GetConsoleMode(handle: Handle, mode: *mut u32) -> i32;
@@ -29,26 +31,33 @@ mod winapi {
     }
 
     pub(crate) fn stdout_handle() -> Handle {
+        // SAFETY: `GetStdHandle` has no memory-safety preconditions; it returns the
+        // process's stdout handle or an invalid/null pseudo-handle.
         unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }
     }
 
     pub(crate) fn output_mode(handle: Handle) -> Option<u32> {
         let mut mode = 0;
+        // SAFETY: `mode` is a live `u32` out-parameter; `handle` is used only for this
+        // console query and `GetConsoleMode` writes at most one `u32` into it.
         let ok = unsafe { GetConsoleMode(handle, std::ptr::from_mut(&mut mode)) };
         (ok != 0).then_some(mode)
     }
 
     pub(crate) fn set_output_mode(handle: Handle, mode: u32) -> bool {
+        // SAFETY: `SetConsoleMode` only consumes the handle and a plain mode value.
         unsafe { SetConsoleMode(handle, mode) != 0 }
     }
 
     #[cfg(test)]
     pub(crate) fn output_codepage() -> u32 {
+        // SAFETY: `GetConsoleOutputCP` takes no arguments and has no preconditions.
         unsafe { GetConsoleOutputCP() }
     }
 
     #[cfg(test)]
     pub(crate) fn input_codepage() -> u32 {
+        // SAFETY: `GetConsoleCP` takes no arguments and has no preconditions.
         unsafe { GetConsoleCP() }
     }
 

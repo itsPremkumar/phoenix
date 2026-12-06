@@ -9,6 +9,9 @@ pub struct CaptureHandles {
 pub fn capture(
     include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
+    // SAFETY: This block only calls Win32 window-enumeration and query APIs with valid
+    // out-buffers. `State` lives on this stack frame for the whole synchronous
+    // `EnumWindows` call, and the callback only accesses that same `State`.
     unsafe {
         let mut handles: Vec<isize> = Vec::new();
         let mut elements: Vec<ObservedElement> = Vec::new();
@@ -20,8 +23,13 @@ pub fn capture(
             handles: Vec::new(),
             elements: Vec::new(),
         };
+        // SAFETY: C callback ABI: `EnumWindows` invokes this synchronously with the
+        // `LPARAM` supplied below and a valid window handle; returning 1 continues
+        // enumeration.
         unsafe extern "system" fn on_window(window: HWND, state: LPARAM) -> BOOL {
-            let state = &mut *(state.0 as *mut State);
+            // SAFETY: `EnumWindows` hands back exactly the `LPARAM` supplied by
+            // `capture`, which points to a live `State` for the synchronous call.
+            let state = unsafe { &mut *(state.0 as *mut State) };
             if IsWindowVisible(window) == 0 {
                 return 1;
             }
@@ -92,7 +100,10 @@ pub fn capture(
 }
 
 #[cfg(windows)]
-unsafe fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
+fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
+    // SAFETY: Every GDI/USER handle is obtained from the matching API on this thread and
+    // released before returning; the BITMAPINFO and pixel buffer are initialized to the
+    // sizes passed to `GetDIBits`, which only writes within that buffer.
     unsafe {
         let screen_width = GetSystemMetrics(SM_CXSCREEN);
         let screen_height = GetSystemMetrics(SM_CYSCREEN);
@@ -195,6 +206,8 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
     if matches!(action, ElementAction::PasteClipboard { .. }) && !allow_paste {
         return Err("paste through the model is not enabled".into());
     }
+    // SAFETY: `handle` is an HWND produced by `capture` from a live top-level window;
+    // each call passes valid out-parameters (`rect`, `INPUT`) on this stack frame.
     unsafe {
         let window: HWND = handle as *mut core::ffi::c_void;
         let mut rect = RECT {
@@ -259,7 +272,9 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
 }
 
 #[cfg(windows)]
-unsafe fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
+fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
+    // SAFETY: Both `INPUT` values are fully initialized on this stack frame and the
+    // pointer/length pair passed to `SendInput` describes exactly those two elements.
     unsafe {
         if SetCursorPos(x, y) == 0 {
             return Err("could not move the pointer".into());
@@ -300,7 +315,9 @@ unsafe fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-unsafe fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
+fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
+    // SAFETY: The `INPUT` is fully initialized on this stack frame; the pointer/length
+    // pair passed to `SendInput` describes exactly that one element.
     unsafe {
         let input = INPUT {
             type_: INPUT_KEYBOARD,
@@ -423,6 +440,8 @@ mod ffi {
     pub const WHEEL_DELTA: i32 = 120;
 
     #[link(name = "user32")]
+    // SAFETY: Every declaration matches the documented Win32 C ABI; call sites pass
+    // valid handles, initialized structures and buffers with their exact lengths.
     extern "system" {
         pub fn EnumWindows(
             callback: Option<unsafe extern "system" fn(HWND, LPARAM) -> BOOL>,
@@ -440,6 +459,8 @@ mod ffi {
         pub fn ReleaseDC(window: HWND, context: HDC) -> i32;
     }
     #[link(name = "gdi32")]
+    // SAFETY: Every declaration matches the documented GDI C ABI; call sites pass
+    // valid device-context/bitmap handles and buffers with their exact lengths.
     extern "system" {
         pub fn CreateCompatibleDC(context: HDC) -> HDC;
         pub fn DeleteDC(context: HDC) -> BOOL;

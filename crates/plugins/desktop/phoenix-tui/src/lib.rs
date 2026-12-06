@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod ansi_escape;
 pub use phoenix_tui_palette::palette;
 pub mod permissions;
