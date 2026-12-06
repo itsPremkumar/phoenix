@@ -6,6 +6,8 @@ export interface ScheduledTask {
   prompt: string;
   schedule_type: string;
   schedule_spec: Record<string, unknown>;
+  /** The server's own display string for the schedule (`schedule`). */
+  schedule_label?: string;
   timezone: string;
   status: string;
   last_status?: string;
@@ -13,13 +15,38 @@ export interface ScheduledTask {
   next_run?: string;
 }
 
+/**
+ * The schedule in the shape `describeSchedule` reads.
+ *
+ * `GET /scheduled-tasks` answers `schedule_kind` plus one of `schedule_cron` /
+ * `schedule_interval_seconds` (and a display `schedule`); older callers still
+ * send `schedule_type` + `schedule_spec`. Prefer the explicit spec, then the
+ * fields the route sends, and leave the object empty when nothing was sent so
+ * the description falls back to the server's display string rather than
+ * claiming "manual".
+ */
+function scheduleSpecOf(t: Record<string, unknown>): Record<string, unknown> {
+  const explicit = t.schedule_spec;
+  if (explicit && typeof explicit === "object" && !Array.isArray(explicit) && Object.keys(explicit).length > 0) {
+    return explicit as Record<string, unknown>;
+  }
+  // Legacy rows store the parsed cron object here; that is not an expression.
+  const cron = typeof t.schedule_cron === "string" && t.schedule_cron.trim() && !t.schedule_cron.trim().startsWith("{")
+    ? t.schedule_cron
+    : null;
+  if (cron) return { cron };
+  if (typeof t.schedule_interval_seconds === "number") return { every_seconds: t.schedule_interval_seconds };
+  return {};
+}
+
 function toTask(t: Record<string, unknown>): ScheduledTask {
   return {
     id: String(pick(t, ["id", "task_id"], "")),
     title: String(pick(t, ["title", "name"], "")),
     prompt: String(pick(t, ["prompt", "input"], "")),
-    schedule_type: String(pick(t, ["schedule_type"], "")),
-    schedule_spec: (t.schedule_spec as Record<string, unknown>) ?? {},
+    schedule_type: String(pick(t, ["schedule_type", "schedule_kind"], "")),
+    schedule_spec: scheduleSpecOf(t),
+    schedule_label: typeof t.schedule === "string" && t.schedule.trim() ? t.schedule : undefined,
     timezone: String(pick(t, ["timezone"], "")),
     status: String(pick(t, ["status", "state"], "unknown")),
     last_status: typeof t.last_status === "string" ? t.last_status : undefined,
@@ -98,5 +125,8 @@ export function describeSchedule(t: ScheduledTask): string {
   const spec = t.schedule_spec || {};
   if (t.schedule_type === "cron" && typeof spec.cron === "string") return `Cron: ${spec.cron}`;
   if (typeof spec.every_seconds === "number") return `Every ${spec.every_seconds}s`;
+  // The server's display string is still the schedule it stored; only fall
+  // back to the bare kind when it sent neither.
+  if (t.schedule_label) return t.schedule_type === "cron" ? `Cron: ${t.schedule_label}` : t.schedule_label;
   return t.schedule_type || "manual";
 }
