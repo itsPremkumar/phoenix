@@ -10,7 +10,7 @@
 # HOW THE LAYERS WORK (docs/ARCHITECTURE.md §2/§3 — one source per fact):
 #   config/models.toml     -> what every model IS: canonical id, context
 #                             window, max output, cost, capabilities. Shipped,
-#                             machine-scale (8,874 models) — do not hand-edit.
+#                             machine-scale (8,875 models) — do not hand-edit.
 #   config/providers.toml  -> what every provider IS: one base_url, one
 #                             api_key_env NAME, wire protocol. Shipped.
 #   THIS FILE              -> what YOU chose: provider, default/eval/judge

@@ -39,7 +39,7 @@ Two things are **yours to do**; neither installer can guess them:
    `phoenix config models explain <id-or-alias>` and `phoenix config models status`.
 
 `config/models.toml` + `config/providers.toml` are the shipped, machine-scale
-authorities (8,874 models / 232 providers); you never need to edit them for
+authorities (8,875 models / 232 providers); you never need to edit them for
 normal use — the operator file points into them, and secret values stay in
 `.env`. See `docs/ARCHITECTURE.md` §2–§3 for the full authority map.
 

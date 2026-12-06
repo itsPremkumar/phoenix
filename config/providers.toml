@@ -7,7 +7,7 @@
 #     zhipuai / zhipuai-coding-plan), so the old `zhipu` alias collision is gone;
 #   - extra_env lists additional env NAMES referenced by templated base URLs.
 #
-# MIGRATED from config/catalogs/canonical/provider_metadata.json (205 providers).
+# MIGRATED from config/catalogs/canonical/provider_metadata.json (232 providers).
 #   - base_url comes from `api`, api_key_env from `env`, protocol from `npm`,
 #     with the `api` URL cross-checked for an /anthropic marker.
 #   - `ollama` is an alias of ollama-cloud only as a bridge for the tracked

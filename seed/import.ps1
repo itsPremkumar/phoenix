@@ -1,5 +1,6 @@
 # Applies every seed .surql file to the running Phoenix SurrealDB.
-# Called by the database launcher; no application code knows about these files.
+# Manual, DEV/DEMO-only importer: nothing imports unless the operator opts in
+# with -Seed or PHOENIX_SEED_IMPORT=1. No application code knows about these files.
 param(
   [string]$Endpoint = "",
   [string]$Namespace = "phoenix",
@@ -8,12 +9,34 @@ param(
   [string]$Cli = "",
   [string]$PassFile = "",
   [int]$StartupTimeoutSeconds = 0,
-  [switch]$WaitOnly
+  [switch]$WaitOnly,
+  [switch]$Seed
 )
 
 $ErrorActionPreference = "Stop"
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'powershell/shared/Phoenix.Config.ps1')
+
+$seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
+
+# Seeds are unconditional UPSERTs that write demo/company/skill/config rows into
+# whatever database the endpoint points at, so they are DEV/DEMO data and never
+# a production step. Import only when the operator opts in explicitly, and still
+# only once per user profile (the completion marker): re-applying overwrites
+# operator edits to bundled skills/prompts (S-17). A production install
+# therefore does nothing by default.
+$seedStateDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' } else { Join-Path $HOME '.config/phoenix' }
+$seedMarker = Join-Path $seedStateDir 'seed-import.done'
+if ((Test-Path -LiteralPath $seedMarker) -and -not $env:PHOENIX_SEED_FORCE -and -not $WaitOnly) {
+  Write-Host "Seeds already imported ($seedMarker); set PHOENIX_SEED_FORCE=1 to re-apply."
+  exit 0
+}
+$seedOptIn = $Seed.IsPresent -or ($env:PHOENIX_SEED_IMPORT -and $env:PHOENIX_SEED_IMPORT -notin @('0', 'false', 'no', 'off'))
+if (-not $seedOptIn -and -not $WaitOnly) {
+  Write-Host "Seed import skipped: dev/demo seed data is opt-in; pass -Seed or set PHOENIX_SEED_IMPORT=1 to import into $Endpoint."
+  exit 0
+}
 
 # Seed files ship with the default owner ids baked into their SurrealQL. Read
 # the configured values so a custom owner scope is honoured at import time
@@ -32,19 +55,6 @@ foreach ($ownerId in @($localOwner, $legacyOwner)) {
   if ($ownerId -notmatch '^[A-Za-z0-9_-]{1,128}$' -or $localOwner -eq $legacyOwner) {
     throw "Invalid owner id in config/owner.json: '$ownerId' (expected 1-128 letters, digits, _ or -, and the two ids must differ)"
   }
-}
-
-$seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
-
-# Seeds are unconditional UPSERTs. Re-applying them on every launcher start
-# overwrites operator edits to bundled skills/prompts (S-17). Import once per
-# datastore; operators can force a re-import explicitly.
-$seedStateDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'phoenix' } else { Join-Path $HOME '.config/phoenix' }
-$seedMarker = Join-Path $seedStateDir 'seed-import.done'
-if ((Test-Path -LiteralPath $seedMarker) -and -not $env:PHOENIX_SEED_FORCE -and -not $WaitOnly) {
-  Write-Host "Seeds already imported ($seedMarker); set PHOENIX_SEED_FORCE=1 to re-apply."
-  exit 0
 }
 
 # A scheduled launcher can start SurrealDB well before it finishes opening a

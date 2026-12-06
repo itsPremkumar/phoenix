@@ -6,7 +6,7 @@
 #   - operator selections (config/operator/models.example.toml) may only POINT at
 #     ids here and apply caps that are <= the limits below.
 #
-# MIGRATED from config/catalogs/canonical/canonical_models.json (8,874 canonical ids).
+# MIGRATED from config/catalogs/canonical/canonical_models.json (8,875 canonical ids).
 #   - grouped by canonical provider prefix; one [[models]] block per id.
 #   - prices are USD per 1,000,000 tokens; cache_write = 0.0 means "use the input
 #     rate" (single documented policy), not "free". Missing canonical cache rates
