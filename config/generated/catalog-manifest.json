@@ -18,11 +18,11 @@
   "sources": {
     "config/models.toml": {
       "bytes": 4329910,
-      "sha256": "778b3d4e6bd850978a753e39fe3c0fa5599f2b4ba87009853d989250a820c1a6"
+      "sha256": "9f028405d0a1dd3937177ed4b1a11c46c0a51f02164e1ca7bc0a83643a3b7917"
     },
     "config/providers.toml": {
       "bytes": 61368,
-      "sha256": "78daff0015f374b5340d4e9f9caa8d831f241d39ca8b078fb00416a40849630c"
+      "sha256": "67b9ce0dda811fca31d3e9fce05ea4d48a9b443f6178c8a7b51c593b588797fd"
     }
   }
 }
