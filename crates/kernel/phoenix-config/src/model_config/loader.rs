@@ -188,10 +188,78 @@ impl ReloadReport {
     }
 }
 
+/// Cache key for the authority snapshot: each source path with its
+/// `(len, mtime_ms)` metadata stamp. A hit means no file was re-read,
+/// re-parsed, re-validated, or re-resolved.
+type SnapshotKey = Vec<(PathBuf, u64, u64)>;
+
+/// One-entry memo for the generation-1 snapshot. The lock is held only to
+/// look up or store the finished snapshot, never during parsing, so
+/// concurrent first loads may both build (benign: identical inputs,
+/// last store wins).
+struct SnapshotCache<T> {
+    inner: std::sync::Mutex<Option<(SnapshotKey, T)>>,
+}
+
+impl<T> SnapshotCache<T> {
+    const fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn get_or_build(
+        &self,
+        key: SnapshotKey,
+        build: impl FnOnce() -> Result<T, LoadError>,
+    ) -> Result<T, LoadError>
+    where
+        T: Clone,
+    {
+        if let Some((cached_key, value)) = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            if *cached_key == key {
+                return Ok(value.clone());
+            }
+        }
+        let built = build()?;
+        *self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((key, built.clone()));
+        Ok(built)
+    }
+}
+
+static SNAPSHOT_CACHE: SnapshotCache<ModelConfig> = SnapshotCache::new();
+
+fn snapshot_key(sources: &SourceSet) -> Option<SnapshotKey> {
+    let mut key = Vec::with_capacity(3);
+    for path in [&sources.models, &sources.providers, &sources.operator] {
+        let metadata = std::fs::metadata(path).ok()?;
+        let mtime_ms = unix_millis(metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+        key.push((path.clone(), metadata.len(), mtime_ms));
+    }
+    Some(key)
+}
+
 /// Discover sources and build a fresh snapshot (generation 1).
+///
+/// R1.5: repeated calls (every `Config::load` path reaches this via
+/// `apply_authority`) reuse the cached snapshot while all three source
+/// stamps are unchanged. `ModelConfig` clones are cheap (the catalog and
+/// operator tiers are `Arc`s). Explicit reloads through `load_from` bypass
+/// the cache entirely, so generation/reload semantics are untouched.
 pub fn load() -> Result<ModelConfig, LoadError> {
     let sources = super::locator::discover()?;
-    load_from(&sources, 1)
+    match snapshot_key(&sources) {
+        Some(key) => SNAPSHOT_CACHE.get_or_build(key, || load_from(&sources, 1)),
+        None => load_from(&sources, 1),
+    }
 }
 
 /// Build a snapshot from an already-discovered source set. Parsing happens
@@ -265,6 +333,56 @@ pub fn load_from(sources: &SourceSet, generation: u64) -> Result<ModelConfig, Lo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_cache_reuses_the_build_until_the_key_changes() {
+        use std::cell::Cell;
+
+        let cache = SnapshotCache::<u32>::new();
+        let builds = Cell::new(0u32);
+        let key = |len: u64| vec![(PathBuf::from("models.toml"), len, 1_700_000_000_000)];
+
+        let first = cache
+            .get_or_build(key(10), || {
+                builds.set(builds.get() + 1);
+                Ok(42)
+            })
+            .expect("first build");
+        let second = cache
+            .get_or_build(key(10), || {
+                builds.set(builds.get() + 1);
+                Ok(7)
+            })
+            .expect("cached build");
+        assert_eq!(first, 42);
+        assert_eq!(second, 42, "an unchanged stamp must not rebuild");
+        assert_eq!(builds.get(), 1);
+
+        let third = cache
+            .get_or_build(key(11), || {
+                builds.set(builds.get() + 1);
+                Ok(7)
+            })
+            .expect("rebuilt after stamp change");
+        assert_eq!(third, 7);
+        assert_eq!(builds.get(), 2);
+
+        // A failed build is never cached: the next call retries.
+        let failed = cache.get_or_build(key(12), || {
+            Err(LoadError::TooLarge {
+                path: PathBuf::new(),
+            })
+        });
+        assert!(failed.is_err());
+        let retried = cache
+            .get_or_build(key(12), || {
+                builds.set(builds.get() + 1);
+                Ok(9)
+            })
+            .expect("retry after failure");
+        assert_eq!(retried, 9);
+        assert_eq!(builds.get(), 3);
+    }
 
     #[test]
     fn sha256_is_stable_and_hex_encoded() {

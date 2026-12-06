@@ -19,7 +19,8 @@
 //! - An absent or invalid authority leaves `Config` untouched: last-good
 //!   semantics belong to the running service; here we log and continue.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{LazyLock, Mutex};
 
 use phoenix_model_config::schema::WireProtocol;
 use phoenix_security::Secret;
@@ -35,6 +36,37 @@ fn operator_file_is_real(snapshot: &Snapshot) -> bool {
         .operator
         .file_name()
         .is_some_and(|name| name == "models.example.toml")
+}
+
+/// R1.7: repair warnings are emitted at most once per distinct pointer (and
+/// repair target) per process. `apply_authority` runs on every
+/// `Config::load`, so without this gate a dangling legacy pointer repeats
+/// its warning thousands of times in the log. Only the warning is gated;
+/// the repair resolution itself is recomputed per call, unchanged.
+static REPAIR_WARNINGS: LazyLock<Mutex<HashMap<String, usize>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn warn_repair_once(key: &str) -> bool {
+    let mut counts = REPAIR_WARNINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let emitted = counts.entry(key.to_string()).or_insert(0);
+    if *emitted == 0 {
+        *emitted = 1;
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+fn repair_warnings_for_test(key: &str) -> usize {
+    REPAIR_WARNINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(key)
+        .copied()
+        .unwrap_or(0)
 }
 
 fn load_snapshot() -> Option<Snapshot> {
@@ -138,11 +170,14 @@ pub(crate) fn apply_authority(config: &mut Config) {
                 }
             }
         } else {
-            tracing::warn!(
-                profile = %snapshot.operator.profile,
-                requested = %profile.default_model,
-                "operator profile default_model does not resolve in the model authority"
-            );
+            let key = format!("operator-default:{}", profile.default_model);
+            if warn_repair_once(&key) {
+                tracing::warn!(
+                    profile = %snapshot.operator.profile,
+                    requested = %profile.default_model,
+                    "operator profile default_model does not resolve in the model authority"
+                );
+            }
         }
     }
 
@@ -152,11 +187,14 @@ pub(crate) fn apply_authority(config: &mut Config) {
                 config.resolve_model_id(current).as_deref() != Some(canonical.as_str())
             });
             if overriding {
-                tracing::warn!(
-                    %canonical,
-                    previous = ?config.default_model,
-                    "the operator profile default_model overrides the legacy default"
-                );
+                let key = format!("override-default:{:?}->{canonical}", config.default_model);
+                if warn_repair_once(&key) {
+                    tracing::warn!(
+                        %canonical,
+                        previous = ?config.default_model,
+                        "the operator profile default_model overrides the legacy default"
+                    );
+                }
             }
             config.default_model = Some(canonical);
         }
@@ -169,11 +207,14 @@ pub(crate) fn apply_authority(config: &mut Config) {
                 .is_some_and(|current| config.resolve_model_id(current).is_none());
             if config.default_model.is_none() || dangling {
                 if dangling {
-                    tracing::warn!(
-                        previous = ?config.default_model,
-                        %canonical,
-                        "the legacy default_model does not resolve; repaired from the model authority"
-                    );
+                    let key = format!("default-repair:{:?}->{canonical}", config.default_model);
+                    if warn_repair_once(&key) {
+                        tracing::warn!(
+                            previous = ?config.default_model,
+                            %canonical,
+                            "the legacy default_model does not resolve; repaired from the model authority"
+                        );
+                    }
                 }
                 config.default_model = Some(canonical);
             }
@@ -320,11 +361,14 @@ pub(crate) fn apply_authority(config: &mut Config) {
         if let Some(repaired) = repair_dangling_model(value, preferred, default_model, |model| {
             configured_models.contains(model)
         }) {
-            tracing::warn!(
-                from = %value,
-                to = %repaired,
-                "a legacy eval/judge pointer does not resolve; repaired from configured model policy"
-            );
+            let key = format!("eval-judge-repair:{value}->{repaired}");
+            if warn_repair_once(&key) {
+                tracing::warn!(
+                    from = %value,
+                    to = %repaired,
+                    "a legacy eval/judge pointer does not resolve; repaired from configured model policy"
+                );
+            }
             *value = repaired;
         }
     }
@@ -406,6 +450,22 @@ mod tests {
             repair_dangling_model("missing-model", None, None, repair),
             None
         );
+    }
+
+    #[test]
+    fn the_legacy_pointer_repair_warns_once_per_pointer() {
+        // Unique keys: the gate is process-wide static state shared with
+        // every other test in this binary.
+        let pointer = "eval-judge-repair:test-pointer-once->test-repair-target";
+        assert!(warn_repair_once(pointer));
+        assert!(!warn_repair_once(pointer));
+        assert!(!warn_repair_once(pointer));
+        assert_eq!(repair_warnings_for_test(pointer), 1);
+
+        let other = "eval-judge-repair:test-pointer-other->test-repair-target";
+        assert!(warn_repair_once(other));
+        assert_eq!(repair_warnings_for_test(other), 1);
+        assert_eq!(repair_warnings_for_test(pointer), 1);
     }
 
     #[test]
