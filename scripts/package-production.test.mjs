@@ -91,6 +91,41 @@ test("each package has verified assets, the real binary name, launchers and hone
   assert.equal(readFileSync(join(options.root, "target/release/phoenix.exe"), "utf8"), "unit-fixture-binary");
 });
 
+test("installer layout is exactly the runtime allowlist and never development material", (t) => {
+  const options = fixture(t);
+  const result = packageProduction(options);
+  const files = walk(result.directory).sort();
+  // §6 runtime material: binary, verified frontend, config authorities and
+  // generated caches at reader paths, operator example, launcher, manifest.
+  assert.deepEqual(files, [
+    "README.md",
+    "build-manifest.json",
+    "config/catalogs/voice_models.json",
+    "config/generated/model-catalog.json",
+    "config/generated/model-pricing.json",
+    "config/models.toml",
+    "config/operator/models.example.toml",
+    "config/providers.toml",
+    "frontend/artifact.json",
+    "frontend/dist/assets/app.js",
+    "frontend/dist/index.html",
+    "phoenix.exe",
+    "phoenix.toml.example",
+    "start.ps1",
+  ].sort());
+  // §4 development-only material: not one entry may appear anywhere in the tree.
+  for (const banned of ["target", "tests", "seed", "node_modules", "qa", "docs", ".verification", ".git", "benches", "examples"]) {
+    assert.equal(
+      files.some((file) => file === banned || file.startsWith(`${banned}/`)),
+      false,
+      `development-only material leaked into the installer: ${banned}`,
+    );
+  }
+  // The manifest inventories every shipped byte except itself.
+  const manifest = verifyProductionPackage(result.directory);
+  assert.deepEqual(manifest.files.map((file) => file.path).sort(), files.filter((file) => file !== "build-manifest.json"));
+});
+
 test("staged package layout matches the runtime reader paths", (t) => {
   const options = fixture(t);
   const result = packageProduction(options);

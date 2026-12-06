@@ -31,12 +31,17 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.match(read("deploy/Dockerfile.production"), /COPY frontend\/package\.json frontend\/bun\.lock/);
   assert.match(read("deploy/Dockerfile.production"), /WORKDIR \/src\/frontend/);
   assert.match(read("deploy/Dockerfile.production"), /bun install --frozen-lockfile/);
+  // The release pipeline no longer installs dependencies: it requires the
+  // pinned Bun, builds into a receipted verification artifact and lets
+  // packaging verify those bytes before staging them.
   const script = read("powershell/build/build-production.ps1");
   assert.match(script, /\$LASTEXITCODE -ne 0/);
-  assert.match(script, /--frozen-lockfile/);
-  assert.match(script, /--bin', 'phoenix'/);
-  assert.match(script, /frontend-unit/);
-  assert.match(script, /Push-Location \$frontend\s+try \{\s+\$actualBun/, "version resolution must not inherit a parent package manager");
+  assert.match(script, /@\('build', '-p', 'phoenix-cli'\)/);
+  assert.match(script, /bun --cwd frontend run build/);
+  assert.match(script, /PHOENIX_FRONTEND_VERIFY_DIST/);
+  assert.match(script, /scripts\/package-production\.mjs/);
+  assert.match(script, /scripts\/production-build\.test\.mjs/);
+  assert.match(script, /--verify/);
   assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|pnpm install/);
   const assets = read("frontend/Dockerfile");
   assert.match(assets, /FROM scratch AS assets/);
