@@ -1,13 +1,90 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 use surrealdb::types::{Action, Value as SdkValue};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
+
+/// How long opening a LIVE SELECT may take before the subscription is
+/// reported as failed instead of awaited forever. A wedged datastore
+/// connection must surface as an error the supervisor can restart from,
+/// not as a silent hang with no log line past this point.
+const LIVE_SELECT_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Sticky termination signal shared by a live stream's producer task and
+/// every consumer forwarding from it. The first reason recorded wins.
+/// Consumers select on this so a dead upstream releases them promptly
+/// instead of leaving them parked on a channel whose sender is held by a
+/// struct that outlives the task.
+struct LiveTermination {
+    sender: watch::Sender<Option<String>>,
+}
+
+impl LiveTermination {
+    fn new() -> Self {
+        Self {
+            sender: watch::channel(None).0,
+        }
+    }
+
+    fn terminate(&self, reason: impl Into<String>) {
+        let reason = reason.into();
+        let _ = self.sender.send_if_modified(|slot| {
+            if slot.is_none() {
+                *slot = Some(reason.clone());
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    fn subscribe(&self) -> watch::Receiver<Option<String>> {
+        self.sender.subscribe()
+    }
+
+    fn is_terminated(&self) -> bool {
+        self.sender.borrow().is_some()
+    }
+
+    fn terminal_error(&self) -> Option<String> {
+        self.sender.borrow().clone()
+    }
+}
+
+async fn wait_for_termination(rx: &mut watch::Receiver<Option<String>>) {
+    loop {
+        if rx.borrow().is_some() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn await_live_open<T, E: std::fmt::Display>(
+    table: &str,
+    timeout: Duration,
+    open: impl Future<Output = Result<T, E>>,
+) -> SurrealResult<T> {
+    match tokio::time::timeout(timeout, open).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(error)) => Err(SurrealError::Query(format!(
+            "cannot open live select on `{table}`: {error}"
+        ))),
+        Err(_) => Err(SurrealError::Query(format!(
+            "timed out after {timeout:?} opening live select on `{table}`"
+        ))),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveScopeFilter {
@@ -78,6 +155,7 @@ pub struct LiveSubscription {
     pub table: String,
     pub events: mpsc::Receiver<LiveRecordEvent>,
     task: JoinHandle<()>,
+    termination: Arc<LiveTermination>,
 }
 
 impl Drop for LiveSubscription {
@@ -86,15 +164,68 @@ impl Drop for LiveSubscription {
     }
 }
 
+impl LiveSubscription {
+    /// Whether the producer task has exited (normally, on error, or by abort).
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
+    /// Whether the underlying stream terminated abnormally (error, killed,
+    /// or ended). Consumers that only hold `events` observe the same death
+    /// as a channel close; this distinguishes it and names the cause.
+    pub fn is_terminated(&self) -> bool {
+        self.termination.is_terminated()
+    }
+
+    /// The recorded cause when `is_terminated` is true.
+    pub fn terminal_error(&self) -> Option<String> {
+        self.termination.terminal_error()
+    }
+}
+
 pub struct SharedTableLiveHub {
     pub table: String,
     sender: broadcast::Sender<LiveRecordEvent>,
     task: JoinHandle<()>,
+    termination: Arc<LiveTermination>,
 }
 
 impl Drop for SharedTableLiveHub {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+async fn forward_shared_events(
+    mut rx: broadcast::Receiver<LiveRecordEvent>,
+    tx: mpsc::Sender<LiveRecordEvent>,
+    filter: LiveScopeFilter,
+    termination: Arc<LiveTermination>,
+) {
+    let mut termination_rx = termination.subscribe();
+    'forward: loop {
+        let ev = tokio::select! {
+            _ = wait_for_termination(&mut termination_rx) => {
+                warn!("shared live hub terminated; releasing subscriber");
+                break;
+            }
+            recv = rx.recv() => match recv {
+                Ok(ev) => ev,
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!(skipped, "shared live hub subscriber lagged");
+                    continue 'forward;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+        };
+        if filter.matches(&ev.record) {
+            tokio::select! {
+                _ = wait_for_termination(&mut termination_rx) => break,
+                sent = tx.send(ev) => if sent.is_err() {
+                    break;
+                },
+            }
+        }
     }
 }
 
@@ -105,18 +236,21 @@ impl SharedTableLiveHub {
         channel_capacity: usize,
     ) -> SurrealResult<Self> {
         let table = table.into();
-        let mut notifications: surrealdb::Stream<Vec<SdkValue>> = engine
-            .db()
-            .select(table.as_str())
-            .live()
-            .await
-            .map_err(|e| SurrealError::Query(format!("cannot open live select on `{table}`: {e}")))?;
+        let mut notifications: surrealdb::Stream<Vec<SdkValue>> = await_live_open(
+            table.as_str(),
+            LIVE_SELECT_OPEN_TIMEOUT,
+            engine.db().select(table.as_str()).live(),
+        )
+        .await?;
 
         let (sender, _) = broadcast::channel(channel_capacity.max(16));
         let tx = sender.clone();
         let table_name = table.clone();
+        let termination = Arc::new(LiveTermination::new());
+        let termination_task = termination.clone();
 
         let task = tokio::spawn(async move {
+            let mut exit_reason: Option<String> = None;
             while let Some(item) = notifications.next().await {
                 match item {
                     Ok(notification) => {
@@ -125,7 +259,8 @@ impl SharedTableLiveHub {
                             Action::Update => LiveAction::Update,
                             Action::Delete => LiveAction::Delete,
                             Action::Killed => {
-                                debug!(table = %table_name, "live select stream killed");
+                                exit_reason =
+                                    Some("live select stream killed by the datastore".to_string());
                                 break;
                             }
                             _ => continue,
@@ -138,39 +273,50 @@ impl SharedTableLiveHub {
                         });
                     }
                     Err(error) => {
-                        warn!(table = %table_name, error = %error, "live select stream error");
+                        exit_reason = Some(format!("live select stream error: {error}"));
                         break;
                     }
                 }
             }
+            let reason = exit_reason.unwrap_or_else(|| "live select stream ended".to_string());
+            error!(
+                table = %table_name,
+                reason = %reason,
+                "shared live hub upstream terminated; subscribers will be released"
+            );
+            termination_task.terminate(reason);
         });
 
         Ok(Self {
             table,
             sender,
             task,
+            termination,
         })
     }
 
     pub fn subscribe(&self, filter: LiveScopeFilter) -> mpsc::Receiver<LiveRecordEvent> {
-        let mut rx = self.sender.subscribe();
+        let rx = self.sender.subscribe();
         let (tx, out) = mpsc::channel(128);
-        tokio::spawn(async move {
-            loop {
-                match rx.recv().await {
-                    Ok(ev) => {
-                        if filter.matches(&ev.record) && tx.send(ev).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        warn!(skipped, "shared live hub subscriber lagged");
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
+        tokio::spawn(forward_shared_events(
+            rx,
+            tx,
+            filter,
+            self.termination.clone(),
+        ));
         out
+    }
+
+    /// Whether the upstream live stream has terminated. Subscribers are
+    /// released through their channels; this lets owners poll hub health
+    /// instead of awaiting a subscriber channel that may never close.
+    pub fn is_terminated(&self) -> bool {
+        self.termination.is_terminated()
+    }
+
+    /// The recorded cause when `is_terminated` is true.
+    pub fn terminal_error(&self) -> Option<String> {
+        self.termination.terminal_error()
     }
 }
 
@@ -181,17 +327,21 @@ pub async fn subscribe_table_live(
     buffer: usize,
 ) -> SurrealResult<LiveSubscription> {
     let table = table.into();
-    let mut notifications: surrealdb::Stream<Vec<SdkValue>> = engine
-        .db()
-        .select(table.as_str())
-        .live()
-        .await
-        .map_err(|e| SurrealError::Query(format!("cannot open live select on `{table}`: {e}")))?;
+    let mut notifications: surrealdb::Stream<Vec<SdkValue>> = await_live_open(
+        table.as_str(),
+        LIVE_SELECT_OPEN_TIMEOUT,
+        engine.db().select(table.as_str()).live(),
+    )
+    .await?;
 
     let (tx, events) = mpsc::channel(buffer.max(16));
     let table_name = table.clone();
+    let termination = Arc::new(LiveTermination::new());
+    let termination_task = termination.clone();
 
     let task = tokio::spawn(async move {
+        let mut exit_reason: Option<String> = None;
+        let mut consumer_closed = false;
         while let Some(item) = notifications.next().await {
             match item {
                 Ok(notification) => {
@@ -199,7 +349,11 @@ pub async fn subscribe_table_live(
                         Action::Create => LiveAction::Create,
                         Action::Update => LiveAction::Update,
                         Action::Delete => LiveAction::Delete,
-                        Action::Killed => break,
+                        Action::Killed => {
+                            exit_reason =
+                                Some("live select stream killed by the datastore".to_string());
+                            break;
+                        }
                         _ => continue,
                     };
                     let record = notification.data.into_json_value();
@@ -215,14 +369,26 @@ pub async fn subscribe_table_live(
                         .await
                         .is_err()
                     {
+                        consumer_closed = true;
                         break;
                     }
                 }
                 Err(error) => {
-                    warn!(table = %table_name, error = %error, "live select error");
+                    exit_reason = Some(format!("live select stream error: {error}"));
                     break;
                 }
             }
+        }
+        if consumer_closed {
+            debug!(table = %table_name, "live subscription closed by consumer");
+        } else {
+            let reason = exit_reason.unwrap_or_else(|| "live select stream ended".to_string());
+            error!(
+                table = %table_name,
+                reason = %reason,
+                "live subscription terminated; event channel will close"
+            );
+            termination_task.terminate(reason);
         }
     });
 
@@ -230,6 +396,7 @@ pub async fn subscribe_table_live(
         table,
         events,
         task,
+        termination,
     })
 }
 
@@ -287,12 +454,203 @@ mod tests {
             Some("h_alice")
         );
     }
+
+    #[tokio::test]
+    async fn live_open_timeout_returns_error_instead_of_hanging() {
+        let result = await_live_open::<surrealdb::Stream<Vec<SdkValue>>, surrealdb::Error>(
+            "project_handoff",
+            Duration::from_millis(20),
+            std::future::pending(),
+        )
+        .await;
+        match result {
+            Ok(_) => panic!("a never-completing live open must not succeed"),
+            Err(error) => assert!(
+                error.to_string().contains("timed out after"),
+                "unexpected error: {error}"
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn termination_signal_releases_waiter_instead_of_blocking_forever() {
+        let termination = Arc::new(LiveTermination::new());
+        let mut rx = termination.subscribe();
+        let task_termination = termination.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            task_termination.terminate("stream died");
+        });
+        tokio::time::timeout(Duration::from_secs(2), wait_for_termination(&mut rx))
+            .await
+            .expect("waiter was not released by termination");
+        assert!(termination.is_terminated());
+        assert_eq!(termination.terminal_error().as_deref(), Some("stream died"));
+    }
+
+    #[tokio::test]
+    async fn shared_hub_subscriber_is_released_when_upstream_terminates() {
+        let termination = Arc::new(LiveTermination::new());
+        let (btx, brx) = broadcast::channel::<LiveRecordEvent>(16);
+        let (tx, mut out) = mpsc::channel::<LiveRecordEvent>(8);
+        let forwarder = tokio::spawn(forward_shared_events(
+            brx,
+            tx,
+            LiveScopeFilter::default(),
+            termination.clone(),
+        ));
+        // The broadcast sender stays alive, mirroring a hub whose struct
+        // outlives its dead upstream task: the subscriber must still be
+        // released by the termination signal, not parked on recv forever.
+        let _keep_sender_alive = btx;
+        termination.terminate("upstream died");
+        let released = tokio::time::timeout(Duration::from_secs(2), out.recv())
+            .await
+            .expect("subscriber blocked forever after hub termination");
+        assert!(released.is_none(), "expected released subscriber channel");
+        tokio::time::timeout(Duration::from_secs(2), forwarder)
+            .await
+            .expect("shared hub forwarder did not exit")
+            .expect("shared hub forwarder panicked");
+    }
+
+    #[tokio::test]
+    async fn collab_forwarder_passes_events_through_while_healthy() {
+        let termination = Arc::new(LiveTermination::new());
+        let (agg_tx, mut agg_rx) = mpsc::channel::<LiveRecordEvent>(8);
+        let (live_tx, live_rx) = mpsc::channel::<LiveRecordEvent>(8);
+        let forwarder = tokio::spawn(forward_collab_events(
+            "project_lock",
+            live_rx,
+            agg_tx,
+            termination.clone(),
+        ));
+
+        live_tx
+            .send(LiveRecordEvent {
+                table: "project_lock".to_string(),
+                action: LiveAction::Create,
+                record: serde_json::json!({"record_id": "l1"}),
+            })
+            .await
+            .unwrap();
+        let ev = tokio::time::timeout(Duration::from_secs(2), agg_rx.recv())
+            .await
+            .expect("healthy event was not forwarded")
+            .expect("aggregator closed while healthy");
+        assert_eq!(ev.table, "project_lock");
+        assert!(!termination.is_terminated());
+
+        termination.terminate("test done");
+        tokio::time::timeout(Duration::from_secs(2), forwarder)
+            .await
+            .expect("healthy forwarder did not exit on termination")
+            .expect("healthy forwarder panicked");
+    }
+
+    #[tokio::test]
+    async fn collab_forwarder_closes_aggregator_when_one_subscription_dies() {
+        let termination = Arc::new(LiveTermination::new());
+        let (agg_tx, mut agg_rx) = mpsc::channel::<LiveRecordEvent>(8);
+        let (dead_tx, dead_rx) = mpsc::channel::<LiveRecordEvent>(8);
+        let dying = tokio::spawn(forward_collab_events(
+            "project_handoff",
+            dead_rx,
+            agg_tx.clone(),
+            termination.clone(),
+        ));
+        let (live_tx, live_rx) = mpsc::channel::<LiveRecordEvent>(8);
+        let sibling = tokio::spawn(forward_collab_events(
+            "project_lock",
+            live_rx,
+            agg_tx.clone(),
+            termination.clone(),
+        ));
+        drop(agg_tx);
+
+        // The underlying subscription task dies: its sender drops with no
+        // further event, exactly as a reset live stream presents.
+        drop(dead_tx);
+
+        // The aggregator must close promptly: the dying forwarder records
+        // termination, the healthy sibling is released by it, and every
+        // sender clone is dropped instead of the watcher silently losing
+        // one table while appearing alive.
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            while agg_rx.recv().await.is_some() {}
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "aggregator channel hung after a subscription died"
+        );
+        assert!(termination.is_terminated());
+        assert!(
+            termination
+                .terminal_error()
+                .is_some_and(|reason| reason.contains("project_handoff")),
+            "termination must name the dead table"
+        );
+        tokio::time::timeout(Duration::from_secs(2), dying)
+            .await
+            .expect("dying forwarder did not exit")
+            .expect("dying forwarder panicked");
+        tokio::time::timeout(Duration::from_secs(2), sibling)
+            .await
+            .expect("sibling forwarder was not released")
+            .expect("sibling forwarder panicked");
+        drop(live_tx);
+    }
+}
+
+async fn forward_collab_events(
+    table: &'static str,
+    mut rx: mpsc::Receiver<LiveRecordEvent>,
+    tx: mpsc::Sender<LiveRecordEvent>,
+    termination: Arc<LiveTermination>,
+) {
+    let mut termination_rx = termination.subscribe();
+    'forward: loop {
+        let ev = tokio::select! {
+            _ = wait_for_termination(&mut termination_rx) => break,
+            recv = rx.recv() => match recv {
+                Some(ev) => ev,
+                None => {
+                    let reason = format!(
+                        "live subscription for `{table}` ended (stream error, killed, or closed)"
+                    );
+                    error!(
+                        table = %table,
+                        component = "BotCollaborationWatcher",
+                        reason = %reason,
+                        "terminating collaboration watcher so the supervisor restarts it"
+                    );
+                    termination.terminate(reason);
+                    break;
+                }
+            },
+        };
+        tokio::select! {
+            _ = wait_for_termination(&mut termination_rx) => break 'forward,
+            sent = tx.send(ev) => if sent.is_err() {
+                warn!(
+                    table = %table,
+                    "collaboration event consumer closed; terminating watcher"
+                );
+                termination.terminate(format!(
+                    "collaboration event consumer closed while forwarding `{table}`"
+                ));
+                break 'forward;
+            },
+        }
+    }
 }
 
 pub struct BotCollaborationWatcher {
     pub events: mpsc::Receiver<LiveRecordEvent>,
     _subs: Vec<LiveSubscription>,
     _forwarders: Vec<JoinHandle<()>>,
+    termination: Arc<LiveTermination>,
 }
 
 impl Drop for BotCollaborationWatcher {
@@ -320,29 +678,51 @@ impl BotCollaborationWatcher {
         let (tx, events) = mpsc::channel(buffer.max(32));
         let mut subs = Vec::with_capacity(Self::DEFAULT_TABLES.len());
         let mut forwarders = Vec::with_capacity(Self::DEFAULT_TABLES.len());
+        let termination = Arc::new(LiveTermination::new());
 
         for &table in Self::DEFAULT_TABLES {
-            let mut sub = subscribe_table_live(engine, table, filter.clone(), 64).await?;
+            let mut sub = match subscribe_table_live(engine, table, filter.clone(), 64).await {
+                Ok(sub) => sub,
+                Err(error) => {
+                    termination.terminate(format!("cannot subscribe to `{table}`: {error}"));
+                    for handle in &forwarders {
+                        handle.abort();
+                    }
+                    return Err(error);
+                }
+            };
             let tx_clone = tx.clone();
-            let mut rx = {
+            let rx = {
                 let (_dummy_tx, dummy_rx) = mpsc::channel(1);
                 std::mem::replace(&mut sub.events, dummy_rx)
             };
-            let forwarder = tokio::spawn(async move {
-                while let Some(ev) = rx.recv().await {
-                    if tx_clone.send(ev).await.is_err() {
-                        break;
-                    }
-                }
-            });
             subs.push(sub);
-            forwarders.push(forwarder);
+            forwarders.push(tokio::spawn(forward_collab_events(
+                table,
+                rx,
+                tx_clone,
+                termination.clone(),
+            )));
         }
 
         Ok(Self {
             events,
             _subs: subs,
             _forwarders: forwarders,
+            termination,
         })
+    }
+
+    /// Whether any underlying table subscription has terminated. On
+    /// termination the aggregator channel closes, so the supervising
+    /// loop's `events.recv()` returns and the restart can proceed; this
+    /// lets owners poll instead of awaiting `events` forever.
+    pub fn is_terminated(&self) -> bool {
+        self.termination.is_terminated()
+    }
+
+    /// The recorded cause when `is_terminated` is true.
+    pub fn terminal_error(&self) -> Option<String> {
+        self.termination.terminal_error()
     }
 }
