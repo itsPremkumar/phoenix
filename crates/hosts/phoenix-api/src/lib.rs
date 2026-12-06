@@ -5867,6 +5867,75 @@ async fn add_message(
     }
 }
 
+/// Outer bound on how long the chat SSE stream tolerates silence while a
+/// tool is running. Tool calls carry their own per-call deadlines (up to ten
+/// minutes); this only keeps a wedged stream from staying open forever.
+const CHAT_STREAM_TOOL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(900);
+
+/// Guarantees the chat SSE stream ends with exactly one terminal event
+/// (`completed` or `error`) and then closes.
+///
+/// The agent normally reports its own terminal event, but two paths used to
+/// leave the client hanging: a producer that ends without one (the channel
+/// closes silently) and a stuck provider request that never returns. Silence
+/// is bounded by the same `agent.request_timeout_seconds` the agent applies to
+/// a model request; a running tool gets [`CHAT_STREAM_TOOL_DEADLINE`] instead so
+/// a legitimately long tool is not killed. When the bound expires the run is
+/// cancelled and an error event carrying the reason is emitted. A client
+/// disconnect drops this stream, which closes the channel the agent watches,
+/// so the run is cancelled as well.
+fn terminal_event_stream(
+    mut events: tokio::sync::mpsc::Receiver<phoenix_agent::AgentStreamEvent>,
+    cancellation: tokio_util::sync::CancellationToken,
+    request_timeout: std::time::Duration,
+    tool_timeout: std::time::Duration,
+) -> impl futures_util::Stream<Item = phoenix_agent::AgentStreamEvent> {
+    async_stream::stream! {
+        let mut tool_running = false;
+        loop {
+            let silence = if tool_running { tool_timeout } else { request_timeout };
+            let item = tokio::select! {
+                item = events.recv() => item,
+                _ = tokio::time::sleep(silence) => {
+                    cancellation.cancel();
+                    yield phoenix_agent::AgentStreamEvent::Error {
+                        message: format!(
+                            "the run stream timed out after {}s without events; the run was cancelled",
+                            silence.as_secs()
+                        ),
+                        cancelled: false,
+                    };
+                    break;
+                }
+            };
+            match item {
+                Some(event) => {
+                    let terminal = matches!(
+                        &event,
+                        phoenix_agent::AgentStreamEvent::Completed { .. }
+                            | phoenix_agent::AgentStreamEvent::Error { .. }
+                    );
+                    tool_running = matches!(
+                        &event,
+                        phoenix_agent::AgentStreamEvent::ToolCallStarted { .. }
+                    );
+                    yield event;
+                    if terminal {
+                        break;
+                    }
+                }
+                None => {
+                    yield phoenix_agent::AgentStreamEvent::Error {
+                        message: "the run stream ended without a terminal event".to_string(),
+                        cancelled: false,
+                    };
+                    break;
+                }
+            }
+        }
+    }
+}
+
 async fn stream_message(
     State(state): State<AppState>,
     principal: Principal,
@@ -5928,8 +5997,17 @@ async fn stream_message(
         Ok(agent) => agent,
         Err(response) => return response,
     };
-    let events = agent.execute_turn_stream(id, content);
-    let body = tokio_stream::wrappers::ReceiverStream::new(events).map(|event| {
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let events = agent.execute_turn_stream_cancellable(id, content, cancellation.clone());
+    let request_timeout =
+        std::time::Duration::from_secs(state.config.agent.request_timeout_seconds.max(1));
+    let body = terminal_event_stream(
+        events,
+        cancellation,
+        request_timeout,
+        CHAT_STREAM_TOOL_DEADLINE,
+    )
+    .map(|event| {
         Ok::<_, std::convert::Infallible>(Event::default().json_data(event).unwrap_or_else(|_| {
             Event::default()
                 .event("error")
@@ -7268,6 +7346,254 @@ mod tests {
         let runs = store.list_runs_for_thread(thread_id, 10).await.unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].model.as_deref(), Some("api-stream-model"));
+    }
+
+    fn sse_json_events(body: &str) -> Vec<Value> {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str(data).ok())
+            .collect()
+    }
+
+    struct ApiFailingProvider;
+    #[async_trait]
+    impl ChatProvider for ApiFailingProvider {
+        fn id(&self) -> &str {
+            "api-fail"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            Err(PhoenixError::Provider {
+                provider: "api-fail".into(),
+                message: "provider transport failed".into(),
+                status: None,
+                retryable: false,
+            })
+        }
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            Err(PhoenixError::Provider {
+                provider: "api-fail".into(),
+                message: "provider transport failed".into(),
+                status: None,
+                retryable: false,
+            })
+        }
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(Vec::new())
+        }
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// BUG-01: a failed run used to leave the client waiting on an SSE
+    /// connection that never reported the failure. The last event on the wire
+    /// must be exactly one terminal `error` carrying the reason.
+    #[tokio::test]
+    async fn sse_stream_ends_a_failed_run_with_one_terminal_error_event() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let thread_id = ThreadId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("api-default-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "api-fail".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        for model_id in ["api-default-model", "api-fail-model"] {
+            config.models.push(phoenix_config::ModelConfig {
+                id: model_id.into(),
+                provider: "api-fail".into(),
+                model: model_id.into(),
+                ..Default::default()
+            });
+        }
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(
+            vec![std::sync::Arc::new(ApiFailingProvider)],
+            registry,
+            None,
+            None,
+        );
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/stream"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"hello","model":"api-fail-model"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let events = sse_json_events(&body);
+        let terminals = events
+            .iter()
+            .filter(|event| matches!(event["type"].as_str(), Some("completed" | "error")))
+            .count();
+        assert_eq!(
+            terminals, 1,
+            "the stream must carry exactly one terminal event: {body:?}"
+        );
+        let last = events.last().expect("the stream must not be empty");
+        assert_eq!(
+            last["type"], "error",
+            "the failure must be terminal: {body:?}"
+        );
+        assert!(
+            last["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("provider transport failed")),
+            "the terminal event must carry the failure reason: {body:?}"
+        );
+    }
+
+    async fn collect_chat_stream_events(
+        stream: impl futures_util::Stream<Item = phoenix_agent::AgentStreamEvent>,
+    ) -> Vec<phoenix_agent::AgentStreamEvent> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            stream.collect::<Vec<_>>(),
+        )
+        .await
+        .expect("the terminal-event stream must never hang")
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_ends_the_chat_stream_with_exactly_one_terminal_error() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.send(phoenix_agent::AgentStreamEvent::Started {
+            run_id: "run_1".into(),
+        })
+        .await
+        .unwrap();
+        tx.send(phoenix_agent::AgentStreamEvent::Error {
+            message: "provider `api-fail` failed".into(),
+            cancelled: false,
+        })
+        .await
+        .unwrap();
+        tx.send(phoenix_agent::AgentStreamEvent::TextDelta {
+            run_id: "run_1".into(),
+            text: "late".into(),
+        })
+        .await
+        .unwrap();
+
+        let events = collect_chat_stream_events(terminal_event_stream(
+            rx,
+            tokio_util::sync::CancellationToken::new(),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(30),
+        ))
+        .await;
+
+        assert_eq!(
+            events.len(),
+            2,
+            "events after the terminal one must be dropped"
+        );
+        assert!(matches!(
+            events.last(),
+            Some(phoenix_agent::AgentStreamEvent::Error { message, .. })
+                if message.contains("api-fail")
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_silent_chat_stream_times_out_terminally_and_cancels_the_run() {
+        let (_tx, rx) = tokio::sync::mpsc::channel::<phoenix_agent::AgentStreamEvent>(8);
+        let cancellation = tokio_util::sync::CancellationToken::new();
+
+        let events = collect_chat_stream_events(terminal_event_stream(
+            rx,
+            cancellation.clone(),
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_secs(30),
+        ))
+        .await;
+
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            phoenix_agent::AgentStreamEvent::Error { message, .. }
+                if message.contains("timed out")
+        ));
+        assert!(
+            cancellation.is_cancelled(),
+            "a timed-out stream must cancel the run, not leave it burning budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_stream_that_closes_without_a_terminal_event_gets_one() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.send(phoenix_agent::AgentStreamEvent::Started {
+            run_id: "run_1".into(),
+        })
+        .await
+        .unwrap();
+        drop(tx);
+
+        let events = collect_chat_stream_events(terminal_event_stream(
+            rx,
+            tokio_util::sync::CancellationToken::new(),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(30),
+        ))
+        .await;
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events.last(),
+            Some(phoenix_agent::AgentStreamEvent::Error { message, .. })
+                if message.contains("without a terminal event")
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_completed_run_ends_the_chat_stream_and_drops_late_events() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.send(phoenix_agent::AgentStreamEvent::Completed {
+            message_id: "msg_1".into(),
+            run_id: "run_1".into(),
+        })
+        .await
+        .unwrap();
+        tx.send(phoenix_agent::AgentStreamEvent::TextDelta {
+            run_id: "run_1".into(),
+            text: "late".into(),
+        })
+        .await
+        .unwrap();
+
+        let events = collect_chat_stream_events(terminal_event_stream(
+            rx,
+            tokio_util::sync::CancellationToken::new(),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(30),
+        ))
+        .await;
+
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            phoenix_agent::AgentStreamEvent::Completed { .. }
+        ));
     }
 
     #[tokio::test]
