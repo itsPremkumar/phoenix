@@ -1,9 +1,17 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, useParams, useSearchParams } from "react-router-dom";
 
 import ChatView from "@/components/ChatView";
-import { BotDetailView } from "@/components/bots/BotDetailView";
 import { parseRunInspectorHash } from "@/lib/runs-inspector-picker";
 import { isWorkspaceView } from "@/lib/workspace-view";
+
+// The bot detail page is a distinct route; loading it only when `/bots/:name`
+// is opened keeps its settings/editor tree out of the chat shell's chunk.
+const BotDetailView = lazy(() =>
+  import("@/components/bots/BotDetailView").then((module) => ({
+    default: module.BotDetailView,
+  })),
+);
 
 function Home() {
   const [searchParams] = useSearchParams();
@@ -33,7 +41,14 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<Home />} />
-      <Route path="/bots/:name" element={<BotDetailRoute />} />
+      <Route
+        path="/bots/:name"
+        element={
+          <Suspense fallback={null}>
+            <BotDetailRoute />
+          </Suspense>
+        }
+      />
     </Routes>
   );
 }

@@ -63,7 +63,10 @@ export default defineConfig(({ command, mode }) => {
     rollupOptions: {
       output: {
         manualChunks: {
-          react: ["react", "react-dom", "react-router-dom"],
+          // `react-dom` alone only matches the legacy entry; the client
+          // renderer lives behind `react-dom/client` and would otherwise stay
+          // in the app chunk, invalidating the vendor cache on every app change.
+          react: ["react", "react-dom", "react-dom/client", "react-router-dom"],
           markdown: ["react-markdown", "remark-gfm"],
           icons: ["lucide-react"],
         },

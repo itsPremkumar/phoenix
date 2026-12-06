@@ -12,7 +12,6 @@ import { ProjectContextHeader } from "./ProjectContextHeader";
 import { ChatShellLanding } from "./ChatShellLanding";
 import { ProjectDetailPanel } from "./ProjectDetailPanel";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
-import { OmnisearchModal } from "./OmnisearchModal";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import { BotGlyph, LeadGlyph, PresenceLine } from "./Honest";
@@ -91,7 +90,6 @@ export {
   ProjectContextHeader,
   ProjectDetailPanel,
   WorkspaceTopBar,
-  OmnisearchModal,
   BotDropdownMenu,
   ProjectDropdownMenu,
 };

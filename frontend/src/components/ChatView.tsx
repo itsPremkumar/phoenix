@@ -27,7 +27,6 @@ import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
 import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
-import { WorkspaceSheet } from "@/components/WorkspaceSheet";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
@@ -144,9 +143,7 @@ import type { InspectorTab } from "@/components/sections/ProjectInspectorSection
 import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
 import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
 import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
-import { BotGallery } from "@/components/bots/BotGallery";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { BotDetailPanel } from "@/components/bots/BotDetailPanel";
 import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
   ChatShell,
@@ -154,7 +151,6 @@ import {
   ProjectContextHeader,
   ProjectDetailPanel,
   WorkspaceTopBar,
-  OmnisearchModal,
 } from "@/components/chat-shell/ChatShell";
 import { ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
@@ -170,6 +166,26 @@ import {
   FolderOpen,
   ChevronRight,
 } from "lucide-react";
+
+// Surfaces that only mount on demand: the bots gallery/drawer, the Ctrl+K
+// palette, the agent workspace sheet and the debug panel. Each is its own
+// chunk now instead of riding in the chat shell's first paint.
+const BotGallery = dynamic(
+  () => import("@/components/bots/BotGallery").then((m) => ({ default: m.BotGallery })),
+  { loading: () => null },
+);
+const BotDetailPanel = dynamic(
+  () => import("@/components/bots/BotDetailPanel").then((m) => ({ default: m.BotDetailPanel })),
+  { loading: () => null },
+);
+const OmnisearchModal = dynamic(
+  () => import("@/components/chat-shell/OmnisearchModal").then((m) => ({ default: m.OmnisearchModal })),
+  { loading: () => null },
+);
+const WorkspaceSheet = dynamic(
+  () => import("@/components/WorkspaceSheet").then((m) => ({ default: m.WorkspaceSheet })),
+  { loading: () => null },
+);
 
 /**
  * Health of the keyless free-model catalog, as the header should draw it.
