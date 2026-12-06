@@ -978,24 +978,22 @@ async fn list_crew(
         list_project_rows::<ProjectPresenceRow>(&state, &principal, "presence", &project.id)
             .await
             .unwrap_or_default();
-    let data = crew
-        .iter()
-        .map(|member| {
-            let status = presence
-                .iter()
-                .find(|entry| entry.agent == member.agent)
-                .map(|entry| entry.status.clone())
-                .unwrap_or_else(|| "offline".into());
-            json!({
-                "agent": member.agent,
-                "role": member.role,
-                "state": member.state,
-                "presence": status,
-                "joined_at": member.joined_at,
-            })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
+        .await
+        .unwrap_or_default();
+    let events = list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
+        .await
+        .unwrap_or_default();
+    let collaboration = collaboration_settings(&state, &principal, &project.id).await;
+    Json(crew_envelope(
+        &project,
+        &crew,
+        &presence,
+        collaboration,
+        &locks,
+        &events,
+    ))
+    .into_response()
 }
 
 async fn project_state(
@@ -2488,6 +2486,65 @@ fn crew_json(member: &ProjectCrewRow) -> Value {
     })
 }
 
+/// The crew read the operator UI consumes.
+///
+/// `members` is the documented shape (`bot_name`, `role_in_project`, `status`,
+/// ...), while the older `data` array is kept so clients written against the
+/// first Rust port keep working. Presence wins over the crew row's own state,
+/// and a member without a presence row is reported `offline` rather than
+/// pretending to be live. `room` stays null: the per-project group room is not
+/// reachable from this state, and null is the UI's "no room" answer.
+fn crew_envelope(
+    project: &ProjectRow,
+    crew: &[ProjectCrewRow],
+    presence: &[ProjectPresenceRow],
+    collaboration: Value,
+    locks: &[ProjectLockRow],
+    events: &[ProjectEventRow],
+) -> Value {
+    let members = crew
+        .iter()
+        .map(|member| {
+            let status = presence
+                .iter()
+                .find(|entry| entry.agent == member.agent)
+                .map(|entry| entry.status.clone())
+                .unwrap_or_else(|| "offline".into());
+            json!({
+                "bot_name": member.agent,
+                "agent": member.agent,
+                "role_in_project": member.role,
+                "role": member.role,
+                "status": status,
+                "state": member.state,
+                "current_task_id": Value::Null,
+                "blocked_reason": Value::Null,
+                "last_activity": member.joined_at,
+                "joined_at": member.joined_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    let active_locks: Vec<String> = locks
+        .iter()
+        .filter(|lock| lock.state == "held" && lock.released_at.is_none())
+        .map(|lock| format!("{} (by {})", lock.resource, lock.holder))
+        .collect();
+    let recent_events: Vec<Value> = events.iter().rev().take(20).map(event_json).collect();
+    json!({
+        "project_id": project.id,
+        "phase": project.phase,
+        "members": members,
+        "room": Value::Null,
+        "collaboration": collaboration,
+        "shared_memory": {},
+        "state": {"phase": project.phase, "state": project.state},
+        "active_locks": active_locks,
+        "recent_events": recent_events,
+        "updated_at": project.updated_at.clone().unwrap_or_else(|| project.created_at.clone()),
+        "data": members,
+    })
+}
+
 fn presence_json(presence: &ProjectPresenceRow) -> Value {
     json!({
         "agent": presence.agent,
@@ -2519,3 +2576,117 @@ fn trajectory_json(trajectory: &ProjectTrajectoryRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod crew_envelope_tests {
+    use super::*;
+
+    fn project() -> ProjectRow {
+        ProjectRow {
+            id: "p1".into(),
+            name: "Demo".into(),
+            description: None,
+            constitution: String::new(),
+            phase: "planning".into(),
+            state: "active".into(),
+            owner_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: Some("2026-01-02T00:00:00Z".into()),
+            archived_at: None,
+            company_id: None,
+            folder: None,
+            presentation: None,
+        }
+    }
+
+    fn crew(agent: &str, role: Option<&str>) -> ProjectCrewRow {
+        ProjectCrewRow {
+            project_id: "p1".into(),
+            agent: agent.into(),
+            role: role.map(str::to_owned),
+            state: "active".into(),
+            joined_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    fn presence(agent: &str, status: &str) -> ProjectPresenceRow {
+        ProjectPresenceRow {
+            project_id: "p1".into(),
+            agent: agent.into(),
+            status: status.into(),
+            last_seen_at: "2026-01-03T00:00:00Z".into(),
+        }
+    }
+
+    fn lock(resource: &str, holder: &str, state: &str, released_at: Option<&str>) -> ProjectLockRow {
+        ProjectLockRow {
+            id: format!("lock-{resource}"),
+            project_id: "p1".into(),
+            resource: resource.into(),
+            holder: holder.into(),
+            state: state.into(),
+            detail: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            released_at: released_at.map(str::to_owned),
+        }
+    }
+
+    fn event(seq: i64, message: &str) -> ProjectEventRow {
+        ProjectEventRow {
+            id: format!("event-{seq}"),
+            project_id: "p1".into(),
+            seq,
+            kind: "note".into(),
+            actor: Some("alice".into()),
+            message: Some(message.into()),
+            payload: "{}".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn the_crew_envelope_carries_the_fields_the_inspector_reads() {
+        let envelope = crew_envelope(
+            &project(),
+            &[crew("alice", Some("lead"))],
+            &[presence("alice", "online")],
+            json!({"orchestration_mode": "mention"}),
+            &[
+                lock("repo", "alice", "held", None),
+                lock("db", "bob", "held", Some("2026-01-01T00:00:00Z")),
+            ],
+            &[event(1, "started"), event(2, "shipped")],
+        );
+        assert_eq!(envelope["project_id"], "p1");
+        assert_eq!(envelope["members"][0]["bot_name"], "alice");
+        assert_eq!(envelope["members"][0]["role_in_project"], "lead");
+        assert_eq!(envelope["members"][0]["status"], "online");
+        // The legacy envelope still names the same member.
+        assert_eq!(envelope["data"][0]["agent"], "alice");
+        assert_eq!(envelope["collaboration"]["orchestration_mode"], "mention");
+        // Only the unreleased lock is active.
+        assert_eq!(envelope["active_locks"].as_array().unwrap().len(), 1);
+        assert_eq!(envelope["active_locks"][0], "repo (by alice)");
+        // Recent events are newest first.
+        assert_eq!(envelope["recent_events"][0]["seq"], 2);
+        assert_eq!(envelope["updated_at"], "2026-01-02T00:00:00Z");
+    }
+
+    #[test]
+    fn a_member_without_presence_is_offline_and_a_missing_stamp_falls_back_to_created_at() {
+        let mut project = project();
+        project.updated_at = None;
+        let envelope = crew_envelope(
+            &project,
+            &[crew("bob", None)],
+            &[],
+            json!({"orchestration_mode": "mention"}),
+            &[],
+            &[],
+        );
+        assert_eq!(envelope["members"][0]["status"], "offline");
+        assert!(envelope["members"][0]["role_in_project"].is_null());
+        assert_eq!(envelope["updated_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(envelope["room"], Value::Null);
+    }
+}
