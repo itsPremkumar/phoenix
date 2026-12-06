@@ -195,7 +195,12 @@ fn anthropic_cache_and_reported_cost_match_between_stacks() {
     {
         let name = case["name"].as_str().expect("case name");
         let input_cost = num(&case["input_cost"], name);
-        let duration = case["duration"].as_str().expect("duration");
+        // `AnthropicCacheDuration` is a `&'static str` alias in both stacks.
+        let duration: &'static str = match case["duration"].as_str() {
+            Some("1h") => "1h",
+            Some(_) => "5m",
+            None => panic!("{name}: duration"),
+        };
         let creation = case["creation"].as_null().map(|_| None).unwrap_or_else(|| {
             Some(AnthropicCacheCreationUsage {
                 ephemeral_5m_input_tokens: u64_tokens(
@@ -209,6 +214,15 @@ fn anthropic_cache_and_reported_cost_match_between_stacks() {
             })
         });
         let creation_ref = creation.as_ref();
+        // The old stack's root re-export takes the ai-types creation type,
+        // a distinct struct from the contracts one; mirror the fixture into it.
+        let legacy_creation =
+            creation
+                .as_ref()
+                .map(|usage| phoenix_agent_ai::AnthropicCacheCreationUsage {
+                    ephemeral_5m_input_tokens: usage.ephemeral_5m_input_tokens,
+                    ephemeral_1h_input_tokens: usage.ephemeral_1h_input_tokens,
+                });
         let expected_write = num(&case["expected_cache_write_cost"], name);
         assert_close(
             get_anthropic_cache_write_cost(input_cost, duration, creation_ref),
@@ -216,7 +230,11 @@ fn anthropic_cache_and_reported_cost_match_between_stacks() {
             &format!("{name} new cache write cost"),
         );
         assert_close(
-            phoenix_agent_ai::get_anthropic_cache_write_cost(input_cost, duration, creation_ref),
+            phoenix_agent_ai::get_anthropic_cache_write_cost(
+                input_cost,
+                duration,
+                legacy_creation.as_ref(),
+            ),
             expected_write,
             &format!("{name} old cache write cost"),
         );
