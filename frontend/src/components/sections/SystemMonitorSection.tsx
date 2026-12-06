@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Cpu, Globe, HardDrive, MemoryStick, MonitorSmartphone, RefreshCw, TriangleAlert } from "lucide-react";
 import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
+import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { errMsg } from "@/lib/http";
+import { formatGiB, loadTone, loadToneClass } from "@/lib/vitals-format";
 import {
   SystemAlert,
   SystemProcessesResponse,
@@ -23,20 +25,6 @@ async function attempt<T>(fn: () => Promise<T>): Promise<FetchOutcome<T>> {
   } catch (e) {
     return { error: errMsg(e) };
   }
-}
-
-/**
- * GiB from a megabyte reading.
- *
- * The old guard was `mb <= 0`, which collapsed three different answers into one
- * dash: a host that genuinely has 0 MB free, a host that reported a negative or
- * non-finite value, and a measurement that never arrived. Only the last of those
- * is unknown; the first is a real zero and renders as one.
- */
-function formatGiB(mb: number): string {
-  if (!Number.isFinite(mb) || mb < 0) return "—";
-  if (mb === 0) return "0 GiB";
-  return `${(mb / 1024).toFixed(1)} GiB`;
 }
 
 function formatBytes(n: number): string {
@@ -68,44 +56,6 @@ function formatUptime(totalSeconds: number): string {
   if (d > 0) return `${d}d ${h}h`;
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
-}
-
-/** RAM load color: green below 70%, amber below 90%, red at or above 90%. Null (unreported) is gray — never green. */
-function ramTone(percent: number | null): "green" | "amber" | "red" | "gray" {
-  if (percent === null) return "gray";
-  if (percent >= 90) return "red";
-  if (percent >= 70) return "amber";
-  return "green";
-}
-
-function RamBar({ percent }: { percent: number | null }) {
-  if (percent === null)
-    return (
-      <div
-        className="h-2.5 w-full rounded-full bg-muted overflow-hidden"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuetext="RAM load not reported by the server"
-      >
-        <div className="h-full rounded-full bg-muted-foreground/40" style={{ width: "0%" }} />
-      </div>
-    );
-  const tone = ramTone(percent);
-  const cls =
-    tone === "red" ? "bg-red-500" : tone === "amber" ? "bg-amber-500" : "bg-emerald-500";
-  return (
-    <div
-      className="h-2.5 w-full rounded-full bg-muted overflow-hidden"
-      role="progressbar"
-      aria-valuenow={Math.round(percent)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-label={`RAM usage ${percent.toFixed(1)} percent`}
-    >
-      <div className={`h-full rounded-full transition-all ${cls}`} style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
-    </div>
-  );
 }
 
 function AlertList({ alerts }: { alerts: SystemAlert[] }) {
@@ -251,7 +201,7 @@ export function SystemMonitorSection() {
   if (!vitals) return null;
 
   const ram = vitals.ram;
-  const tone = ramTone(ram.percent);
+  const tone = loadTone(ram.percent);
   const gpu = vitals.gpus.length > 0 ? vitals.gpus[0] : null;
 
   return (
@@ -317,7 +267,7 @@ export function SystemMonitorSection() {
           </span>
         </div>
         <div className="mt-3">
-          <RamBar percent={ram.percent} />
+          <LoadIndicator percent={ram.percent} label="RAM usage" />
         </div>
         {historyError ? (
           <div className="mt-3">
@@ -398,7 +348,7 @@ export function SystemMonitorSection() {
                   aria-label={`Core ${core.core} usage ${core.percent.toFixed(1)} percent`}
                 >
                   <div
-                    className={`h-full rounded-full ${ramTone(core.percent) === "red" ? "bg-red-500" : ramTone(core.percent) === "amber" ? "bg-amber-500" : "bg-emerald-500"}`}
+                    className={`h-full rounded-full ${loadToneClass(loadTone(core.percent))}`}
                     style={{ width: `${Math.min(100, Math.max(0, core.percent))}%` }}
                   />
                 </div>

@@ -42,8 +42,10 @@ import {
 } from "lucide-react";
 
 import { Section, Btn, Badge, EmptyState, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
+import { CompanyDirectoryCard } from "@/components/common/CompanyDirectoryCard";
 import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
+import { companyOsEntry } from "@/lib/company-directory";
 import { listProjects, type Project } from "@/lib/projects";
 import { botDetailUrl } from "@/lib/workspace-view";
 import Link from "@/components/Link";
@@ -274,22 +276,13 @@ export function CompanySection(props: {
           <>
             <div className="flex flex-wrap gap-2 mb-4">
               {companies.map((c) => (
-                <button
+                <CompanyDirectoryCard
                   key={c.company_id}
-                  onClick={() => setSelectedId(c.company_id)}
-                  className={`px-3 py-2 rounded-xl border text-left text-xs transition-colors ${
-                    c.company_id === selectedId
-                      ? "border-primary/60 bg-primary/10"
-                      : "border-border/60 bg-card/40 hover:bg-card/70"
-                  }`}
-                >
-                  <div className="font-semibold flex items-center gap-1.5">
-                    <Building2 className="size-3.5" /> {c.name}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
-                    {c.archetype} · {c.state}
-                  </div>
-                </button>
+                  entry={companyOsEntry(c)}
+                  active={c.company_id === selectedId}
+                  onSelect={() => setSelectedId(c.company_id)}
+                  icon={<Building2 className="size-3.5" />}
+                />
               ))}
             </div>
 

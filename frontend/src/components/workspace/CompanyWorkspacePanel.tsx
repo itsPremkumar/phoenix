@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { CompanyDirectoryCard } from "../../components/common/CompanyDirectoryCard";
+import { workspaceCompanyEntry } from "../../lib/company-directory";
 import {
   createWorkspaceApi,
   type Bot,
@@ -488,25 +490,21 @@ export function CompanyWorkspacePanel({
         )}
         <div style={styles.directoryGrid}>
           {companies.map((company) => (
-            <button
+            <CompanyDirectoryCard
               key={company.id}
-              type="button"
-              onClick={() => void open(company.slug)}
-              style={{ ...styles.card, textAlign: "left", cursor: "pointer", display: "grid", gap: 8 }}
-            >
-              <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <strong style={{ fontSize: 15 }}>{company.name}</strong>
-                <span style={{ ...styles.muted, textTransform: "capitalize" }}>{company.status}</span>
-              </span>
-              <span style={{ ...styles.muted, textTransform: "capitalize" }}>{company.archetype.replaceAll("_", " ")}</span>
-              <span style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
-                <span>{company.bots} bots</span>
-                <span>{company.projects} projects</span>
-                <span>{company.cards} cards</span>
-                <span>{company.rooms} rooms</span>
-              </span>
-              <span style={{ ...styles.muted, color: "#2f6feb" }}>View full company →</span>
-            </button>
+              entry={workspaceCompanyEntry(company)}
+              variant="card"
+              onSelect={() => void open(company.slug)}
+              meta={
+                <span style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
+                  <span>{company.bots} bots</span>
+                  <span>{company.projects} projects</span>
+                  <span>{company.cards} cards</span>
+                  <span>{company.rooms} rooms</span>
+                </span>
+              }
+              action={<span style={{ ...styles.muted, color: "#2f6feb" }}>View full company →</span>}
+            />
           ))}
         </div>
       </section>

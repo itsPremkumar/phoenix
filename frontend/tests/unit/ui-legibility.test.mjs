@@ -37,7 +37,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
-import { uiCatalogUrl } from "../support/test-modules.mjs";
+import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -122,7 +122,10 @@ const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
   // rather than a paraphrase. A dash-without-a-disclosure introduced by that
   // entry therefore fails the rule below exactly like every other dash here.
   .replace(/from\s+"@\/lib\/http"/, `from "${NET_HTTP_URL}"`)
-  .replace(/from\s+"@\/lib\/network"/, `from "${NET_URL}"`);
+  .replace(/from\s+"@\/lib\/network"/, `from "${NET_URL}"`)
+  // The memory formatter is shared with the System screen now; load the real
+  // module so the unit assertions below still describe shipping behaviour.
+  .replace(/from\s+"@\/lib\/vitals-format"/, `from "${moduleUrl("vitals-format")}"`);
 
 // The fetching wrapper's four lib dependencies are replaced by inert stubs:
 // these tests drive the PURE half (`VitalsStrip`), so nothing should be
@@ -142,6 +145,12 @@ const { VitalsStrip, costView, VITALS_SUBSYSTEM_KEYS } = await load(
     .replace(
       /from\s+"@\/lib\/systemMonitor"/,
       `from "${stub("systemMonitor")}"`,
+    )
+    // The load meter is shared with the System screen now. These assertions
+    // drive the strip's text, not the dot, so an inert component is enough.
+    .replace(
+      /from\s+"@\/components\/common\/LoadIndicator"/,
+      `from "${dataUrl("export function LoadIndicator() { return null; }")}"`,
     ),
 );
 
@@ -1355,9 +1364,13 @@ test("a formatter dash is always paired with a worded label", () => {
     }
   }
   // Concretely: the System monitor's remaining dash is the non-finite/negative
-  // branch, and its uptime equivalent is worded.
+  // branch (now in the shared formatter), and its uptime equivalent is worded.
+  // The GiB formatter moved to `lib/vitals-format.ts` when the strip and the
+  // monitor started sharing it; the premise that it lives in the monitor is
+  // stale, the rule it enforces is not.
+  const shared = stripComments(read("../../src/lib/vitals-format.ts"));
+  assert.match(shared, /if \(mb === null \|\| !Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
   const sys = stripComments(read(DASH_SURFACES.systemMonitor));
-  assert.match(sys, /if \(!Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
   assert.match(sys, /totalSeconds < 0\) return "unknown"/);
 });
 
@@ -1377,10 +1390,13 @@ test("Supervisor's duration column distinguishes never-run from unmeasured", () 
 });
 
 test("System monitor distinguishes a measured zero from an absent reading", () => {
-  const code = stripComments(read(DASH_SURFACES.systemMonitor));
+  // The formatter is shared with the header strip now, so the rule is pinned
+  // where it lives; the monitor still owns the uptime wording.
+  const shared = stripComments(read("../../src/lib/vitals-format.ts"));
   // The old guard was `mb <= 0`, which rendered a measured 0 MB as unknown.
-  assert.match(code, /if \(!Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
-  assert.match(code, /if \(mb === 0\) return "0 GiB"/);
+  assert.match(shared, /if \(mb === null \|\| !Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
+  assert.match(shared, /if \(mb === 0\) return "0 GiB"/);
+  const code = stripComments(read(DASH_SURFACES.systemMonitor));
   // Uptime is labelled "up …", so a dash there claimed a duration that does not
   // exist. An absent measurement is now worded.
   assert.match(

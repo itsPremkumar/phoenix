@@ -19,9 +19,11 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui";
+import { LoadIndicator } from "@/components/common/LoadIndicator";
 import { Probe, probeAll } from "@/lib/system";
 import { Connectivity, connectivityView, fetchConnectivity, recheckConnectivity } from "@/lib/network";
 import { errMsg } from "@/lib/http";
+import { formatGiB } from "@/lib/vitals-format";
 import { ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
 import { SystemVitals, fetchSystemVitals } from "@/lib/systemMonitor";
 
@@ -199,14 +201,6 @@ async function load(): Promise<Vitals> {
     connectivity: connectivityRes.value,
     connectivityFailed: !connectivityRes.ok,
   };
-}
-
-function formatGiB(mb: number): string {
-  if (!Number.isFinite(mb) || mb < 0) return "—";
-  // A measured zero is a real answer and gets rendered as one; only a
-  // non-finite or negative reading falls back to the dash.
-  if (mb === 0) return "0G";
-  return `${(mb / 1024).toFixed(1)}G`;
 }
 
 /**
@@ -544,19 +538,7 @@ export function VitalsStrip({
         {host ? (
           <>
             <Metric
-              icon={
-                <span
-                  className={`size-1.5 rounded-full ${
-                    host.ram.percent === null
-                      ? "bg-muted-foreground/40"
-                      : host.ram.percent >= 90
-                        ? "bg-red-500"
-                        : host.ram.percent >= 70
-                          ? "bg-amber-500"
-                          : "bg-emerald-500"
-                  }`}
-                />
-              }
+              icon={<LoadIndicator variant="dot" percent={host.ram.percent} label="Host RAM" />}
               value={`${formatGiB(host.ram.used_mb)}/${formatGiB(host.ram.total_mb)}`}
               label={host.ram.percent === null ? "RAM % not reported" : `RAM ${host.ram.percent.toFixed(0)}%`}
               emphasis
