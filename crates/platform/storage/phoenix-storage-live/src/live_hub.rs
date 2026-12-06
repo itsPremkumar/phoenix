@@ -236,12 +236,12 @@ impl SharedTableLiveHub {
         channel_capacity: usize,
     ) -> SurrealResult<Self> {
         let table = table.into();
-        let mut notifications: surrealdb::Stream<Vec<SdkValue>> = await_live_open(
-            table.as_str(),
-            LIVE_SELECT_OPEN_TIMEOUT,
-            engine.db().select(table.as_str()).live(),
-        )
-        .await?;
+        let table_ref = table.as_str();
+        let mut notifications: surrealdb::Stream<Vec<SdkValue>> =
+            await_live_open(table_ref, LIVE_SELECT_OPEN_TIMEOUT, async move {
+                engine.db().select(table_ref).live().await
+            })
+            .await?;
 
         let (sender, _) = broadcast::channel(channel_capacity.max(16));
         let tx = sender.clone();
@@ -327,12 +327,12 @@ pub async fn subscribe_table_live(
     buffer: usize,
 ) -> SurrealResult<LiveSubscription> {
     let table = table.into();
-    let mut notifications: surrealdb::Stream<Vec<SdkValue>> = await_live_open(
-        table.as_str(),
-        LIVE_SELECT_OPEN_TIMEOUT,
-        engine.db().select(table.as_str()).live(),
-    )
-    .await?;
+    let table_ref = table.as_str();
+    let mut notifications: surrealdb::Stream<Vec<SdkValue>> =
+        await_live_open(table_ref, LIVE_SELECT_OPEN_TIMEOUT, async move {
+            engine.db().select(table_ref).live().await
+        })
+        .await?;
 
     let (tx, events) = mpsc::channel(buffer.max(16));
     let table_name = table.clone();
@@ -403,13 +403,12 @@ pub async fn subscribe_table_live(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SurrealConfig;
     use crate::engine::{value, SurrealEngine};
     use std::time::Duration;
 
     #[tokio::test]
     async fn live_subscription_delivers_filtered_project_handoff_events() {
-        let engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
         let mut sub = subscribe_table_live(
             &engine,
             "project_handoff",
@@ -677,7 +676,7 @@ impl BotCollaborationWatcher {
     ) -> SurrealResult<Self> {
         let (tx, events) = mpsc::channel(buffer.max(32));
         let mut subs = Vec::with_capacity(Self::DEFAULT_TABLES.len());
-        let mut forwarders = Vec::with_capacity(Self::DEFAULT_TABLES.len());
+        let mut forwarders: Vec<JoinHandle<()>> = Vec::with_capacity(Self::DEFAULT_TABLES.len());
         let termination = Arc::new(LiveTermination::new());
 
         for &table in Self::DEFAULT_TABLES {

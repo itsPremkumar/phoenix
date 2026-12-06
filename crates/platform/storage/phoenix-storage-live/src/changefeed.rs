@@ -127,7 +127,11 @@ impl ChangefeedPipeline {
         if batches.is_empty() {
             return Ok(0);
         }
-        let max_vs = batches.iter().map(|b| b.versionstamp).max().unwrap_or(cursor);
+        let max_vs = batches
+            .iter()
+            .map(|b| b.versionstamp)
+            .max()
+            .unwrap_or(cursor);
         let count = batches.len();
         handler(batches).await?;
         self.advance_cursor(consumer_id, table_name, max_vs.saturating_add(1))
@@ -139,11 +143,10 @@ impl ChangefeedPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SurrealConfig;
 
     #[tokio::test]
     async fn changefeed_cursor_and_show_changes_advance_incrementally() {
-        let engine = SurrealEngine::open(SurrealConfig::memory()).await.unwrap();
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
         let pipeline = ChangefeedPipeline::new(engine.clone());
 
         engine
@@ -163,7 +166,10 @@ mod tests {
             .unwrap();
         assert!(processed >= 1);
 
-        let cursor_after = pipeline.get_cursor("dreamer_v1", "memory_item").await.unwrap();
+        let cursor_after = pipeline
+            .get_cursor("dreamer_v1", "memory_item")
+            .await
+            .unwrap();
         assert!(cursor_after >= 1);
 
         let processed_again = pipeline
