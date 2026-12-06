@@ -826,11 +826,15 @@ pub struct ServiceConfig {
     pub store: StoreServiceConfig,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoreServiceConfig {
-    #[serde(default)]
-    pub enabled: bool,
+    /// `None` = the `[service.store]` section did not set `enabled` at all:
+    /// the managed-store default applies (supervise a loopback endpoint).
+    /// `Some(false)` is an explicit opt-out; `Some(true)` requires the
+    /// explicit program/path/bind fields below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub program: String,
     #[serde(default)]
@@ -845,6 +849,25 @@ pub struct StoreServiceConfig {
     pub startup_seconds: u64,
     #[serde(default = "default_service_store_check_interval_seconds")]
     pub check_interval_seconds: u64,
+}
+
+/// The hand-written `Default` matches the serde field defaults above, so an
+/// absent `[service.store]` section gets the same bind and probe intervals
+/// as a partial one; the derived `Default` used to leave them empty/zero,
+/// which made a defaulted store unusable (empty bind, zero timeouts).
+impl Default for StoreServiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: None,
+            program: String::new(),
+            path: String::new(),
+            bind: default_service_store_bind(),
+            username: String::new(),
+            password: String::new(),
+            startup_seconds: default_service_store_startup_seconds(),
+            check_interval_seconds: default_service_store_check_interval_seconds(),
+        }
+    }
 }
 
 fn default_service_enabled() -> bool {
@@ -1099,7 +1122,7 @@ impl ServiceConfig {
                 message: "must be between 0 and 86400 seconds".into(),
             });
         }
-        if self.store.enabled {
+        if self.store.enabled == Some(true) {
             if self.store.program.trim().is_empty() {
                 errors.push(ValidationError {
                     path: "service.store.program".into(),

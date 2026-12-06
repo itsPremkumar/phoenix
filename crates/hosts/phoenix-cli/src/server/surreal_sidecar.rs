@@ -227,7 +227,7 @@ fn surreal_component_path(base: &Path, version: &str) -> PathBuf {
         .join("surreal-db.exe")
 }
 
-fn find_surreal_executable(version: &str) -> Option<PathBuf> {
+pub(crate) fn find_surreal_executable(version: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE")
         .map(PathBuf::from)
         .filter(|p| p.is_file())

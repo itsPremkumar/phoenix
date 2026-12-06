@@ -31,43 +31,105 @@ pub(crate) struct StoreServer {
     pid_marker: PathBuf,
 }
 
+/// Resolved fields for a supervised store server, however they were chosen.
+struct StoreParts {
+    program: PathBuf,
+    path: PathBuf,
+    bind: String,
+    username: String,
+    password: String,
+}
+
 impl StoreServer {
     pub(crate) fn from_config(config: &Config, base: &Path) -> Result<Option<Self>> {
         let store = &config.service.store;
-        if !store.enabled {
-            return Ok(None);
+        match store.enabled {
+            // Explicit opt-out: never supervise a store.
+            Some(false) => Ok(None),
+            // Explicit opt-in: every field comes from `[service.store]`
+            // (config validation already requires program/path/bind).
+            Some(true) => Ok(Some(Self::build(
+                config,
+                StoreParts {
+                    program: PathBuf::from(phoenix_security::expand_env_placeholders(
+                        store.program.trim(),
+                    )),
+                    path: resolve_path(store.path.trim(), base),
+                    bind: store.bind.trim().to_string(),
+                    username: store.username.trim().to_string(),
+                    password: store.password.trim().to_string(),
+                },
+            ))),
+            // No `[service.store]` opt-in or opt-out (P0): when the
+            // configured endpoint is loopback ws://, supervise the managed
+            // external store by default so a dead SurrealDB is restarted by
+            // its scheduled task instead of taking the service down with it.
+            None => {
+                let paths = service_paths(config);
+                let discovered = if store.program.trim().is_empty() {
+                    crate::server::surreal_sidecar::find_surreal_executable(
+                        &phoenix_config::versions::surrealdb_version(),
+                    )
+                } else {
+                    None
+                };
+                let env_endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty());
+                match managed_parts(
+                    config,
+                    base,
+                    &paths.home,
+                    appdata_dir().as_deref(),
+                    env_endpoint.as_deref(),
+                    discovered,
+                ) {
+                    Some(parts) => Ok(Some(Self::build(config, parts))),
+                    None => {
+                        if let Some(endpoint) = effective_endpoint(config, env_endpoint.as_deref())
+                        {
+                            if loopback_bind(&endpoint).is_some() {
+                                tracing::warn!(
+                                    %endpoint,
+                                    "loopback SurrealDB endpoint but no managed store program was found; the store will not be supervised"
+                                );
+                            }
+                        }
+                        Ok(None)
+                    }
+                }
+            }
         }
-        let program = PathBuf::from(phoenix_security::expand_env_placeholders(
-            store.program.trim(),
-        ));
-        let path = resolve_path(store.path.trim(), base);
+    }
+
+    fn build(config: &Config, parts: StoreParts) -> Self {
         let mut args = vec![
             "start".to_string(),
             "--log".to_string(),
             "warn".to_string(),
             "--bind".to_string(),
-            store.bind.trim().to_string(),
+            parts.bind.clone(),
         ];
-        if !store.username.trim().is_empty() {
+        if !parts.username.trim().is_empty() {
             args.push("--user".to_string());
-            args.push(store.username.trim().to_string());
+            args.push(parts.username.trim().to_string());
         }
-        let password = password_source(store.password.trim());
+        let password = password_source(parts.password.trim());
         if password.is_none() {
             args.push("--unauthenticated".to_string());
         }
-        args.push(format!("surrealkv://{}", path.display()));
+        args.push(format!("surrealkv://{}", parts.path.display()));
         let paths = service_paths(config);
-        Ok(Some(Self {
-            program,
+        Self {
+            program: parts.program,
             args,
             password,
-            health_url: format!("http://{}/health", store.bind.trim()),
-            startup_timeout: Duration::from_secs(store.startup_seconds),
-            check_interval: Duration::from_secs(store.check_interval_seconds),
+            health_url: format!("http://{}/health", parts.bind),
+            startup_timeout: Duration::from_secs(config.service.store.startup_seconds),
+            check_interval: Duration::from_secs(config.service.store.check_interval_seconds),
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
             pid_marker: paths.service_dir.join(phoenix_supervisor::SIDECAR_PID_FILE),
-        }))
+        }
     }
     pub(crate) async fn is_healthy(&self) -> bool {
         let Ok(client) = reqwest::Client::builder()
@@ -237,6 +299,133 @@ fn resolve_path(path: &str, base: &Path) -> PathBuf {
     base.join(candidate)
 }
 
+/// The effective SurrealDB endpoint: the `PHOENIX_SURREAL_ENDPOINT`
+/// override handed in by the caller wins (the canonical
+/// `apply_env_overrides` precedence in phoenix-surreal-engine), then
+/// `database.surreal.endpoint`. Loaded configs already fold the env
+/// override into the field, so the two agree on the live path.
+fn effective_endpoint(config: &Config, env_endpoint: Option<&str>) -> Option<String> {
+    env_endpoint
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            config
+                .database
+                .surreal
+                .endpoint
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+        })
+}
+
+/// The bind authority (`host:port`) for a loopback ws/wss endpoint, or
+/// `None` for any non-loopback (or unparseable) endpoint. A missing port
+/// defaults to SurrealDB's 8000.
+fn loopback_bind(endpoint: &str) -> Option<String> {
+    let (_, authority) = endpoint.trim().split_once("://")?;
+    let authority = authority.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, rest) = rest.split_once(']')?;
+        let port = rest.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+        (format!("[{host}]"), port)
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => (host.to_string(), port.parse::<u16>().ok()),
+            None => (authority.to_string(), None),
+        }
+    };
+    let host_lower = host.to_ascii_lowercase();
+    let bare = host_lower
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host_lower.as_str());
+    let is_loopback = bare == "localhost"
+        || bare.ends_with(".localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if !is_loopback {
+        return None;
+    }
+    Some(format!("{host}:{}", port.unwrap_or(8000)))
+}
+
+fn appdata_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from)
+}
+
+/// Data directory for the managed-default store (P0 split-brain guard), in
+/// resolution order: (1) an explicitly configured `store.path` that exists,
+/// (2) the per-user `%APPDATA%\phoenix\surreal-data` that exists, then the
+/// state home's `surreal-data` (the `service_paths` derivation) that
+/// exists. Returns `None` when no existing directory resolves: the managed
+/// default never invents a fresh empty store beside the real one — only an
+/// explicit `enabled=true` may point SurrealDB at a not-yet-existing path.
+fn managed_data_path(
+    configured: Option<PathBuf>,
+    home: &Path,
+    appdata: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(existing) = configured.filter(|candidate| candidate.is_dir()) {
+        return Some(existing);
+    }
+    if let Some(existing) = appdata
+        .map(|base| base.join("phoenix").join("surreal-data"))
+        .filter(|candidate| candidate.is_dir())
+    {
+        return Some(existing);
+    }
+    let home_data = home.join("surreal-data");
+    home_data.is_dir().then_some(home_data)
+}
+
+/// Resolve the managed-default store parts (P0). An explicit
+/// `[service.store]` program wins, bind comes from the loopback endpoint,
+/// credentials come from `[service.store]` or else `database.surreal`, and
+/// the data directory must already exist (see `managed_data_path`).
+/// Returns `None` unless the effective endpoint is loopback, a program is
+/// available, and an existing data directory resolves.
+fn managed_parts(
+    config: &Config,
+    base: &Path,
+    home: &Path,
+    appdata: Option<&Path>,
+    env_endpoint: Option<&str>,
+    discovered_program: Option<PathBuf>,
+) -> Option<StoreParts> {
+    let store = &config.service.store;
+    let endpoint = effective_endpoint(config, env_endpoint)?;
+    let bind = loopback_bind(&endpoint)?;
+    let program = if !store.program.trim().is_empty() {
+        PathBuf::from(phoenix_security::expand_env_placeholders(
+            store.program.trim(),
+        ))
+    } else {
+        discovered_program?
+    };
+    let configured_path =
+        (!store.path.trim().is_empty()).then(|| resolve_path(store.path.trim(), base));
+    let path = managed_data_path(configured_path, home, appdata)?;
+    let username = if !store.username.trim().is_empty() {
+        store.username.trim().to_string()
+    } else {
+        config.database.surreal.username.clone().unwrap_or_default()
+    };
+    let password = if !store.password.trim().is_empty() {
+        store.password.trim().to_string()
+    } else {
+        config.database.surreal.password.clone().unwrap_or_default()
+    };
+    Some(StoreParts {
+        program,
+        path,
+        bind,
+        username,
+        password,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,7 +434,7 @@ mod tests {
     fn config_with_store(password: &str) -> Config {
         let mut config = Config::default();
         config.service.store = StoreServiceConfig {
-            enabled: true,
+            enabled: Some(true),
             program: r"C:\phoenix\bin\surreal.exe".to_string(),
             path: r"C:\phoenix\phoenix.surrealdb".to_string(),
             bind: "127.0.0.1:8000".to_string(),
@@ -259,11 +448,27 @@ mod tests {
 
     #[test]
     fn a_store_that_is_not_asked_for_is_none() {
+        // Premise updated for the P0 managed-store default: the absence of
+        // `[service.store]` no longer means "no store" by itself — a
+        // loopback endpoint plus an existing data dir and a resolvable
+        // program now resolves `Some(..)` (see
+        // `a_loopback_endpoint_without_a_store_section_resolves_the_managed_store`).
+        // This default config is still `None` because no loopback endpoint
+        // resolves at all. Injected candidates keep the real
+        // `%APPDATA%`, env and `PATH` out of the assertion.
+        let home = tempfile::tempdir().expect("state home");
         let config = Config::default();
-        let store = StoreServer::from_config(&config, Path::new(".")).expect("the store builds");
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            None,
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        );
         assert!(
-            store.is_none(),
-            "an installation that did not ask for one gets none"
+            parts.is_none(),
+            "no configured loopback endpoint means no managed store"
         );
     }
 
@@ -340,6 +545,227 @@ mod tests {
             store.pid_marker.exists(),
             "a live sidecar marker must be left for the supervisor"
         );
+    }
+
+    fn config_with_endpoint(endpoint: Option<&str>) -> Config {
+        let mut config = Config::default();
+        config.database.surreal.endpoint = endpoint.map(str::to_string);
+        config.database.surreal.username = Some("root".to_string());
+        config.database.surreal.password = Some("env:P0_STORE_PASSWORD".to_string());
+        config
+    }
+
+    #[test]
+    fn a_loopback_endpoint_without_a_store_section_resolves_the_managed_store() {
+        let home = tempfile::tempdir().expect("state home");
+        std::fs::create_dir_all(home.path().join("surreal-data")).expect("existing data dir");
+        let program = home.path().join("surreal-db.exe");
+        let config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            None,
+            None,
+            Some(program.clone()),
+        )
+        .expect("managed parts for a loopback endpoint");
+        assert_eq!(parts.path, home.path().join("surreal-data"));
+        assert_eq!(parts.bind, "127.0.0.1:8000");
+        assert_eq!(parts.program, program);
+        assert_eq!(parts.username, "root");
+        assert_eq!(parts.password, "env:P0_STORE_PASSWORD");
+    }
+
+    #[test]
+    fn an_existing_appdata_data_dir_wins_over_an_absent_state_home_one() {
+        let home = tempfile::tempdir().expect("state home");
+        let appdata = tempfile::tempdir().expect("appdata");
+        let roaming = appdata.path().join("phoenix").join("surreal-data");
+        std::fs::create_dir_all(&roaming).expect("existing roaming data dir");
+        let config = config_with_endpoint(Some("ws://localhost:8000"));
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            Some(appdata.path()),
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        )
+        .expect("managed parts via the roaming data dir");
+        assert_eq!(
+            parts.path, roaming,
+            "never invent an empty store beside the real one"
+        );
+        assert_eq!(parts.bind, "localhost:8000");
+    }
+
+    #[test]
+    fn an_explicit_store_opt_out_is_never_supervised() {
+        let mut config = config_with_store("");
+        config.service.store.enabled = Some(false);
+        config.database.surreal.endpoint = Some("ws://127.0.0.1:8000".to_string());
+        let store = StoreServer::from_config(&config, Path::new(".")).expect("the store builds");
+        assert!(store.is_none(), "enabled=false is an explicit opt-out");
+    }
+
+    #[test]
+    fn a_remote_endpoint_is_never_supervised() {
+        let home = tempfile::tempdir().expect("state home");
+        let config = config_with_endpoint(Some("ws://db.example.com:8000"));
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            None,
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        );
+        assert!(parts.is_none(), "a remote endpoint runs its own store");
+    }
+
+    #[test]
+    fn explicit_program_and_path_win_over_managed_defaults() {
+        let home = tempfile::tempdir().expect("state home");
+        std::fs::create_dir_all(home.path().join("surreal-data")).expect("existing data dir");
+        let explicit_dir = tempfile::tempdir().expect("explicit data dir");
+        let explicit_data = explicit_dir.path().join("data.surrealdb");
+        std::fs::create_dir_all(&explicit_data).expect("existing explicit data dir");
+        let mut config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        config.service.store.program = r"C:\explicit\surreal-db.exe".to_string();
+        config.service.store.path = explicit_data.to_string_lossy().into_owned();
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            None,
+            None,
+            Some(home.path().join("discovered.exe")),
+        )
+        .expect("managed parts with explicit program/path");
+        assert_eq!(parts.program, PathBuf::from(r"C:\explicit\surreal-db.exe"));
+        assert_eq!(
+            parts.path, explicit_data,
+            "an existing configured path is resolution step (1)"
+        );
+        assert_eq!(
+            parts.bind, "127.0.0.1:8000",
+            "bind still follows the endpoint"
+        );
+    }
+
+    #[test]
+    fn a_missing_configured_path_falls_back_to_the_existing_appdata_dir() {
+        let home = tempfile::tempdir().expect("state home");
+        let appdata = tempfile::tempdir().expect("appdata");
+        let roaming = appdata.path().join("phoenix").join("surreal-data");
+        std::fs::create_dir_all(&roaming).expect("existing roaming data dir");
+        let mut config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        // Resolution step (1) requires existence in the managed default:
+        // a configured-but-missing path (the archived repo
+        // `phoenix.surrealdb`) must not be used as-is.
+        config.service.store.path = home
+            .path()
+            .join("missing.surrealdb")
+            .to_string_lossy()
+            .into_owned();
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            Some(appdata.path()),
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        )
+        .expect("managed parts via the roaming data dir");
+        assert_eq!(parts.path, roaming);
+    }
+
+    #[test]
+    fn the_appdata_data_dir_wins_over_the_state_home_one() {
+        let home = tempfile::tempdir().expect("state home");
+        let appdata = tempfile::tempdir().expect("appdata");
+        std::fs::create_dir_all(home.path().join("surreal-data")).expect("existing home data dir");
+        let roaming = appdata.path().join("phoenix").join("surreal-data");
+        std::fs::create_dir_all(&roaming).expect("existing roaming data dir");
+        let config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            Some(appdata.path()),
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        )
+        .expect("managed parts with both data dirs present");
+        assert_eq!(
+            parts.path, roaming,
+            "APPDATA resolution (2) precedes the state-home candidate"
+        );
+    }
+
+    #[test]
+    fn a_default_without_any_existing_data_dir_is_none() {
+        // Split-brain guard: with no explicit enable the managed default
+        // must never invent a fresh empty store directory.
+        let home = tempfile::tempdir().expect("state home");
+        let appdata = tempfile::tempdir().expect("appdata");
+        let config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        let parts = managed_parts(
+            &config,
+            home.path(),
+            home.path(),
+            Some(appdata.path()),
+            None,
+            Some(home.path().join("surreal-db.exe")),
+        );
+        assert!(
+            parts.is_none(),
+            "no existing data directory resolves to no managed store"
+        );
+    }
+
+    #[test]
+    fn a_default_without_a_resolvable_program_is_none() {
+        let home = tempfile::tempdir().expect("state home");
+        std::fs::create_dir_all(home.path().join("surreal-data")).expect("existing data dir");
+        let config = config_with_endpoint(Some("ws://127.0.0.1:8000"));
+        let parts = managed_parts(&config, home.path(), home.path(), None, None, None);
+        assert!(
+            parts.is_none(),
+            "an unresolvable program cannot be supervised"
+        );
+    }
+
+    #[test]
+    fn loopback_binds_cover_localhost_ipv6_and_the_default_port() {
+        assert_eq!(
+            loopback_bind("ws://127.0.0.1:8000").as_deref(),
+            Some("127.0.0.1:8000")
+        );
+        assert_eq!(
+            loopback_bind("ws://localhost").as_deref(),
+            Some("localhost:8000")
+        );
+        assert_eq!(
+            loopback_bind("ws://[::1]:9000").as_deref(),
+            Some("[::1]:9000")
+        );
+        assert_eq!(
+            loopback_bind("ws://user:pass@127.0.0.1:8000/ns").as_deref(),
+            Some("127.0.0.1:8000")
+        );
+        assert_eq!(
+            loopback_bind("ws://127.0.0.2:8000").as_deref(),
+            Some("127.0.0.2:8000"),
+            "the whole 127.0.0.0/8 range is loopback"
+        );
+        assert_eq!(
+            loopback_bind("ws://phoenix.localhost:8000").as_deref(),
+            Some("phoenix.localhost:8000")
+        );
+        assert_eq!(loopback_bind("ws://10.0.0.5:8000"), None);
+        assert_eq!(loopback_bind("not a url"), None);
     }
 
     #[test]
