@@ -113,3 +113,53 @@ invariant, why the surrounding code establishes it, and the scope it covers. It
 lives behind a safe API whose contract is tested. A panic, a wrong cast, or a
 borrow error is never resolved with `unsafe`.
 
+### Strict compiler and Clippy matrix
+
+Zero warnings is a gate, not a goal. Both `rustc` and Clippy must be clean on the
+workspace at `-D warnings`; dependency warnings are excluded by Cargo's
+`--cap-lints` and must be reported (not silenced) when seen.
+
+**rustc lints** (workspace table; `deny` = build failure):
+`unsafe_op_in_unsafe_fn`, `unused` (all), `noop_method_call`, `non_ascii_idents`,
+`ffi_unwind_calls`, `future_incompatible`, `let_underscore_drop`;
+`warn`: `unused_qualifications`, `unreachable_pub`, `missing_debug_implementations`,
+`macro_use_extern_crate`, `meta_variable_misuse`, `missing_abi`, `rust_2018_idioms`,
+`explicit_outlives_requirements`, `trivial_casts`, `trivial_numeric_casts`,
+`unused_lifetimes`, `unused_macro_rules`, `variant_size_differences`.
+
+**Clippy groups**: `all` and `pedantic` at warn minimum, escalated to deny by the
+final gate; `nursery` only via an explicit reviewed list; `cargo` on publishable
+crates. Restriction lints are opted in one by one (below), never wholesale.
+
+**Clippy lints that are `deny` from day one**:
+`unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`,
+`mem_forget`, `undocumented_unsafe_blocks`, `suspicious_operation_groupings`,
+`lossy_float_literal`, `multiple_unsafe_ops_per_block`.
+
+**Ratchet lints** (`warn` now, `deny` when the count is zero):
+`as_conversions`, `cast_possible_truncation`, `cast_precision_loss`, `cast_sign_loss`,
+`wildcard_imports`, `else_if_without_else`, `cognitive_complexity`,
+`too_many_arguments`, `too_many_lines`, `indexing_slicing`, `integer_division`,
+`exit`, `print_stdout`, `print_stderr`.
+
+**Rustdoc gate**: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`
+with `rustdoc::broken_intra_doc_links = "deny"` and `rustdoc::private_intra_doc_links = "warn"`.
+
+**Thresholds** live in `clippy.toml` (argument/line/complexity limits), never as
+inline allows. A lint level lives in exactly one place: the workspace table.
+
+**Exact gates (one Cargo command at a time, `CARGO_TARGET_DIR=C:\phx-t -j 1`)**:
+```powershell
+cargo check --workspace --all-targets -j 1
+cargo rustc --workspace --all-targets -j 1 -- -D warnings
+cargo clippy --workspace --all-targets -j 1 -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1
+```
+plus `cargo check -p phoenix-cli --no-default-features -j 1` so the strict gate
+covers every feature configuration, not just the default.
+
+**Nightly-only lints** run in an advisory nightly job only; the stable gate above
+is what blocks. A lint may move from `warn` to `deny` only with the count at zero
+and the evidence recorded.
+
+
