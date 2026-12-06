@@ -163,7 +163,8 @@ mod tests {
 
     /// The CLI prints `SCHEMA_REVISION` in the backup summary. Staged
     /// consolidation files (0026-0029) must not advance that revision just by
-    /// being present in `config/migrations`: they only apply behind the
+    /// being present in `crates/platform/storage/phoenix-storage-schema/migrations`:
+    /// they only apply behind the
     /// explicit `PHOENIX_STORAGE_CONSOLIDATION=1` boot opt-in. The revision
     /// does track unconditional base files, including 0100.
     #[test]

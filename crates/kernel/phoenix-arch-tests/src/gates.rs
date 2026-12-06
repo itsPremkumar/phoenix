@@ -1945,7 +1945,7 @@ pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
 /// The schema manifest is now the version-controlled migration directory,
 /// not a Rust source file. Reading the `.surql` files keeps the gate working
 /// when the legacy DDL literals are eventually removed from `schema/mod.rs`.
-pub const SCHEMA_MANIFEST: &str = "config/migrations";
+pub const SCHEMA_MANIFEST: &str = "crates/platform/storage/phoenix-storage-schema/migrations";
 
 pub const CONCERN_STORES: &[(&str, &str, &[&str])] = &[
     ("kanban board", "task", &["board_id"]),
@@ -1986,7 +1986,8 @@ fn collect_schema_fields(
 
 /// Parse the schema manifest into `table -> fields`.
 ///
-/// `path` is normally the `config/migrations` directory; all `*.surql` files
+/// `path` is normally the `crates/platform/storage/phoenix-storage-schema/migrations`
+/// directory; all `*.surql` files
 /// in it are read in filename order. A single file path is still accepted so
 /// the helper can be pointed at a legacy Rust schema source during the
 /// transition.

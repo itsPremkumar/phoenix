@@ -1,6 +1,6 @@
 //! Schema constants and the legacy `all_statements()` entry point.
 //!
-//! The DDL now lives exclusively in `config/migrations/*.surql`, embedded at
+//! The DDL now lives exclusively in `migrations/*.surql` at the crate root, embedded at
 //! compile time by [`migrations::migration_statements`]. `all_statements()`
 //! delegates to it so existing consumers see the same byte-for-byte statement
 //! sequence. Only non-DDL constants and pure helper functions remain here.

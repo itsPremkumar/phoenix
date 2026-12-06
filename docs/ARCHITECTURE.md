@@ -213,7 +213,7 @@ Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_A
 | A schema for a config file | `config/schemas/user-theme.schema.json` (active schema) |
 | A provider/model catalog | `config/providers.toml` + `config/models.toml` (tracked authorities; operator choices go in `$PHOENIX_HOME/operator.toml`) |
 | A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then operator profile; built-in Rust literals are last-resort fallbacks |
-| A database table definition | `config/migrations/*.surql` â€” single source of truth; runtime tracks checksums in `schema_version` |
+| A database table definition | `crates/platform/storage/phoenix-storage-schema/migrations/*.surql` â€” single source of truth; runtime tracks checksums in `schema_version` |
 
 Shared PowerShell helpers: all build/dev/service scripts dot-source `scripts/config.ps1` (`Get-PhoenixHealthUrl`, `Get-SurrealUrl`, `$script:TargetDir`), removing repeated `8181`, `8000`, `4.0.1` and machine paths from 25+ scripts.
 
@@ -324,7 +324,7 @@ wins over the config file. A CLI flag wins over everything.
 | A schema for a config file | `config/schemas/user-theme.schema.json` (the active schema). |
 | A provider/model catalog | `config/catalogs/models.yaml` and `config/catalogs/profiles.toml` (with embedded blobs as fallback), or `config/catalogs/providers/*.json` for individual providers. |
 | A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then `phoenix.toml` / `llm.yaml`; built-in Rust literals are last-resort fallbacks. |
-| A database table definition | `config/migrations/*.surql` â€” the single source of truth. The runtime runner tracks versions/checksums in `schema_version`. |
+| A database table definition | `crates/platform/storage/phoenix-storage-schema/migrations/*.surql` â€” the single source of truth. The runtime runner tracks versions/checksums in `schema_version`. |
 
 ### Shared PowerShell helpers
 
@@ -2346,7 +2346,7 @@ The codebase is **not** "duplication-free," despite `docs/DUPLICATE_FEATURES_REP
 
 #### DUP-009 â€” Two contradictory DB schemas with unreconciled dual-write flags
 - **Category:** Data/Architecture Â· **Severity:** HIGH Â· **Type:** functional/architectural
-- **Files/lines:** legacy DDL `config/migrations/0004_core.surql:1206-1396`, `0099_server_permissions.surql:8-12`; canonical `0001_base.surql:62`, `0015_project_domain.surql:4-17`; migration `0026_project_unification.surql:1-56` staged behind `PHOENIX_STORAGE_CONSOLIDATION=1` (`phoenix-storage-schema/src/migrations.rs:122-133,486-518`). Env flags `PHOENIX_CONSOLIDATION_{WRITE,READ}_LEGACY` declared at `:108-109` have **zero Rust consumers** workspace-wide. Both families still targeted: canonical `phoenix-storage-work-repos/.../project_repository.rs:31`; legacy `phoenix-storage-company-repos/src/company_project_recall.rs:104-127`.
+- **Files/lines:** legacy DDL `crates/platform/storage/phoenix-storage-schema/migrations/0004_core.surql:1206-1396`, `0099_server_permissions.surql:8-12`; canonical `0001_base.surql:62`, `0015_project_domain.surql:4-17`; migration `0026_project_unification.surql:1-56` staged behind `PHOENIX_STORAGE_CONSOLIDATION=1` (`phoenix-storage-schema/src/migrations.rs:122-133,486-518`). Env flags `PHOENIX_CONSOLIDATION_{WRITE,READ}_LEGACY` declared at `:108-109` have **zero Rust consumers** workspace-wide. Both families still targeted: canonical `phoenix-storage-work-repos/.../project_repository.rs:31`; legacy `phoenix-storage-company-repos/src/company_project_recall.rs:104-127`.
 - **Best impl:** `phoenix_project*` family. **Refactor:** implement/consume or delete the two flags; wire attested 0026â€“0029; migrate company recall; no destructive `0030` without attestation.
 - **Complexity:** HIGH Â· **Risk:** HIGH (fail-closed attestations at `migrations.rs:520-557`, `surreal-engine/connection/mod.rs:653-730`).
 

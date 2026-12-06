@@ -1,6 +1,6 @@
 //! Execution-schema DDL.
 //!
-//! The DDL itself lives only in `config/migrations/0019_execution.surql`,
+//! The DDL itself lives only in `migrations/0019_execution.surql` at the crate root,
 //! embedded by [`crate::migrations`]. This module used to carry a second
 //! hand-maintained copy of the same statements; it now only exposes the
 //! embedded statement groups so there is a single source of truth.

@@ -3,7 +3,8 @@
 # Keep this file in sync with scripts/production-build.test.mjs.
 #
 # Everything the image build actually reads must stay: Cargo.toml/Cargo.lock,
-# crates/, config/ (migrations, endpoints.json, qa waivers, catalogs, schemas),
+# crates/ (including the storage-schema migrations), config/ (endpoints.json, catalogs, schemas),
+# qa/ (registration waivers),
 # assets/ (icons + visualiser), powershell/runtime/tray.ps1, scripts/,
 # frontend/ sources, deploy/, rust-toolchain.toml and .cargo/config.toml.
 

@@ -1,6 +1,6 @@
 //! Versioned, compile-time embedded SurrealDB schema migrations.
 //!
-//! The DDL now lives solely in `.surql` files under `config/migrations/`.
+//! The DDL now lives solely in `.surql` files under `migrations/` (crate root).
 //! This module embeds those files with `include_str!`, so there is no runtime
 //! filesystem access and no behaviour change for existing deployments.
 //!
@@ -294,48 +294,48 @@ struct MigrationFile {
 const SUBSTRATE_MIGRATION: MigrationFile = MigrationFile {
     version: 3,
     name: "0003_substrate",
-    content: include_str!("../../../../../config/migrations/0003_substrate.surql"),
+    content: include_str!("../migrations/0003_substrate.surql"),
     kind: MigrationKind::Base,
 };
 
 /// Base schema files, in `crate::schema::all_statements()` order.
 const MIGRATION_FILES: &[MigrationFile] = &[
-    MigrationFile { version: 1, name: "0001_base", content: include_str!("../../../../../config/migrations/0001_base.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 2, name: "0002_cognition", content: include_str!("../../../../../config/migrations/0002_cognition.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 1, name: "0001_base", content: include_str!("../migrations/0001_base.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 2, name: "0002_cognition", content: include_str!("../migrations/0002_cognition.surql"), kind: MigrationKind::Base },
     SUBSTRATE_MIGRATION,
-    MigrationFile { version: 4, name: "0004_core", content: include_str!("../../../../../config/migrations/0004_core.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 5, name: "0005_mod", content: include_str!("../../../../../config/migrations/0005_mod.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 6, name: "0006_company_os", content: include_str!("../../../../../config/migrations/0006_company_os.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 7, name: "0007_skill", content: include_str!("../../../../../config/migrations/0007_skill.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 8, name: "0008_evolution", content: include_str!("../../../../../config/migrations/0008_evolution.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 9, name: "0009_capability", content: include_str!("../../../../../config/migrations/0009_capability.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 10, name: "0010_workflow", content: include_str!("../../../../../config/migrations/0010_workflow.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 11, name: "0011_assistant", content: include_str!("../../../../../config/migrations/0011_assistant.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 12, name: "0012_learning", content: include_str!("../../../../../config/migrations/0012_learning.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 13, name: "0013_group_graph", content: include_str!("../../../../../config/migrations/0013_group_graph.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 14, name: "0014_graph", content: include_str!("../../../../../config/migrations/0014_graph.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 15, name: "0015_project_domain", content: include_str!("../../../../../config/migrations/0015_project_domain.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 16, name: "0016_artifact", content: include_str!("../../../../../config/migrations/0016_artifact.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 17, name: "0017_event", content: include_str!("../../../../../config/migrations/0017_event.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 18, name: "0018_proactive", content: include_str!("../../../../../config/migrations/0018_proactive.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 19, name: "0019_execution", content: include_str!("../../../../../config/migrations/0019_execution.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 20, name: "0020_surrealdb4_agentic", content: include_str!("../../../../../config/migrations/0020_surrealdb4_agentic.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 21, name: "0021_unification", content: include_str!("../../../../../config/migrations/0021_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 22, name: "0022_delegation", content: include_str!("../../../../../config/migrations/0022_delegation.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../../../../../config/migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 24, name: "0024_durability", content: include_str!("../../../../../config/migrations/0024_durability.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 100, name: "0100_usage_cost_micros_optional", content: include_str!("../../../../../config/migrations/0100_usage_cost_micros_optional.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 101, name: "0101_task_legacy_defaults", content: include_str!("../../../../../config/migrations/0101_task_legacy_defaults.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../../../../../config/migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../../../../../config/migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../../../../../config/migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 4, name: "0004_core", content: include_str!("../migrations/0004_core.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 5, name: "0005_mod", content: include_str!("../migrations/0005_mod.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 6, name: "0006_company_os", content: include_str!("../migrations/0006_company_os.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 7, name: "0007_skill", content: include_str!("../migrations/0007_skill.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 8, name: "0008_evolution", content: include_str!("../migrations/0008_evolution.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 9, name: "0009_capability", content: include_str!("../migrations/0009_capability.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 10, name: "0010_workflow", content: include_str!("../migrations/0010_workflow.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 11, name: "0011_assistant", content: include_str!("../migrations/0011_assistant.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 12, name: "0012_learning", content: include_str!("../migrations/0012_learning.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 13, name: "0013_group_graph", content: include_str!("../migrations/0013_group_graph.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 14, name: "0014_graph", content: include_str!("../migrations/0014_graph.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 15, name: "0015_project_domain", content: include_str!("../migrations/0015_project_domain.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 16, name: "0016_artifact", content: include_str!("../migrations/0016_artifact.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 17, name: "0017_event", content: include_str!("../migrations/0017_event.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 18, name: "0018_proactive", content: include_str!("../migrations/0018_proactive.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 19, name: "0019_execution", content: include_str!("../migrations/0019_execution.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 20, name: "0020_surrealdb4_agentic", content: include_str!("../migrations/0020_surrealdb4_agentic.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 21, name: "0021_unification", content: include_str!("../migrations/0021_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 22, name: "0022_delegation", content: include_str!("../migrations/0022_delegation.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 23, name: "0023_facade_operations", content: include_str!("../migrations/0023_facade_operations.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 24, name: "0024_durability", content: include_str!("../migrations/0024_durability.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 100, name: "0100_usage_cost_micros_optional", content: include_str!("../migrations/0100_usage_cost_micros_optional.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 101, name: "0101_task_legacy_defaults", content: include_str!("../migrations/0101_task_legacy_defaults.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
 const SERVER_PERMISSIONS_FILE: MigrationFile = MigrationFile {
     version: 99,
     name: "0099_server_permissions",
-    content: include_str!("../../../../../config/migrations/0099_server_permissions.surql"),
+    content: include_str!("../migrations/0099_server_permissions.surql"),
     kind: MigrationKind::ServerPermissions,
 };
 
@@ -508,10 +508,10 @@ pub fn migrations(owners: OwnerConfig<'_>) -> Vec<Migration> {
 /// them embedded here still makes their raw bytes compile-time visible and
 /// their checksums pin-able.
 const CONSOLIDATION_MIGRATION_FILES: &[MigrationFile] = &[
-    MigrationFile { version: 26, name: "0026_project_unification", content: include_str!("../../../../../config/migrations/0026_project_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 27, name: "0027_audit_unification", content: include_str!("../../../../../config/migrations/0027_audit_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 28, name: "0028_proactive_cursor_unification", content: include_str!("../../../../../config/migrations/0028_proactive_cursor_unification.surql"), kind: MigrationKind::Base },
-    MigrationFile { version: 29, name: "0029_canonical_dto_fields", content: include_str!("../../../../../config/migrations/0029_canonical_dto_fields.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 26, name: "0026_project_unification", content: include_str!("../migrations/0026_project_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 27, name: "0027_audit_unification", content: include_str!("../migrations/0027_audit_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 28, name: "0028_proactive_cursor_unification", content: include_str!("../migrations/0028_proactive_cursor_unification.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 29, name: "0029_canonical_dto_fields", content: include_str!("../migrations/0029_canonical_dto_fields.surql"), kind: MigrationKind::Base },
 ];
 
 /// SHA-256 pins of the staged files as reviewed in W2 phase 0/1. Boot drift

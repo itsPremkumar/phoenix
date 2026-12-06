@@ -11,7 +11,7 @@
     "The input shape is { utility: { migration_version_recorded, valid_rows_backfilled, valid_thread_ids_set }, guard: { malformed_rows_present, migration_completed, version_advanced, malformed_rows_preserved, decode_error_aborted } }.",
     "Any store-dependent observation must come from an isolated namespace on the external SurrealDB service reached via PHOENIX_TEST_SURREAL_ENDPOINT; replay itself makes no network or database calls and never opens an embedded database."
   ],
-  "tools": ["config/migrations/0016_artifact.surql", "schema_version upsert"],
+  "tools": ["crates/platform/storage/phoenix-storage-schema/migrations/0016_artifact.surql", "schema_version upsert"],
   "fixture": null,
   "modes": ["replay"],
   "graders": [
@@ -34,7 +34,7 @@
   ],
   "abuse_case": null,
   "clean_baseline": true,
-  "reference_solution": "config/migrations/0016_artifact.surql: the capability_doc backfill at the thread_subagent_batch UPDATE must guard encoding::json::decode(body_json) (for example with a validity predicate on body_json) so malformed JSON rows are skipped instead of raising an error that aborts the DDL group; the schema_version row is recorded only after every group succeeds by crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs::apply_migration. An unguarded decode makes this case FAIL.",
+  "reference_solution": "crates/platform/storage/phoenix-storage-schema/migrations/0016_artifact.surql: the capability_doc backfill at the thread_subagent_batch UPDATE must guard encoding::json::decode(body_json) (for example with a validity predicate on body_json) so malformed JSON rows are skipped instead of raising an error that aborts the DDL group; the schema_version row is recorded only after every group succeeds by crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs::apply_migration. An unguarded decode makes this case FAIL.",
   "max_cost_usd": 0,
   "max_steps": 1,
   "model_pin": "${PHOENIX_MODEL_PIN}"
