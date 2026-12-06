@@ -63,7 +63,8 @@ fn migrate_on_start_is_validate_only() -> bool {
 const HEALTH_CHECK_TIMEOUT_MS: u64 = 500;
 
 /// Bootstrap table for the migration runner itself. It is intentionally
-/// defined here rather than in `config/migrations/`: it must exist before any
+/// defined here rather than in `crates/platform/storage/phoenix-storage-schema/migrations/`:
+/// it must exist before any
 /// migration can be applied. All product DDL still comes from the files.
 const SCHEMA_VERSION_DDL: &[&str] = &[
     "DEFINE TABLE IF NOT EXISTS schema_version SCHEMAFULL;",
@@ -2115,10 +2116,6 @@ mod tests {
             *metadata.level() <= tracing::Level::INFO
         }
 
-        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
-            Some(tracing::LevelFilter::INFO)
-        }
-
         fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             tracing::span::Id::from_u64(
                 NEXT_MIGRATION_EVENT_SPAN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -2126,6 +2123,13 @@ mod tests {
         }
 
         fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(
+            &self,
+            _span: &tracing::span::Id,
+            _follows_from: &tracing::span::Id,
+        ) {
+        }
 
         fn event(&self, event: &tracing::Event<'_>) {
             let mut fields = std::collections::BTreeMap::new();
