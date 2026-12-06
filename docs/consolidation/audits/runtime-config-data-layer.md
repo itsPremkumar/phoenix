@@ -343,6 +343,23 @@ compiled defaults. Related: `config/endpoints.json`, `owner.json`,
 `versions.json`, `security-redaction.json` and `config/defaults/` are not staged
 at all, so a packaged install always uses their compiled fallbacks.
 
+**Status (2026-12-06, fix applied, uncommitted):** the producer now stages the
+reader contract. `scripts/package-production.mjs` copies the generated caches
+to `config/generated/{model-catalog,model-pricing,catalog-manifest}.json` and
+the operator template to `config/operator/models.example.toml` (the path
+`model_config::locator` consumes) instead of the flat `config/*.json` /
+`config/operator.toml.example` names. `model_config::locator::discover()` now
+searches the installed `config/` directory beside the executable and in cwd
+ancestors (`installed_config_dir`) before the compile-time checkout path; it
+shares the old bundled tier, so `.phoenix/` and `$PHOENIX_HOME` keep their
+documented precedence. `scripts/package-production.test.mjs` asserts the staged
+layout matches every reader path. Still open: `endpoints.json`, `owner.json`,
+`versions.json`, `security-redaction.json` and `config/defaults/` remain
+unstaged, and `phoenix-core`'s pricing reader is still cwd-relative (the
+launcher runs from the install root, so `config/generated/model-pricing.json`
+resolves). Verification: `node --test scripts/package-production.test.mjs`
+(9/9 green); cargo was not run for this change.
+
 ---
 
 ## Top-10 priorities
@@ -362,6 +379,8 @@ at all, so a packaged install always uses their compiled fallbacks.
    `config/generated/` (or set the four `PHOENIX_*_FILE` env vars in the
    launcher), place the model authorities where the locator searches, and add a
    packaging test that asserts each reader finds the staged file.
+   **Status:** fixed at the source (staging paths + locator install tier +
+   packaging-path test); see "Packaging path contract".
 5. **P1 - Kill count duplication.** Derive model/provider counts from the
    catalog; fix `models.toml` (8,874 -> 8,875), `providers.toml` (205 -> 232),
    `models.example.toml`, `README.md` and the stale architecture docs.
