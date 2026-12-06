@@ -34,6 +34,20 @@ impl DeclarativePlugin {
     pub fn with_egress(manifest: PackageManifest, egress: EgressPolicy) -> Self {
         Self { manifest, egress }
     }
+
+    /// The tool objects this package registers on activation, built without a
+    /// host so a reloader can stage a complete registration set.
+    pub(crate) fn tool_runners(&self) -> Vec<Arc<dyn PhoenixTool>> {
+        let mut runners: Vec<Arc<dyn PhoenixTool>> = Vec::with_capacity(self.manifest.tools.len());
+        for tool in &self.manifest.tools {
+            runners.push(Arc::new(DeclarativeToolRunner {
+                owner: self.manifest.id.clone(),
+                tool: tool.clone(),
+                egress: self.egress.clone(),
+            }));
+        }
+        runners
+    }
 }
 
 #[async_trait]

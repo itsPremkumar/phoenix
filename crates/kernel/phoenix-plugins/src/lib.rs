@@ -51,9 +51,14 @@ pub use phoenix_plugin_sdk::{
 };
 
 pub mod declarative;
+pub mod plugin_reload;
 pub mod registry;
 
 pub use declarative::DeclarativePlugin;
+pub use plugin_reload::{
+    fingerprint_plugin_tree, FnPluginLoader, PackagePluginLoader, PluginLayer, PluginLoader,
+    PluginRegistration, PluginReloader, ReloadError, ReloadOutcome,
+};
 pub use registry::{
     DeclarativeTool, FilePluginStateStore, InstalledPackage, PackageManifest, PluginStateStore,
     Registry, RegistryError, RegistryState, ToolKind,
