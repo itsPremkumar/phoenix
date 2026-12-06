@@ -9,10 +9,16 @@ license.workspace = true
 [features]
 # Keep the standard composition lean; these are explicit opt-in features
 # (PA-10). The CLI feature flags forward to these when enabled.
-default = ["code-mode", "computer", "multimodal"]
+default = ["code-mode", "computer", "multimodal", "documents", "tree-sitter"]
 code-mode = ["phoenix-tools/code-mode"]
 computer = ["phoenix-tools/computer"]
 multimodal = ["phoenix-tools/multimodal"]
+documents = [
+    "phoenix-tools/documents",
+    "phoenix-tools/documents-pdf",
+    "phoenix-tools/documents-xlsx",
+]
+tree-sitter = ["phoenix-tools/tree-sitter"]
 
 [dependencies]
 phoenix-agent.workspace = true

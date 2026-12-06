@@ -14,6 +14,7 @@ pub use phoenix_multimodal::wake_word;
 pub mod capability;
 pub mod builtins;
 pub use phoenix_graph_engine::codeintel::code_exec;
+#[cfg(feature = "tree-sitter")]
 pub use phoenix_graph_engine::codeintel::code_graph;
 pub use phoenix_graph_engine::codeintel::code_index;
 #[cfg(feature = "code-mode")]
@@ -24,6 +25,7 @@ pub use phoenix_computer as computer;
 pub use phoenix_computer::computer_windows;
 pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
+#[cfg(feature = "documents")]
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
 pub use phoenix_research::deep_research;
@@ -67,6 +69,7 @@ pub use phoenix_graph_engine::codeintel::*;
 #[cfg(feature = "computer")]
 pub use phoenix_computer::*;
 pub use phoenix_decisions::*;
+#[cfg(feature = "documents")]
 pub use phoenix_documents::*;
 pub use phoenix_filesystem::utility;
 pub use phoenix_filesystem::{FilesystemConfig, FilesystemPlugin as StandaloneFilesystemPlugin};

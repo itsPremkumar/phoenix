@@ -112,6 +112,7 @@ pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocumen
     }
 }
 
+#[cfg(feature = "pdf")]
 fn parse_pdf(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     match pdf_extract::extract_text_from_mem(bytes) {
         Ok(text) => {
@@ -126,6 +127,11 @@ fn parse_pdf(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
         }
         Err(error) => Err(ParseError::Malformed(error.to_string())),
     }
+}
+
+#[cfg(not(feature = "pdf"))]
+fn parse_pdf(_bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
+    Err(ParseError::UnsupportedFormat)
 }
 
 fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
@@ -226,6 +232,7 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     Ok(document)
 }
 
+#[cfg(feature = "xlsx-read")]
 fn parse_spreadsheet(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     use calamine::{Reader, Sheets};
 
@@ -268,6 +275,11 @@ fn parse_spreadsheet(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     })
 }
 
+#[cfg(not(feature = "xlsx-read"))]
+fn parse_spreadsheet(_bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
+    Err(ParseError::UnsupportedFormat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +313,7 @@ mod tests {
         assert_eq!(document.text, "{\"a\":1}");
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn a_malformed_pdf_is_reported_rather_than_panicking() {
         let error = parse_bytes(DocumentFormat::Pdf, b"not a pdf").expect_err("must fail");

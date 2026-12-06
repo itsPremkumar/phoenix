@@ -10,10 +10,28 @@ license.workspace = true
 # Heavy subsystems are opt-in. The standard build must not ship Boa (code
 # mode), OS automation or the multimodal stack unless an operator enables
 # them explicitly with --features (PA-10).
-default = ["code-mode", "computer", "multimodal"]
+# Defaults describe the interactive/desktop toolset; a lean server build turns
+# them off with --no-default-features and enables only what it serves.
+default = [
+    "code-mode",
+    "computer",
+    "multimodal",
+    "documents",
+    "documents-pdf",
+    "documents-xlsx",
+    "tree-sitter",
+]
 code-mode = ["dep:phoenix-code-mode"]
 computer = ["dep:phoenix-computer"]
 multimodal = ["dep:phoenix-multimodal"]
+# Document tools, split so PDF parsing and XLSX read/write can be dropped
+# independently while DOCX/text handling stays available.
+documents = ["dep:phoenix-documents"]
+documents-pdf = ["documents", "phoenix-documents/pdf"]
+documents-xlsx = ["documents", "phoenix-documents/xlsx"]
+# The tree-sitter code graph is only compiled when a consumer asks for it;
+# phoenix-graph-engine's default is empty (root workspace opt-out convention).
+tree-sitter = ["phoenix-graph-engine/tree-sitter"]
 
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
@@ -24,7 +42,7 @@ phoenix-browser.workspace = true
 phoenix-graph-engine.workspace = true
 
 phoenix-decisions.workspace = true
-phoenix-documents.workspace = true
+phoenix-documents = { workspace = true, optional = true, default-features = false }
 # Code Mode (Boa) is feature-gated and off by default (PA-10); enable it
 # explicitly with `--features code-mode`.
 phoenix-code-mode = { workspace = true, optional = true }

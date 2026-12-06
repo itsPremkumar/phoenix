@@ -103,11 +103,11 @@ pub fn generate(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     let format = OutputFormat::of(path).ok_or(GenerateError::UnsupportedFormat)?;
     match format {
         OutputFormat::Xlsx => {
-            #[cfg(feature = "xlsx")]
+            #[cfg(feature = "xlsx-write")]
             {
                 write_xlsx(path, spec)
             }
-            #[cfg(not(feature = "xlsx"))]
+            #[cfg(not(feature = "xlsx-write"))]
             {
                 Err(GenerateError::UnsupportedFormat)
             }
@@ -117,7 +117,7 @@ pub fn generate(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     }
 }
 
-#[cfg(feature = "xlsx")]
+#[cfg(feature = "xlsx-write")]
 fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     use rust_xlsxwriter::{Format, Workbook};
 
@@ -570,7 +570,7 @@ mod tests {
             })
     }
 
-    #[cfg(feature = "xlsx")]
+    #[cfg(feature = "xlsx-write")]
     #[test]
     fn a_spreadsheet_is_written_and_is_a_zip() {
         let path = temp_path("out.xlsx");

@@ -25,16 +25,24 @@ tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 #              the full suite keep every subsystem reachable.
 #   server   - lean headless set: enable only the subsystems the deployment uses.
 #              Until PA-10 gating completes, --no-default-features does not compile.
-#   desktop  - interactive defaults: code-mode + computer + multimodal.
+#   desktop  - interactive defaults: code-mode + computer + multimodal +
+#              documents + tree-sitter.
 # Features are never deleted, only isolated; every feature stays reachable in at
 # least one profile.
 # Feature-gated subsystems. Keep the toolkit defaults: source modules for
 # code-mode/computer/multimodal are not yet fully cfg-gated, so turning these
 # off breaks compilation. Lean-build work is tracked as PA-10.
-default = ["code-mode", "computer", "multimodal"]
+default = ["code-mode", "computer", "multimodal", "documents", "tree-sitter"]
 code-mode = ["phoenix-host-composition/code-mode", "phoenix-tools/code-mode"]
 computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]
 multimodal = ["phoenix-host-composition/multimodal", "phoenix-tools/multimodal"]
+documents = [
+    "phoenix-host-composition/documents",
+    "phoenix-tools/documents",
+    "phoenix-tools/documents-pdf",
+    "phoenix-tools/documents-xlsx",
+]
+tree-sitter = ["phoenix-host-composition/tree-sitter", "phoenix-tools/tree-sitter"]
 
 [dependencies]
 phoenix-host-composition.workspace = true

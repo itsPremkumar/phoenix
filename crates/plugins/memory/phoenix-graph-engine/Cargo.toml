@@ -7,9 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-# Default stays on for behaviour compatibility. phoenix-codegraph owns the
-# tree-sitter runtime and grammars; this crate only re-exports/uses its index.
-default = ["tree-sitter"]
+# Off by default, matching the workspace opt-out in the root `phoenix-codegraph`
+# entry. phoenix-codegraph owns the tree-sitter runtime and grammars; this crate
+# only re-exports/uses its index. Consumers that need the code-graph index (the
+# interactive/desktop toolset) enable this feature explicitly.
+default = []
 tree-sitter = ["phoenix-codegraph/tree-sitter"]
 
 [dependencies]

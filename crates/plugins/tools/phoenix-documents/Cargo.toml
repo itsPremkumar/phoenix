@@ -7,11 +7,17 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-# XLSX generation is the only consumer of rust_xlsxwriter.
-# Default stays on for behaviour compatibility; pass --no-default-features
-# (or a consumer opts out) to drop the crate from the build.
-default = ["xlsx"]
-xlsx = ["dep:rust_xlsxwriter"]
+# Parsing/generation backends are optional so a host that never handles
+# documents can drop their dependency trees. Defaults keep the historical
+# behaviour; a lean consumer opts out with --no-default-features and enables
+# only the formats it serves.
+default = ["pdf", "xlsx"]
+pdf = ["dep:pdf-extract"]
+# `xlsx` keeps the old all-in-one switch; read and write are split so a
+# consumer can parse spreadsheets without shipping the writer.
+xlsx = ["xlsx-read", "xlsx-write"]
+xlsx-read = ["dep:calamine"]
+xlsx-write = ["dep:rust_xlsxwriter"]
 
 [dependencies]
 chrono.workspace = true
@@ -25,6 +31,7 @@ tracing.workspace = true
 version = "0.39"
 default-features = false
 features = ["dates"]
+optional = true
 
 [dependencies.quick-xml]
 version = "0.42"
@@ -37,6 +44,7 @@ default-features = false
 [dependencies.pdf-extract]
 version = "0.12"
 default-features = false
+optional = true
 
 [dependencies.rust_xlsxwriter]
 version = "0.101"
