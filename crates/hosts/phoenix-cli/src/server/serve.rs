@@ -130,18 +130,92 @@ async fn augment_health_response(response: Response, suppressed: bool) -> Respon
     Response::from_parts(parts, axum::body::Body::from(body))
 }
 
-pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    let startup_started_at = std::time::Instant::now();
-    let mut startup_phase_started_at = startup_started_at;
+/// Tracks one server startup. Every phase event it emits carries the same
+/// `startup_id` (minted once per `run`), the phase name, `phase_ms`,
+/// `total_ms`, and an `outcome` of `"ok"` or `"failed"`, so a single boot can
+/// be followed from the first phase to a failure in the phase in progress.
+struct StartupPhaseTracker {
+    startup_id: String,
+    started_at: std::time::Instant,
+    phase_started_at: std::time::Instant,
+    current_phase: &'static str,
+}
+
+/// Phase name installed once startup reaches the serving supervise loop; a
+/// failure from that point is a serving failure, not a startup phase failure.
+const STARTUP_SERVING_PHASE: &str = "serving";
+
+impl StartupPhaseTracker {
+    fn new(startup_id: String, first_phase: &'static str) -> Self {
+        let started_at = std::time::Instant::now();
+        Self {
+            startup_id,
+            started_at,
+            phase_started_at: started_at,
+            current_phase: first_phase,
+        }
+    }
+
+    /// Log `completed` as finished, then start timing `next` as the phase in
+    /// progress so a failure before `next` completes is attributed to `next`.
+    fn complete_phase(&mut self, completed: &'static str, next: &'static str) {
+        debug_assert_eq!(
+            self.current_phase, completed,
+            "startup phase completion out of order"
+        );
+        tracing::info!(
+            startup_id = %self.startup_id,
+            phase = completed,
+            phase_ms = self.phase_started_at.elapsed().as_millis() as u64,
+            total_ms = self.started_at.elapsed().as_millis() as u64,
+            outcome = "ok",
+            "Phoenix startup phase completed"
+        );
+        self.phase_started_at = std::time::Instant::now();
+        self.current_phase = next;
+    }
+
+    /// Log the phase in progress as failed with its cause. No-op once the
+    /// serving phase has been reached.
+    fn fail_phase<E: std::fmt::Display + ?Sized>(&self, error: &E) {
+        if self.current_phase == STARTUP_SERVING_PHASE {
+            return;
+        }
+        tracing::error!(
+            startup_id = %self.startup_id,
+            phase = self.current_phase,
+            phase_ms = self.phase_started_at.elapsed().as_millis() as u64,
+            total_ms = self.started_at.elapsed().as_millis() as u64,
+            outcome = "failed",
+            error = %error,
+            "Phoenix startup phase failed"
+        );
+    }
+}
+
+pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let mut startup = StartupPhaseTracker::new(
+        phoenix_core::Correlation::new().request_id,
+        "SurrealDB sidecar startup",
+    );
+    let result = run_startup(config, &mut startup).await;
+    if let Err(error) = &result {
+        startup.fail_phase(&**error);
+    }
+    result
+}
+
+async fn run_startup(
+    mut config: Config,
+    startup: &mut StartupPhaseTracker,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // `startup_phase!(completed, next)` logs `completed` with
+    // `outcome = "ok"` through the tracker and records `next` as the phase
+    // in progress, so a startup failure anywhere below (any `?` or early
+    // `return Err`) is logged by `run` with `outcome = "failed"`.
     macro_rules! startup_phase {
-        ($name:literal) => {{
-            tracing::info!(
-                phase = $name,
-                phase_ms = startup_phase_started_at.elapsed().as_millis() as u64,
-                total_ms = startup_started_at.elapsed().as_millis() as u64,
-                "Phoenix startup phase completed"
-            );
-            startup_phase_started_at = std::time::Instant::now();
+        ($completed:literal, $next:literal) => {{
+            startup.complete_phase($completed, $next);
         }};
     }
     // Some networking clients (Phoenix Link relays, surreal over ws, HTTP
@@ -179,7 +253,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .filter(|path| !path.trim().is_empty())
         .map(std::path::PathBuf::from);
     let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
-    startup_phase!("SurrealDB sidecar startup");
+    startup_phase!("SurrealDB sidecar startup", "model config watcher setup");
     // Wave 2: build and watch the single runtime model-config handle before
     // the plugin host is composed. `load_handle()` uses the one loader in
     // `phoenix-config`; a missing/invalid config only sets `LoadStatus` and
@@ -213,7 +287,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
-    startup_phase!("model config watcher setup");
+    startup_phase!(
+        "model config watcher setup",
+        "SurrealDB repositories opened"
+    );
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
@@ -222,7 +299,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await?;
-    startup_phase!("SurrealDB repositories opened");
+    startup_phase!("SurrealDB repositories opened", "SurrealDB adapters wired");
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     // `unification` is already an Arc, and wire_surreal_adapters takes an
@@ -233,7 +310,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await;
-    startup_phase!("SurrealDB adapters wired");
+    startup_phase!("SurrealDB adapters wired", "bundled skills loaded");
     // Bundled skills are stored as ordinary skill_doc records in SurrealDB and
     // cached here at startup so the synchronous discovery call sites work.
     if let Ok(skill_docs) = store
@@ -258,7 +335,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(count, "loaded bundled skills from SurrealDB");
         }
     }
-    startup_phase!("bundled skills loaded");
+    startup_phase!(
+        "bundled skills loaded",
+        "startup recovery queries completed"
+    );
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();
@@ -290,7 +370,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let recovered_task_leases = task_repository.recover_expired_task_leases().await?;
-    startup_phase!("startup recovery queries completed");
+    startup_phase!("startup recovery queries completed", "API listener bound");
     if recovered_task_leases > 0 {
         tracing::warn!(
             count = recovered_task_leases,
@@ -298,7 +378,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    startup_phase!("API listener bound");
+    startup_phase!("API listener bound", "model router built");
     let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories_and_runs(
         usage_repository.clone(),
         store.repositories().ownership.clone(),
@@ -314,7 +394,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         )?,
         None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
     };
-    startup_phase!("model router built");
+    startup_phase!("model router built", "Superagent composed");
     let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
     if config.graph.enabled
         && config
@@ -588,7 +668,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(std::io::Error::other)?
     };
-    startup_phase!("Superagent composed");
+    startup_phase!("Superagent composed", "plugin declarations built");
     let superagent_plugin = superagent_composition.plugin.clone();
 
     host_plugins.push(Arc::new(
@@ -800,7 +880,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_scheduler::automations::plugin::AutomationPlugin::new(automation_service.clone()),
     );
     host_plugins.push(automation_plugin);
-    startup_phase!("plugin declarations built");
+    startup_phase!("plugin declarations built", "plugin tooling composed");
     let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with_model_config(
         &config,
         store.clone(),
@@ -810,11 +890,9 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await
     .map_err(|error| error.to_string())?;
-    tracing::info!(
-        phase = "plugin tooling composed",
-        phase_ms = startup_phase_started_at.elapsed().as_millis() as u64,
-        total_ms = startup_started_at.elapsed().as_millis() as u64,
-        "Phoenix startup phase completed"
+    startup_phase!(
+        "plugin tooling composed",
+        "workers spawned and router built"
     );
     // Cross-tenant guard: this host serves one configured owner, so the
     // proactive engine must reject signals explicitly labeled for others.
@@ -1706,6 +1784,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let server =
         phoenix_api::server::serve(listener, router, cancellation.clone().cancelled_owned());
     tracing::info!("startup checkpoint 8: entering supervise");
+    startup_phase!("workers spawned and router built", "serving");
     let server_result = phoenix_runtime::supervise(
         server,
         phoenix_runtime::shutdown_signal(),
@@ -3359,6 +3438,170 @@ mod evolution_model_resolution_tests {
             .expect_err("an absent default must not be fabricated");
 
         assert!(error.contains("missing from the model catalog"));
+    }
+}
+
+#[cfg(test)]
+mod startup_phase_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    /// One tracing event captured by [`StartupEventCapture`]: its fields.
+    #[derive(Clone, Debug)]
+    struct CapturedEvent {
+        fields: BTreeMap<String, String>,
+    }
+
+    /// Visitor that stringifies every recorded field (mirrors the
+    /// phoenix-api `SpanCapture` precedent): plain strings via `record_str`,
+    /// `%`-formatted and numeric values via `record_debug`.
+    struct FieldCapture<'a>(&'a mut BTreeMap<String, String>);
+
+    impl tracing::field::Visit for FieldCapture<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    #[derive(Default)]
+    struct StartupEventCaptureInner {
+        events: Mutex<Vec<CapturedEvent>>,
+    }
+
+    /// Minimal in-memory `tracing` subscriber capturing events only, so
+    /// startup phase logs can be asserted on without a subscriber dependency.
+    /// Installed once as the global default (a test binary allows only one);
+    /// events from sibling tests are captured too and filtered by `phase`.
+    #[derive(Clone, Default)]
+    struct StartupEventCapture {
+        inner: Arc<StartupEventCaptureInner>,
+    }
+
+    static NEXT_CAPTURED_SPAN_ID: AtomicU64 = AtomicU64::new(1);
+    static STARTUP_EVENT_CAPTURE: OnceLock<StartupEventCapture> = OnceLock::new();
+
+    impl StartupEventCapture {
+        fn captured_startup_events(&self) -> Vec<CapturedEvent> {
+            self.inner
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.fields.contains_key("phase"))
+                .cloned()
+                .collect()
+        }
+    }
+
+    impl tracing::Subscriber for StartupEventCapture {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::INFO
+        }
+
+        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
+            Some(tracing::LevelFilter::INFO)
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(NEXT_CAPTURED_SPAN_ID.fetch_add(1, Ordering::Relaxed))
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut fields = BTreeMap::new();
+            event.record(&mut FieldCapture(&mut fields));
+            self.inner
+                .events
+                .lock()
+                .unwrap()
+                .push(CapturedEvent { fields });
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+
+        fn try_close(&self, _id: tracing::span::Id) -> bool {
+            true
+        }
+    }
+
+    /// Install the shared capture (first install wins) and return the events
+    /// captured so far. Must run before driving a tracker so its callsites
+    /// are interested in this subscriber.
+    fn captured_startup_events() -> Vec<CapturedEvent> {
+        let capture = STARTUP_EVENT_CAPTURE.get_or_init(|| StartupEventCapture::default());
+        let _ = tracing::subscriber::set_global_default(capture.clone());
+        // Sibling tests may have evaluated tracing callsites before this
+        // subscriber existed; force interest to re-evaluate.
+        tracing::callsite::rebuild_interest_cache();
+        capture.captured_startup_events()
+    }
+
+    #[test]
+    fn every_startup_phase_event_names_its_outcome() {
+        // Install the capture before emitting anything.
+        let _ = captured_startup_events();
+        let mut startup =
+            StartupPhaseTracker::new("req_startup_test".to_string(), "test sidecar startup");
+        startup.complete_phase("test sidecar startup", "test repositories opened");
+
+        for event in captured_startup_events() {
+            assert!(event.fields.contains_key("startup_id"), "{event:?}");
+            assert!(event.fields.contains_key("outcome"), "{event:?}");
+            assert!(event.fields.contains_key("phase_ms"), "{event:?}");
+            assert!(event.fields.contains_key("total_ms"), "{event:?}");
+        }
+        let completed = captured_startup_events()
+            .into_iter()
+            .find(|event| {
+                event.fields.get("phase").map(String::as_str) == Some("test sidecar startup")
+            })
+            .expect("the completed test phase must be captured");
+        assert_eq!(
+            completed.fields.get("startup_id").map(String::as_str),
+            Some("req_startup_test")
+        );
+        assert_eq!(
+            completed.fields.get("outcome").map(String::as_str),
+            Some("ok")
+        );
+    }
+
+    #[test]
+    fn a_failed_startup_phase_names_its_outcome_and_cause() {
+        // Install the capture before emitting anything.
+        let _ = captured_startup_events();
+        let startup =
+            StartupPhaseTracker::new("req_startup_failed_test".to_string(), "test failing phase");
+        startup.fail_phase(&"test startup cause");
+
+        let failed = captured_startup_events()
+            .into_iter()
+            .find(|event| {
+                event.fields.get("phase").map(String::as_str) == Some("test failing phase")
+            })
+            .expect("the failed test phase must be captured");
+        assert_eq!(
+            failed.fields.get("outcome").map(String::as_str),
+            Some("failed")
+        );
+        assert_eq!(
+            failed.fields.get("startup_id").map(String::as_str),
+            Some("req_startup_failed_test")
+        );
+        assert_eq!(
+            failed.fields.get("error").map(String::as_str),
+            Some("test startup cause")
+        );
     }
 }
 
