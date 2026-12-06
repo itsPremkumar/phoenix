@@ -63,7 +63,8 @@ pub fn capture<F: FnOnce()>(f: F) -> Vec<CapturedEvent> {
     let events = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(CaptureLayer(Arc::clone(&events)));
     tracing::subscriber::with_default(subscriber, f);
-    std::mem::take(&mut *lock_events(&events))
+    let taken = std::mem::take(&mut *lock_events(&events));
+    taken
 }
 
 fn lock_events(events: &Mutex<Vec<CapturedEvent>>) -> MutexGuard<'_, Vec<CapturedEvent>> {
