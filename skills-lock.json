@@ -1,5 +1,141 @@
 {
   "skills": {
+    "rust-api-design": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "6ece5604cb925c93bc1d69d8d5ac05e2b16fa8aa68b25e34d85c1a8f4a3d1a2a",
+      "installMode": "copy",
+      "skillPath": "skills/rust-api-design/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-cargo-build": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "c30252c258d220efe3e2dedfde788b446e7e3f589e816bbd88278384d5f00de3",
+      "installMode": "copy",
+      "skillPath": "skills/rust-cargo-build/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-cli": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "786c97a258b85cdf8c2d7fd7c8bd12a81114ba3089abbb54c644956456b5ec80",
+      "installMode": "copy",
+      "skillPath": "skills/rust-cli/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-code-review": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "ed59eaaf2fa73c9b0e0ce25d6cd2275feda9f1a25321d0896ecf01cbbeb73322",
+      "installMode": "copy",
+      "skillPath": "skills/rust-code-review/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-concurrency": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "237ec1b8b137849a97354aea25ffb365f87f1724aa40110ece008da388e5f942",
+      "installMode": "copy",
+      "skillPath": "skills/rust-concurrency/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-documentation": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "54dce26fcb34494d6d5d20c99492540ce45ae1131cb746142538fbcba61534c6",
+      "installMode": "copy",
+      "skillPath": "skills/rust-documentation/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-http-client": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "77c6e2a02663e8d66b9664ab6c69f4a4399a0d0d0ef7709cbc183fe98c418351",
+      "installMode": "copy",
+      "skillPath": "skills/rust-http-client/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-module-layout": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "fd35efc715446d925090fa2868e7f4ff91056f8969a6d21ac30072067a3b16ac",
+      "installMode": "copy",
+      "skillPath": "skills/rust-module-layout/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-observability": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "41f9806123177591a593d676cb9d730bf5cf2e8b3dd043fe1a1d2c126335f584",
+      "installMode": "copy",
+      "skillPath": "skills/rust-observability/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-semver": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "9a2f388d2d7153ea6eee49027e1cdfebff27f0a65de72a285231f755b71de9d7",
+      "installMode": "copy",
+      "skillPath": "skills/rust-semver/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-stable": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "adc47500ef5a486d81fa1c7c430523d15c15971b339e5e000a23a0f93657711c",
+      "installMode": "copy",
+      "skillPath": "skills/rust-stable/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-style-clippy": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "d95cd1f221c5a9dd3506447a30434830d9a3505b8e97e0dd9a0144bc1bdd8667",
+      "installMode": "copy",
+      "skillPath": "skills/rust-style-clippy/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-testing": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "798f624ddfbccdc495eb6d2ec24d406ba66bfe7f34290af0d6206b123f6829bd",
+      "installMode": "copy",
+      "skillPath": "skills/rust-testing/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-unsafe-ffi": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "024dcde9a70e6c5724adf74c8808cf4c34713b591bdb3360283bf4196e159424",
+      "installMode": "copy",
+      "skillPath": "skills/rust-unsafe-ffi/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-web": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "e62d2352e3715269e2be2dddcb6706128c7188811d5c4e3cbc6d2ddbca30d20c",
+      "installMode": "copy",
+      "skillPath": "skills/rust-web/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-web-security": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "a1728fa0f4dc8828b4c89e5545f3ab7feaa1d0ac3a40b55c4a13f3799d946f1e",
+      "installMode": "copy",
+      "skillPath": "skills/rust-web-security/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-workspace": {
+      "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
+      "computedHash": "d030020a555b14b06fc81576f9892d92fff7dd55fdfb9c285f25df3375986ff1",
+      "installMode": "copy",
+      "skillPath": "skills/rust-workspace/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
     "surrealdb-agent-memory-docs": {
       "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
       "computedHash": "eabfadb936b21b8c9b0622675856242a4f7356cb60b1bf185b8c53be3c4065d8",

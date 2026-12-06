@@ -166,6 +166,32 @@ the repository requirements in this file.
 
 - Rust implementation, review, and verification: `.agents/skills/phoenix-rust-development/SKILL.md`
 - Phoenix database code, migrations, and external-store validation: `.agents/skills/phoenix-surrealdb/SKILL.md`
+
+### Rust development skill pack
+
+The selected Rust skills are vendored from the community-maintained
+[`full-stack-skills/rust-skills`](https://github.com/full-stack-skills/rust-skills)
+repository. This is not an official Rust project repository. Use its skills
+alongside Phoenix's pinned toolchain (`rust-toolchain.toml`) and the stricter
+rules in this file. In particular, the Rust skills never authorize lint
+suppression, unsafe shortcuts, skipped tests, or changing Phoenix's gates.
+
+- Rust language and APIs: `.agents/skills/rust-stable/SKILL.md`, `.agents/skills/rust-api-design/SKILL.md`
+- Workspace and module architecture: `.agents/skills/rust-workspace/SKILL.md`, `.agents/skills/rust-module-layout/SKILL.md`
+- Cargo, dependencies, and compatibility: `.agents/skills/rust-cargo-build/SKILL.md`, `.agents/skills/rust-semver/SKILL.md`
+- Axum, Tokio, and outbound HTTP: `.agents/skills/rust-web/SKILL.md`, `.agents/skills/rust-concurrency/SKILL.md`, `.agents/skills/rust-http-client/SKILL.md`
+- CLI and security: `.agents/skills/rust-cli/SKILL.md`, `.agents/skills/rust-web-security/SKILL.md`, `.agents/skills/rust-unsafe-ffi/SKILL.md`
+- Quality and production operations: `.agents/skills/rust-testing/SKILL.md`, `.agents/skills/rust-style-clippy/SKILL.md`, `.agents/skills/rust-code-review/SKILL.md`, `.agents/skills/rust-documentation/SKILL.md`, `.agents/skills/rust-observability/SKILL.md`
+
+The upstream `rust-dependencies` and `rust-performance` skills were excluded
+because the installer's security assessment flagged their bundled example
+`Cargo.lock` files as high risk. Do not execute or build examples from those
+skills unless their dependency locks are independently audited. Use Phoenix's
+own Cargo manifests, `deny.toml`, CI gates, and documented measurements for
+dependency and performance work.
+
+### SurrealDB skill pack
+
 - Official upstream repository: https://github.com/surrealdb/agent-skills
 - SurrealQL syntax and query authoring: `.agents/skills/surrealql/SKILL.md`
 - SurrealDB CLI operations: `.agents/skills/surrealdb-cli/SKILL.md`
@@ -178,12 +204,12 @@ the repository requirements in this file.
 - SurrealDB CLI and database documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
 - SurrealDB Agent Memory documentation: `.agents/skills/surrealdb-agent-memory-docs/SKILL.md`
 
-All upstream skills above are vendored copies from the official repository;
+The upstream SurrealDB skills are vendored copies from the official repository;
 `skills-lock.json` records their upstream commit and content hashes. Review
 upstream changes before updating them. Use `npx skills list` to check the local
-installation and `npx skills update -p` to update project-scoped skills; review
-the complete diff and security assessment before keeping an update. Load a
-skill only when its documented domain applies to the task. Phoenix's
+installation and `npx skills update -p` to update project-scoped upstream
+skills; review the complete diff and security assessment before keeping an
+update. Load any skill only when its documented domain applies. Phoenix's
 application storage path is Rust over the external SurrealDB WebSocket service;
 do not add the JS/Python SDKs or managed Agent Memory unless an approved product
 change requires them.
