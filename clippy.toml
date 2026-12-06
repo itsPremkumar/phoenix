@@ -1,0 +1,13 @@
+# Clippy policy for Phoenix. Thresholds are intentionally generous enough for
+# the existing codebase; lowering them is a ratchet-friendly change.
+avoid-breaking-exported-api = false
+too-many-arguments-threshold = 8
+too-many-lines-threshold = 150
+cognitive-complexity-threshold = 25
+type-complexity-threshold = 250
+single-char-binding-names-threshold = 4
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "measured": "2026-12-06",
+  "note": "Ratchet baseline for unsafe sites and allow/expect attributes in crates/**/*.rs. Regenerate with --write only after the inventory decreased.",
+  "totals": {
+    "unsafe": 137,
+    "allowExpect": 1177
+  },
+  "crates": {
+    "crates/contracts/phoenix-agent-types-incident": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/contracts/phoenix-agent-types-platform": {
+      "unsafe": 35,
+      "allowExpect": 7
+    },
+    "crates/contracts/phoenix-agent-types": {
+      "unsafe": 2,
+      "allowExpect": 14
+    },
+    "crates/contracts/phoenix-provider-contracts": {
+      "unsafe": 0,
+      "allowExpect": 15
+    },
+    "crates/contracts/phoenix-provider-formats": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/hosts/phoenix-api-company-apex": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-company-core": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/hosts/phoenix-api-company-enterprise": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-company-workforce": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-execution": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/hosts/phoenix-api-integrations": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/hosts/phoenix-api-kernel": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/hosts/phoenix-api-parity-completion": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-parity-ext": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-parity-peer-ext": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-parity-rest": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/hosts/phoenix-api-shared-helpers": {
+      "unsafe": 0,
+      "allowExpect": 3
+    },
+    "crates/hosts/phoenix-api": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/hosts/phoenix-cli": {
+      "unsafe": 1,
+      "allowExpect": 8
+    },
+    "crates/hosts/phoenix-supervisor": {
+      "unsafe": 4,
+      "allowExpect": 0
+    },
+    "crates/kernel/phoenix-arch-tests": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/kernel/phoenix-core": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/durable/phoenix-durable-api": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/durable/phoenix-durable-core": {
+      "unsafe": 0,
+      "allowExpect": 5
+    },
+    "crates/platform/durable/phoenix-durable-env": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/durable/phoenix-durable-storage": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/platform/network/phoenix-outbound-proxy": {
+      "unsafe": 41,
+      "allowExpect": 1
+    },
+    "crates/platform/runtime/phoenix-utils-absolute-path": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/runtime/phoenix-utils": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/security/phoenix-sandbox": {
+      "unsafe": 12,
+      "allowExpect": 1
+    },
+    "crates/platform/security/phoenix-security": {
+      "unsafe": 6,
+      "allowExpect": 4
+    },
+    "crates/platform/storage/phoenix-storage-company-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-continuity": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/platform/storage/phoenix-storage-contracts": {
+      "unsafe": 0,
+      "allowExpect": 3
+    },
+    "crates/platform/storage/phoenix-storage-core-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-evolution-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-facade": {
+      "unsafe": 0,
+      "allowExpect": 770
+    },
+    "crates/platform/storage/phoenix-storage-governance-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-memory-graph": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/platform/storage/phoenix-storage-memory-records": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-misc-repos": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/platform/storage/phoenix-storage-persistence": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/platform/storage/phoenix-storage-schema": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-surrealdb": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-swarm-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/platform/storage/phoenix-storage-work-repos": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/agents/phoenix-agent-ai": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/agents/phoenix-agent": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/plugins/agents/phoenix-ai-oauth": {
+      "unsafe": 0,
+      "allowExpect": 25
+    },
+    "crates/plugins/agents/phoenix-ai-providers": {
+      "unsafe": 0,
+      "allowExpect": 77
+    },
+    "crates/plugins/agents/phoenix-ai-types": {
+      "unsafe": 0,
+      "allowExpect": 5
+    },
+    "crates/plugins/agents/phoenix-ai-utils": {
+      "unsafe": 0,
+      "allowExpect": 13
+    },
+    "crates/plugins/agents/phoenix-context-management": {
+      "unsafe": 0,
+      "allowExpect": 3
+    },
+    "crates/plugins/delegation/phoenix-fleet": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/delegation/phoenix-goal-engine": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/delegation/phoenix-orchestrator": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/delegation/phoenix-subagents": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/delegation/phoenix-swarm": {
+      "unsafe": 0,
+      "allowExpect": 7
+    },
+    "crates/plugins/delegation/phoenix-workforce": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/desktop/phoenix-agent-terminal-ui": {
+      "unsafe": 0,
+      "allowExpect": 33
+    },
+    "crates/plugins/desktop/phoenix-tui-keybindings": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/desktop/phoenix-tui-palette": {
+      "unsafe": 5,
+      "allowExpect": 6
+    },
+    "crates/plugins/desktop/phoenix-tui-render": {
+      "unsafe": 4,
+      "allowExpect": 2
+    },
+    "crates/plugins/desktop/phoenix-tui": {
+      "unsafe": 4,
+      "allowExpect": 0
+    },
+    "crates/plugins/diagnostics/phoenix-vitals": {
+      "unsafe": 7,
+      "allowExpect": 0
+    },
+    "crates/plugins/governance/phoenix-decisions": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/governance/phoenix-governance": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/learning/phoenix-evolution": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/learning/phoenix-harness": {
+      "unsafe": 0,
+      "allowExpect": 14
+    },
+    "crates/plugins/learning/phoenix-learning": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/learning/phoenix-research": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-codegraph": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-graph-engine": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-core": {
+      "unsafe": 0,
+      "allowExpect": 8
+    },
+    "crates/plugins/memory/phoenix-graph-engine/vendor/swiftide-indexing": {
+      "unsafe": 0,
+      "allowExpect": 5
+    },
+    "crates/plugins/memory/phoenix-memory-cognition-engine": {
+      "unsafe": 0,
+      "allowExpect": 6
+    },
+    "crates/plugins/memory/phoenix-memory-cognition": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory-letta": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory-retrieval": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory-service": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory-support": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory-types": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/memory/phoenix-memory": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/models/phoenix-model-providers": {
+      "unsafe": 0,
+      "allowExpect": 6
+    },
+    "crates/plugins/models/phoenix-models": {
+      "unsafe": 0,
+      "allowExpect": 8
+    },
+    "crates/plugins/proactive/phoenix-proactive": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/plugins/proactive/phoenix-superagent": {
+      "unsafe": 1,
+      "allowExpect": 8
+    },
+    "crates/plugins/scheduling/phoenix-scheduler-cron": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/scheduling/phoenix-scheduler": {
+      "unsafe": 0,
+      "allowExpect": 3
+    },
+    "crates/plugins/scheduling/phoenix-workflow": {
+      "unsafe": 0,
+      "allowExpect": 3
+    },
+    "crates/plugins/tools/phoenix-browser": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/tools/phoenix-computer": {
+      "unsafe": 8,
+      "allowExpect": 1
+    },
+    "crates/plugins/tools/phoenix-documents": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/tools/phoenix-file-search": {
+      "unsafe": 0,
+      "allowExpect": 11
+    },
+    "crates/plugins/tools/phoenix-filesystem": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/tools/phoenix-mcp": {
+      "unsafe": 0,
+      "allowExpect": 4
+    },
+    "crates/plugins/tools/phoenix-multimodal": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/tools/phoenix-tools": {
+      "unsafe": 0,
+      "allowExpect": 2
+    },
+    "crates/plugins/tools/phoenix-unified-exec": {
+      "unsafe": 7,
+      "allowExpect": 1
+    },
+    "crates/plugins/work/phoenix-kanban": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/plugins/work/phoenix-projects": {
+      "unsafe": 0,
+      "allowExpect": 1
+    },
+    "crates/kernel/phoenix-plugins": {
+      "unsafe": 0,
+      "allowExpect": 1
+    }
+  }
+}
