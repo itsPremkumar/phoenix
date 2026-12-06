@@ -35,7 +35,6 @@ const EVOLUTION: &str = "evolution_ledger_entry";
 const GROUP_RUN: &str = "group_run";
 const PEER_EVENT: &str = "peer_event";
 const SCENARIO: &str = "subagent_scenario";
-const ANOMALY: &str = "supervision_anomaly";
 const ARTIFACT_ARCHIVE: &str = "run_artifact_archive";
 const LINK: &str = "group_project_link";
 const MERGE: &str = "group_merge";
@@ -2343,17 +2342,6 @@ async fn list_scenarios(State(state): State<AppState>, principal: Principal) -> 
         Ok(scenarios) => {
             let rows: Vec<Value> = scenarios.iter().map(record_json).collect();
             ok(json!({"scenarios": rows, "count": rows.len()}))
-        }
-        Err(error) => map_error(error),
-    }
-}
-
-async fn list_anomalies(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match ledger.list(ANOMALY, None, 200).await {
-        Ok(anomalies) => {
-            let rows: Vec<Value> = anomalies.iter().map(record_json).collect();
-            ok(json!({"anomalies": rows, "count": rows.len()}))
         }
         Err(error) => map_error(error),
     }

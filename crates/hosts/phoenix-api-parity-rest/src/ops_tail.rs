@@ -17,7 +17,6 @@ use crate::AppState;
 
 const HEARTBEAT: &str = "supervision_heartbeat";
 const ADOPTION: &str = "supervision_adoption";
-const RECOVERY: &str = "supervision_recovery";
 const DELIBERATION: &str = "deliberation";
 const PREDICTION: &str = "rsi_prediction";
 const EXECUTIVE: &str = "enterprise_executive";
@@ -118,43 +117,6 @@ async fn adopt(
                 &id,
                 "subagent_adopted",
                 json!({"subagent_id": subagent}),
-            )
-            .await;
-            created(record_json(&record))
-        }
-        Err(error) => map_error(error),
-    }
-}
-
-async fn recover(
-    State(state): State<AppState>,
-    principal: Principal,
-    Json(body): Json<Value>,
-) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let target = match required_str(&body, "target") {
-        Ok(target) => target,
-        Err(response) => return response,
-    };
-    let id = new_id("recovery");
-    let record = json!({
-        "target": target,
-        "kind": body.get("kind").cloned().unwrap_or(json!("run")),
-        "state_only": true,
-        "detail": "the recovery request is durable; the supervisor performs the recovery",
-        "requested_at": crate::routes::iso_now(),
-    });
-    match ledger
-        .put(RECOVERY, &id, "requested", record, Some(0))
-        .await
-    {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                RECOVERY,
-                &id,
-                "recovery_requested",
-                json!({"target": record.body["target"]}),
             )
             .await;
             created(record_json(&record))

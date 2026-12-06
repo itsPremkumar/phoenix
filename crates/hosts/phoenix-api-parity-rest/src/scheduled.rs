@@ -97,15 +97,6 @@ fn repository(
         })
 }
 
-fn job_state(value: Option<&str>) -> JobState {
-    match value {
-        Some("paused") => JobState::Paused,
-        Some("completed") => JobState::Completed,
-        Some("failed") => JobState::Failed,
-        _ => JobState::Active,
-    }
-}
-
 async fn list_tasks(
     State(state): State<AppState>,
     principal: Principal,

@@ -6,7 +6,6 @@ use axum::{Json, Router};
 use phoenix_core::{RunId, ThreadId};
 use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
-use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -52,13 +51,6 @@ fn admin_permission(state: &AppState, principal: &Principal) -> Result<(), Respo
             "Enterprise mission and sprint mutations require an administrator",
         ))
     }
-}
-
-fn ledger_for(
-    state: &AppState,
-    principal: &Principal,
-) -> Result<std::sync::Arc<dyn CapabilityLedger>, Response> {
-    crate::routes::parity::ledger_for(state, principal)
 }
 
 async fn persist_event(

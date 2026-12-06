@@ -4091,16 +4091,6 @@ fn parse_list(value: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(value).unwrap_or_default()
 }
 
-fn model_config_json(config: &BotModelConfigRow) -> Value {
-    json!({
-        "bot_name": config.bot_name,
-        "model": config.model,
-        "provider": config.provider,
-        "params": serde_json::from_str::<Value>(&config.params).unwrap_or(Value::Null),
-        "updated_at": config.updated_at,
-    })
-}
-
 fn routine_json(routine: &BotRoutineRow) -> Value {
     json!({
         "id": routine.id,

@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashSet};
-use std::str::FromStr;
 
 use axum::body::to_bytes;
 use axum::extract::{
@@ -34,7 +33,6 @@ const MESSAGE: &str = "peer_message";
 const DISCOVERY: &str = "peer_discovery_run";
 const DISCOVERY_CARD: &str = "peer_discovered_card";
 const PUBLISH: &str = "peer_github_publish";
-const REMOTE_PAIR: &str = "peer_remote_pairing";
 const MAX_PEER_TEXT_BYTES: usize = 20_000;
 const MAX_PEER_PAYLOAD_BYTES: usize = 256 * 1024;
 const MAX_PEER_RECIPIENTS: usize = 50;

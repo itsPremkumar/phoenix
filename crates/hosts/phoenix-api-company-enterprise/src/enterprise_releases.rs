@@ -4,7 +4,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
-use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -48,13 +47,6 @@ fn require_admin(state: &AppState, principal: &Principal) -> Result<(), Response
 
 fn default_component() -> String {
     "enterprise-core".to_owned()
-}
-
-fn ledger_for(
-    state: &AppState,
-    principal: &Principal,
-) -> Result<std::sync::Arc<dyn CapabilityLedger>, Response> {
-    crate::routes::parity::ledger_for(state, principal)
 }
 
 async fn list_releases(State(state): State<AppState>, principal: Principal) -> Response {

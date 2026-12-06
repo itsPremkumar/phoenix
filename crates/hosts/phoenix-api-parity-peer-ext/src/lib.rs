@@ -1,5 +1,4 @@
 //! Peer network/discovery routes moved from phoenix-api.
-#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 
 pub use phoenix_api_kernel::*;
 pub use phoenix_api_shared_helpers::parity_helpers::*;

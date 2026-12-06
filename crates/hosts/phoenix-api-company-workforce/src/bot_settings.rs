@@ -57,80 +57,106 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GeneralSettings {
-    display_name: Option<String>,
-    role: Option<String>,
-    department: Option<String>,
-    reports_to: Option<String>,
-    heartbeat: Option<String>,
-    succession_fallback: Option<String>,
-    avatar: Option<String>,
+    #[serde(rename = "display_name")]
+    _display_name: Option<String>,
+    #[serde(rename = "role")]
+    _role: Option<String>,
+    #[serde(rename = "department")]
+    _department: Option<String>,
+    #[serde(rename = "reports_to")]
+    _reports_to: Option<String>,
+    #[serde(rename = "heartbeat")]
+    _heartbeat: Option<String>,
+    #[serde(rename = "succession_fallback")]
+    _succession_fallback: Option<String>,
+    #[serde(rename = "avatar")]
+    _avatar: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InstructionsSettings {
-    soul: Option<String>,
+    #[serde(rename = "soul")]
+    _soul: Option<String>,
     /// The settings shell historically sends `instructions`; the Gateway
     /// contract names the same field `instructions_md`. Both are accepted and
     /// stored verbatim under the key the caller used.
-    #[serde(alias = "instructions")]
-    instructions_md: Option<String>,
+    #[serde(rename = "instructions_md", alias = "instructions")]
+    _instructions_md: Option<String>,
     /// Alias for the shell's `personality` key, same reasoning.
-    #[serde(alias = "personality")]
-    personality_preset: Option<String>,
+    #[serde(rename = "personality_preset", alias = "personality")]
+    _personality_preset: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChatSettings {
-    reasoning_effort: Option<String>,
-    streaming: Option<bool>,
-    tool_call_display: Option<String>,
-    temperature: Option<f64>,
+    #[serde(rename = "reasoning_effort")]
+    _reasoning_effort: Option<String>,
+    #[serde(rename = "streaming")]
+    _streaming: Option<bool>,
+    #[serde(rename = "tool_call_display")]
+    _tool_call_display: Option<String>,
+    #[serde(rename = "temperature")]
+    _temperature: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MemorySettings {
-    provider: Option<String>,
-    context_files: Option<Vec<String>>,
-    enabled: Option<bool>,
+    #[serde(rename = "provider")]
+    _provider: Option<String>,
+    #[serde(rename = "context_files")]
+    _context_files: Option<Vec<String>>,
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VoiceSettings {
-    enabled: Option<bool>,
-    tts_provider: Option<String>,
-    wake_word: Option<String>,
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
+    #[serde(rename = "tts_provider")]
+    _tts_provider: Option<String>,
+    #[serde(rename = "wake_word")]
+    _wake_word: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ToolsSettings {
-    enabled_toolsets: Option<Vec<String>>,
-    enabled_tools: Option<Vec<String>>,
+    #[serde(rename = "enabled_toolsets")]
+    _enabled_toolsets: Option<Vec<String>>,
+    #[serde(rename = "enabled_tools")]
+    _enabled_tools: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PluginsSettings {
-    enabled: Option<Vec<String>>,
+    #[serde(rename = "enabled")]
+    _enabled: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProvidersSettings {
-    routing: Option<Vec<Map<String, Value>>>,
-    fallbacks: Option<Vec<String>>,
-    pools: Option<Vec<Map<String, Value>>>,
+    #[serde(rename = "routing")]
+    _routing: Option<Vec<Map<String, Value>>>,
+    #[serde(rename = "fallbacks")]
+    _fallbacks: Option<Vec<String>>,
+    #[serde(rename = "pools")]
+    _pools: Option<Vec<Map<String, Value>>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SafetySettings {
-    approval_mode: Option<ApprovalMode>,
-    guardrails: Option<Map<String, Value>>,
+    #[serde(rename = "approval_mode")]
+    _approval_mode: Option<ApprovalMode>,
+    #[serde(rename = "guardrails")]
+    _guardrails: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
