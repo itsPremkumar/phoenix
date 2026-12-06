@@ -3,22 +3,22 @@
   "outputs": {
     "config/generated/model-catalog.json": {
       "alias_count": 9,
-      "bytes": 6226256,
-      "model_count": 8874,
+      "bytes": 6226976,
+      "model_count": 8875,
       "provider_count": 232,
-      "sha256": "610cb6bcb9367af0112de8a8992e2d1c49ec35e39a1f0108f4b6265a0e34a3cb"
+      "sha256": "0180cd012472c989d2cbda0b58b414e36aa7b2058ecb4eaecb74bb1fdb972157"
     },
     "config/generated/model-pricing.json": {
-      "bytes": 1104079,
-      "model_count": 8874,
-      "sha256": "d0545a83b3b4311cdde2d7c4969e287ad6165ab596dd43741b7ee35538f26cfe"
+      "bytes": 1104198,
+      "model_count": 8875,
+      "sha256": "f5ad398bdeb6b3036cd392775be390975c7881729bb4b1c2c9c416316c52ffcc"
     }
   },
   "schema_version": 1,
   "sources": {
     "config/models.toml": {
-      "bytes": 4329178,
-      "sha256": "b95ebed6672516f25c92cf04fbdbe7460dd9ab784257b9c2178bd601dc2e802b"
+      "bytes": 4329910,
+      "sha256": "778b3d4e6bd850978a753e39fe3c0fa5599f2b4ba87009853d989250a820c1a6"
     },
     "config/providers.toml": {
       "bytes": 61368,

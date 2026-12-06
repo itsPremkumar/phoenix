@@ -147322,6 +147322,32 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# Added 2026-12-06: Tinsel Alpha - free stealth model, facts read from
+# https://openrouter.ai/api/v1/models (context 1048576, max_completion 943718,
+# prompt/completion price 0, text+image+audio+video+file input, tools+reasoning).
+[[models]]
+canonical_id = "openrouter/stealth/tinsel-alpha"
+provider = "openrouter"
+upstream_name = "stealth/tinsel-alpha"
+display_name = "Tinsel Alpha"
+context_window = 1048576
+max_output_tokens = 943718
+tags = ["chat", "reasoning", "tools", "vision", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: opper (57 models) ---
 
 [[models]]

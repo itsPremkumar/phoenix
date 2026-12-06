@@ -1,6 +1,6 @@
 //! GENERATED FILE - DO NOT EDIT.
 //! Produced by scripts/generate-model-rules.mjs from
-//! config/spec/model-config-invariants.json (SHA-256: 0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9).
+//! config/spec/model-config-invariants.json (SHA-256: b325d33660947a102be6b3c698047be4da12566617ad46c2aa46826fc38a690e).
 //! Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
 pub const ENV_NAME_PATTERN: &str = "^[A-Z0-9][A-Z0-9_]*$";
@@ -67,7 +67,7 @@ pub const OPERATOR_PRICE_TOKENS: &[&str] = &[
     "cost_per_million",
 ];
 
-pub const MODEL_COUNT: usize = 8874;
+pub const MODEL_COUNT: usize = 8875;
 pub const PROVIDER_COUNT: usize = 232;
 
 pub struct RuleCode {

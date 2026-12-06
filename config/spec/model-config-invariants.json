@@ -13,7 +13,7 @@
     "secrets_example": "config/secrets.example.env"
   },
   "counts": {
-    "models": 8874,
+    "models": 8875,
     "providers": 232
   },
   "patterns": {

@@ -177878,6 +177878,35 @@
       "upstream_name": "scaledown/summarize"
     },
     {
+      "canonical_id": "openrouter/stealth/tinsel-alpha",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Tinsel Alpha",
+      "enabled": true,
+      "max_output_tokens": 943718,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "vision",
+        "free"
+      ],
+      "upstream_name": "stealth/tinsel-alpha"
+    },
+    {
       "canonical_id": "openrouter/stepfun/step-3.5-flash",
       "capabilities": {
         "reasoning": "supported",

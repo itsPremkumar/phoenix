@@ -1,9 +1,9 @@
 // GENERATED FILE - DO NOT EDIT.
 // Produced by scripts/generate-model-rules.mjs from
-// config/spec/model-config-invariants.json (SHA-256: 0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9).
+// config/spec/model-config-invariants.json (SHA-256: b325d33660947a102be6b3c698047be4da12566617ad46c2aa46826fc38a690e).
 // Regenerate with `node scripts/generate-model-rules.mjs`; CI enforces --check.
 
-export const SPEC_SHA256 = "0a69c6047e366312add642d8797cbd0e525a6dc4c7f38f3f60fc4e6e9d3a52e9";
+export const SPEC_SHA256 = "b325d33660947a102be6b3c698047be4da12566617ad46c2aa46826fc38a690e";
 export const ENV_NAME_PATTERN = "^[A-Z0-9][A-Z0-9_]*$";
 export const PROVIDER_ID_PATTERN = "^[a-z0-9][a-z0-9_.-]*$";
 export const CAPABILITY_STATES = [
@@ -68,7 +68,7 @@ export const OPERATOR_PRICE_TOKENS = [
   "cost_per_million",
 ];
 
-export const MODEL_COUNT = 8874;
+export const MODEL_COUNT = 8875;
 export const PROVIDER_COUNT = 232;
 
 export const CODES = [

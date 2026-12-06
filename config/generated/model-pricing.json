@@ -38807,6 +38807,12 @@
     "input": 0.04,
     "output": 0
   },
+  "openrouter/stealth/tinsel-alpha": {
+    "cache_read": 0,
+    "cache_write": 0,
+    "input": 0,
+    "output": 0
+  },
   "openrouter/stepfun/step-3.5-flash": {
     "cache_read": 0,
     "cache_write": 0,
