@@ -1098,14 +1098,16 @@ async fn build_tooling_with_inner(
                     activation.grants.insert(permission);
                 }
             }
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if id == phoenix_memory::MemoryPlugin::ID
             || id == phoenix_bot::BotDirectoryPlugin::ID
             || id == phoenix_bot::modes::BotFocusModeRegistry::PLUGIN_ID
             || id == phoenix_agent::delegation::DelegationRegistry::PLUGIN_ID
             || id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID
         {
-            let activation = plugin_config.entry(id).or_default();
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
             if plugin
                 .manifest()
@@ -1114,18 +1116,26 @@ async fn build_tooling_with_inner(
             {
                 activation.grants.insert("routes.register".into());
             }
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if id.starts_with("phoenix.memory.") {
-            let activation = plugin_config.entry(id).or_default();
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if id.starts_with("phoenix.bots.modes.") {
-            plugin_config.entry(id).or_default();
-            linked_plugins.register(plugin)?;
+            plugin_config.entry(id.clone()).or_default();
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if id == phoenix_agent::ExpertPanelPlugin::ID {
-            let activation = plugin_config.entry(id).or_default();
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if id.split('.').nth(2).is_some_and(|kind| {
             matches!(
                 kind,
@@ -1139,11 +1149,13 @@ async fn build_tooling_with_inner(
                     | "collector"
             )
         }) {
-            let activation = plugin_config.entry(id).or_default();
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation
                 .accessible_services
                 .insert(phoenix_agent::SubagentExtensionRegistry::SERVICE.into());
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if matches!(
             id.as_str(),
             phoenix_proactive::ProactivePlugin::ID
@@ -1178,7 +1190,9 @@ async fn build_tooling_with_inner(
         {
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("routes.register".into());
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else {
             // Declarative fallback (PA-13): a plugin is never silently skipped.
             // Its manifest is the source of truth for the grants it needs; if
@@ -1195,7 +1209,9 @@ async fn build_tooling_with_inner(
             } else {
                 tracing::info!(plugin = %id, "plugin disabled by operator configuration");
             }
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         }
     }
     // PA-07: build the policy-backed registry once and let every family bundle
@@ -2186,6 +2202,59 @@ mod tests {
             .find(|status| status.id == "qa.plugin.unclassified")
             .expect("the plugin has an inventory row");
         assert_eq!(status.state, phoenix_plugins::PluginState::Active);
+    }
+
+    #[tokio::test]
+    async fn extra_plugins_duplicate_of_builtin_does_not_double_register() {
+        // F09: the builtins register `GoalsPlugin` and `SchedulerPlugin`
+        // unconditionally. Supplying either again through `extra_plugins`
+        // must shadow-skip the duplicate (the builtin instance wins)
+        // instead of failing startup when `PluginSet::register` rejects
+        // the duplicate ID.
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("duplicate.db")).unwrap();
+        let duplicate = |id: &str| {
+            let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let plugin: Arc<dyn phoenix_plugins::PhoenixPlugin> =
+                Arc::new(AdditionalMountTestPlugin {
+                    manifest: phoenix_plugins::PluginManifest::new(id, "1.0.0"),
+                    activated: activated.clone(),
+                });
+            (plugin, activated)
+        };
+        let (goals_duplicate, goals_activated) = duplicate(phoenix_goals_core::GoalsPlugin::ID);
+        let (scheduler_duplicate, scheduler_activated) =
+            duplicate(phoenix_scheduler::SchedulerPlugin::ID);
+
+        let (_tools, _host, statuses) = build_tooling_with(
+            &phoenix_config::Config::default(),
+            store,
+            false,
+            vec![goals_duplicate, scheduler_duplicate],
+        )
+        .await
+        .expect("a duplicate extra plugin shadows the builtin instead of failing composition");
+
+        for id in [
+            phoenix_goals_core::GoalsPlugin::ID,
+            phoenix_scheduler::SchedulerPlugin::ID,
+        ] {
+            let registered = statuses
+                .iter()
+                .filter(|status| status.id == id)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                registered.len(),
+                1,
+                "plugin `{id}` must be registered exactly once"
+            );
+            assert_eq!(registered[0].state, phoenix_plugins::PluginState::Active);
+        }
+        // The supplied duplicates were never mounted; the builtin
+        // instances are the ones that activated.
+        assert!(!goals_activated.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!scheduler_activated.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[tokio::test]
