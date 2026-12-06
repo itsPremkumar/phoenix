@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "gate": "powershell/qa/gates/qa-surrealql-validate.ps1",
+  "description": "Known-legacy SurrealQL files that may fail parsing. Each entry is an already-applied, checksum-verified migration that is append-only and must never be edited. Any file not listed here must parse cleanly.",
+  "entries": [
+    {
+      "file": "crates/platform/storage/phoenix-storage-schema/migrations/0001_base.surql",
+      "reason": "Applied append-only migration (checksum-verified); never edit it. Known legacy parse error under the 4.0.1 parser: Unexpected token `DEFINE`, expected the query to end.",
+      "since": "2026-12-06"
+    },
+    {
+      "file": "crates/platform/storage/phoenix-storage-schema/migrations/0027_audit_unification.surql",
+      "reason": "Applied append-only migration (checksum-verified); never edit it. Known legacy parse error under the 4.0.1 parser: Missing group idiom `owner_id` in statement selection.",
+      "since": "2026-12-06"
+    }
+  ]
+}
