@@ -279,7 +279,7 @@ impl Supervisor {
         let loaded = SupervisorJournal::load(&paths.journal_file);
         let probe = HealthProbe::new(
             &config.health_base_url,
-            Duration::from_secs(config.service.health_check_timeout_seconds.max(1)),
+            probe_timeout(config.service.health_check_timeout_seconds),
             config.api_token.clone(),
         )
         .ok();
@@ -468,7 +468,8 @@ impl Supervisor {
                                     let report = probe.probe().await;
                                     self.last_health = Some(report.clone());
                                     if report.state == HealthState::Healthy {
-                                        unhealthy_streak = 0;
+                                        unhealthy_streak =
+                                            unhealthy_streak_after_probe(unhealthy_streak, true);
                                         healthy_streak = healthy_streak.saturating_add(1);
                                         // SL-09: a sustained healthy run restores the base
                                         // backoff. Without this the attempt counter only ever
@@ -513,7 +514,8 @@ impl Supervisor {
                                             .await;
                                         }
                                     } else {
-                                        unhealthy_streak = unhealthy_streak.saturating_add(1);
+                                        unhealthy_streak =
+                                            unhealthy_streak_after_probe(unhealthy_streak, false);
                                         healthy_streak = 0;
                                         tracing::warn!(
                                             state = report.state.as_str(),
@@ -1027,6 +1029,29 @@ fn kill_switch_ttl(service: &phoenix_config::ServiceConfig) -> Duration {
     crash_loop_cooldown(service).max(Duration::from_millis(service.backoff_max_ms))
 }
 
+/// The health probe's HTTP timeout. The server answers health routes only
+/// after its own database check, which is bounded by the same
+/// `health_check_timeout_seconds` budget; an equal client budget races that
+/// server-side budget and reports a healthy-but-slow server as down. The
+/// probe therefore gets the server budget plus a fixed 5s margin.
+fn probe_timeout(health_check_timeout_seconds: u64) -> Duration {
+    Duration::from_secs(health_check_timeout_seconds.max(1).saturating_add(5))
+}
+
+/// Window-counted unhealthy streak: a failed probe adds one, a healthy
+/// probe removes one (floor zero) instead of clearing the count outright.
+/// Consecutive failures behave exactly as before, but failures inside a
+/// window no longer fully reset on a single slow success, so a flapping
+/// server still reaches the failure threshold. Restart policy values
+/// (threshold, backoff) are unchanged.
+fn unhealthy_streak_after_probe(streak: u32, healthy: bool) -> u32 {
+    if healthy {
+        streak.saturating_sub(1)
+    } else {
+        streak.saturating_add(1)
+    }
+}
+
 /// A sustained healthy streak clears the accumulated restart backoff so a
 /// later, unrelated crash does not inherit a ceiling reached weeks earlier.
 fn backoff_attempt_after_healthy(attempt: u32, healthy_streak: u32, target: u32) -> u32 {
@@ -1071,6 +1096,36 @@ mod tests {
         let after = switch.release_after;
         assert!(!kill_switch_release_ready(&switch, after, 1, 2));
         assert!(kill_switch_release_ready(&switch, after, 2, 2));
+    }
+
+    #[test]
+    fn the_probe_timeout_exceeds_the_server_budget_by_five_seconds() {
+        // Default server budget is 5s; the probe must not race it.
+        assert_eq!(probe_timeout(5), Duration::from_secs(10));
+        assert_eq!(probe_timeout(0), Duration::from_secs(6));
+        assert_eq!(probe_timeout(600), Duration::from_secs(605));
+    }
+
+    #[test]
+    fn a_single_success_does_not_clear_the_failure_streak() {
+        // Consecutive failures accumulate exactly as before.
+        let mut streak = 0;
+        streak = unhealthy_streak_after_probe(streak, false);
+        streak = unhealthy_streak_after_probe(streak, false);
+        assert_eq!(streak, 2);
+        // One slow success decays the window count by one, not to zero.
+        streak = unhealthy_streak_after_probe(streak, true);
+        assert_eq!(streak, 1);
+        // Flapping failures inside the window still reach the threshold.
+        streak = unhealthy_streak_after_probe(streak, false);
+        streak = unhealthy_streak_after_probe(streak, false);
+        assert_eq!(streak, 3);
+        // Sustained health drains the count to the floor, never below.
+        streak = unhealthy_streak_after_probe(streak, true);
+        streak = unhealthy_streak_after_probe(streak, true);
+        streak = unhealthy_streak_after_probe(streak, true);
+        streak = unhealthy_streak_after_probe(streak, true);
+        assert_eq!(streak, 0);
     }
 
     #[test]
