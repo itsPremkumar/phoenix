@@ -724,6 +724,37 @@ in `BUILD_OPT_RESULTS.md`.
   non-wasm rustls dependency, and the workspace enables that feature at root
   `Cargo.toml` (`features = ["protocol-ws", "rustls"]`). Until wss support can
   drop it, `aws-lc-sys` stays in the graph.
-- `phoenix-model-providers`' `rustls-tls` feature (`reqwest13/rustls`,
-  `rmcp/reqwest`) is enabled unconditionally by `phoenix-models`, which
-  re-selects aws-lc-rs on reqwest 0.13.
+- `phoenix-model-providers`' `rustls-tls` feature used to re-select aws-lc-rs
+  on reqwest 0.13 (`reqwest13/rustls`, `rmcp/reqwest`); it now maps to
+  `reqwest13/rustls-no-provider` + `rmcp/reqwest-tls-no-provider`, so the
+  process provider (ring) is the only one selected there.
+
+---
+
+## Tier status (heavy-dependency lane, 2026-12-06)
+
+Status after the heavy-dependency lane. Rust/manifest changes are
+**uncommitted** and wait for the shared Cargo queue; only this document is
+committed. No `cargo` command ran in this lane (shared `C:\phx-t` lock busy).
+
+| # | Item | Verdict | Evidence | Verification |
+|---|---|---|---|---|
+| 1 | native-tls / OpenSSL removal | PARTIAL | Every direct reqwest 0.13 consumer sets `default-features = false` with `rustls-no-provider` (`phoenix-ai-utils`, `phoenix-ai-oauth`, `phoenix-ai-providers`, `phoenix-agent-ai`); `phoenix-models`/`phoenix-model-providers` `rustls-tls` now maps to `reqwest13/rustls-no-provider` + `rmcp/reqwest-tls-no-provider` (rmcp 3.9.0 defines it). Workspace reqwest 0.12 already uses `rustls-tls` (ring). `phoenix-model-providers/native-tls` stays as an explicit opt-in; nothing enables it by default. `C:\phx-t` fingerprints show no built `native-tls`/`hyper-tls`/`openssl-sys`, but `aws-lc-rs` remains forced by `surrealdb 4.0.1`'s `rustls` feature (`reqwest?/default-tls` → reqwest 0.13 `rustls` → `__rustls-aws-lc-rs`, plus `tonic?/tls-aws-lc`), which wss support needs. | `cargo tree -i openssl-sys; cargo tree -i native-tls; cargo tree -i aws-lc-rs` |
+| 2 | tokio feature trim | DONE (no hunk) | Root `Cargo.toml:416` already lists exactly the used features: `fs` (`phoenix-durable-env/src/process.rs:155`), `process` (`phoenix-supervisor/src/process.rs:5`), `signal` (`phoenix-supervisor/src/lib.rs:33`), `time` (`phoenix-plugins/src/scope.rs:238`), `net` (`phoenix-api/src/server.rs:6`), `sync` (`phoenix-durable-storage/src/backend.rs:109`), `io-util` (`phoenix-agent-types-platform/src/platform/windows_pipe.rs:5`), `io-std` (`phoenix-cli/src/server/acp.rs:49`, `phoenix-mcp/src/server.rs:120`), plus `rt-multi-thread`/`macros` for `#[tokio::main]`/`#[tokio::test]`. Nothing removable. | `rg 'tokio::(fs\|process\|signal\|time\|net\|sync\|io)' crates/ --glob '*.rs' -o \| sort -u` |
+| 3 | iroh feature gate | DONE | `phoenix-runtime` gains `[features] default = ["peer"]; peer = ["dep:iroh", "dep:iroh-relay"]`, both deps are `optional = true`, and `lib.rs:8` gates `pub mod roaming` with `#[cfg(feature = "peer")]`. `rg 'roaming::' crates/` has no consumer outside the module, so no further cfg guards were needed. Root `Cargo.toml:318` sets `phoenix-runtime` `default-features = false` for workspace consumers; the crate default stays on for direct consumers. | `cargo tree -i iroh` (empty for workspace builds); `cargo check -p phoenix-runtime` (default features, roaming tests) |
+| 4 | windows major unify | PARTIAL | `phoenix-outbound-proxy` and `phoenix-vitals` moved `windows-sys 0.59` → `0.61`; every used symbol and signature was checked against the extracted `windows-sys-0.61.2` source (WinHttp/Foundation, Threading, Console). `phoenix-supervisor` still declares 0.59: compatible by inspection but left untouched (cross-lane crate, and `windows-sys 0.59` stays in the graph through `etcetera 0.10`, `fs-set-times 0.20`, `winx 0.36`, `xdg-home 1.3` regardless). `windows-sys 0.62` is not in the local registry cache (highest cached is 0.61.2), so the 0.62 major cannot be verified in this lane. | `cargo tree -d; cargo tree -i windows-sys` |
+| 5 | reqwest-websocket | DONE | `phoenix-model-providers` moved `reqwest-websocket 0.4` → `0.6`; its consumer (`providers/live_transport_websocket.rs:9,44-49`) imports the `Upgrade` trait and upgrades a reqwest 0.13 `RequestBuilder`, while 0.4.4 exports no `Upgrade` (only `RequestBuilderExt`) and wraps reqwest 0.12. 0.6.0 is the newest release in the index cache; no newer 0.6-based release exists. `Message::Binary(Bytes)` still feeds `serde_json::from_slice(&bytes)` through deref and `Message::Close { .. }` keeps its struct shape. | `cargo check -p phoenix-model-providers --features live-websocket,rustls-tls` |
+
+### Queue verification
+
+```powershell
+$env:CARGO_TARGET_DIR='C:\phx-t'
+cargo tree -i openssl-sys
+cargo tree -i native-tls
+cargo tree -i iroh
+cargo tree -d
+```
+
+Expected: `iroh` is absent from workspace default builds (only
+`cargo test -p phoenix-runtime` builds it); `openssl-sys`/`native-tls` are
+absent on Windows; `aws-lc-rs` still appears through `surrealdb`.
