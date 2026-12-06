@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import test from "node:test";
 import { recordFrontendArtifact, verificationFrontendDirectory } from "./frontend-artifact.mjs";
-import { parseToml } from "./generate-model-config.mjs";
+import { parseToml } from "../model-config/generate-model-config.mjs";
 import { packageProduction, parseOptions, verifyProductionPackage, WINDOWS_LAUNCHER, UNIX_LAUNCHER } from "./package-production.mjs";
-import { ROOT } from "./production-inventory.mjs";
+import { ROOT } from "../inventory/production-inventory.mjs";
 
 const fingerprint = "a".repeat(64);
 

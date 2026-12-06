@@ -9,8 +9,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { terminateOwnedTree } from "./verify-production.mjs";
 import { ROOT, inspectRepository } from "./inventory/production-inventory.mjs";
-import { requireFreshVerificationDirectory, verificationFrontendArtifact } from "./frontend-artifact.mjs";
-export { verificationFrontendArtifact } from "./frontend-artifact.mjs";
+import { requireFreshVerificationDirectory, verificationFrontendArtifact } from "./packaging/frontend-artifact.mjs";
+export { verificationFrontendArtifact } from "./packaging/frontend-artifact.mjs";
 import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";
 import { requireVerificationBinary } from "./verification-binary.mjs";
 

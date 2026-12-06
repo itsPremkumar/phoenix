@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/frontend-artifact.mjs";
+import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/packaging/frontend-artifact.mjs";
 import { inspectRepository } from "../scripts/inventory/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
 import { documentBranding } from "./scripts/document-branding.mjs";

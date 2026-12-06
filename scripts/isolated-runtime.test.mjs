@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fixtureConfig, fixtureEnvironment, verificationFrontendArtifact } from "./isolated-runtime.mjs";
-import { recordFrontendArtifact, requireFreshVerificationDirectory } from "./frontend-artifact.mjs";
+import { recordFrontendArtifact, requireFreshVerificationDirectory } from "./packaging/frontend-artifact.mjs";
 
 test("fixture discovery requires an existing dedicated verification artifact, never production output", (t) => {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir();

@@ -172,7 +172,7 @@ try {
   }
 
   Write-Step 'packaging runtime material'
-  $packageArguments = @('scripts/package-production.mjs', '--profile', $Profile, '--frontend-dist', $FrontendDist)
+  $packageArguments = @('scripts/packaging/package-production.mjs', '--profile', $Profile, '--frontend-dist', $FrontendDist)
   if ($OutputRoot) { $packageArguments += @('--output-root', $OutputRoot) }
   $packageOutput = (& node @packageArguments | Out-String).Trim()
   if ($LASTEXITCODE -ne 0) {
@@ -184,19 +184,19 @@ try {
   }
   Write-Info "package: $($package.directory)"
 
-  $sourceChecks = Join-Path $root 'scripts/production-build.test.mjs'
+  $sourceChecks = Join-Path $root 'scripts/packaging/production-build.test.mjs'
   if (Test-Path -LiteralPath $sourceChecks -PathType Leaf) {
     Write-Step 'running the packaging source checks'
     & node $sourceChecks
     if ($LASTEXITCODE -ne 0) {
-      throw "scripts/production-build.test.mjs failed with exit code $LASTEXITCODE"
+      throw "scripts/packaging/production-build.test.mjs failed with exit code $LASTEXITCODE"
     }
   } else {
-    Write-Note 'scripts/production-build.test.mjs is absent; skipping the source checks'
+    Write-Note 'scripts/packaging/production-build.test.mjs is absent; skipping the source checks'
   }
 
   Write-Step 'verifying the package manifest'
-  & node scripts/package-production.mjs --verify $package.directory
+  & node scripts/packaging/package-production.mjs --verify $package.directory
   if ($LASTEXITCODE -ne 0) {
     throw "package verification failed with exit code $LASTEXITCODE"
   }

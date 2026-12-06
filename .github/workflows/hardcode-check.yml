@@ -76,7 +76,7 @@ jobs:
 
       - name: Validate checked-in config files against the generated schema (blocking)
         # The validation rules live in phoenix-config (Rust) and are emitted to
-        # config/qa/config-schema.json; the checked-in artifact is verified by
+        # qa/config-schema.json; the checked-in artifact is verified by
         # phoenix-config's `checked_in_config_schema_matches_the_rust_source` test.
         # scripts/config-schema-check.mjs interprets the schema, so no validator
         # logic is duplicated inside CI and no Rust build is needed here.
@@ -92,8 +92,8 @@ jobs:
         # E_PRICE_KEY_COLLISION stays advisory here until operator sign-off.
         # No -ReportOnly / no continue-on-error: any command failing fails this job.
         run: |
-          node scripts/check-model-config.mjs
-          node scripts/model-config.mjs check
+          node scripts/model-config/check-model-config.mjs
+          node scripts/model-config/model-config.mjs check
           node --test tests/qa-gates/model-config.test.mjs
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

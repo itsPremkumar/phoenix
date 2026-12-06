@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ROOT } from "./production-inventory.mjs";
+import { ROOT } from "../inventory/production-inventory.mjs";
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
 
