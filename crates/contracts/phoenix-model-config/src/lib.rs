@@ -12,10 +12,9 @@
 //!   hand-edited.
 //!
 //! Model and provider counts are runtime facts: read them from the loaded
-//! config or `ResolvedCatalog::len()`, never from the generated `MODEL_COUNT` /
-//! `PROVIDER_COUNT` constants. Those constants are generation artifacts kept
-//! for the invariant spec and the JS parity tooling; no Rust code consumes
-//! them.
+//! config or `ResolvedCatalog::len()`. The generator no longer emits compiled
+//! count constants into Rust; the JS parity tooling keeps its own copies in
+//! `scripts/lib/model-rules.generated.mjs`.
 //!
 //! The IO/lifecycle layer lives in `phoenix-config::model_config`.
 

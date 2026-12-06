@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Default stays on for behaviour compatibility. phoenix-codegraph owns the
+# tree-sitter runtime and grammars; this crate only re-exports/uses its index.
+default = ["tree-sitter"]
+tree-sitter = ["phoenix-codegraph/tree-sitter"]
+
 [dependencies]
 axum.workspace = true
 
@@ -38,25 +44,8 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-# codegraph module (former phoenix-codegraph)
-[dependencies.tree-sitter]
-version = "0.25"
-default-features = false
-[dependencies.tree-sitter-rust]
-version = "0.24"
-default-features = false
-[dependencies.tree-sitter-python]
-version = "0.25"
-default-features = false
-[dependencies.tree-sitter-javascript]
-version = "0.25"
-default-features = false
-[dependencies.tree-sitter-go]
-version = "0.25"
-default-features = false
-[dependencies.tree-sitter-typescript]
-version = "0.23"
-default-features = false
+# codegraph module (former phoenix-codegraph): the tree-sitter runtime and
+# grammars live in phoenix-codegraph now; this crate never names them directly.
 
 # rag module (former phoenix-rag; vendor moved with it)
 [dependencies.swiftide-core]

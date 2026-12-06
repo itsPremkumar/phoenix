@@ -6,6 +6,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# The roaming peer transport is the only user of iroh/iroh-relay. It stays on
+# by default so any consumer of this crate keeps the current surface; the
+# workspace opts out in the root Cargo.toml (nothing in the workspace names
+# `roaming` today). Enable with `features = ["peer"]` when needed.
+default = ["peer"]
+peer = ["dep:iroh", "dep:iroh-relay"]
+
 [dependencies]
 phoenix-utils.workspace = true
 phoenix-runtime-install-context.workspace = true
@@ -28,8 +36,8 @@ base64.workspace = true
 futures = "0.3"
 fs2 = "0.4"
 # roaming module (former phoenix-roaming; iroh-based p2p transport)
-iroh = { version = "1", features = ["tls-aws-lc-rs"] }
-iroh-relay = "1"
+iroh = { version = "1", features = ["tls-ring"], optional = true }
+iroh-relay = { version = "1", optional = true }
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

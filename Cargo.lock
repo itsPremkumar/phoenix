@@ -6655,6 +6655,7 @@ dependencies = [
  "phoenix-link",
  "phoenix-mcp",
  "phoenix-memory",
+ "phoenix-model-config",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
@@ -9004,6 +9005,16 @@ dependencies = [
  "toml",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "phoenix-speech"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

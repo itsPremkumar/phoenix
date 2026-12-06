@@ -67,9 +67,6 @@ pub const OPERATOR_PRICE_TOKENS: &[&str] = &[
     "cost_per_million",
 ];
 
-pub const MODEL_COUNT: usize = 8875;
-pub const PROVIDER_COUNT: usize = 232;
-
 pub struct RuleCode {
     pub code: &'static str,
     pub invariant: &'static str,

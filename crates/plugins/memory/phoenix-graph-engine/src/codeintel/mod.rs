@@ -2,6 +2,7 @@
 
 pub mod ast_grep;
 pub mod code_exec;
+#[cfg(feature = "tree-sitter")]
 pub mod code_graph;
 pub mod code_index;
 pub mod repo_map;

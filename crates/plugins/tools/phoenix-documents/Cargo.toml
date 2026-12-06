@@ -6,6 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# XLSX generation is the only consumer of rust_xlsxwriter.
+# Default stays on for behaviour compatibility; pass --no-default-features
+# (or a consumer opts out) to drop the crate from the build.
+default = ["xlsx"]
+xlsx = ["dep:rust_xlsxwriter"]
+
 [dependencies]
 chrono.workspace = true
 phoenix-core.workspace = true
@@ -34,6 +41,7 @@ default-features = false
 [dependencies.rust_xlsxwriter]
 version = "0.101"
 default-features = false
+optional = true
 
 [dependencies.zip]
 version = "9"

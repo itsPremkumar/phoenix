@@ -8,7 +8,7 @@ description = "OAuth login flows extracted from phoenix-agent-ai"
 # Standalone workspace root: intentionally not registered in the root Cargo.toml.
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "gzip", "http2"] }
 phoenix-ai-types = { path = "../phoenix-ai-types" }
 phoenix-ai-utils = { path = "../phoenix-ai-utils" }
 serde_json = "1"

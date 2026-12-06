@@ -11,7 +11,7 @@ license.workspace = true
 # features through. The workspace reqwest is 0.12, so the TLS feature uses the
 # 0.12 name (rustls-tls).
 default = []
-rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
+rustls-tls = ["reqwest13/rustls-no-provider", "rmcp/reqwest-tls-no-provider"]
 live-websocket = ["dep:reqwest-websocket"]
 local-inference = []
 
@@ -73,8 +73,8 @@ test-case = "3"
 env-lock = "1"
 wiremock = "0.6"
 flate2 = "1.1.9"
-rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[example]]

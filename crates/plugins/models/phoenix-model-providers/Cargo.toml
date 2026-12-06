@@ -9,7 +9,7 @@ publish = false
 
 [features]
 default = []
-rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
+rustls-tls = ["reqwest13/rustls-no-provider", "rmcp/reqwest-tls-no-provider"]
 native-tls = ["reqwest13/native-tls"]
 live-websocket = ["dep:reqwest-websocket"]
 local-inference = []
@@ -46,7 +46,9 @@ uuid.workspace = true
 include_dir = "0.7"
 rmcp = { version = "3", features = ["server", "macros"] }
 reqwest13 = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "multipart"] }
-reqwest-websocket = { version = "0.4", optional = true }
+# 0.6 is the reqwest 0.13 line: the live transport builds its client with
+# reqwest13 and imports the `Upgrade` trait, which 0.4 does not export.
+reqwest-websocket = { version = "0.6", optional = true }
 
 [dev-dependencies]
 test-case = "3"

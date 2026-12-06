@@ -7,6 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Default stays on for behaviour compatibility. Opt out with
+# `--no-default-features` to drop the tree-sitter runtime and all six grammars.
+default = ["tree-sitter"]
+tree-sitter = [
+    "dep:tree-sitter",
+    "dep:tree-sitter-rust",
+    "dep:tree-sitter-python",
+    "dep:tree-sitter-go",
+    "dep:tree-sitter-javascript",
+    "dep:tree-sitter-typescript",
+]
+
 [dependencies]
 phoenix-core.workspace = true
 chrono.workspace = true
@@ -18,23 +31,29 @@ regex.workspace = true
 [dependencies.tree-sitter]
 version = "0.25"
 default-features = false
+optional = true
 
 [dependencies.tree-sitter-rust]
 version = "0.24"
 default-features = false
+optional = true
 
 [dependencies.tree-sitter-python]
 version = "0.25"
 default-features = false
+optional = true
 
 [dependencies.tree-sitter-go]
 version = "0.25"
 default-features = false
+optional = true
 
 [dependencies.tree-sitter-javascript]
 version = "0.25"
 default-features = false
+optional = true
 
 [dependencies.tree-sitter-typescript]
 version = "0.23"
 default-features = false
+optional = true

@@ -251,7 +251,9 @@ phoenix-api-evolution = { path = "crates/hosts/phoenix-api-evolution" }
 phoenix-goal-engine = { path = "crates/plugins/delegation/phoenix-goal-engine" }
 phoenix-ticket-worker = { path = "crates/plugins/work/phoenix-ticket-worker" }
 phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy" }
-phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph" }
+# Defaults off here: phoenix-graph-engine (the only consumer) turns the
+# tree-sitter feature back on through its own default feature.
+phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph", default-features = false }
 phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
 phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
@@ -310,7 +312,10 @@ phoenix-hooks = { path = "crates/plugins/governance/phoenix-hooks" }
 phoenix-python = { path = "crates/plugins/tools/phoenix-python" }
 phoenix-a2a = { path = "crates/plugins/protocols/phoenix-a2a" }
 phoenix-acp = { path = "crates/plugins/protocols/phoenix-acp" }
-phoenix-runtime = { path = "crates/platform/runtime/phoenix-runtime" }
+# The iroh-based roaming peer transport is dormant (no workspace crate names
+# `roaming`); keep the crate's `peer` default for direct consumers but do not
+# compile iroh into workspace builds. Opt back in with features = ["peer"].
+phoenix-runtime = { path = "crates/platform/runtime/phoenix-runtime", default-features = false }
 phoenix-agent = { path = "crates/plugins/agents/phoenix-agent" }
 phoenix-contracts = { path = "crates/kernel/phoenix-contracts" }
 phoenix-research = { path = "crates/plugins/learning/phoenix-research" }
@@ -389,6 +394,11 @@ parking_lot = "0.12"
 portable-pty = "0.9"
 rand = "0.8"
 regex = "1"
+# One rustls crypto provider for the whole workspace: ring (small vendored C
+# build, no CMake/NASM). reqwest 0.12 already selects ring via `__rustls-ring`;
+# reqwest 0.13 consumers use `rustls-no-provider` and the process provider is
+# installed once at startup (phoenix_utils::rustls_provider).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "rustls-tls"] }
 async-stream = "0.3"
 
@@ -543,7 +553,17 @@ panic = "abort"
 
 [profile.dev.package."*"]
 debug = false
-opt-level = 1
+opt-level = 0
+
+# Tests build the same dependency graph; keep it unoptimized too. The repo
+# `.cargo/config.toml` already forces `debug = 0` for both profiles.
+[profile.test]
+debug = 0
+opt-level = 0
+
+[profile.test.package."*"]
+debug = false
+opt-level = 0
 
 
 

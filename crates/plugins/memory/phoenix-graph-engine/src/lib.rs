@@ -4,6 +4,7 @@ pub mod agent_graph_store;
 pub mod api;
 pub mod ast_graph;
 pub mod chunking;
+#[cfg(feature = "tree-sitter")]
 pub use phoenix_codegraph::codegraph;
 pub mod codeintel;
 pub mod community;

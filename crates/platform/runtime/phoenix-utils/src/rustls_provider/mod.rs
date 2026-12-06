@@ -1,12 +1,14 @@
 use std::sync::Once;
 
+// ring verifies ECDSA P-256 and P-384, not P-521. Assert the strongest
+// scheme ring actually supports so this documents the real ceiling.
 const REQUIRED_SIGNATURE_SCHEME: rustls::SignatureScheme =
-    rustls::SignatureScheme::ECDSA_NISTP521_SHA512;
+    rustls::SignatureScheme::ECDSA_NISTP384_SHA384;
 
 pub fn ensure_rustls_crypto_provider() {
     static RUSTLS_PROVIDER_INIT: Once = Once::new();
     RUSTLS_PROVIDER_INIT.call_once(|| {
-        if rustls::crypto::aws_lc_rs::default_provider()
+        if rustls::crypto::ring::default_provider()
             .install_default()
             .is_err()
         {
@@ -14,7 +16,7 @@ pub fn ensure_rustls_crypto_provider() {
         }
 
         let Some(provider) = rustls::crypto::CryptoProvider::get_default() else {
-            panic!("aws-lc-rs rustls crypto provider should be installed");
+            panic!("ring rustls crypto provider should be installed");
         };
         assert!(
             provider_supports_required_signature_scheme(provider),

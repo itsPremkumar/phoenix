@@ -4,6 +4,7 @@ pub mod build_info;
 pub mod home_dir;
 pub use phoenix_runtime_install_context::install_context;
 pub mod review;
+#[cfg(feature = "peer")]
 pub mod roaming;
 pub mod turn_diff;
 pub mod update_core;
