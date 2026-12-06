@@ -997,34 +997,34 @@ pub async fn messages_with_tool_receipts(
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoalPlanRequest {
-    summary: String,
-    tasks: Vec<PlannedTask>,
+    pub summary: String,
+    pub tasks: Vec<PlannedTask>,
     #[serde(default)]
-    routes: Option<Vec<PlannedRoute>>,
+    pub routes: Option<Vec<PlannedRoute>>,
     #[serde(skip)]
-    workflow_analysis: Option<phoenix_orchestrator::flow::FlowGraphAnalysis>,
+    pub workflow_analysis: Option<phoenix_orchestrator::flow::FlowGraphAnalysis>,
     #[serde(skip)]
-    plan_metadata: Option<Value>,
+    pub plan_metadata: Option<Value>,
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedTask {
-    key: String,
-    title: String,
-    description: Option<String>,
-    role: Option<String>,
-    depends_on: Vec<String>,
-    acceptance: Option<String>,
-    priority: Option<i64>,
+    pub key: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub role: Option<String>,
+    pub depends_on: Vec<String>,
+    pub acceptance: Option<String>,
+    pub priority: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedRoute {
-    from: String,
-    to: String,
-    when: TaskRouteCondition,
+    pub from: String,
+    pub to: String,
+    pub when: TaskRouteCondition,
 }
 
 pub async fn generate_goal_plan(
@@ -1123,7 +1123,7 @@ pub async fn generate_goal_plan(
     apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
 }
 
-async fn apply_goal_plan(
+pub async fn apply_goal_plan(
     State(state): State<AppState>,
     principal: Principal,
     Path(raw_id): Path<String>,
