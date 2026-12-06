@@ -17,7 +17,7 @@
       1. stop the `com.phoenix.agent` scheduled task, which owns the server
       2. back up the installed binary (timestamped, so a rollback is one copy)
       3. install the newly built `target\debug\phoenix.exe`
-      4. refresh the packaged frontend bundle
+      4. check the frontend bundle (the repository copy is the only one served)
       5. start the task again
       6. wait for `/api/health`, `/api/ready` and `/api/live` to answer
 
@@ -38,7 +38,6 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $built = Join-Path $repoRoot 'target\debug\phoenix.exe'
 $installRoot = Join-Path $env:APPDATA 'phoenix'
 $installed = Join-Path $installRoot 'bin\phoenix.exe'
-$packagedFrontend = Join-Path $installRoot 'frontend\dist'
 
 function Write-Step([string]$message) { Write-Host "==> $message" -ForegroundColor Cyan }
 function Write-Ok([string]$message) { Write-Host "    OK  $message" -ForegroundColor Green }
@@ -75,14 +74,22 @@ Copy-Item $built $installed -Force
 $size = [math]::Round((Get-Item $installed).Length / 1MB, 1)
 Write-Ok "installed $installed ($size MB)"
 
-Write-Step 'refreshing the packaged frontend'
+Write-Step 'checking the frontend bundle'
+# Single source: the server resolves `frontend/dist` relative to its working
+# directory, and the com.phoenix.agent task runs with the repository as its
+# working directory. The second copy under %APPDATA%\phoenix\frontend\dist was
+# retired (DUP-33); do not recreate it. If the service ever moves off the
+# repository working directory, set PHOENIX_FRONTEND_DIR to one location
+# instead of maintaining two trees.
 $dist = Join-Path $repoRoot 'frontend\dist'
 if (Test-Path (Join-Path $dist 'index.html')) {
-    New-Item -ItemType Directory -Force -Path $packagedFrontend | Out-Null
-    Copy-Item "$dist\*" $packagedFrontend -Recurse -Force
-    Write-Ok "the frontend bundle is in $packagedFrontend"
+    Write-Ok "the served frontend is the repository bundle at $dist"
 } else {
-    Write-Bad 'frontend/dist has no index.html; the packaged UI would be stale'
+    Write-Bad 'frontend/dist has no index.html; the served UI would be stale'
+}
+$legacyFrontend = Join-Path $installRoot 'frontend\dist'
+if (Test-Path $legacyFrontend) {
+    Write-Bad "a second frontend copy exists at $legacyFrontend; only the repository bundle is served - retire it"
 }
 
 Write-Step "starting the scheduled task $TaskName"
