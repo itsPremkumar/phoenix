@@ -1,0 +1,266 @@
+// runtime-config-view.test.mjs — the runtime-configuration admin surface.
+//
+// The client half (`lib/runtime-config.ts`) is loaded from its real TypeScript
+// source through the shared module loader, with only `./http` stubbed, so every
+// parser, sanitiser and transport assertion exercises production code. The view
+// assertions are source pins on `RuntimeConfigSection.tsx`: the provider-key
+// input is a write-only password field that clears BEFORE the request, and no
+// state ever receives the secret.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+
+const httpUrl = controllableHttpStubUrl();
+const mod = await import(
+  moduleUrl("runtime-config", {
+    stubs: { "./http": httpUrl, "./api-envelope": moduleUrl("api-envelope") },
+  })
+);
+const http = await import(httpUrl);
+
+const calls = [];
+function respond(handler) {
+  calls.length = 0;
+  http.setHttpHandler((path, method, payload, timeoutMs) => {
+    calls.push({ path, method, payload, timeoutMs });
+    return handler(path, method, payload);
+  });
+}
+
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+const section = read("../../src/components/sections/RuntimeConfigSection.tsx");
+
+/* ── Section parser tolerance ────────────────────────────────────────────── */
+
+test("section parser accepts the sections envelope and a bare section map", () => {
+  const enveloped = mod.normalizeRuntimeConfig({
+    sections: {
+      model_catalog: {
+        value: { models: ["a"] },
+        version: "7",
+        source: "models.toml",
+        updated_at: "2026-12-06T00:00:00Z",
+      },
+      operator_selections: { value: { default_model: "a" } },
+    },
+  });
+  const model = mod.runtimeSection(enveloped, "model_catalog");
+  assert.equal(model.version, 7, "a numeric-string version is tolerated");
+  assert.equal(model.source, "models.toml");
+  assert.equal(model.updatedAt, "2026-12-06T00:00:00Z");
+  assert.deepEqual(model.value, { models: ["a"] });
+  assert.deepEqual(mod.runtimeSection(enveloped, "operator_selections").value, { default_model: "a" });
+
+  const bare = mod.normalizeRuntimeConfig({ limits: { value: { max_body: 1024 } } });
+  assert.deepEqual(mod.runtimeSection(bare, "limits").value, { max_body: 1024 });
+});
+
+test("absence is preserved: an unreported section stays unreported", () => {
+  const config = mod.normalizeRuntimeConfig({
+    sections: { model_catalog: { version: 2 } },
+  });
+  const model = mod.runtimeSection(config, "model_catalog");
+  assert.equal(model.reported, true);
+  assert.equal(model.hasValue, false, "a version without a value is not an empty value");
+  assert.equal(model.source, null);
+  assert.equal(model.updatedAt, null);
+
+  assert.equal(mod.runtimeSection(config, "limits"), null);
+  const rows = mod.runtimeSectionRows(config);
+  assert.deepEqual(
+    rows.slice(0, 6).map((row) => row.id),
+    ["model_catalog", "operator_selections", "plugin_enablement", "workspace_settings", "security", "limits"],
+    "the canonical section list is always rendered, reported or not",
+  );
+  assert.equal(rows.find((row) => row.id === "limits").entry, null);
+  assert.equal(rows.find((row) => row.id === "limits").label, "Limits");
+});
+
+test("unknown sections the Gateway reports are kept after the canonical list", () => {
+  const config = mod.normalizeRuntimeConfig({
+    sections: { custom_thing: { value: { enabled: true } } },
+  });
+  const rows = mod.runtimeSectionRows(config);
+  assert.equal(rows.length, 7);
+  assert.equal(rows[6].id, "custom_thing");
+  assert.equal(rows[6].label, "custom_thing");
+  assert.deepEqual(rows[6].entry.value, { enabled: true });
+});
+
+/* ── Secret hygiene: read and write ─────────────────────────────────────── */
+
+test("section parsing strips credential-shaped fields and raw-key values", () => {
+  const config = mod.normalizeRuntimeConfig({
+    sections: {
+      security: {
+        value: {
+          api_key: "sk-live-1234567890",
+          headers: { Authorization: "Bearer x", "x-org": "acme" },
+          note: "sk-live-abcdefgh",
+          key_env: "OPENAI_API_KEY",
+          key_name: "primary",
+          nested: { password: "hunter2", token: "tok-123", keep: true },
+        },
+      },
+    },
+  });
+  const value = mod.runtimeSection(config, "security").value;
+  const serialized = JSON.stringify(config);
+  assert.doesNotMatch(serialized, /sk-live/);
+  assert.doesNotMatch(serialized, /hunter2/);
+  assert.doesNotMatch(serialized, /tok-123/);
+  assert.doesNotMatch(serialized, /Authorization/);
+  // key_env/key_name say where a key lives; they are not the key.
+  assert.equal(value.key_env, "OPENAI_API_KEY");
+  assert.equal(value.key_name, "primary");
+  assert.deepEqual(value.headers, { "x-org": "acme" });
+  assert.deepEqual(value.nested, { keep: true });
+});
+
+test("every section write is sanitised and carries expected_version only when known", async () => {
+  respond(() => ({ value: { keep: 1 }, version: 3, source: "admin", updated_at: null }));
+  await mod.saveRuntimeConfigSection(
+    "security",
+    { api_key: "sk-live-1234567890", nested: { token: "tok-123", region: "us" }, keep: 1 },
+    2,
+  );
+  assert.equal(calls[0].method, "PUT");
+  assert.equal(calls[0].path, "/admin/config/security");
+  assert.deepEqual(calls[0].payload, {
+    value: { keep: 1, nested: { region: "us" } },
+    expected_version: 2,
+  });
+  assert.doesNotMatch(JSON.stringify(calls[0].payload), /sk-live|tok-123/);
+
+  respond(() => ({ value: { max: 1 }, version: 4 }));
+  await mod.saveRuntimeConfigSection("limits", { max: 1 }, null);
+  assert.equal("expected_version" in calls[0].payload, false, "an unknown version is omitted, never sent as 0");
+});
+
+test("provider key rows expose ref/status/added_at and never a key value", () => {
+  const rows = mod.normalizeProviderKeys({
+    keys: [
+      { ref: "key-1", status: "active", added_at: "2026-01-01", key: "sk-live-1234567890" },
+      { ref: "key-2", status: { state: "cooling", reason: "429" }, added_at: null },
+      { ref: "", status: "active" },
+      { status: "active" },
+    ],
+  });
+  assert.deepEqual(rows, [
+    { ref: "key-1", status: "active", addedAt: "2026-01-01" },
+    { ref: "key-2", status: "cooling", addedAt: null },
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows), /sk-live/);
+});
+
+test("adding a key never echoes the secret, even when the server does", async () => {
+  respond((path, method, payload) => ({ ref: "key-9", status: "active", key: payload.key }));
+  const receipt = await mod.addProviderKey("openai", "sk-live-1234567890");
+  assert.deepEqual(receipt, { ref: "key-9", status: "active" });
+  assert.doesNotMatch(JSON.stringify(receipt), /sk-live/);
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/admin/providers/openai/keys");
+  assert.deepEqual(calls[0].payload, { key: "sk-live-1234567890" }, "the key is write-only input, sent once");
+});
+
+test("provider ids and key refs are URL-encoded on every route", async () => {
+  respond((path, method) => (method === "GET" ? { keys: [] } : { removed: true }));
+  await mod.listProviderKeys("a/b");
+  assert.equal(calls[0].path, "/admin/providers/a%2Fb/keys");
+  await mod.deleteProviderKey("a/b", "key/1");
+  assert.equal(calls[1].method, "DELETE");
+  assert.equal(calls[1].path, "/admin/providers/a%2Fb/keys/key%2F1");
+  assert.equal(await mod.deleteProviderKey("a/b", "key/1"), true);
+});
+
+/* ── Reload ─────────────────────────────────────────────────────────────── */
+
+test("reload reports applied/version verbatim and never invents a verdict", async () => {
+  respond(() => ({ applied: true, version: 8 }));
+  assert.deepEqual(await mod.reloadRuntimeConfig(), { applied: true, version: 8 });
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/admin/config/reload");
+
+  respond(() => ({}));
+  assert.deepEqual(await mod.reloadRuntimeConfig(), { applied: null, version: null });
+});
+
+/* ── Editor helpers ─────────────────────────────────────────────────────── */
+
+test("the JSON editor reports invalid text and compares values order-independently", () => {
+  const invalid = mod.parseConfigEditorText("{ not json");
+  assert.equal(invalid.ok, false);
+  assert.equal(typeof invalid.error, "string");
+  assert.deepEqual(mod.parseConfigEditorText('{"a":1}'), { ok: true, value: { a: 1 } });
+
+  assert.equal(mod.configValuesEqual({ a: 1, b: [2, { c: 3 }] }, { b: [2, { c: 3 }], a: 1 }), true);
+  assert.equal(mod.configValuesEqual({ a: 1 }, { a: 2 }), false);
+  assert.equal(mod.configValuesEqual([1, 2], [2, 1]), false);
+});
+
+test("a 409 is named as a stale conflict; a 400 keeps the Gateway's reason", () => {
+  const conflict = Object.assign(new Error("stale"), { status: 409 });
+  assert.equal(mod.isStaleConflict(conflict), true);
+  assert.match(mod.configSaveFailure(conflict), /changed on the server/);
+  assert.match(mod.configSaveFailure(conflict), /Reload from disk/);
+
+  const invalid = Object.assign(new Error("unknown field: nope"), { status: 400 });
+  assert.match(mod.configSaveFailure(invalid), /unknown field: nope/);
+  assert.equal(mod.isStaleConflict(invalid), false);
+});
+
+test("provider key statuses are shown verbatim, or not reported", () => {
+  assert.equal(mod.providerKeyStatusLabel(null), "not reported");
+  assert.equal(mod.providerKeyStatusLabel("active"), "active");
+  assert.equal(mod.providerKeyStatusTone("active"), "green");
+  assert.equal(mod.providerKeyStatusTone("cooling"), "amber");
+  assert.equal(mod.providerKeyStatusTone("invalid"), "red");
+  assert.equal(mod.providerKeyStatusTone("mystery"), "gray");
+});
+
+/* ── View pins ─────────────────────────────────────────────────────────── */
+
+test("the provider-key input is a write-only password field that clears before submit", () => {
+  assert.match(section, /type="password"/);
+  assert.match(section, /autoComplete="new-password"/);
+  const clearAt = section.indexOf('setKeyInput("");');
+  const sendAt = section.indexOf("await addProviderKey");
+  assert.ok(clearAt >= 0, "submit must clear the key input");
+  assert.ok(sendAt > clearAt, "the input must clear before the key is sent");
+  // No state setter ever receives the secret, and nothing persists it.
+  assert.doesNotMatch(section, /set[A-Za-z]+\([^)]*\bsecret\b/);
+  assert.doesNotMatch(section, /localStorage|sessionStorage/);
+  assert.doesNotMatch(section, /receipt\.key/);
+  assert.match(section, /never shown again/);
+});
+
+test("the save control is dirty-only and sends the loaded version", () => {
+  assert.match(
+    section,
+    /const dirty = parsed\.ok && entry\?\.hasValue === true && !configValuesEqual\(parsed\.value, baseline\)/,
+  );
+  assert.match(section, /disabled=\{!parsed\.ok \|\| !dirty \|\| saving\}/);
+  assert.match(section, /saveRuntimeConfigSection\(sectionId, parsed\.value, version\)/);
+  assert.match(section, /configSaveFailure\(err\)/);
+});
+
+test("the view states loading, unavailable and not-reported honestly", () => {
+  assert.match(section, /Loading runtime configuration/);
+  assert.match(section, /UnavailableNotice/);
+  assert.match(section, /reason=\{read\.reason\}/);
+  assert.match(section, /errMsg\(err\)/);
+  assert.match(section, /not reported/);
+  assert.match(section, /Reload from disk/);
+});
+
+test("the workspace registry carries the runtime-config view", () => {
+  const registry = read("../../src/lib/workspace-view.ts");
+  assert.match(registry, /id: "runtime-config"/);
+  assert.match(registry, /import\("@\/components\/sections\/RuntimeConfigSection"\)/);
+  assert.match(registry, /tabOrder: 42/);
+  // Existing ids stay stable when a view is added.
+  for (const id of ["settings", "mods", "reliability"]) {
+    assert.match(registry, new RegExp(`id: "${id}"`));
+  }
+});

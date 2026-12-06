@@ -37,7 +37,7 @@ const VIEW_SRC = read("../../src/lib/workspace-view.ts");
 const NAV_SRC = read("../../src/components/NavTabs.tsx");
 const CHAT_SRC = read("../../src/components/ChatView.tsx");
 
-// The exact 42 ids, in registry (formerly NavTabs union) order. Hardcoded on
+// The exact 43 ids, in registry (formerly NavTabs union) order. Hardcoded on
 // purpose: a registry entry added or dropped silently must fail here even if
 // every derived list agrees with itself.
 const EXPECTED_REGISTRY_ORDER = [
@@ -47,7 +47,7 @@ const EXPECTED_REGISTRY_ORDER = [
   "agents", "vitals", "team", "channels", "workforce", "system", "integration",
   "settings", "workflows", "forge", "supervisor", "protocols", "apex",
   "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
-  "completion", "mods", "sentinel", "effects", "reliability",
+  "completion", "mods", "sentinel", "effects", "reliability", "runtime-config",
 ];
 
 // The tab order WORKSPACE_TABS carried before the derivation: the primary row
@@ -59,7 +59,7 @@ const EXPECTED_TAB_ORDER = [
   "subagents", "skills", "memory", "agents", "workflows", "proactive",
   "utilities", "execution-modes", "forge", "vitals", "system", "integration",
   "supervisor", "protocols", "apex", "reliability", "intelligence", "sentinel",
-  "effects", "harness-lab", "completion", "mods", "settings",
+  "effects", "harness-lab", "completion", "mods", "settings", "runtime-config",
 ];
 
 /** Registry entry chunks from the source: [{ id, chunk }] in source order. */
@@ -73,9 +73,9 @@ function registryEntries() {
   return chunks.map((m) => ({ id: m[1], chunk: m[2] }));
 }
 
-test("the registry holds exactly the 42 known view ids, with no duplicates", () => {
+test("the registry holds exactly the 43 known view ids, with no duplicates", () => {
   const entries = registryEntries();
-  assert.equal(entries.length, 42, `expected 42 registry entries, found ${entries.length}`);
+  assert.equal(entries.length, 43, `expected 43 registry entries, found ${entries.length}`);
   assert.deepEqual(
     entries.map((e) => e.id),
     EXPECTED_REGISTRY_ORDER,
@@ -137,7 +137,7 @@ test("every registry entry carries label, icon, blurb, category and a tab seat",
   }
   assert.deepEqual(
     [...tabOrders].sort((a, b) => a - b),
-    Array.from({ length: 42 }, (_, i) => i),
+    Array.from({ length: 43 }, (_, i) => i),
     "tabOrder must be a permutation of 0..41",
   );
   assert.equal(primaries, 10, "the primary tab row must keep its 10 tabs");
@@ -177,7 +177,7 @@ test("ChatView derives its section components from the registry loaders", () => 
   );
 });
 
-test("the registry loaders cover exactly the 41 non-chat views", () => {
+test("the registry loaders cover exactly the 42 non-chat views", () => {
   const entries = registryEntries();
   const loaded = [];
   const paths = new Set();
@@ -200,7 +200,7 @@ test("the registry loaders cover exactly the 41 non-chat views", () => {
     EXPECTED_REGISTRY_ORDER.filter((id) => id !== "chat").sort(),
     "loader coverage drifted from the registry ids",
   );
-  assert.equal(paths.size, 41, "each non-chat view loads exactly one distinct section module");
+  assert.equal(paths.size, 42, "each non-chat view loads exactly one distinct section module");
 });
 
 test("bespoke views keep a render branch in ChatView; generic views render via the map", () => {
