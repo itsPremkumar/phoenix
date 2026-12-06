@@ -1,0 +1,45 @@
+{
+  "skills": {
+    "surrealdb-cli": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "7631fa119e02807d54e42499ab6f8af0d2994ad0059d8eec549289890572e580",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-cli/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealdb-docs": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "0ad1023604e6a53ba5c698644938e452ed33a88b5a32f7c08d2ef236873aec98",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-docs/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealql": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "75e2cd53486acf9e9532a22bcebd494d5a5f4582e8dc946ee153cb7265ec79f7",
+      "installMode": "copy",
+      "skillPath": "skills/surrealql/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealql-functions": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "2991981064606f34980b34a3a0354ebdb782a280f45bf71bd2fe82379b443766",
+      "installMode": "copy",
+      "skillPath": "skills/surrealql-functions/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealql-performance": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "535c912b2f63eed4300dc6c1c569bd12d1adbb22aa74ce97a68bb99b361b6f05",
+      "installMode": "copy",
+      "skillPath": "skills/surrealql-performance/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

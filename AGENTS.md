@@ -158,6 +158,27 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1
 plus `cargo check -p phoenix-cli --no-default-features -j 1` so the strict gate
 covers every feature configuration, not just the default.
 
+## Agent development skills
+
+Project-scoped agent skills live under `.agents/skills/`. Consult the skill
+that matches the current task; these skills supplement, and never override,
+the repository requirements in this file.
+
+- Rust implementation, review, and verification: `.agents/skills/phoenix-rust-development/SKILL.md`
+- Phoenix database code, migrations, and external-store validation: `.agents/skills/phoenix-surrealdb/SKILL.md`
+- SurrealQL syntax and query authoring: `.agents/skills/surrealql/SKILL.md`
+- SurrealDB CLI operations: `.agents/skills/surrealdb-cli/SKILL.md`
+- SurrealQL built-in function signatures: `.agents/skills/surrealql-functions/SKILL.md`
+- SurrealDB query performance: `.agents/skills/surrealql-performance/SKILL.md`
+- Official SurrealDB documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
+
+The upstream SurrealDB skills are vendored copies from `surrealdb/agent-skills`;
+`skills-lock.json` records their upstream commit and content hashes. Review
+upstream changes before updating them. Phoenix-specific database policy and
+migration behavior are defined here and in the `phoenix-surrealdb` skill. Do
+not introduce SurrealKit as a second migration authority without an explicitly
+reviewed architecture change.
+
 **Nightly-only lints** run in an advisory nightly job only; the stable gate above
 is what blocks. A lint may move from `warn` to `deny` only with the count at zero
 and the evidence recorded.
