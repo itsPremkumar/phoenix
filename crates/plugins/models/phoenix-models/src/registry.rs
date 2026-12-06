@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-// The canonical cost engine is re-exported by phoenix-agent-ai as
-// `canonical_cost`; registry estimation delegates there instead of repeating
-// the per-million row arithmetic.
-use phoenix_agent_ai::canonical_cost::{CostInput, CostMath, CostRates, TokenCounts};
+// R2.2: registry estimation uses the canonical cost engine directly
+// (phoenix-agent-ai still re-exports the same module for legacy callers).
+use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
 use phoenix_core::{
     Capabilities, CapabilitySource, CapabilityState, ModelDescriptor, Pricing, ProviderKind, Usage,
 };
