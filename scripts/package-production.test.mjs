@@ -63,6 +63,24 @@ test("each package has verified assets, the real binary name, launchers and hone
   assert.equal(readFileSync(join(options.root, "target/release/phoenix.exe"), "utf8"), "unit-fixture-binary");
 });
 
+test("staged package layout matches the runtime reader paths", (t) => {
+  const options = fixture(t);
+  const result = packageProduction(options);
+  const config = join(result.directory, "config");
+  // phoenix-config locator: authorities and the operator template beside the binary.
+  for (const path of ["models.toml", "providers.toml", "operator/models.example.toml"]) {
+    assert.equal(existsSync(join(config, path)), true, `${path} must be staged where the locator searches`);
+  }
+  // phoenix-models / phoenix-provider-contracts / phoenix-core: generated caches.
+  for (const path of ["generated/model-catalog.json", "generated/model-pricing.json", "generated/catalog-manifest.json"]) {
+    assert.equal(existsSync(join(config, path)), true, `${path} must be staged under config/generated`);
+  }
+  // The old flat layout is not a reader path; staging it would hide the mismatch.
+  for (const path of ["model-catalog.json", "model-pricing.json", "catalog-manifest.json", "operator.toml.example"]) {
+    assert.equal(existsSync(join(config, path)), false, `${path} is not consumed by any reader`);
+  }
+});
+
 test("stale source and ordinary production dist cannot be adopted as verified builds", (t) => {
   const options = fixture(t);
   assert.throws(() => packageProduction({ ...options, frontendDist: "dist" }), /dedicated/);

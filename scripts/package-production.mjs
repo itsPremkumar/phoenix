@@ -162,13 +162,21 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   if (!profileSource) throw new Error("deploy/phoenix.production.toml is required for packaging");
   copy(profileSource, join(directory, "phoenix.toml.example"));
   // Runtime-editable model/provider/voice authorities (Wave 3: no longer compiled in).
-  mkdirSync(join(directory, "config"), { recursive: true });
+  // The package layout is the READER contract, not the repository layout:
+  // - phoenix-config's locator finds `config/{models,providers}.toml` and the
+  //   operator template `config/operator/models.example.toml` beside the binary;
+  // - phoenix-models, phoenix-provider-contracts and phoenix-core read
+  //   `config/generated/{model-catalog,model-pricing}.json`.
+  // Staging the generated caches flat under `config/` made a packaged install
+  // silently fall back to compiled defaults (audit P0 #4).
+  mkdirSync(join(directory, "config", "generated"), { recursive: true });
   copy(join(root, "config", "models.toml"), join(directory, "config", "models.toml"));
   copy(join(root, "config", "providers.toml"), join(directory, "config", "providers.toml"));
-  copy(join(root, "config", "generated", "model-catalog.json"), join(directory, "config", "model-catalog.json"));
-  copy(join(root, "config", "generated", "model-pricing.json"), join(directory, "config", "model-pricing.json"));
-  copy(join(root, "config", "generated", "catalog-manifest.json"), join(directory, "config", "catalog-manifest.json"));
-  copy(join(root, "config", "operator", "models.example.toml"), join(directory, "config", "operator.toml.example"));
+  copy(join(root, "config", "generated", "model-catalog.json"), join(directory, "config", "generated", "model-catalog.json"));
+  copy(join(root, "config", "generated", "model-pricing.json"), join(directory, "config", "generated", "model-pricing.json"));
+  copy(join(root, "config", "generated", "catalog-manifest.json"), join(directory, "config", "generated", "catalog-manifest.json"));
+  mkdirSync(join(directory, "config", "operator"), { recursive: true });
+  copy(join(root, "config", "operator", "models.example.toml"), join(directory, "config", "operator", "models.example.toml"));
   mkdirSync(join(directory, "config", "catalogs"), { recursive: true });
   copy(join(root, "config", "catalogs", "voice_models.json"), join(directory, "config", "catalogs", "voice_models.json"));
   copy(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), join(directory, "README.md"));

@@ -8,7 +8,8 @@
 //! 2. `.phoenix/` in the current directory and each of its ancestors;
 //! 3. the Phoenix home directory (`PHOENIX_HOME`, APPDATA, XDG_CONFIG_HOME,
 //!    HOME);
-//! 4. the repository's bundled `config/` directory.
+//! 4. the installed `config/` directory beside the executable, then the
+//!    repository's bundled `config/` directory (compile-time fallback).
 //!
 //! The first existing candidate wins per source kind. Discovery is pure with
 //! respect to process globals in [`discover_with`], which makes precedence
@@ -158,13 +159,46 @@ pub fn bundled_config_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config")
 }
 
-/// Discover using the real process environment, cwd, home and bundled dir.
+/// Config directory shipped with an installation: the production package
+/// stages the authorities in `<install>/config` next to the binary while the
+/// launcher sets `PHOENIX_HOME=<install>/state`. Searching the executable and
+/// cwd ancestors mirrors the generated-catalog readers, so a packaged install
+/// reads its own files instead of the build machine's compile-time path.
+///
+/// Only a directory that actually holds an authority file qualifies, so an
+/// unrelated `config/` on the path is never adopted.
+fn installed_config_dir() -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.extend(parent.ancestors().map(Path::to_path_buf));
+        }
+    }
+    config_dir_in_roots(roots)
+}
+
+fn config_dir_in_roots(roots: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    roots
+        .into_iter()
+        .map(|root| root.join("config"))
+        .find(|dir| dir.join(MODELS_FILE).is_file() || dir.join(PROVIDERS_FILE).is_file())
+}
+
+/// Discover using the real process environment, cwd, home and config dir.
 pub fn discover() -> Result<SourceSet, LocatorError> {
+    // The install's own `config/` is the authority a package ships; the
+    // compile-time checkout path stays as the last-resort fallback for source
+    // runs. Both occupy the same lowest tier, so `.phoenix/` and the operator
+    // home still win, preserving the documented precedence.
+    let bundled = installed_config_dir().unwrap_or_else(bundled_config_dir);
     discover_with(
         &|key| env_path(key),
         env::current_dir().ok(),
         phoenix_home_dir(),
-        Some(bundled_config_dir()),
+        Some(bundled),
     )
 }
 
@@ -370,6 +404,39 @@ mod tests {
 
         let found = discover_with(&no_env, None, None, Some(bundled))
             .expect("discover with template operator");
+        assert_eq!(found.operator, template);
+    }
+
+    /// Packaging contract (audit P0 #4): a production package stages
+    /// `config/{models,providers}.toml` and the operator template under
+    /// `config/operator/` beside the binary. The locator must resolve all
+    /// three from that layout, and must ignore a bare `config/` that holds no
+    /// authority.
+    #[test]
+    fn installed_config_dir_resolves_the_packaged_layout() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let install = temp.path().join("install");
+        let config = install.join("config");
+        fs::create_dir_all(config.join("operator")).expect("create config dir");
+        for name in [MODELS_FILE, PROVIDERS_FILE] {
+            fs::write(config.join(name), "schema_version = 1\n").expect("write authority");
+        }
+        let template = config.join(OPERATOR_TEMPLATE);
+        fs::write(&template, "schema_version = 1\n").expect("write operator template");
+
+        let unrelated = temp.path().join("unrelated");
+        fs::create_dir_all(unrelated.join("config")).expect("create unrelated config");
+        let roots = vec![
+            unrelated,
+            install.join("state").join("deeper"),
+            install.clone(),
+        ];
+        assert_eq!(config_dir_in_roots(roots), Some(config.clone()));
+
+        let found =
+            discover_with(&no_env, None, None, Some(config)).expect("discover packaged config");
+        assert_eq!(found.models, install.join("config").join(MODELS_FILE));
+        assert_eq!(found.providers, install.join("config").join(PROVIDERS_FILE));
         assert_eq!(found.operator, template);
     }
 }
