@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { asRecord } from "./api-envelope";
+import { asRecord, first } from "./api-envelope";
 import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
 
 /**
@@ -342,8 +342,11 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
   for (;;) {
     const query = new URLSearchParams({ limit: String(THREAD_PAGE_SIZE), offset: String(offset) });
     const body = await get<unknown>(`/projects/${enc(projectId)}/threads?${query.toString()}`);
-    if (!Array.isArray(body)) throw new Error("The server returned an unreadable project conversation list.");
-    const mapped = body.map((entry, index) => {
+    // The Rust route answers {"data":[...]}; the pre-port gateway answered a
+    // bare array. Accept both, exactly like the canonical projects client.
+    const list = Array.isArray(body) ? body : first<unknown>(body, ["threads", "data"]);
+    if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
+    const mapped = list.map((entry, index) => {
       const record = asRecord(entry);
       if (!record) throw new Error(`The server returned an unreadable conversation at position ${index + 1}.`);
       const threadId = str(record, "thread_id") ?? str(record, "id");

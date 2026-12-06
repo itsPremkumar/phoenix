@@ -99,6 +99,21 @@ test("every read uses a real project route, and the id is encoded", async () => 
   assert.deepEqual(paths, expected.sort());
 });
 
+test("the conversations read accepts the Rust {data:[...]} envelope", async () => {
+  // GET /projects/{id}/threads answers {"data":[...]} on the Rust Gateway;
+  // the pre-port gateway answered a bare array. Both must render.
+  const good = payloads({
+    "/projects/p1/threads?limit=500&offset=0": {
+      data: [{ id: "t1", title: "Kickoff", created_at: "2026-01-01T00:00:00Z" }],
+    },
+  });
+  const { inspector } = loadInspector((path) => good[path]);
+  const inspection = await inspector.inspectProject("p1");
+  assert.equal(inspection.conversations.status, "ok");
+  assert.equal(inspection.conversations.data[0].thread_id, "t1");
+  assert.equal(inspection.conversations.data[0].display_name, "Kickoff");
+});
+
 test("the client is strictly read-only", () => {
   // Every mutation here already has a control surface in the Workforce view,
   // whose project picker defaults to the FIRST project. A copy of a button here
