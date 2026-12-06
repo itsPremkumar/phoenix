@@ -40,6 +40,7 @@ import { elapsedWords, type FleetHealthSummary } from "@/lib/bot-working-status"
 import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
 import { projectViewUrl, companyViewUrl, roomViewUrl, boardAssigneeUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
+import { BotSettingsPanel } from "./settings/BotSettingsPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { BotScreenPanel } from "./BotScreenPanel";
@@ -1040,6 +1041,9 @@ export function BotDetailView({ name }: { name: string }) {
           )}
         </Section>
       </div>
+
+      {/* ---- Per-bot settings (each panel reads its own section) ---- */}
+      <BotSettingsPanel name={name} />
 
       {/* ---- Model configuration (its own read, its own failure state) ---- */}
       <BotModelConfigPanel name={name} botModel={bot?.model ?? null} />

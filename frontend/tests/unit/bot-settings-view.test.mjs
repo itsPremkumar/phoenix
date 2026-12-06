@@ -1,0 +1,357 @@
+// bot-settings-view.test.mjs — the per-bot settings client, parsers and panel wiring.
+//
+// Three layers, in the order the data moves:
+//   1. PARSERS are pure: every section is optional, a malformed payload never
+//      throws, and a field the server did not send stays ABSENT (never a
+//      default this build invented).
+//   2. THE CLIENT is exercised against a stubbed `./http`, so the URL, verb,
+//      encoding and PUT body are asserted exactly as the Gateway contract
+//      states them.
+//   3. THE PANEL is pinned at the source level: the shell groups the sections,
+//      each form reads through useAsyncRead, saves only dirty fields through
+//      the shared editor, and renders "not reported" for absent values.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
+
+const compile = (relative) =>
+  ts.transpileModule(read(relative), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+
+function instantiate(source, { exports = {}, requireMap = {} } = {}) {
+  new Function("exports", "require", source)(exports, (dependency) => {
+    assert.ok(Object.hasOwn(requireMap, dependency), `Unexpected dependency: ${dependency}`);
+    return requireMap[dependency];
+  });
+  return exports;
+}
+
+const envelope = instantiate(compile("../../src/lib/api-envelope.ts"));
+
+/** The real bot-settings module with `./http` replaced by a recording stub. */
+function fixture(respond = () => ({})) {
+  const calls = [];
+  const http = {
+    get: async (path) => {
+      calls.push({ method: "GET", path });
+      return respond(path);
+    },
+    send: async (path, method, payload) => {
+      calls.push({ method, path, payload });
+      return respond(path, payload);
+    },
+    errMsg: (err) => (err instanceof Error ? err.message : "Something went wrong."),
+  };
+  const module = instantiate(compile("../../src/lib/bot-settings.ts"), {
+    requireMap: { "./http": http, "./api-envelope": envelope },
+  });
+  return { calls, module };
+}
+
+// ── Parsers: all nine sections ────────────────────────────────────────────
+
+test("the GET-all parser reads all nine sections and lists the ones reported", () => {
+  const { module } = fixture();
+  const parsed = module.parseBotSettings({
+    sections: {
+      general: {
+        display_name: "Ada",
+        role: "Engineer",
+        department: "AI",
+        reports_to: "lead",
+        heartbeat: "5m",
+        succession_fallback: "backup",
+        avatar: "🤖",
+      },
+      instructions: { soul: "steady", instructions: "# Rules", personality: "calm" },
+      chat: { reasoning_effort: "high", streaming: false, tool_call_display: "collapsed", temperature: 0 },
+      memory: { enabled: true, provider: "letta", context_files: ["a.md", "b.md"] },
+      voice: { enabled: false, tts_provider: "piper", wake_word: "hey phoenix" },
+      tools: { enabled: ["shell"] },
+      plugins: { enabled: ["git"] },
+      providers: { default_provider: "local" },
+      safety: { approval_required: true },
+    },
+  });
+
+  assert.deepEqual(parsed.reportedSections, [
+    "general",
+    "instructions",
+    "chat",
+    "memory",
+    "voice",
+    "tools",
+    "plugins",
+    "providers",
+    "safety",
+  ]);
+  assert.deepEqual(parsed.sections.general, {
+    display_name: "Ada",
+    role: "Engineer",
+    department: "AI",
+    reports_to: "lead",
+    heartbeat: "5m",
+    succession_fallback: "backup",
+    avatar: "🤖",
+  });
+  assert.deepEqual(parsed.sections.instructions, { soul: "steady", instructions: "# Rules", personality: "calm" });
+  // false and 0 are real answers, not absences.
+  assert.deepEqual(parsed.sections.chat, {
+    reasoning_effort: "high",
+    streaming: false,
+    tool_call_display: "collapsed",
+    temperature: 0,
+  });
+  assert.deepEqual(parsed.sections.memory, { enabled: true, provider: "letta", context_files: ["a.md", "b.md"] });
+  assert.deepEqual(parsed.sections.voice, { enabled: false, tts_provider: "piper", wake_word: "hey phoenix" });
+  // Sections with no dedicated form yet keep the server's object verbatim.
+  assert.deepEqual(parsed.sections.tools, { enabled: ["shell"] });
+  assert.deepEqual(parsed.sections.plugins, { enabled: ["git"] });
+  assert.deepEqual(parsed.sections.providers, { default_provider: "local" });
+  assert.deepEqual(parsed.sections.safety, { approval_required: true });
+});
+
+test("a section the server did not send is absent from sections AND reportedSections", () => {
+  const { module } = fixture();
+  const parsed = module.parseBotSettings({ sections: { general: { role: "x" }, voice: {} } });
+  assert.deepEqual(parsed.reportedSections, ["general", "voice"]);
+  assert.deepEqual(parsed.sections.general, { role: "x" });
+  // A reported-but-empty section stays reported: "empty" is not "missing".
+  assert.deepEqual(parsed.sections.voice, {});
+  assert.equal("chat" in parsed.sections, false);
+  assert.equal("memory" in parsed.sections, false);
+});
+
+test("malformed payloads never throw and never invent a section", () => {
+  const { module } = fixture();
+  for (const junk of [
+    null,
+    undefined,
+    42,
+    "sections",
+    [],
+    { sections: null },
+    { sections: [] },
+    { sections: "general" },
+    { sections: { general: "nope", chat: 7, memory: null } },
+  ]) {
+    const parsed = module.parseBotSettings(junk);
+    assert.ok(Array.isArray(parsed.reportedSections));
+    for (const section of parsed.reportedSections) {
+      const value = parsed.sections[section];
+      assert.ok(value && typeof value === "object" && !Array.isArray(value), `${section} must parse to an object`);
+    }
+  }
+
+  const malformed = module.parseBotSettings({ sections: { general: "nope", chat: 7 } });
+  // The keys were present, so they are reported as present-but-unreadable...
+  assert.deepEqual(malformed.reportedSections, ["general", "chat"]);
+  // ...and every field inside stays absent rather than defaulted.
+  assert.deepEqual(malformed.sections.general, {});
+  assert.deepEqual(malformed.sections.chat, {});
+});
+
+test("a field the server did not send stays absent, never defaulted", () => {
+  const { module } = fixture();
+  const general = module.parseGeneralSettings({ display_name: "Ada" });
+  assert.deepEqual(general, { display_name: "Ada" });
+  for (const key of ["role", "department", "reports_to", "heartbeat", "succession_fallback", "avatar"]) {
+    assert.equal(key in general, false, `${key} must stay absent`);
+  }
+
+  const chat = module.parseChatSettings({ streaming: false, temperature: 0 });
+  assert.deepEqual(chat, { streaming: false, temperature: 0 });
+
+  // An empty list is the server's answer and is preserved; it is not absence.
+  assert.deepEqual(module.parseMemorySettings({ context_files: [] }), { context_files: [] });
+  assert.deepEqual(module.parseInstructionsSettings({}), {});
+  assert.deepEqual(module.parseVoiceSettings({}), {});
+});
+
+test("unreadable field types are dropped rather than coerced", () => {
+  const { module } = fixture();
+  assert.deepEqual(module.parseGeneralSettings({ display_name: 42, role: "ok", avatar: ["x"] }), { role: "ok" });
+  assert.deepEqual(module.parseChatSettings({ streaming: "yes", temperature: "0.5", reasoning_effort: 3 }), {});
+  assert.deepEqual(module.parseMemorySettings({ context_files: ["a", 2, null, "b"] }), { context_files: ["a", "b"] });
+  assert.deepEqual(module.parseMemorySettings({ context_files: "a,b" }), {});
+  assert.deepEqual(module.parseVoiceSettings({ enabled: "true" }), {});
+});
+
+// ── Client: URL, verb, encoding, PUT body ──────────────────────────────────
+
+test("the GET-all client hits /api-relative /bots/{name}/settings and encodes the name", async () => {
+  const { calls, module } = fixture(() => ({ sections: { general: { role: "x" }, voice: {} } }));
+  const all = await module.fetchBotSettings("a/b");
+  assert.deepEqual(calls, [{ method: "GET", path: "/bots/a%2Fb/settings" }]);
+  assert.deepEqual(all.reportedSections, ["general", "voice"]);
+});
+
+test("the single-section read maps the envelope and keeps unreported metadata null", async () => {
+  const { calls, module } = fixture(() => ({
+    section: "chat",
+    value: { streaming: true },
+    version: 4,
+    updated_at: "2026-01-01T00:00:00Z",
+  }));
+  const entry = await module.fetchBotSetting("reviewer", "chat");
+  assert.deepEqual(calls, [{ method: "GET", path: "/bots/reviewer/settings/chat" }]);
+  assert.deepEqual(entry, {
+    section: "chat",
+    value: { streaming: true },
+    version: 4,
+    updated_at: "2026-01-01T00:00:00Z",
+  });
+
+  const bare = fixture(() => ({ value: { temperature: 0.2 } }));
+  const sparse = await bare.module.fetchBotSetting("reviewer", "chat");
+  assert.deepEqual(sparse, {
+    section: "chat",
+    value: { temperature: 0.2 },
+    version: null,
+    updated_at: null,
+  });
+});
+
+test("save PUTs only the value, and expected_version only when one was read", async () => {
+  const { calls, module } = fixture(() => ({ section: "memory", value: { enabled: true }, version: 5 }));
+  const saved = await module.saveBotSetting("reviewer", "memory", { enabled: true });
+  assert.deepEqual(calls[0], {
+    method: "PUT",
+    path: "/bots/reviewer/settings/memory",
+    payload: { value: { enabled: true } },
+  });
+  assert.equal(saved.version, 5);
+  assert.equal(saved.section, "memory");
+
+  await module.saveBotSetting("reviewer", "memory", { enabled: false }, 5);
+  assert.deepEqual(calls[1].payload, { value: { enabled: false }, expected_version: 5 });
+
+  // null means "no version was reported" and must be omitted, not sent as null.
+  await module.saveBotSetting("reviewer", "memory", {}, null);
+  assert.deepEqual(calls[2].payload, { value: {} });
+
+  // Section names travel raw; bot names are encoded.
+  await module.saveBotSetting("a b", "voice", { enabled: true });
+  assert.equal(calls[3].path, "/bots/a%20b/settings/voice");
+});
+
+// ── Panel wiring and the honesty pins ─────────────────────────────────────
+
+const shell = read("../../src/components/bots/settings/BotSettingsPanel.tsx");
+const editor = read("../../src/components/bots/settings/section-editor.ts");
+const saveBarSource = read("../../src/components/bots/settings/section-ui.tsx");
+const detail = read("../../src/components/bots/BotDetailView.tsx");
+
+const forms = {
+  general: read("../../src/components/bots/settings/GeneralSettingsForm.tsx"),
+  instructions: read("../../src/components/bots/settings/InstructionsEditor.tsx"),
+  chat: read("../../src/components/bots/settings/ChatSettingsForm.tsx"),
+  memory: read("../../src/components/bots/settings/MemoryContextPanel.tsx"),
+  voice: read("../../src/components/bots/settings/VoiceSettingsPanel.tsx"),
+};
+
+test("the settings shell is mounted on the bot detail page, not orphaned", () => {
+  assert.match(detail, /import\s*\{[^}]*BotSettingsPanel[^}]*\}\s*from\s*"\.\/settings\/BotSettingsPanel"/);
+  assert.match(detail, /<BotSettingsPanel\s+name=\{name\}/);
+});
+
+test("the shell groups the five core sections and only shows registered slots", () => {
+  for (const label of [
+    "Agent",
+    "General",
+    "Instructions",
+    "Behavior",
+    "Chat",
+    "Memory & Context",
+    "Voice",
+    "Tools",
+    "Plugins",
+    "Providers & Keys",
+    "Safety & Approvals",
+  ]) {
+    assert.match(shell, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `missing nav label ${label}`);
+  }
+  // A slot with no registered component is absent from the nav entirely.
+  assert.match(shell, /registered\?\.\[slot\.id\] !== undefined/);
+  // And a plain child is accepted as one more registered block.
+  assert.match(shell, /children/);
+  for (const form of ["GeneralSettingsForm", "InstructionsEditor", "ChatSettingsForm", "MemoryContextPanel", "VoiceSettingsPanel"]) {
+    assert.match(shell, new RegExp(`<${form}\\s+name=\\{name\\}`), `${form} must be rendered by the shell`);
+  }
+});
+
+for (const [section, source] of Object.entries(forms)) {
+  test(`${section} form: useAsyncRead states, dirty-only save, not-reported placeholders`, () => {
+    assert.match(source, /useAsyncRead</);
+    assert.match(source, new RegExp(`fetchBotSetting\\(name, "${section}"\\)`));
+    assert.match(source, /useSectionEditor\(name, "/);
+    assert.match(source, /dirty=\{editor\.dirty\}/);
+    assert.match(source, /onRetry=\{reload\}/);
+    assert.match(source, /not reported/);
+    // Forms never save directly: the editor strips unchanged fields.
+    assert.doesNotMatch(source, /saveBotSetting\(/);
+  });
+}
+
+test("general form edits exactly the profile fields it owns", () => {
+  for (const key of [
+    "display_name",
+    "role",
+    "department",
+    "reports_to",
+    "heartbeat",
+    "succession_fallback",
+    "avatar",
+  ]) {
+    assert.match(forms.general, new RegExp(`"${key}"`), `general form must edit ${key}`);
+  }
+});
+
+test("instructions editor exposes soul, markdown instructions, personality and a preview", () => {
+  for (const key of ["soul", "instructions", "personality"]) {
+    assert.match(forms.instructions, new RegExp(`"${key}"`), `instructions editor must edit ${key}`);
+  }
+  assert.match(forms.instructions, /Preview/);
+  assert.match(forms.instructions, /ReactMarkdown/);
+});
+
+test("chat form exposes effort, streaming, tool-call display and temperature", () => {
+  for (const key of ["reasoning_effort", "streaming", "tool_call_display", "temperature"]) {
+    assert.match(forms.chat, new RegExp(`"${key}"`), `chat form must edit ${key}`);
+  }
+});
+
+test("memory panel adds and removes context files and toggles the section", () => {
+  for (const key of ["enabled", "provider", "context_files"]) {
+    assert.match(forms.memory, new RegExp(`"${key}"`), `memory panel must edit ${key}`);
+  }
+  assert.match(forms.memory, /<Plus/);
+  assert.match(forms.memory, /<Trash2/);
+});
+
+test("voice panel is honest that the runtime is not available", () => {
+  for (const key of ["enabled", "tts_provider", "wake_word"]) {
+    assert.match(forms.voice, new RegExp(`"${key}"`), `voice panel must edit ${key}`);
+  }
+  assert.match(forms.voice, /not yet available/);
+  assert.match(forms.voice, /no speech is captured or played/i);
+});
+
+test("the shared editor sends only changed fields with the version it read", () => {
+  assert.match(editor, /changedSettingFields\(draft, entry\.value\)/);
+  assert.match(editor, /saveBotSetting\([\s\S]*?dirtyFields as SectionValueMap/);
+  assert.match(editor, /entry\.version \?\? undefined/);
+  assert.match(editor, /errMsg\(err\)/);
+});
+
+test("the save bar is disabled while clean or saving and names the failure", () => {
+  assert.match(saveBarSource, /disabled=\{!props\.dirty \|\| props\.saving\}/);
+  assert.match(saveBarSource, /No changes to save\./);
+  assert.match(saveBarSource, /Only the fields you changed are sent\./);
+  assert.match(saveBarSource, /The save was refused/);
+});

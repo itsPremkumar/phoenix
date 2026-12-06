@@ -1,0 +1,210 @@
+/**
+ * Small shared controls for the bot-settings forms.
+ *
+ * The one rule they all encode: an absent server value is shown as
+ * "not reported" (or as a third select option), never as the control's
+ * resting default. A checkbox would silently paint "off" for a field the
+ * Gateway never sent, so booleans use a tri-state select instead.
+ */
+
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { AlertTriangle, Check, RefreshCw } from "lucide-react";
+
+import { Btn, Field, inputCls } from "@/components/ui";
+import type { AsyncRead } from "@/lib/use-async-read";
+
+/** The section card: title, hint, and the loading/error/ok gate. */
+export function SettingsCard<T>(props: {
+  title: string;
+  hint?: string;
+  read: AsyncRead<T>;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-4">
+      <div>
+        <h3 className="text-sm font-semibold">{props.title}</h3>
+        {props.hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{props.hint}</p>}
+      </div>
+
+      {props.read.state === "loading" && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading this section…
+        </p>
+      )}
+
+      {props.read.state === "error" && (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+          <p className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              Could not load this section. The gateway said:{" "}
+              <span className="font-mono">{props.read.reason}</span>
+            </span>
+          </p>
+          <Btn variant="ghost" className="mt-2" onClick={props.onRetry}>
+            <RefreshCw className="size-3" /> Retry
+          </Btn>
+        </div>
+      )}
+
+      {props.read.state === "ok" && props.children}
+    </section>
+  );
+}
+
+export function TextField(props: {
+  label: string;
+  hint?: string;
+  value: string | undefined;
+  placeholder?: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={props.label} hint={props.hint}>
+      <input
+        className={inputCls}
+        value={props.value ?? ""}
+        placeholder={props.value === undefined ? "not reported" : props.placeholder}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+export function TextAreaField(props: {
+  label: string;
+  hint?: string;
+  value: string | undefined;
+  placeholder?: string;
+  rows?: number;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={props.label} hint={props.hint}>
+      <textarea
+        className={`${inputCls} min-h-24 resize-y`}
+        rows={props.rows ?? 5}
+        value={props.value ?? ""}
+        placeholder={props.value === undefined ? "not reported" : props.placeholder}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+/**
+ * A boolean with a third "not reported" state.
+ *
+ * `value === undefined` is not `false`: the Gateway may simply not have sent
+ * the field, and a checkbox cannot say that.
+ */
+export function TriToggle(props: {
+  label: string;
+  hint?: string;
+  value: boolean | undefined;
+  onChange: (value: boolean | undefined) => void;
+}) {
+  return (
+    <Field label={props.label} hint={props.hint}>
+      <select
+        className={inputCls}
+        value={props.value === undefined ? "" : props.value ? "on" : "off"}
+        onChange={(event) =>
+          props.onChange(event.target.value === "" ? undefined : event.target.value === "on")
+        }
+      >
+        <option value="">not reported</option>
+        <option value="on">On</option>
+        <option value="off">Off</option>
+      </select>
+    </Field>
+  );
+}
+
+/**
+ * A decimal input.
+ *
+ * The text is local so an intermediate "0." survives a keystroke; the parent
+ * only ever receives a finite number (or `undefined` when cleared). External
+ * resets (save/reload) sync the text when it no longer parses to the value.
+ */
+export function NumberField(props: {
+  label: string;
+  hint?: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+}) {
+  const [text, setText] = useState(props.value === undefined ? "" : String(props.value));
+
+  useEffect(() => {
+    const parsed = text.trim() === "" ? undefined : Number(text);
+    if (parsed !== props.value) setText(props.value === undefined ? "" : String(props.value));
+    // `text` is deliberately not a dependency: typing is what changes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.value]);
+
+  return (
+    <Field label={props.label} hint={props.hint}>
+      <input
+        className={inputCls}
+        inputMode="decimal"
+        value={text}
+        placeholder={props.value === undefined && text === "" ? "not reported" : undefined}
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          if (next.trim() === "") {
+            props.onChange(undefined);
+            return;
+          }
+          const parsed = Number(next);
+          if (Number.isFinite(parsed)) props.onChange(parsed);
+        }}
+      />
+    </Field>
+  );
+}
+
+/** The save row: gated on a real diff, and never silent about a refusal. */
+export function SaveBar(props: {
+  dirty: boolean;
+  saving: boolean;
+  saved: boolean;
+  error: string | null;
+  onSave: () => void;
+}) {
+  return (
+    <div className="space-y-2 border-t border-border/60 pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Btn
+          onClick={props.onSave}
+          disabled={!props.dirty || props.saving}
+          title={props.dirty ? undefined : "No changes to save."}
+        >
+          {props.saving ? "Saving…" : (
+            <>
+              <Check className="size-3" /> Save
+            </>
+          )}
+        </Btn>
+        <span className="text-[11px] text-muted-foreground">
+          {props.dirty
+            ? "Only the fields you changed are sent."
+            : props.saved
+              ? "Saved."
+              : "In sync with the Gateway."}
+        </span>
+      </div>
+      {props.error && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive" role="alert">
+          The save was refused: <span className="font-mono">{props.error}</span>
+        </p>
+      )}
+    </div>
+  );
+}
