@@ -235,7 +235,7 @@ impl fmt::Debug for CredentialLayer {
             .iter()
             .map(|(provider, entry)| {
                 (
-                    provider,
+                    provider.clone(),
                     entry.reference.as_ref().map(ToString::to_string),
                     entry.pool.as_ref().map(|pool| pool.keys().len()),
                 )
