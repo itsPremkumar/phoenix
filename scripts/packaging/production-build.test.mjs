@@ -80,8 +80,8 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.match(script, /@\('build', '-p', 'phoenix-cli'\)/);
   assert.match(script, /bun --cwd frontend run build/);
   assert.match(script, /PHOENIX_FRONTEND_VERIFY_DIST/);
-  assert.match(script, /scripts\/package-production\.mjs/);
-  assert.match(script, /scripts\/production-build\.test\.mjs/);
+  assert.match(script, /scripts\/packaging\/package-production\.mjs/);
+  assert.match(script, /scripts\/packaging\/production-build\.test\.mjs/);
   assert.match(script, /--verify/);
   assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|pnpm install/);
   const assets = read("frontend/Dockerfile");
@@ -124,7 +124,7 @@ test("the repository-root Docker context keeps secrets out and build inputs in",
     "qa/registration-waivers.json",
     "config/catalogs/themes/phoenix.json",
     "assets/icons/phoenix.ico", "assets/visualiser/chart_template.html", "powershell/runtime/tray.ps1",
-    "scripts/frontend-artifact.mjs", "scripts/production-inventory.mjs",
+    "scripts/packaging/frontend-artifact.mjs", "scripts/inventory/production-inventory.mjs",
     "frontend/package.json", "frontend/bun.lock", "frontend/src/main.tsx", "frontend/vite.config.ts",
     "deploy/Dockerfile.production", "deploy/docker-compose.yml", "phoenix.toml.example",
   ]) assert.ok(!ignored(input), `root .dockerignore must keep build input ${input}`);

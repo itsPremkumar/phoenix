@@ -11,7 +11,7 @@
     2. builds phoenix-cli with the requested profile, one cargo job at a time
        (the only step that takes the shared build lock);
     3. builds the frontend into a fresh, receipted verification artifact;
-    4. stages only runtime material with scripts/package-production.mjs;
+    4. stages only runtime material with scripts/packaging/package-production.mjs;
     5. runs scripts/production-build.test.mjs when it is present;
     6. verifies the package manifest and prints the output tree summary.
 

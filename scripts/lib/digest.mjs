@@ -2,7 +2,7 @@
  * Shared SHA-256 helpers for verification scripts.
  *
  * `fileDigest` deliberately keeps the TOCTOU guard from
- * `scripts/production-inventory.mjs:127-150`: the descriptor's size/mtime and
+ * `scripts/inventory/production-inventory.mjs:127-150`: the descriptor's size/mtime and
  * the path's inode/mtime must both be unchanged after the read, otherwise the
  * fingerprint is rejected instead of silently certifying a moving file.
  */

@@ -1,7 +1,7 @@
 /**
  * CI gate for the model-configuration authority (architecture doc §8, I1-I10).
  *
- *   node scripts/check-model-config.mjs [repo-root]
+ *   node scripts/model-config/check-model-config.mjs [repo-root]
  *
  * Exit 1 when any invariant fails. Import `checkModelConfig(root)` to run it
  * from a test harness; it returns { passed, failed, issues, warnings }.
@@ -570,7 +570,7 @@ export function checkModelConfig(root = SCRIPT_ROOT, { quiet = false, enforcePri
       add(
         "E_PLUGIN_FORMAT",
         PATHS.ledger,
-        "plugin-format ledger is missing; regenerate it with scripts/qa-plugin-format.ps1",
+        "plugin-format ledger is missing; regenerate it with scripts/qa/qa-plugin-format.ps1",
       );
       return;
     }

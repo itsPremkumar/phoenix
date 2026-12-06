@@ -517,7 +517,7 @@ async function main() {
   out.push('1. The operator reviews each patch and applies it manually at a scheduled window.');
   out.push('2. Secret-looking values in any generated output are `<redacted>`; name references (`env:NAME`, `file:PATH`, `NAME`) are preserved because they are not secrets.');
   out.push('3. Authority edits (`config/models.toml`, `config/providers.toml`) belong to the config owner and must pass I1–I10 before regeneration of `config/generated/`.');
-  out.push('4. After application, run `phoenix config models doctor` and regenerate `docs/STATUS.md` with `node scripts/production-inventory.mjs --no-cargo`.');
+  out.push('4. After application, run `phoenix config models doctor` and regenerate `docs/STATUS.md` with `node scripts/inventory/production-inventory.mjs --no-cargo`.');
   out.push('');
 
   // Unified-diff context lines start with a single space; strip trailing

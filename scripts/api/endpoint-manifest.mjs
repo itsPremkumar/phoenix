@@ -2,9 +2,9 @@
  * Deterministic, read-only endpoint manifest generated from axum route
  * registrations.
  *
- *   node scripts/endpoint-manifest.mjs            # print the manifest
- *   node scripts/endpoint-manifest.mjs --write    # rewrite qa/endpoint-manifest.json
- *   node scripts/endpoint-manifest.mjs --check    # exit 1 when the checked-in manifest is stale
+ *   node scripts/api/endpoint-manifest.mjs            # print the manifest
+ *   node scripts/api/endpoint-manifest.mjs --write    # rewrite qa/endpoint-manifest.json
+ *   node scripts/api/endpoint-manifest.mjs --check    # exit 1 when the checked-in manifest is stale
  *
  * Scope: `crates/hosts/**\/src/**\/*.rs`. The scanner is deliberately a static
  * source reader, not a Rust compiler:
@@ -676,13 +676,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       + `${manifest.counts.duplicates.length} duplicate key(s), ${manifest.unresolved.length} unresolved`);
   } else if (args.has("--check")) {
     if (!existsSync(target)) {
-      console.error(`${MANIFEST_PATH} is missing; run node scripts/endpoint-manifest.mjs --write`);
+      console.error(`${MANIFEST_PATH} is missing; run node scripts/api/endpoint-manifest.mjs --write`);
       process.exit(1);
     }
     const actual = JSON.parse(readFileSync(target, "utf8").replace(/^\uFEFF/, ""));
     const differences = manifestDifferences(manifest, actual);
     if (differences.length) {
-      console.error(`${MANIFEST_PATH} is stale (${differences.join(", ")}); run node scripts/endpoint-manifest.mjs --write`);
+      console.error(`${MANIFEST_PATH} is stale (${differences.join(", ")}); run node scripts/api/endpoint-manifest.mjs --write`);
       process.exit(1);
     }
     console.log(`endpoint manifest is current: ${manifest.counts.total} endpoints, `
