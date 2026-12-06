@@ -21,6 +21,8 @@ export interface SwarmRunRow {
   /** Gateway status, verbatim (unknown statuses are shown honestly upstream). */
   status: string;
   paused: boolean;
+  /** True while the swarm is still `planning`: admitted, never started. */
+  notStarted: boolean;
   /** The same measured progress language the Team Ops DAG prints. */
   progressLabel: string;
   /** Requested topology, verbatim; empty string when the row did not report one. */
@@ -42,6 +44,7 @@ export function swarmRunRows(swarms: Swarm[]): SwarmRunRow[] {
       objective: swarm.objective,
       status: swarm.status,
       paused: swarm.status === "paused",
+      notStarted: swarm.status === "planning",
       progressLabel: swarmProgressLabel(swarmProgress(swarm.progress)),
       topology: swarm.mode ?? "",
       requestedConcurrency:

@@ -49,3 +49,36 @@ desktop window; DOM/accessibility snapshots were used instead.
 Seed data is present in the external DB and flows through the real API into
 the UI for the major feature surfaces. Backend is healthy. In-browser 502s are
 proxy-related. Final binary (with all 11 rounds of fixes) is still building.
+
+## Stale seeded swarms (follow-up, 2026-12-06)
+
+The write-endpoint seeder also admitted coordinator swarms (`POST /api/swarms`)
+without the follow-up `POST /api/swarms/{id}/run-async`. Four of them survive in
+`planning` with one pending task each and sit in the chat Tasks board forever:
+objectives `Seeded swarm goal 1`..`4`, one `Coordinator swarm` per goal, ceiling 1.
+
+They are demo residue, not a scheduler failure. Read back from the store:
+goal and swarm are both `planning`, the task is `pending` with no `assigned_bot`,
+and there is no `task_swarm` edge, plan revision or swarm run. `seed/*.surql`
+never creates them - the seed importer only imports those files, and none of
+them mentions a swarm or goal.
+
+Identify them read-only with the SurrealDB CLI:
+
+```sql
+SELECT record_id, name, state, max_concurrency, goal_id, created_at FROM swarm WHERE state = 'planning';
+SELECT record_id, description, state FROM goal WHERE state = 'planning';
+```
+
+Clean up:
+
+- Start them if the work is wanted: Team Ops -> Swarms -> Run, or
+  `POST /api/swarms/{swarm_id}/run-async` (it activates the planning goal).
+  `POST /api/swarms/{swarm_id}/start` now does the same activation.
+- Discard them if they are demo residue: `GET /api/swarms/recovery` lists a
+  planning goal while no live swarm owns it, and
+  `POST /api/swarms/recovery/{goal_id}` with `{"action":"discard"}` cancels a
+  never-started swarm with reason `discarded before start` and cancels the goal.
+  Team Ops -> Swarms -> Cancel is the equivalent single-swarm action, but it
+  leaves the goal planning; the recovery discard cleans up both.
+

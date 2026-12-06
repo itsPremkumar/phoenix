@@ -60,6 +60,17 @@ test("non-terminal swarms carry their honest row", () => {
   assert.ok(rows[0].progressLabel !== "undefined");
 });
 
+test("a planning swarm is disclosed as not started, never counted as running", () => {
+  const [row] = swarmRunRows([swarm({ status: "planning" })]);
+  assert.equal(row.notStarted, true);
+  assert.equal(row.status, "planning");
+  assert.equal(swarmRunRows([swarm()])[0].notStarted, false);
+
+  const component = read("../../src/components/SwarmRunBoard.tsx");
+  assert.ok(component.includes("not started"), "the header names never-started swarms");
+  assert.ok(!component.includes("rows.length} running"), "the header must not call every row running");
+});
+
 test("paused swarms stay visible and say so — they are not running", () => {
   const [row] = swarmRunRows([swarm({ status: "paused" })]);
   assert.equal(row.paused, true);

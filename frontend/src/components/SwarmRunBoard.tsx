@@ -89,6 +89,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
           objective,
           status,
           paused: status === "paused",
+          notStarted: status === "planning",
           progressLabel: swarmProgressLabel(swarmProgress(progress)),
           topology: mode,
           requestedConcurrency:
@@ -245,13 +246,18 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
     swarmId && streaming && streamFallback
       ? `The live event stream for this swarm failed (${streamFallback}) — refreshing every 3 seconds instead.`
       : null;
+  // A planning swarm was admitted but never started: it is non-terminal, so it
+  // stays on the board, but the header must not count it as running.
+  const notStarted = rows.filter((row) => row.notStarted).length;
 
   return (
     <div className="my-2 rounded-lg border border-border/60 bg-muted/20 p-2.5" data-swarm-run-board>
       <div className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
         <Network className="size-3.5" aria-hidden="true" />
         <span>
-          {swarmId ? "Pinned swarm" : `Coordinator swarms · ${rows.length} running`}
+          {swarmId
+            ? "Pinned swarm"
+            : `Coordinator swarms · ${rows.length}${notStarted > 0 ? ` · ${notStarted} not started` : ""}`}
         </span>
         <span className="text-border/70">|</span>
         <button
