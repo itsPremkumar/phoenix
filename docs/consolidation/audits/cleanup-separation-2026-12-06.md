@@ -205,3 +205,102 @@ at least two files. The Rust clusters are **not** redone here - the re-audit
   splits a cluster. Rust clusters were intentionally not re-measured.
 - Test-tail line counts are a heuristic (last `#[cfg(test)] mod` in a file), not a
   measure of test quality.
+
+---
+
+## Feature-boundary fix status (2026-12-06, base 99e70da3)
+
+Appended by the feature-boundary fix lane. No `cargo` command was run. CS-03 and CS-04
+are fixed in the working tree, with the manifests left **uncommitted** for the
+verification queue. CS-01/CS-02 were deliberately not attempted here; the dependency
+chain below is the precise evidence for that follow-up.
+
+### CS-03 - tree-sitter pass-through (fixed in working tree)
+
+- `crates/plugins/memory/phoenix-graph-engine/Cargo.toml`: `default = []` (was
+  `["tree-sitter"]`). The `tree-sitter` feature still forwards to
+  `phoenix-codegraph/tree-sitter`.
+- `crates/plugins/tools/phoenix-tools/Cargo.toml`: new
+  `tree-sitter = ["phoenix-graph-engine/tree-sitter"]` feature, included in the
+  interactive default set.
+- `crates/plugins/tools/phoenix-tools/src/lib.rs:17`: the `code_graph` re-export is
+  now `#[cfg(feature = "tree-sitter")]`.
+- `crates/hosts/phoenix-host-composition/Cargo.toml:21` and
+  `crates/hosts/phoenix-cli/Cargo.toml:45` forward the feature; both defaults include
+  it, so desktop behaviour is unchanged.
+- `phoenix-codegraph` keeps its own `default = ["tree-sitter"]` for standalone builds;
+  the workspace entry (`Cargo.toml:257`) still opts out.
+
+### CS-04 - documents feature boundary (fixed in working tree)
+
+- `phoenix-documents`: `default = ["pdf", "xlsx"]`; `pdf = ["dep:pdf-extract"]`;
+  `xlsx = ["xlsx-read", "xlsx-write"]`; `xlsx-read = ["dep:calamine"]`;
+  `xlsx-write = ["dep:rust_xlsxwriter"]`. `calamine` and `pdf-extract` are now
+  `optional = true`.
+- `parse.rs`: `parse_pdf` is gated on `pdf` and `parse_spreadsheet` on `xlsx-read`,
+  each with a no-feature fallback returning `ParseError::UnsupportedFormat`; the PDF
+  test is gated on `pdf`.
+- `generate.rs`: the xlsx write path and its test are gated on `xlsx-write`.
+- `phoenix-tools`: `documents = ["dep:phoenix-documents"]`,
+  `documents-pdf = ["documents", "phoenix-documents/pdf"]`,
+  `documents-xlsx = ["documents", "phoenix-documents/xlsx"]`, all in the interactive
+  default set; the dependency is `default-features = false` and the two
+  `phoenix_documents` re-exports in `src/lib.rs` are gated on `documents`.
+- `phoenix-host-composition` and `phoenix-cli` forward `documents` in their feature
+  sets and defaults.
+
+### CS-01/CS-02 - `--no-default-features` dependency chain (not fixed here)
+
+Cargo resolver 2 unifies a feature across every normal dependent of a package:
+`--no-default-features` only drops the selected package's own defaults, never the
+defaults that other packages in the same graph request. `phoenix-tools` has no
+`default-features = false` edge anywhere, so its defaults are always on.
+
+| # | Consumer re-enabling `phoenix-tools` defaults | Manifest:line |
+|---|---|---|
+| 1 | `phoenix-tools` own default set (`code-mode`, `computer`, `multimodal`, ...) | `crates/plugins/tools/phoenix-tools/Cargo.toml:15-23` |
+| 2 | Workspace dependency entry (no `default-features = false`) | `Cargo.toml:298` |
+| 3 | `phoenix-api` | `crates/hosts/phoenix-api/Cargo.toml:73` |
+| 4 | `phoenix-api-execution` | `crates/hosts/phoenix-api-execution/Cargo.toml:22` |
+| 5 | `phoenix-api-kernel` | `crates/hosts/phoenix-api-kernel/Cargo.toml:23` |
+| 6 | `phoenix-api-collaboration` | `crates/hosts/phoenix-api-collaboration/Cargo.toml:20` |
+| 7 | `phoenix-api-integrations` | `crates/hosts/phoenix-api-integrations/Cargo.toml:20` |
+| 8 | `phoenix-api-core` | `crates/hosts/phoenix-api-core/Cargo.toml:22` |
+| 9 | `phoenix-api-company-enterprise` | `crates/hosts/phoenix-api-company-enterprise/Cargo.toml:18` |
+| 10 | `phoenix-api-parity-rest` | `crates/hosts/phoenix-api-parity-rest/Cargo.toml:23` |
+| 11 | `phoenix-api-parity-ext` | `crates/hosts/phoenix-api-parity-ext/Cargo.toml:18` |
+| 12 | `phoenix-agent` | `crates/plugins/agents/phoenix-agent/Cargo.toml:24` |
+| 13 | `phoenix-harness` | `crates/plugins/learning/phoenix-harness/Cargo.toml:17` |
+| 14 | `phoenix-evolution` | `crates/plugins/learning/phoenix-evolution/Cargo.toml:19` |
+| 15 | `phoenix-orchestrator` | `crates/plugins/delegation/phoenix-orchestrator/Cargo.toml:34` |
+| 16 | `phoenix-host-composition` (also defaults the same features) | `crates/hosts/phoenix-host-composition/Cargo.toml:68` (defaults at `:12`) |
+| 17 | `phoenix-cli` (also forwards and defaults the same features) | `crates/hosts/phoenix-cli/Cargo.toml:125` (features `:35-45`) |
+
+Chain for `cargo build -p phoenix-cli --no-default-features`: the CLI still depends on
+`phoenix-tools` (row 17), `phoenix-host-composition` (row 16), `phoenix-api` (row 3),
+`phoenix-agent` (row 12), `phoenix-orchestrator` (row 15) and the rest of the API/host
+set, so `phoenix-tools` is built once with the union of all requested features - the
+defaults from rows 1-17. `phoenix-code-mode` is also a workspace member
+(`Cargo.toml:92`), so a `--workspace` build compiles Boa regardless. The fix needs
+`default-features = false` on the workspace entry and on every consumer that does not
+need a subsystem (rows 3-17), plus the PA-10 source gating.
+
+### Verification commands for the uncommitted manifests
+
+```text
+cargo check -p phoenix-documents --no-default-features
+cargo check -p phoenix-documents --no-default-features --features pdf
+cargo check -p phoenix-documents --no-default-features --features xlsx-read
+cargo check -p phoenix-documents --no-default-features --features xlsx-write
+cargo check -p phoenix-documents
+cargo check -p phoenix-graph-engine --no-default-features
+cargo check -p phoenix-graph-engine --features tree-sitter
+cargo check -p phoenix-tools --no-default-features
+cargo check -p phoenix-tools
+cargo check -p phoenix-cli
+cargo tree -p phoenix-cli -e features | rg "tree-sitter|calamine|pdf-extract"
+```
+
+TOML parse check already run for every touched manifest:
+`python -c "import tomllib, pathlib; ..."` returned OK for the root and the five
+crate manifests. Every optional dependency is referenced with `dep:` in its feature.
