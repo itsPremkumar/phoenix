@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { checkModelConfig } from "./check-model-config.mjs";
 import { PATHS, SPEC } from "./generate-model-config.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CHECKER = path.join(ROOT, "scripts/check-model-config.mjs");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const CHECKER = path.join(ROOT, "scripts/model-config/check-model-config.mjs");
 
 /** Codes the JS checker can emit, read from its `add()`/`code:` call sites. */
 function jsEmittedCodes() {

@@ -4,10 +4,10 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("the unified command runs both generators in check mode", () => {
-  const result = spawnSync(process.execPath, ["scripts/model-config.mjs", "check"], {
+  const result = spawnSync(process.execPath, ["scripts/model-config/model-config.mjs", "check"], {
     cwd: ROOT,
     encoding: "utf8",
   });
@@ -17,7 +17,7 @@ test("the unified command runs both generators in check mode", () => {
 });
 
 test("an unknown mode is refused", () => {
-  const result = spawnSync(process.execPath, ["scripts/model-config.mjs", "publish"], {
+  const result = spawnSync(process.execPath, ["scripts/model-config/model-config.mjs", "publish"], {
     cwd: ROOT,
     encoding: "utf8",
   });

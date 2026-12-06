@@ -478,7 +478,7 @@ async function main() {
   });
   out.push(`## Advisory A — pricing case-collision groups (I6, ${caseCollisions.length} group(s), non-blocking)`);
   out.push('');
-  out.push('These model ids differ only by letter case but carry the generated pricing keys shown below. The gate reports them as an advisory (`E_PRICE_KEY_COLLISION`) and stays green until the operator signs off; enforcement can be turned on explicitly with `node scripts/check-model-config.mjs --enforce-price-collision`.');
+  out.push('These model ids differ only by letter case but carry the generated pricing keys shown below. The gate reports them as an advisory (`E_PRICE_KEY_COLLISION`) and stays green until the operator signs off; enforcement can be turned on explicitly with `node scripts/model-config/check-model-config.mjs --enforce-price-collision`.');
   out.push('');
   if (!caseCollisions.length) {
     out.push('No case-collision groups in the current authority.');

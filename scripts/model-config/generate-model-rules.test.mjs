@@ -11,7 +11,7 @@ import {
 } from "./generate-model-rules.mjs";
 import { SPEC, SPEC_PATH, sha256Hex } from "./generate-model-config.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SPEC_HASH = sha256Hex(fs.readFileSync(SPEC_PATH));
 
 test("the JS rules module renders from the spec", () => {
