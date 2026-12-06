@@ -260,6 +260,36 @@ test("the settings shell is mounted on the bot detail page, not orphaned", () =>
   assert.match(detail, /<BotSettingsPanel\s+name=\{name\}/);
 });
 
+test("the detail page registers every settings slot and mounts the logs section", () => {
+  // One registration object carries all four capability slots.
+  assert.match(detail, /const settingsSlots = \{/);
+  assert.match(detail, /registered=\{settingsSlots\}/);
+  for (const slot of ["tools", "plugins", "providers", "safety"]) {
+    assert.match(detail, new RegExp(`\\b${slot}:\\s*\\(?\\s*<`), `slot ${slot} must be registered`);
+  }
+  // The panels are mounted with the bot name, not an empty placeholder.
+  assert.match(detail, /<ProvidersKeysPanel name=\{name\} \/>/);
+  assert.match(detail, /<SafetyApprovalsPanel name=\{name\} \/>/);
+  // Logs is not a shell slot: it renders as its own section below the shell.
+  assert.match(detail, /import\s*\{[^}]*BotLogsPanel[^}]*\}\s*from\s*"\.\/settings\/BotLogsPanel"/);
+  assert.match(detail, /<BotSettingsPanel[\s\S]*?\/>[\s\S]*?<BotLogsPanel\s+name=\{name\} \/>/);
+});
+
+test("the settings catalogues come from the loaded profile, never an invented catalogue", () => {
+  // Every catalogue is derived from what the Gateway reported for this bot.
+  assert.match(detail, /const availableToolsets\s*=\s*bot\?\.toolsets\s*\?\?\s*\[\]/);
+  assert.match(detail, /const availableSkills\s*=\s*bot\?\.skills\s*\?\?\s*\[\]/);
+  // No plugin catalogue is read by this view, so the list stays honestly empty.
+  assert.match(detail, /const availablePlugins: string\[\]\s*=\s*\[\]/);
+
+  // And the panels receive those derived values, never a literal catalogue.
+  assert.match(
+    detail,
+    /<ToolsSkillsPanel[\s\S]*?availableToolsets=\{availableToolsets\}[\s\S]*?availableSkills=\{availableSkills\}/,
+  );
+  assert.match(detail, /<PluginsPanel name=\{name\} availablePlugins=\{availablePlugins\} \/>/);
+});
+
 test("the shell groups the five core sections and only shows registered slots", () => {
   for (const label of [
     "Agent",

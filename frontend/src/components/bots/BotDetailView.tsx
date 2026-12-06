@@ -41,6 +41,11 @@ import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
 import { projectViewUrl, companyViewUrl, roomViewUrl, boardAssigneeUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
 import { BotSettingsPanel } from "./settings/BotSettingsPanel";
+import { BotLogsPanel } from "./settings/BotLogsPanel";
+import { PluginsPanel } from "./settings/PluginsPanel";
+import { ProvidersKeysPanel } from "./settings/ProvidersKeysPanel";
+import { SafetyApprovalsPanel } from "./settings/SafetyApprovalsPanel";
+import { ToolsSkillsPanel } from "./settings/ToolsSkillsPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { BotScreenPanel } from "./BotScreenPanel";
@@ -223,6 +228,28 @@ export function BotDetailView({ name }: { name: string }) {
   const profile = bundle?.profile;
   const bot: BotProfile | null = profile?.state === "ok" ? profile.value : null;
   const key = name.trim().toLowerCase();
+
+  // Catalogues offered to the per-bot settings panels. Every name is a Gateway
+  // read this page already holds — the bot's own profile lists. This view loads
+  // no installation-wide plugin catalogue, so plugins are passed empty and the
+  // panel renders its honest "nothing offered" state rather than an invented
+  // one. A failed profile read yields no catalogue at all, never a guessed one.
+  const availableToolsets = bot?.toolsets ?? [];
+  const availableSkills = bot?.skills ?? [];
+  const availablePlugins: string[] = [];
+
+  const settingsSlots = {
+    tools: (
+      <ToolsSkillsPanel
+        name={name}
+        availableToolsets={availableToolsets}
+        availableSkills={availableSkills}
+      />
+    ),
+    plugins: <PluginsPanel name={name} availablePlugins={availablePlugins} />,
+    providers: <ProvidersKeysPanel name={name} />,
+    safety: <SafetyApprovalsPanel name={name} />,
+  };
 
   return (
     <div className="mx-auto w-full max-w-5xl px-6 py-8 space-y-6">
@@ -1043,7 +1070,10 @@ export function BotDetailView({ name }: { name: string }) {
       </div>
 
       {/* ---- Per-bot settings (each panel reads its own section) ---- */}
-      <BotSettingsPanel name={name} />
+      <BotSettingsPanel name={name} registered={settingsSlots} />
+
+      {/* Logs is not a shell slot: it is its own section, under its own heading. */}
+      <BotLogsPanel name={name} />
 
       {/* ---- Model configuration (its own read, its own failure state) ---- */}
       <BotModelConfigPanel name={name} botModel={bot?.model ?? null} />
