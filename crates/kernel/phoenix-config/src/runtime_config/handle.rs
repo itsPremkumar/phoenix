@@ -128,11 +128,22 @@ impl RuntimeConfigHandle {
 ///
 /// `last_seen` starts at the version that was live when [`RuntimeConfigHandle::subscribe`]
 /// ran, so a change that happened before subscribing is not replayed.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct VersionReceiver {
     coordinator: Arc<ConfigCoordinator>,
     last_seen: u64,
     poll_interval: Duration,
+}
+
+impl std::fmt::Debug for VersionReceiver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VersionReceiver")
+            .field("coordinator", &"<config coordinator>")
+            .field("last_seen", &self.last_seen)
+            .field("poll_interval", &self.poll_interval)
+            .finish()
+    }
 }
 
 impl VersionReceiver {
