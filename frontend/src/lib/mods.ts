@@ -303,9 +303,19 @@ export function mapModDescription(raw: unknown): ModDescription {
   };
 }
 
+/**
+ * The router's envelope for the mods reads: `{data: ...}` from
+ * `phoenix-api-execution/src/execution/mods.rs`. A flat body (older builds)
+ * passes through unchanged; `{}` stays `{}` so absent stays null.
+ */
+function unwrapData(raw: unknown): unknown {
+  const r = rec(raw);
+  return r.data !== undefined && r.data !== null ? r.data : raw;
+}
+
 /** Map the `GET /mods` envelope. Pure; exported for tests. */
 export function mapFleet(raw: unknown): ModFleet {
-  const f = rec(raw);
+  const f = rec(unwrapData(raw));
   return {
     total: optNum(f.total),
     chain: Array.isArray(f.chain) ? f.chain.map(mapChainRow) : null,
@@ -383,10 +393,12 @@ export function mapAuditStats(raw: unknown): AuditStats | null {
 
 /** Map the `GET /mods/audit` envelope. Pure; exported for tests. */
 export function mapAuditPage(raw: unknown): AuditPage {
-  const p = rec(raw);
+  const unwrapped = unwrapData(raw);
+  const p = rec(unwrapped);
+  const rows = Array.isArray(p.entries) ? p.entries : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
   return {
     total: optNum(p.total),
-    entries: Array.isArray(p.entries) ? p.entries.map(mapAuditEntry) : null,
+    entries: rows ? rows.map(mapAuditEntry) : null,
     stats: mapAuditStats(p.stats),
   };
 }
@@ -414,10 +426,12 @@ export function mapHold(raw: unknown): HoldRecord {
 
 /** Map the `GET /mods/holds` envelope. Pure; exported for tests. */
 export function mapHoldList(raw: unknown): HoldList {
-  const l = rec(raw);
+  const unwrapped = unwrapData(raw);
+  const l = rec(unwrapped);
+  const rows = Array.isArray(l.holds) ? l.holds : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
   return {
     total: optNum(l.total),
-    holds: Array.isArray(l.holds) ? l.holds.map(mapHold) : null,
+    holds: rows ? rows.map(mapHold) : null,
     store_file: optStr(l.store_file),
   };
 }
