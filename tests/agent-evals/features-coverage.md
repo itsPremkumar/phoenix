@@ -1,6 +1,6 @@
 # HTTP surface feature coverage
 
-This map groups every distinct route family in `config/qa/endpoint-manifest.json` (839 endpoints, 132 families) into 25 feature areas. Each area has exactly one deterministic replay case under `tests/agent-evals/cases/features/`.
+This map groups every distinct route family in `qa/endpoint-manifest.json` (839 endpoints, 132 families) into 25 feature areas. Each area has exactly one deterministic replay case under `tests/agent-evals/cases/features/`.
 
 Coverage is at **route-family granularity**: every manifest route family is assigned to exactly one case via that case's `route_families` field, and `harness/features.test.mjs` derives the expected families from the manifest and fails if any family or area is unmapped.
 

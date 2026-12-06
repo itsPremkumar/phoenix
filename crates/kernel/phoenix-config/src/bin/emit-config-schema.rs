@@ -1,4 +1,4 @@
-//! Emit `config/qa/config-schema.json` from the Rust-owned schema.
+//! Emit `qa/config-schema.json` from the Rust-owned schema.
 //!
 //! Usage: `cargo run -p phoenix-config --bin emit-config-schema -- [target]`
 //! CI consumes the checked-in artifact; `phoenix-config`'s unit test proves it
@@ -15,7 +15,7 @@ fn main() {
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../..")
-                .join("config/qa/config-schema.json")
+                .join("qa/config-schema.json")
         });
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).expect("create schema output directory");

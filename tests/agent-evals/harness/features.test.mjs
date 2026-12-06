@@ -18,7 +18,7 @@ const EVAL_ROOT = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(EVAL_ROOT, "../..");
 const CASES_DIR = path.join(EVAL_ROOT, "cases");
 const FEATURES_DIR = path.join(CASES_DIR, "features");
-const MANIFEST_PATH = path.join(REPO_ROOT, "config/qa/endpoint-manifest.json");
+const MANIFEST_PATH = path.join(REPO_ROOT, "qa/endpoint-manifest.json");
 
 /** Same family key the coverage map uses: first two non-empty path segments. */
 function familyOf(routePath) {
@@ -103,7 +103,7 @@ function derivedFeatureCase(family, endpoints, index) {
       preconditions: [
         "The observed outcome is supplied as a JSON object via --input (pure-logic replay; no model, tool, network, or database calls).",
         "Input shape: { response: { status, row_count, shape_ok }, guard: { error_500_count, phantom_rows, unscoped_rows, empty_success } }.",
-        `The ${family} group contains ${count} method+path bindings in config/qa/endpoint-manifest.json; the derived case pins that count rather than a literal.`,
+        `The ${family} group contains ${count} method+path bindings in qa/endpoint-manifest.json; the derived case pins that count rather than a literal.`,
         "Any store-dependent observation would come from an isolated namespace on the external SurrealDB service; no embedded database is used here.",
       ],
       tools,

@@ -7,8 +7,8 @@
 # UNCOVERED, equivalence is red, live references remain, smoke failed, or a
 # plugin-format/route removal has no migration note and alias route.
 #
-# Operator evidence:  config/qa/delete-gate/<candidate>.evidence.json
-# Generated packet:   config/qa/delete-gate/<candidate>.json
+# Operator evidence:  qa/delete-gate/<candidate>.evidence.json
+# Generated packet:   qa/delete-gate/<candidate>.json
 #
 # Non-destructive with respect to source: only the two report JSON files above
 # are written. An existing *.evidence.json is never modified.
@@ -43,8 +43,8 @@ if (-not $Root) {
     $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
-$gateDir = Join-Path $Root 'config/qa/delete-gate'
-$summaryPath = Join-Path $Root 'config/qa/delete-gate-check-all.json'
+$gateDir = Join-Path $Root 'qa/delete-gate'
+$summaryPath = Join-Path $Root 'qa/delete-gate-check-all.json'
 
 if (-not (Test-Path -LiteralPath $gateDir)) {
     New-Item -ItemType Directory -Path $gateDir -Force | Out-Null

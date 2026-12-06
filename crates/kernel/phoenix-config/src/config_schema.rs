@@ -1,7 +1,7 @@
 //! Rust-owned schema for every checked-in JSON/TOML config file.
 //!
 //! `phoenix-config` already owns config loading; it also owns the description
-//! of what a valid config file looks like. `config/qa/config-schema.json` is
+//! of what a valid config file looks like. `qa/config-schema.json` is
 //! emitted from [`schema`] (see `src/bin/emit-config-schema.rs`) and is consumed
 //! by `scripts/config-schema-check.mjs`, so CI no longer carries a private copy
 //! of the validation rules. Changing a config file's required keys changes one
@@ -223,7 +223,7 @@ pub fn schema() -> Value {
     })
 }
 
-/// Serialized form written to `config/qa/config-schema.json`.
+/// Serialized form written to `qa/config-schema.json`.
 pub fn schema_json() -> String {
     let pretty = serde_json::to_string_pretty(&schema()).expect("schema is serializable");
     format!("{pretty}\n")
@@ -239,7 +239,7 @@ mod tests {
     fn checked_in_schema_path() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("config/qa/config-schema.json")
+            .join("qa/config-schema.json")
     }
 
     /// Set `PHOENIX_EMIT_CONFIG_SCHEMA=1` to regenerate the checked-in artifact:
@@ -250,12 +250,12 @@ mod tests {
         if env::var_os("PHOENIX_EMIT_CONFIG_SCHEMA").is_some() {
             fs::write(&path, schema_json()).expect("write generated config schema");
         }
-        let text = fs::read_to_string(&path).expect("read config/qa/config-schema.json");
+        let text = fs::read_to_string(&path).expect("read qa/config-schema.json");
         let checked_in: Value = serde_json::from_str(&text).expect("parse config schema");
         assert_eq!(
             checked_in,
             schema(),
-            "config/qa/config-schema.json drifted from the Rust-owned schema"
+            "qa/config-schema.json drifted from the Rust-owned schema"
         );
     }
 

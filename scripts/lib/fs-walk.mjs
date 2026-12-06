@@ -41,7 +41,7 @@ export const PROFILES = Object.freeze({
   /**
    * QA PowerShell gates: crates/**\/*.rs excluding tests?/examples/benches
    * components. `callSites` switches to their frontend/config consumer corpus,
-   * which excludes the generated config/qa/*.json reports by construction.
+   * which excludes the generated qa/*.json reports by construction.
    */
   "qa-rust-scan": Object.freeze({
     excludedDirs: Object.freeze(["tests", "test", "examples", "benches"]),
@@ -53,7 +53,7 @@ export const PROFILES = Object.freeze({
     callSites: Object.freeze({
       roots: Object.freeze(["frontend/src", "config"]),
       extensions: Object.freeze([".ts", ".tsx", ".json", ".toml", ".yaml", ".yml"]),
-      excludedGlobs: Object.freeze(["config/qa/*.json"]),
+      excludedGlobs: Object.freeze(["qa/*.json"]),
     }),
   }),
 });

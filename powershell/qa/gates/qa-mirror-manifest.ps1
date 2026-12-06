@@ -7,7 +7,7 @@
 # a non-loss risk: deleting it would lose the only copy of those tests.
 #
 # The SAME report carries a STRICT classification for every mirror in its
-# `decisions` array (config/qa/mirror-manifest.json):
+# `decisions` array (qa/mirror-manifest.json):
 #   M1 duplicate                 all its test function names exist in a wired target -> delete
 #   M2 unique / source exists    port into a wired [[test]] target (exact path emitted)
 #   M3 unique / stale source     port or retire with a coverage pointer
@@ -34,7 +34,7 @@ if (-not $Root) {
 $Root = (Resolve-Path -LiteralPath $Root).Path
 # One output file only: manifest, triage decisions and staged_plan are all
 # sections of the same report. There is no separate triage file.
-if (-not $Out) { $Out = Join-Path $Root 'config/qa/mirror-manifest.json' }
+if (-not $Out) { $Out = Join-Path $Root 'qa/mirror-manifest.json' }
 
 function Get-RelativePath([string]$full) {
     if ($full.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {

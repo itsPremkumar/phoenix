@@ -9,7 +9,7 @@
 #   register_service / register_tool / register_required_route ->
 #   runtime seam or explicit API/tool/service call site
 #
-# It emits config/qa/plugin-reachability.json and exits non-zero when any
+# It emits qa/plugin-reachability.json and exits non-zero when any
 # plugin definition has zero reachable consumers. `#[cfg(test)]` modules,
 # tests/, examples/ and benches/ are excluded so a test-only consumer cannot
 # make a dead production plugin look alive.
@@ -85,7 +85,7 @@ foreach ($file in $rustFiles) {
 # Frontend and config call sites are real consumers of plugin HTTP surfaces.
 # The checker's own output is NOT a call site: it contains every plugin id and
 # would make the reachability test self-fulfilling (see header).
-$reportDir = Join-Path $Root 'config/qa'
+$reportDir = Join-Path $Root 'qa'
 $reportPath = Join-Path $reportDir 'plugin-reachability.json'
 $reportFull = [System.IO.Path]::GetFullPath($reportPath)
 $callSiteSources = @()
@@ -93,13 +93,13 @@ foreach ($pattern in @('*.ts', '*.tsx', '*.json', '*.toml', '*.yaml', '*.yml')) 
     foreach ($dir in @((Join-Path $Root 'frontend/src'), (Join-Path $Root 'config'))) {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $pattern) {
-            # All generated QA ledgers/reports under config/qa list plugin ids
+            # All generated QA ledgers/reports under qa list plugin ids
             # by construction (reachability, plugin-format, mirror triage,
             # delete-gate, status). None is a real code/UI call site; counting
             # any of them makes the gate self-fulfilling.
             $relCandidate = Get-RelativePath $file.FullName
             if ([System.IO.Path]::GetFullPath($file.FullName) -eq $reportFull) { continue }
-            if ($relCandidate -like 'config/qa/*.json') { continue }
+            if ($relCandidate -like 'qa/*.json') { continue }
             $callSiteSources += [pscustomobject]@{
                 Rel  = Get-RelativePath $file.FullName
                 Full = $file.FullName

@@ -247,7 +247,7 @@
                                                 }
                                             ],
                        "waiver_registry":  {
-                                               "path":  "config/qa/registration-waivers.json",
+                                               "path":  "qa/registration-waivers.json",
                                                "present":  true,
                                                "parse_error":  null,
                                                "required_fields":  [

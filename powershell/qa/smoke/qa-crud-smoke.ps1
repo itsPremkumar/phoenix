@@ -8,8 +8,8 @@
 #>
 param(
   [string] $Base = '',
-  [string] $Manifest = 'config/qa/endpoint-manifest.json',
-  [string] $Out = 'config/qa/crud-smoke.json',
+  [string] $Manifest = 'qa/endpoint-manifest.json',
+  [string] $Out = 'qa/crud-smoke.json',
   [int] $TimeoutSec = 5
 )
 $ErrorActionPreference = 'Continue'

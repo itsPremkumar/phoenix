@@ -80,4 +80,4 @@ powershell -ExecutionPolicy Bypass -File scripts/qa-delete-gate.ps1 --check-all
 ```
 
 `--check-all` scans `*.evidence.json` only (generated `*.json` packets are not
-re-checked) and writes `config/qa/delete-gate-check-all.json`.
+re-checked) and writes `qa/delete-gate-check-all.json`.

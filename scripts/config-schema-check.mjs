@@ -1,5 +1,5 @@
 /**
- * Validate checked-in config files against config/qa/config-schema.json.
+ * Validate checked-in config files against qa/config-schema.json.
  *
  * The schema is emitted by phoenix-config
  * (crates/kernel/phoenix-config/src/config_schema.rs); this script is only a
@@ -162,7 +162,7 @@ export function validateConfigSchema(root = SCRIPT_ROOT, schemaOverride) {
   };
   const skip = (file, detail) => console.log(`  [SKIP] ${display(file)} - ${detail}`);
 
-  const schemaPath = path.join(root, "config/qa/config-schema.json");
+  const schemaPath = path.join(root, "qa/config-schema.json");
   let schema = schemaOverride;
   if (!schema) {
     try {

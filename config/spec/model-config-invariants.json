@@ -8,7 +8,7 @@
     "generated_catalog": "config/generated/model-catalog.json",
     "generated_pricing": "config/generated/model-pricing.json",
     "manifest": "config/generated/catalog-manifest.json",
-    "plugin_ledger": "config/qa/plugin-format-ledger.json",
+    "plugin_ledger": "qa/plugin-format-ledger.json",
     "env_example": ".env.example",
     "secrets_example": "config/secrets.example.env"
   },

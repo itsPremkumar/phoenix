@@ -9,10 +9,10 @@
 # "forget" them.
 #
 # Also checks status doc consistency: docs/STATUS.md must be the generated
-# document (banner) and, when config/qa/status.json exists, must carry its
+# document (banner) and, when qa/status.json exists, must carry its
 # generated_utc. The ledger file itself is never scanned as a source artifact.
 #
-# Non-destructive: it only writes config/qa/plugin-format-ledger.json.
+# Non-destructive: it only writes qa/plugin-format-ledger.json.
 # No source file is changed.
 param(
     [string]$Root,
@@ -30,11 +30,11 @@ if (-not $Root) {
     $Root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
-if (-not $Baseline) { $Baseline = Join-Path $Root 'config/qa/plugin-format-ledger.json' }
+if (-not $Baseline) { $Baseline = Join-Path $Root 'qa/plugin-format-ledger.json' }
 if (-not $Out) { $Out = $Baseline }
 if (-not $Migrations) { $Migrations = Join-Path $Root 'docs/PLUGIN_MIGRATIONS.md' }
 if (-not $StatusDoc) { $StatusDoc = Join-Path $Root 'docs/STATUS.md' }
-if (-not $StatusJson) { $StatusJson = Join-Path $Root 'config/qa/status.json' }
+if (-not $StatusJson) { $StatusJson = Join-Path $Root 'qa/status.json' }
 
 $constPattern    = '(?m)(?:pub\s+)?const\s+(\w+)\s*:\s*&(?:\s*''static\s*)?str\s*=\s*"([^"]+)"'
 $implPattern     = '(?m)^impl[^\r\n]*\bPhoenixPlugin\s+for\s+(\w+)[^\r\n]*\{'

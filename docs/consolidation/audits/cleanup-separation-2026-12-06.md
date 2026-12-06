@@ -210,10 +210,10 @@ at least two files. The Rust clusters are **not** redone here - the re-audit
 
 ## Feature-boundary fix status (2026-12-06, base 99e70da3)
 
-Appended by the feature-boundary fix lane. No `cargo` command was run. CS-03 and CS-04
-are fixed in the working tree, with the manifests left **uncommitted** for the
-verification queue. CS-01/CS-02 were deliberately not attempted here; the dependency
-chain below is the precise evidence for that follow-up.
+Appended by the feature-boundary fix lane. No `cargo` command was run. CS-03, CS-04 and
+CS-01/CS-02 are fixed in the working tree, with the manifests left **uncommitted** for
+the verification queue. The dependency chain below is the pre-fix evidence for
+CS-01/CS-02.
 
 ### CS-03 - tree-sitter pass-through (fixed in working tree)
 
@@ -285,6 +285,57 @@ defaults from rows 1-17. `phoenix-code-mode` is also a workspace member
 `default-features = false` on the workspace entry and on every consumer that does not
 need a subsystem (rows 3-17), plus the PA-10 source gating.
 
+### CS-01/CS-02 fix - leaf defaults removed (working tree)
+
+- `crates/plugins/tools/phoenix-tools/Cargo.toml`: `default = []` (was the seven
+  interactive features). Every subsystem is still a named feature; nothing was deleted.
+- `Cargo.toml`: the workspace entry is now
+  `phoenix-tools = { path = "crates/plugins/tools/phoenix-tools", default-features = false }`,
+  so all 15 consumers inherit defaults off. `phoenix-orchestrator` consumes it only as a
+  dev-dependency.
+- `crates/hosts/phoenix-cli/Cargo.toml`: `phoenix-host-composition = { workspace = true,
+  default-features = false }`. The CLI's own `default` still forwards all five features
+  to host-composition and phoenix-tools, so the interactive/desktop build is unchanged.
+- Opt-ins for source that is not cfg-gated:
+  - `phoenix-api`: `features = ["multimodal"]` (`routes/integrations/multimodal_voice.rs`
+    uses `phoenix_tools::{wake_word, audio}`);
+  - `phoenix-api-parity-rest`: `features = ["multimodal"]` (`office.rs` uses `vision`,
+    `ocr`, `audio`);
+  - `phoenix-api-execution`: `features = ["computer"]` (`execution/operator.rs`).
+- `phoenix-host-composition` keeps its own default set because it owns the desktop
+  composition. The CLI edge opts out, so `-p phoenix-cli --no-default-features` does not
+  inherit it.
+
+Feature matrix ("default" = the package's own default feature set; "always" = enabled
+by a normal dependency edge regardless of defaults):
+
+| `phoenix-tools` feature | tools default | host-composition default | CLI default | always-on consumer |
+|---|---|---|---|---|
+| `code-mode` | no | yes | yes | - |
+| `computer` | no | yes | yes | `phoenix-api-execution` |
+| `multimodal` | no | yes | yes | `phoenix-api`, `phoenix-api-parity-rest` |
+| `documents` | no | yes | yes | - |
+| `documents-pdf` | no | yes | yes | - |
+| `documents-xlsx` | no | yes | yes | - |
+| `tree-sitter` | no | yes | yes | - |
+
+Effective set for `cargo check -p phoenix-cli --no-default-features`: `computer`
+(execution) and `multimodal` (api, parity-rest) are compiled; `code-mode`, `documents`
+and `tree-sitter` are not. `phoenix-code-mode` is reachable only through
+`phoenix-tools/code-mode`, and `boa_engine` is a dependency only of
+`phoenix-code-mode`, so the expected tree probe is empty:
+
+```text
+cargo tree -p phoenix-cli --no-default-features -e features | rg boa   # expected: no output
+```
+
+Static checks already run for this fix: `python` `tomllib` parsed the root manifest and
+the five touched crate manifests (OK); every optional dependency of `phoenix-tools`
+(`phoenix-code-mode`, `phoenix-computer`, `phoenix-documents`, `phoenix-multimodal`) is
+named with `dep:` in a feature, as is the CLI's optional `console-subscriber`; and a
+manifest scan shows every `phoenix-tools` edge resolves to `default-features = false`
+(the only explicit feature requests are the three opt-ins above).
+
 ### Verification commands for the uncommitted manifests
 
 ```text
@@ -304,3 +355,11 @@ cargo tree -p phoenix-cli -e features | rg "tree-sitter|calamine|pdf-extract"
 TOML parse check already run for every touched manifest:
 `python -c "import tomllib, pathlib; ..."` returned OK for the root and the five
 crate manifests. Every optional dependency is referenced with `dep:` in its feature.
+
+### Verification commands for CS-01/CS-02 (queued; cargo not run in this lane)
+
+```text
+cargo check -p phoenix-cli --no-default-features
+cargo check -p phoenix-cli
+cargo tree -p phoenix-cli --no-default-features -e features | rg boa
+```

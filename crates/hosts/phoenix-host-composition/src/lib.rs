@@ -1741,8 +1741,8 @@ mod tests {
     use phoenix_security::execpolicy::{Decision, NetworkRuleProtocol};
 
     fn waiver_registry() -> serde_json::Value {
-        serde_json::from_str(include_str!("../../../../config/qa/registration-waivers.json"))
-            .expect("config/qa/registration-waivers.json must parse")
+        serde_json::from_str(include_str!("../../../../qa/registration-waivers.json"))
+            .expect("qa/registration-waivers.json must parse")
     }
 
     #[test]
