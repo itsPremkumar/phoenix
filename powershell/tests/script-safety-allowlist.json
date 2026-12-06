@@ -1,0 +1,431 @@
+{
+  "description": "Accepted failure-hiding patterns for powershell/tests/Phoenix.ScriptSafety.Tests.ps1. Each entry is an exact rule+file+line-text match with the reason the pattern is safe. Add an entry only after deciding the hit cannot hide a real failure.",
+  "entries": [
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/build-fast.ps1",
+      "text": "$wrapper = Get-Command sccache -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/build-fast.ps1",
+      "text": "Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/build-production.ps1",
+      "text": "if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/deploy-production.ps1",
+      "text": "$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue",
+      "reason": "Read-only scheduled-task probe; the task may legitimately not exist."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/deploy-production.ps1",
+      "text": "if (-not (Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue)) { break }",
+      "reason": "Read-only listening-port probe; an absent port is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/deploy-production.ps1",
+      "text": "Get-Content (Join-Path $installRoot 'logs') -ErrorAction SilentlyContinue | Select-Object -Last 5",
+      "reason": "Diagnostic log tail on an already-failing path."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-Cranelift.ps1",
+      "text": "$rustup = Get-Command rustup -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-Nextest.ps1",
+      "text": "$nextest = Get-Command cargo-nextest -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-RustOptimization.ps1",
+      "text": "if ((Test-Path -LiteralPath $tomlHelper) -and -not (Get-Command Get-TomlString -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-RustOptimization.ps1",
+      "text": "if (Get-Command -Name $Name -ErrorAction SilentlyContinue) { return $true }",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-RustOptimization.ps1",
+      "text": "if (Get-Command Get-TomlString -ErrorAction SilentlyContinue) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/build/Enable-Sccache.ps1",
+      "text": "$sccache = Get-Command sccache -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/dev/dev-web.ps1",
+      "text": "$ProgressPreference = \"SilentlyContinue\"",
+      "reason": "Progress UI suppression only; it does not affect error handling."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/dev/dev-web.ps1",
+      "text": "if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/dev/dev-web.ps1",
+      "text": "$connection = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1",
+      "reason": "Read-only listening-port probe; an absent port is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/dev-backend.ps1",
+      "text": "Stop-Process -Id $script:serveProc.Id -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/dev-backend.ps1",
+      "text": "if ($Mode -ne \"serve\" -and (Get-Command cargo-watch -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/dev-backend.ps1",
+      "text": "foreach ($h in $handlers) { Unregister-Event -SubscriptionId $h.Id -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/install.ps1",
+      "text": "Remove-Item $SetupExe -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/install-surrealdb.ps1",
+      "text": "$ProgressPreference = 'SilentlyContinue'",
+      "reason": "Progress UI suppression only; it does not affect error handling."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/install-surrealdb.ps1",
+      "text": "Remove-Item -LiteralPath $installerTempPath -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/install-surrealdb.ps1",
+      "text": "$surrealCommand = Get-Command surreal.exe -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/package-windows.ps1",
+      "text": "if (Get-Command sccache -ErrorAction SilentlyContinue) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/package-windows.ps1",
+      "text": "Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/setup.ps1",
+      "text": "-not (Get-Command cargo -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/setup.ps1",
+      "text": "if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/entrypoints/setup.ps1",
+      "text": "$onPath = Get-Command phoenix.exe -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/check-endpoint-drift.ps1",
+      "text": "$isLarge = ((Get-Item -LiteralPath $file -ErrorAction SilentlyContinue).Length -gt 2MB)",
+      "reason": "File-size probe used only to decide whether to cache inline-test line numbers."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/verify-hardcodes.ps1",
+      "text": "$exe = Get-Command phoenix -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/auth_smoke.ps1",
+      "text": "Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/smoke-service.ps1",
+      "text": "$server = Get-Process -Name phoenix -ErrorAction SilentlyContinue |",
+      "reason": "Read-only process probe; an absent process is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/smoke-service.ps1",
+      "text": "if (Get-Process -Id $supervisor.Id -ErrorAction SilentlyContinue) {",
+      "reason": "Read-only process probe; an absent process is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/smoke-service.ps1",
+      "text": "Remove-Item -Recurse -Force $workspace -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "Remove-Item $callbackDir -Recurse -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { return }",
+      "reason": "Read-only listening-port probe; an absent port is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "return (Get-ChildItem $callbackDir -File -ErrorAction SilentlyContinue | Measure-Object).Count",
+      "reason": "Read-only callback-file count; an absent directory means zero and fails the delivery assertion."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "$existing = Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue",
+      "reason": "Read-only listening-port probe; an absent port is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "Stop-Job $listenerJob -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "Remove-Job $listenerJob -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
+      "text": "if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/backup-db.ps1",
+      "text": "$found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |",
+      "reason": "Optional SurrealDB CLI discovery with a validated fallback to surreal on PATH."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/backup-db.ps1",
+      "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "if (Get-Command Get-DevUiUrl -ErrorAction SilentlyContinue) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "$readyUrl = if (Get-Command Get-PhoenixReadyUrl -ErrorAction SilentlyContinue) {",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "Set-Content -LiteralPath (Join-Path $StateDir 'tray.stop') -Value (Get-Date -Format o) -ErrorAction SilentlyContinue",
+      "reason": "Best-effort stop marker; the tray still exits if the marker cannot be written."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "if ((Get-Content -LiteralPath $pidPath -ErrorAction SilentlyContinue) -eq $PID.ToString()) {",
+      "reason": "Read-only pid-file check during tray teardown."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/runtime/tray.ps1",
+      "text": "Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Build.ps1",
+      "text": "Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Process.ps1",
+      "text": "$conns = Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue",
+      "reason": "Read-only listening-port probe; an absent port is a valid answer."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Process.ps1",
+      "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Surreal.ps1",
+      "text": "$command = Get-Command $name -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Surreal.ps1",
+      "text": "if ($Password) { $env:SURREAL_PASS = $Password } else { Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Surreal.ps1",
+      "text": "if ($Username) { $env:SURREAL_USER = $Username } else { Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/shared/Phoenix.Surreal.ps1",
+      "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.Build.Tests.ps1",
+      "text": "Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.DotEnv.Tests.ps1",
+      "text": "foreach ($name in $testNames) { Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.DotEnv.Tests.ps1",
+      "text": "Remove-Item \"Env:$firstName\" -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.DotEnv.Tests.ps1",
+      "text": "Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.Process.Tests.ps1",
+      "text": "Assert-True ([bool](Get-Command Start-DetachedViaWmi -ErrorAction SilentlyContinue)) 'Start-DetachedViaWmi exists'",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.Process.Tests.ps1",
+      "text": "Assert-True ([bool](Get-Command Wait-PhoenixHealth -ErrorAction SilentlyContinue)) 'Wait-PhoenixHealth exists'",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.Process.Tests.ps1",
+      "text": "Assert-True ([bool](Get-Command Stop-BackendOnPort -ErrorAction SilentlyContinue)) 'Stop-BackendOnPort exists'",
+      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.RustOptimization.Tests.ps1",
+      "text": "Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.RustOptimization.Tests.ps1",
+      "text": "else { Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue }",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Phoenix.Toml.Tests.ps1",
+      "text": "Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/TestStore.ps1",
+      "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/TestStore.ps1",
+      "text": "Stop-Process -Id $processId -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/TestStore.ps1",
+      "text": "Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue",
+      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/TestStore.ps1",
+      "text": "Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/TestStore.ps1",
+      "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "scripts/integrity/pre-commit.ps1",
+      "text": "$cargoBusy = @(Get-CimInstance Win32_Process -Filter \"Name='cargo.exe'\" -ErrorAction SilentlyContinue).Count -gt 0",
+      "reason": "Best-effort cargo-busy probe; a failed probe means the optional fmt/clippy step is not skipped."
+    }
+  ]
+}
