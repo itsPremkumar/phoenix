@@ -27,6 +27,75 @@ Do not embed a database engine in this project.
 If a task appears to require an embedded database, stop and report the
 conflict instead of adding the dependency.
 
+## Strict architecture and implementation rules
+
+These rules apply to new work and to code being changed. Preserve current
+behavior and architecture unless the task explicitly requires a migration.
+
+1. **No unexplained hardcoding.** Put environment-specific values, credentials,
+   ports, timeouts, model/provider choices, and deployment settings in the
+   existing typed configuration system. Keep stable domain constants as named
+   constants in one owning module; document non-obvious values. Never duplicate
+   a setting across source, scripts, and manifests when one canonical source can
+   feed those consumers.
+2. **Search before implementing.** Find existing APIs, services, adapters,
+   utilities, configuration fields, and tests before adding a new one. Extend
+   the established owner when it already provides the required behavior.
+3. **One source of truth.** Keep each behavior, schema definition, policy, and
+   runtime setting authoritative in one place. Remove duplicate logic when
+   touching it, but do not combine unrelated components in a broad refactor.
+4. **Respect workspace boundaries.** Place code in the crate and layer that
+   owns its responsibility. Follow existing dependency direction and public
+   APIs; do not reach into another crate's private implementation or introduce
+   dependency cycles.
+5. **Plugin-only backend feature architecture.** Every backend application
+   capability—agent behavior, model/provider integration, tools, memory
+   features, workflows, and external integrations—must be implemented and
+   exposed through Phoenix's existing plugin host and plugin SDK contracts.
+   Keep feature behavior in plugin crates; the host may compose, configure,
+   authorize, discover, activate, supervise, and route plugins, but must not
+   contain feature-specific business logic or hard-coded provider branches.
+   Keep only generic platform infrastructure and stable shared contracts in the
+   host. If a required capability has no suitable plugin contract, extend the
+   canonical plugin SDK/host first, then implement the capability as a plugin.
+   Never create a parallel plugin registry or bypass plugin lifecycle,
+   permissions, configuration, or observability. When changing legacy backend
+   feature code, do not expand host-level feature logic; migrate it through the
+   existing plugin boundary within the task's scope. Do not force low-level
+   shared infrastructure into artificial plugins.
+6. **Build reusable components at real boundaries.** Share code when multiple
+   callers need the same behavior or an existing module owns it. Prefer small,
+   cohesive APIs with explicit inputs and outputs. Do not introduce generic
+   frameworks, wrappers, or extension points solely for hypothetical reuse.
+7. **Isolate external integrations.** Keep vendor SDKs, network protocols,
+   operating-system calls, and provider-specific formats behind the existing
+   adapter boundary where one exists. Keep domain behavior independent of
+   provider details and make replacement possible without duplicating business
+   logic.
+8. **Use SurrealDB skills for SurrealDB work.** Read `.agents/skills/phoenix-surrealdb/SKILL.md`
+   and the relevant official SurrealDB skill before changing queries, schemas,
+   migrations, or database operations. Phoenix's external-server-only rule,
+   pinned versions, and migration runner remain authoritative; do not introduce
+   embedded storage, another migration authority, or a JS/Python SDK for the
+   Rust persistence path.
+9. **Strict compiler integrity.** Fix compiler, formatter, and Clippy findings
+   at their cause. Never hide diagnostics, exclude production paths from
+   verification, weaken gates, or use unsafe constructs to bypass ordinary
+   compiler errors. Follow the detailed Rust rules and exact gates below.
+10. **Preserve behavior and verify boundaries.** Trace callers, side effects,
+    persisted data, and failure handling before changing shared behavior. Add
+    or update tests for the contract being changed, including relevant error
+    paths. Never weaken existing assertions or replace a required real
+    integration with a mock.
+11. **Avoid speculative and dead code.** Do not add unused configuration,
+    fallback paths, dependencies, compatibility layers, or abstractions for
+    hypothetical future needs. Remove code proven obsolete in the area being
+    changed; keep unrelated cleanup separate and reviewable.
+12. **Make failures diagnosable and safe.** Preserve typed errors and add
+    actionable context at boundaries. Use existing structured logging and
+    telemetry; do not swallow errors or log credentials, tokens, prompts, or
+    sensitive database contents.
+
 ## Evidence and verification
 
 - Do not claim success from source reading alone: run the relevant gate
