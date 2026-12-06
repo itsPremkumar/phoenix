@@ -179,6 +179,7 @@ members = [
 "crates/platform/storage/phoenix-storage-company-repos",
 "crates/platform/storage/phoenix-storage-evolution-repos",
 "crates/platform/storage/phoenix-storage-governance-repos",
+    "crates/platform/speech/phoenix-speech",
 ]
 
 [workspace.package]
