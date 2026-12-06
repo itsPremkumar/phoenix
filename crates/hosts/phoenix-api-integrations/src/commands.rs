@@ -880,15 +880,6 @@ mod autonomous_trigger_tests {
     }
 }
 
-#[allow(dead_code)]
-fn unusable() -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({"error": "the command catalog is unusable"})),
-    )
-        .into_response()
-}
-
 const PHASES: [&str; 6] = [
     "draft",
     "active",

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -10,10 +8,9 @@ use serde_json::json;
 
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::{
-    assessment::AssessmentIteration, overnight::RunBudget, overnight::RunControlState,
-    plan_evolution::PlanChangeSet, provider_diagnostics::FailureClass,
-    run_recovery::RecoveryStatus, scope::ScopeViolation, worktree::ChangedFileInput,
-    worktree::WorktreeStatus,
+    overnight::RunBudget, overnight::RunControlState, plan_evolution::PlanChangeSet,
+    provider_diagnostics::FailureClass, run_recovery::RecoveryStatus, scope::ScopeViolation,
+    worktree::ChangedFileInput,
 };
 
 use phoenix_api_kernel::AppState;
@@ -891,12 +888,4 @@ async fn list_progress(
         Ok(rows) => Json(json!(rows)).into_response(),
         Err(error) => api_err(error),
     }
-}
-
-#[allow(dead_code)]
-fn _assert_imports(
-    _: Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>,
-    _: AssessmentIteration,
-    _: WorktreeStatus,
-) {
 }

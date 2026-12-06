@@ -1,8 +1,6 @@
 //! Compatibility helpers used by the extracted execution family.
 //! They used to be private helpers of other route families in phoenix-api.
 
-#![allow(dead_code)]
-
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;

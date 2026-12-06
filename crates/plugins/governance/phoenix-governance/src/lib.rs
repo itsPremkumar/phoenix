@@ -1,5 +1,3 @@
-#![allow(unused_imports, dead_code)]
-
 pub mod audit;
 pub mod contracts;
 pub mod effects;
