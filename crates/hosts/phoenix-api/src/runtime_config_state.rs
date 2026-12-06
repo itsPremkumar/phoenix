@@ -144,7 +144,10 @@ impl RuntimeConfigState {
 
     /// Boot config for the view, or an empty stand-in when none is attached.
     fn boot_config(&self) -> &Config {
-        self.handle.legacy_config().unwrap_or_else(empty_boot)
+        match self.handle.legacy_config() {
+            Some(config) => config,
+            None => empty_boot(),
+        }
     }
 }
 
