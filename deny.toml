@@ -1,16 +1,32 @@
 # cargo-deny configuration for the Phoenix workspace.
 # Run with: cargo deny check
+# Config-only validation (reads Cargo.lock/metadata, never compiles):
+#   cargo-deny --manifest-path Cargo.toml --locked check
+
+[graph]
+# Audit the whole feature surface, not just default features.
+all-features = true
 
 [advisories]
+version = 2
 # Known vulnerability advisories. The ignore list is intentionally empty.
 ignore = []
+# A yanked crate must be upgraded, never silently tolerated.
+yanked = "deny"
 
 [bans]
 multiple-versions = "warn"
+# A `*` version requirement is never acceptable in a manifest.
+# NOTE: currently fails because workspace path dependencies omit `version`.
+wildcards = "deny"
+highlight = "all"
 
 [licenses]
+version = 2
 include-dev = true
-private = { ignore = true }
+# Require near-certain SPDX detection when a crate has no machine-readable
+# license field; anything less is reviewed manually instead of guessed.
+confidence-threshold = 0.9
 allow = [
     "MIT",
     "Apache-2.0",
@@ -18,17 +34,114 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
-    "Unicode-DFS-2016",
     "Unicode-3.0",
+    # Required by `(MIT OR Apache-2.0) AND Unicode-DFS-2016` style expressions
+    # (finl_unicode, wezterm-bidi): AND expressions need every term allowed.
+    "Unicode-DFS-2016",
     "Zlib",
     "MPL-2.0",
     "CC0-1.0",
     "Unlicense",
+    "OpenSSL",
+    "BSL-1.0",
 ]
-confidence-threshold = 0.93
+
+# The SurrealDB 4.x crates ship under the Business Source License 1.1
+# (a `LICENSE` file in each crate, no SPDX field in Cargo.toml). The workspace
+# pins SurrealDB 4.x as its durable store, so the license is a deliberate
+# product dependency. `clarify` supplies the expression cargo-deny cannot
+# infer; the per-crate exceptions below scope the allow to SurrealDB only.
+[[licenses.clarify]]
+crate = "surrealdb"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-cnf"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-collections"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-common"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-engine-api"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-iam"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-parse-common"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-rpc"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-types"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+[[licenses.clarify]]
+crate = "surrealdb-types-derive"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.exceptions]]
+crate = "surrealdb"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-cnf"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-collections"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-common"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-engine-api"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-iam"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-parse-common"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-rpc"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-types"
+allow = ["BUSL-1.1"]
+[[licenses.exceptions]]
+crate = "surrealdb-types-derive"
+allow = ["BUSL-1.1"]
+
+# CA trust-store data crates; CDLA-Permissive-2.0 covers the certificate data.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
+[licenses.private]
+# Workspace crates are not published; their license metadata is not audited here.
+ignore = true
 
 [sources]
 unknown-registry = "deny"
-unknown-git = "warn"
+unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/helix-editor/nucleo.git"]
+# Every git dependency must be pinned here. nucleo is the fuzzy matcher;
+# docx-rs parses Word documents for the downloader/import path.
+allow-git = [
+    "https://github.com/helix-editor/nucleo.git",
+    "https://github.com/bokuweb/docx-rs.git",
+]

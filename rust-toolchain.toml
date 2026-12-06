@@ -18,4 +18,5 @@
 # `toolchain_pins_agree` test keeps these two files in lockstep. The root
 # Cargo.toml `rust-version` is an MSRV *floor*, not this pin.
 channel = "1.99.1-x86_64-pc-windows-msvc"
+components = ["rustfmt", "clippy", "rust-src"]
 profile = "minimal"
