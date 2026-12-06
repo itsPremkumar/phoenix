@@ -24,6 +24,7 @@ pub use phoenix_workforce::{self as workforce_plugin, WorkforcePlugin};
 mod approval_tests;
 pub use phoenix_api_kernel::background_jobs;
 mod frontend;
+pub use phoenix_api_company_workforce::bot_settings;
 pub use phoenix_api_company_workforce::workforce;
 pub use phoenix_api_kernel::http_security;
 pub use phoenix_api_kernel::workflow_executor;
@@ -561,6 +562,7 @@ pub fn router_with_extras(
 
         .merge(memory_routes)
         .merge(workforce::router())
+        .merge(bot_settings::router())
         .layer(auth_middleware.clone());
     tracing::info!(
         elapsed_ms = api_routes_started_at.elapsed().as_millis() as u64,
@@ -8822,6 +8824,227 @@ mod tests {
         assert_eq!(usage["totals"]["cost_unknown"], true);
         assert!(usage["data"][0]["cost_micros"].is_null());
         assert_eq!(usage["data"][0]["cost_unknown"], true);
+    }
+
+    #[tokio::test]
+    async fn bot_settings_routes_round_trip_versions_redact_and_404() {
+        use phoenix_storage_surrealdb::config::DatabaseSettings;
+
+        let mut settings = DatabaseSettings::default();
+        settings.namespace = "phoenix_test".into();
+        settings.database = format!("api_bot_settings_{}", uuid::Uuid::new_v4().simple());
+        if settings.endpoint.is_none() && settings.path.is_none() {
+            settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
+            if settings.endpoint.is_none() {
+                let endpoints = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../config/endpoints.json");
+                if let Ok(content) = std::fs::read_to_string(endpoints) {
+                    let value: Value =
+                        serde_json::from_str(&content).expect("endpoints config is valid JSON");
+                    let host = value["host"].as_str().expect("endpoint host is configured");
+                    let port = value["surreal"]
+                        .as_u64()
+                        .expect("SurrealDB port is configured");
+                    settings.endpoint = Some(format!("ws://{host}:{port}"));
+                }
+            }
+        }
+        settings
+            .apply_env_overrides()
+            .expect("resolve external database settings");
+        settings
+            .resolve_credentials()
+            .expect("resolve database credentials");
+        let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&settings)
+            .expect("configured external SurrealDB");
+        assert!(
+            matches!(
+                surreal.endpoint,
+                phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
+            ),
+            "bot settings API tests require the configured external SurrealDB service"
+        );
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
+            &surreal,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("open isolated external database");
+        let store =
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let bot = store
+            .create_bot(
+                "settings-worker",
+                None,
+                "general",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .expect("create bot");
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        // GET-all starts empty: the server never invents defaults.
+        let empty = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/bots/{}/settings", bot.name))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(empty.status(), StatusCode::OK);
+        assert_eq!(wf_json(empty).await, json!({"sections": {}}));
+
+        // Unknown section and unknown bot are 404, not empty objects.
+        let missing = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/bots/{}/settings/chat", bot.name))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let unknown_bot = app
+            .clone()
+            .oneshot(
+                Request::get("/api/bots/nope/settings")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unknown_bot.status(), StatusCode::NOT_FOUND);
+
+        // First write is version 1.
+        let created = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/general", bot.name),
+                json!({"value": {"display_name": "Ops", "heartbeat": "30s"}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let created = wf_json(created).await;
+        assert_eq!(created["section"], "general");
+        assert_eq!(created["version"], 1);
+        assert_eq!(created["value"]["display_name"], "Ops");
+        assert!(created["updated_at"].is_string());
+
+        // A stale optimistic token is a 409.
+        let stale = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/general", bot.name),
+                json!({"value": {"display_name": "Stale"}, "expected_version": 0}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+
+        // The matching token wins and bumps the version.
+        let updated = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/general", bot.name),
+                json!({"value": {"display_name": "Ops 2"}, "expected_version": 1}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(updated.status(), StatusCode::OK);
+        assert_eq!(wf_json(updated).await["version"], 2);
+
+        // Invalid shape and unknown section are 400.
+        let bad_shape = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/chat", bot.name),
+                json!({"value": {"streaming": "yes"}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bad_shape.status(), StatusCode::BAD_REQUEST);
+        let bad_section = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/nope", bot.name),
+                json!({"value": {}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bad_section.status(), StatusCode::BAD_REQUEST);
+        let bad_version = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/general", bot.name),
+                json!({"value": {}, "expected_version": -1}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bad_version.status(), StatusCode::BAD_REQUEST);
+
+        // Provider secrets are redacted before storage and on read.
+        let providers = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{}/settings/providers", bot.name),
+                json!({"value": {
+                    "routing": [{"provider": "openai", "api_key": "sk-live-secret"}],
+                    "fallbacks": ["anthropic"]
+                }}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(providers.status(), StatusCode::OK);
+        let providers = wf_json(providers).await;
+        assert!(!providers.to_string().contains("sk-live-secret"));
+        assert_eq!(providers["value"]["routing"][0]["api_key"], "[REDACTED]");
+        assert_eq!(providers["value"]["routing"][0]["provider"], "openai");
+
+        // GET-all reports exactly the stored sections.
+        let all = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/bots/{}/settings", bot.name))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(all.status(), StatusCode::OK);
+        let all = wf_json(all).await;
+        assert_eq!(all["sections"].as_object().unwrap().len(), 2);
+        assert_eq!(all["sections"]["general"]["display_name"], "Ops 2");
+        assert!(all["sections"]["chat"].is_null());
+
+        drop(app);
+        repositories
+            .engine
+            .remove_database(&settings.database)
+            .await
+            .expect("remove isolated test database");
     }
 
     fn wf_request(method: &str, uri: impl AsRef<str>, body: Value) -> Request<Body> {
