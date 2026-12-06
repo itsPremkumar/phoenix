@@ -80,6 +80,14 @@
       "source": "full-stack-skills/rust-skills",
       "sourceType": "github"
     },
+    "rust-skills": {
+      "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
+      "computedHash": "b6f486972d704a07a85678ccf8f4a47b2a5a21d69e93eccc9caeb027dc8edadb",
+      "installMode": "copy",
+      "skillPath": "SKILL.md",
+      "source": "leonardomso/rust-skills",
+      "sourceType": "github"
+    },
     "rust-stable": {
       "commit": "b8a6af74af28ee86b8cbbbc3075cde0b31a5155e",
       "computedHash": "adc47500ef5a486d81fa1c7c430523d15c15971b339e5e000a23a0f93657711c",

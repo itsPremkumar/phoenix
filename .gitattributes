@@ -9,3 +9,6 @@
 
 # Preserve Markdown hard-breaks in the vendored upstream SurrealQL reference.
 /.agents/skills/surrealql/references/values.md whitespace=-trailing-space
+
+# Preserve upstream Rust rule examples and Markdown code-block formatting.
+/.agents/skills/rust-skills/** whitespace=-trailing-space

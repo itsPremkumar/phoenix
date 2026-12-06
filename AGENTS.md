@@ -176,6 +176,12 @@ alongside Phoenix's pinned toolchain (`rust-toolchain.toml`) and the stricter
 rules in this file. In particular, the Rust skills never authorize lint
 suppression, unsafe shortcuts, skipped tests, or changing Phoenix's gates.
 
+The supplemental [`leonardomso/rust-skills`](https://github.com/leonardomso/rust-skills)
+index is installed at `.agents/skills/rust-skills/SKILL.md`. Read only the rules
+relevant to the task. That index currently describes Rust 1.100, while Phoenix
+pins Rust 1.99.1; check API stabilization and MSRV against Phoenix before using
+version-sensitive advice. Its recommendations never override this file.
+
 - Rust language and APIs: `.agents/skills/rust-stable/SKILL.md`, `.agents/skills/rust-api-design/SKILL.md`
 - Workspace and module architecture: `.agents/skills/rust-workspace/SKILL.md`, `.agents/skills/rust-module-layout/SKILL.md`
 - Cargo, dependencies, and compatibility: `.agents/skills/rust-cargo-build/SKILL.md`, `.agents/skills/rust-semver/SKILL.md`
@@ -204,8 +210,8 @@ dependency and performance work.
 - SurrealDB CLI and database documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
 - SurrealDB Agent Memory documentation: `.agents/skills/surrealdb-agent-memory-docs/SKILL.md`
 
-The upstream SurrealDB skills are vendored copies from the official repository;
-`skills-lock.json` records their upstream commit and content hashes. Review
+The third-party Rust and SurrealDB skills are vendored copies;
+`skills-lock.json` records their source commits and content hashes. Review
 upstream changes before updating them. Use `npx skills list` to check the local
 installation and `npx skills update -p` to update project-scoped upstream
 skills; review the complete diff and security assessment before keeping an
