@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { terminateOwnedTree } from "./verify-production.mjs";
-import { ROOT, inspectRepository } from "./production-inventory.mjs";
+import { ROOT, inspectRepository } from "./inventory/production-inventory.mjs";
 import { requireFreshVerificationDirectory, verificationFrontendArtifact } from "./frontend-artifact.mjs";
 export { verificationFrontendArtifact } from "./frontend-artifact.mjs";
 import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";

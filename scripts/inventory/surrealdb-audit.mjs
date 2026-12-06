@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const REFERENCE = "f44afabc62b1689d52dc373f4a92b31df0c25a2c^";
 
 export function maskRust(text) {

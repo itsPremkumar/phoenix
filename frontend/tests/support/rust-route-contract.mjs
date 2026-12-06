@@ -1,8 +1,8 @@
 // Test-only source pins. Registration/composition is not proof of live auth, storage, or E2E behavior.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { maskRust, rustFunctions } from "../../../scripts/surrealdb-audit.mjs";
-import { sourceDeclarations } from "../../../scripts/production-inventory.mjs";
+import { maskRust, rustFunctions } from "../../../scripts/inventory/surrealdb-audit.mjs";
+import { sourceDeclarations } from "../../../scripts/inventory/production-inventory.mjs";
 
 const HOSTS_SOURCE = new URL("../../../crates/hosts/", import.meta.url);
 const API_SOURCE = new URL("phoenix-api/src/", HOSTS_SOURCE);

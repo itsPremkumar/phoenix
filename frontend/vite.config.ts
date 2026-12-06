@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/frontend-artifact.mjs";
-import { inspectRepository } from "../scripts/production-inventory.mjs";
+import { inspectRepository } from "../scripts/inventory/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
 import { documentBranding } from "./scripts/document-branding.mjs";
 

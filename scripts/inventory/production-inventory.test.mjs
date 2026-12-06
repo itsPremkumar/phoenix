@@ -145,19 +145,19 @@ function statusFixture(t) {
     writeFileSync(file, text);
     return file;
   };
-  put("config/qa/plugin-reachability.json", BOM + JSON.stringify({
+  put("qa/plugin-reachability.json", BOM + JSON.stringify({
     summary: { plugin_definitions: 85, registered_plugins: 18, reachable_plugins: 13, unreachable_plugins: 12,
       library_only_plugins: 57, family_template_plugins: 3, unresolved_registrations: 12 },
     governance: { unresolved_sites: Array.from({ length: 12 }, () => ({})) },
     unresolved_registration_sites: Array.from({ length: 12 }, () => "site"),
   }));
-  put("config/qa/plugin-format-ledger.json", BOM + JSON.stringify({ summary: { plugin_definitions: 85,
+  put("qa/plugin-format-ledger.json", BOM + JSON.stringify({ summary: { plugin_definitions: 85,
     snapshot_items: 160, baseline_items: 160, removed_items: 0, failures: 2 } }));
-  put("config/qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 573, owned_mirrors: 52,
+  put("qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 573, owned_mirrors: 52,
     at_risk_mirrors: 10, triage_counts: { M1: 480, M2: 0, M3: 11, M4: 68, M5: 14 } } }));
-  put("config/qa/delete-gate-check-all.json", BOM + JSON.stringify({ candidates: 7, failed_candidates: 3, results: [1, 2, 3, 4, 5, 6, 7] }));
-  put("config/qa/endpoint-manifest.json", JSON.stringify({ total: 839, endpoints: Array.from({ length: 839 }, () => ({})) }));
-  put("config/qa/baseline-get.json", JSON.stringify({ total: 322, results: Array.from({ length: 322 }, () => ({})) }));
+  put("qa/delete-gate-check-all.json", BOM + JSON.stringify({ candidates: 7, failed_candidates: 3, results: [1, 2, 3, 4, 5, 6, 7] }));
+  put("qa/endpoint-manifest.json", JSON.stringify({ total: 839, endpoints: Array.from({ length: 839 }, () => ({})) }));
+  put("qa/baseline-get.json", JSON.stringify({ total: 322, results: Array.from({ length: 322 }, () => ({})) }));
   return { root, put };
 }
 
@@ -189,7 +189,7 @@ test("UTF-8 BOM reports parse without parse_error and yield real counts and fres
 test("report edits invalidate only the changed report hash; no stale hash is cached", (t) => {
   const { root, put } = statusFixture(t);
   const before = buildStatusReport(null, root, "2026-01-01T00:00:00.000Z");
-  put("config/qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 574, owned_mirrors: 52,
+  put("qa/mirror-manifest.json", BOM + JSON.stringify({ summary: { mirror_files: 574, owned_mirrors: 52,
     at_risk_mirrors: 11, triage_counts: { M1: 480, M3: 11, M4: 68, M5: 14 } } }));
   const after = buildStatusReport(null, root, "2026-01-02T00:00:00.000Z");
   assert.equal(after.generated_utc, "2026-01-02T00:00:00.000Z");
@@ -203,7 +203,7 @@ test("generated STATUS.md is byte-equal to renderStatusMarkdown(status.json)", (
   const { root } = statusFixture(t);
   const status = buildStatusReport(null, root, "2026-01-01T00:00:00.000Z");
   writeStatusArtifacts(status, root);
-  const onDisk = JSON.parse(readFileSync(join(root, "config/qa/status.json"), "utf8"));
+  const onDisk = JSON.parse(readFileSync(join(root, "qa/status.json"), "utf8"));
   assert.deepEqual(onDisk, status);
   assert.equal(readFileSync(join(root, "docs/STATUS.md"), "utf8"), `${renderStatusMarkdown(onDisk)}\n`);
 });

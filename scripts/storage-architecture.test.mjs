@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { maskRust } from "./surrealdb-audit.mjs";
+import { maskRust } from "./inventory/surrealdb-audit.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 function sources(directory) {

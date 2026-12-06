@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { finished } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
-import { inspectRepository, renderMarkdown, ROOT } from "./production-inventory.mjs";
+import { inspectRepository, renderMarkdown, ROOT } from "./inventory/production-inventory.mjs";
 
 export const SCOPES = ["inventory", "core", "recovery", "frontend-unit", "workspace"];
 const TOOL_TESTS = ["production-inventory.test.mjs", "verification-runner.test.mjs", "storage-architecture.test.mjs", "surrealdb-audit.test.mjs"];
