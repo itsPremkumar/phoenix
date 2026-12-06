@@ -663,3 +663,67 @@ when only counts change. Measure both; adopt only on a win.
 - `docs/consolidation/audits/config-read-inventory.md`
 - rustls 0.23.46, reqwest 0.12.28/0.13.5, rcgen 0.14.10, iroh 1.4.1 manifests
   as resolved in `Cargo.lock` on 2026-12-06.
+
+---
+
+## Measurement protocol (applied 2026-12-06)
+
+> **Status:** the W1/W3/W4 manifests and source guards are applied but
+> **uncommitted**; they wait for the shared Cargo queue. The W2-adjacent
+> scripts (`Enable-Cranelift.ps1`, `Enable-Nextest.ps1`) are committed with
+> this section. `Cargo.lock` is owned by the queue and was not edited by hand.
+> Nothing below is a verified win until the queue runs it.
+
+### Exact commands
+
+```powershell
+# 1. W1: provider removal. Both must print nothing for a full win.
+cargo tree -i aws-lc-sys
+cargo tree -i aws-lc-rs
+
+# 2. Duplicate majors still in the graph (reqwest / image / lopdf / ...).
+cargo tree -d
+
+# 3. Build timing: cold, then warm, one job, same toolchain and flags.
+$env:CARGO_TARGET_DIR = 'C:/phx-measure'
+cargo build -p phoenix-cli --timings -j 1   # cold
+cargo build -p phoenix-cli --timings -j 1   # warm no-op / incremental
+
+# 4. Tests through nextest (powershell/build/Enable-Nextest.ps1 prints this).
+cargo nextest run --workspace --no-fail-fast
+```
+
+`-j 1` keeps runs comparable: never mix job counts between the before and
+after runs. `--timings` writes `target/cargo-timings/`; read the total and the
+per-crate bars, not the wall clock alone.
+
+### Keep-only-if-it-moves-the-number rule
+
+Keep a workstream only when it moves at least one of: cold build, warm no-op,
+one-line incremental, or link time (BUILD_SPEED_MASTER_PLAN.md §6), measured
+with the same toolchain and flags. Otherwise revert it and record a null result
+in `BUILD_OPT_RESULTS.md`.
+
+### Build profiles
+
+- **Desktop (default):** every feature default stays on, so behaviour is
+  unchanged: `phoenix-documents` still writes XLSX, `phoenix-codegraph` and
+  `phoenix-graph-engine` still parse with tree-sitter, and `phoenix-mcp` still
+  builds its computer-controller tools only when that feature is requested.
+- **Server / lean:** opt out per crate with
+  `cargo build -p phoenix-documents --no-default-features`,
+  `cargo build -p phoenix-codegraph --no-default-features`, and
+  `cargo build -p phoenix-graph-engine --no-default-features`. This drops
+  `rust_xlsxwriter` and the six tree-sitter crates from those subgraphs; XLSX
+  output returns `GenerateError::UnsupportedFormat` and code-graph extraction
+  is not compiled.
+
+### Known W1 residuals (resolve before expecting `aws-lc-sys` to vanish)
+
+- `surrealdb 4.0.1`'s `rustls` feature hard-enables `rustls/aws_lc_rs` in its
+  non-wasm rustls dependency, and the workspace enables that feature at root
+  `Cargo.toml` (`features = ["protocol-ws", "rustls"]`). Until wss support can
+  drop it, `aws-lc-sys` stays in the graph.
+- `phoenix-model-providers`' `rustls-tls` feature (`reqwest13/rustls`,
+  `rmcp/reqwest`) is enabled unconditionally by `phoenix-models`, which
+  re-selects aws-lc-rs on reqwest 0.13.
