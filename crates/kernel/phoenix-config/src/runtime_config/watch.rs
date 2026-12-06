@@ -1,0 +1,805 @@
+//! General debounced file watcher for the runtime configuration.
+//!
+//! The watcher polls the resolved target paths (`(len, mtime)` signature, the
+//! same primitive as [`crate::model_config::watch`]), debounces stable changes
+//! (500 ms by default), then re-reads every target, resolves the precedence
+//! chain and asks the [`ConfigCoordinator`] to validate and swap. A parse or
+//! validation failure keeps the last good snapshot and emits
+//! `config.reload.rejected`. An unreadable target (file replaced, directory
+//! moved) is retried with exponential backoff and a warning - the watcher
+//! never dies silently.
+//!
+//! `notify` is not a workspace dependency, so this deliberately reuses the
+//! existing poll-based infrastructure instead of adding a new crate.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use phoenix_model_config::schema::{ModelsConfig, OperatorConfig, ProvidersConfig};
+use phoenix_plugin_sdk::PluginActivation;
+use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+
+use crate::model_config::watch::{signature, Signature};
+use crate::model_config::{SourceSet, MAX_CONFIG_BYTES};
+
+use super::coordinator::{ConfigCoordinator, ReloadSource};
+use super::precedence::{resolve_layers, ConfigLayers, Layer, LayerError, LayerSource};
+use super::snapshot::Section;
+
+pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(500);
+pub const DEFAULT_BACKOFF_BASE: Duration = Duration::from_millis(250);
+pub const DEFAULT_BACKOFF_MAX: Duration = Duration::from_secs(30);
+
+/// The files the watcher re-reads. Paths are injected (resolved by the
+/// locator in production, tempdirs in tests).
+#[derive(Debug, Clone)]
+pub struct WatchTargets {
+    pub models: PathBuf,
+    pub providers: PathBuf,
+    pub operator: PathBuf,
+    /// Optional plugin enablement file with `[plugins.<id>]` tables.
+    pub plugin_enablement: Option<PathBuf>,
+}
+
+impl WatchTargets {
+    /// Resolve the model-config sources, leaving plugin enablement unwatched.
+    pub fn from_sources(sources: &SourceSet) -> Self {
+        Self {
+            models: sources.models.clone(),
+            providers: sources.providers.clone(),
+            operator: sources.operator.clone(),
+            plugin_enablement: None,
+        }
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![
+            self.models.clone(),
+            self.providers.clone(),
+            self.operator.clone(),
+        ];
+        if let Some(plugin_enablement) = &self.plugin_enablement {
+            paths.push(plugin_enablement.clone());
+        }
+        paths
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetErrorKind {
+    /// The file could not be stat'ed/opened/read: retry with backoff.
+    Io,
+    /// The content is not valid: keep the last good snapshot until it changes.
+    Parse,
+}
+
+/// One target that could not be turned into a layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetError {
+    pub path: PathBuf,
+    pub layer: LayerSource,
+    pub section: Section,
+    pub kind: TargetErrorKind,
+    pub reason: String,
+}
+
+impl std::fmt::Display for TargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} ({}, {}): {}",
+            self.path.display(),
+            self.layer,
+            self.section,
+            self.reason
+        )
+    }
+}
+
+/// Plugin enablement file shape: `[plugins.<id>] enabled = ...`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginEnablementFile {
+    #[serde(default)]
+    plugins: BTreeMap<String, PluginActivation>,
+}
+
+fn read_bounded(path: &Path, layer: LayerSource, section: Section) -> Result<String, TargetError> {
+    let error = |kind: TargetErrorKind, reason: String| TargetError {
+        path: path.to_path_buf(),
+        layer,
+        section,
+        kind,
+        reason,
+    };
+    let metadata = std::fs::metadata(path)
+        .map_err(|source| error(TargetErrorKind::Io, format!("cannot stat file: {source}")))?;
+    if metadata.len() > MAX_CONFIG_BYTES {
+        return Err(error(
+            TargetErrorKind::Parse,
+            format!("file exceeds the config size cap of {MAX_CONFIG_BYTES} bytes"),
+        ));
+    }
+    let file = File::open(path)
+        .map_err(|source| error(TargetErrorKind::Io, format!("cannot open file: {source}")))?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| error(TargetErrorKind::Io, format!("cannot read file: {source}")))?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(error(
+            TargetErrorKind::Parse,
+            format!("file exceeds the config size cap of {MAX_CONFIG_BYTES} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|source| {
+        error(
+            TargetErrorKind::Parse,
+            format!("file is not UTF-8: {source}"),
+        )
+    })
+}
+
+fn read_toml<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    layer: LayerSource,
+    section: Section,
+) -> Result<T, TargetError> {
+    let text = read_bounded(path, layer, section)?;
+    toml::from_str(&text).map_err(|source| TargetError {
+        path: path.to_path_buf(),
+        layer,
+        section,
+        kind: TargetErrorKind::Parse,
+        reason: format!("cannot parse TOML: {source}"),
+    })
+}
+
+/// Read every target and fold it into `base` (which may already carry admin
+/// or workspace layers). The environment layer is re-read separately on every
+/// reload by [`reload_from_targets`].
+pub fn read_target_layers(
+    targets: &WatchTargets,
+    base: &ConfigLayers,
+) -> Result<ConfigLayers, Vec<TargetError>> {
+    let mut layers = base.clone();
+    let mut errors = Vec::new();
+
+    match read_toml::<ModelsConfig>(
+        &targets.models,
+        LayerSource::RepoDefaults,
+        Section::ModelCatalog,
+    ) {
+        Ok(models) => layers.repo_defaults.models = Some(models),
+        Err(error) => errors.push(error),
+    }
+    match read_toml::<ProvidersConfig>(
+        &targets.providers,
+        LayerSource::RepoDefaults,
+        Section::ModelCatalog,
+    ) {
+        Ok(providers) => layers.repo_defaults.providers = Some(providers),
+        Err(error) => errors.push(error),
+    }
+    match read_toml::<OperatorConfig>(
+        &targets.operator,
+        LayerSource::OperatorConfig,
+        Section::OperatorSelections,
+    ) {
+        Ok(operator) => layers.operator.operator = Some(operator),
+        Err(error) => errors.push(error),
+    }
+    if let Some(path) = &targets.plugin_enablement {
+        match read_toml::<PluginEnablementFile>(
+            path,
+            LayerSource::WorkspaceConfig,
+            Section::PluginEnablement,
+        ) {
+            Ok(file) => layers.workspace.plugins.extend(file.plugins),
+            Err(error) => errors.push(error),
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(layers)
+    } else {
+        Err(errors)
+    }
+}
+
+/// What a reload attempt did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    Applied {
+        version: u64,
+    },
+    /// Content was read but rejected; the last good snapshot stays live.
+    Rejected {
+        failures: Vec<LayerError>,
+        kept_version: u64,
+    },
+    /// A target could not be read; retry with backoff.
+    Unavailable {
+        errors: Vec<TargetError>,
+        kept_version: u64,
+    },
+}
+
+impl ReloadOutcome {
+    /// The version live after this attempt: the new one when applied, the
+    /// last good one otherwise.
+    pub fn current_version(&self) -> u64 {
+        match self {
+            ReloadOutcome::Applied { version } => *version,
+            ReloadOutcome::Rejected { kept_version, .. }
+            | ReloadOutcome::Unavailable { kept_version, .. } => *kept_version,
+        }
+    }
+}
+
+/// Best-effort layer attribution for a validation failure that lost its
+/// originating layer inside the coordinator.
+fn layer_for_section(section: Section) -> LayerSource {
+    match section {
+        Section::ModelCatalog => LayerSource::RepoDefaults,
+        Section::OperatorSelections => LayerSource::OperatorConfig,
+        Section::PluginEnablement | Section::WorkspaceSettings => LayerSource::WorkspaceConfig,
+    }
+}
+
+/// Re-read the targets, resolve the chain and publish through the
+/// coordinator. This is the whole read-validate-swap unit, testable without
+/// spawning the watcher thread.
+pub fn reload_from_targets(
+    targets: &WatchTargets,
+    base: &ConfigLayers,
+    coordinator: &ConfigCoordinator,
+) -> ReloadOutcome {
+    let kept_version = coordinator.version();
+    let mut layers = match read_target_layers(targets, base) {
+        Ok(layers) => layers,
+        Err(errors) => {
+            for error in &errors {
+                tracing::warn!(
+                    event = "config.reload.rejected",
+                    source = %ReloadSource::FileWatcher,
+                    section = error.section.as_str(),
+                    reason = %error,
+                    kept_version,
+                );
+            }
+            return if errors.iter().any(|error| error.kind == TargetErrorKind::Io) {
+                ReloadOutcome::Unavailable {
+                    errors,
+                    kept_version,
+                }
+            } else {
+                ReloadOutcome::Rejected {
+                    failures: errors
+                        .iter()
+                        .map(|error| LayerError {
+                            layer: error.layer,
+                            section: error.section,
+                            reason: error.to_string(),
+                        })
+                        .collect(),
+                    kept_version,
+                }
+            };
+        }
+    };
+
+    // Re-evaluate the environment layer on every reload: a changed
+    // `PHOENIX_*` value applies on the next file event without a restart.
+    layers.environment = Layer::from_env();
+
+    match resolve_layers(&layers) {
+        Ok(candidate) => match coordinator.apply(candidate, ReloadSource::FileWatcher) {
+            Ok(applied) => ReloadOutcome::Applied {
+                version: applied.version,
+            },
+            Err(rejected) => ReloadOutcome::Rejected {
+                failures: rejected
+                    .failures
+                    .into_iter()
+                    .map(|failure| LayerError {
+                        layer: layer_for_section(failure.section),
+                        section: failure.section,
+                        reason: failure.reason,
+                    })
+                    .collect(),
+                kept_version: rejected.kept_version,
+            },
+        },
+        Err(failures) => {
+            for failure in &failures {
+                tracing::warn!(
+                    event = "config.reload.rejected",
+                    source = %ReloadSource::FileWatcher,
+                    section = failure.section.as_str(),
+                    reason = %failure.reason,
+                    kept_version,
+                );
+            }
+            ReloadOutcome::Rejected {
+                failures,
+                kept_version,
+            }
+        }
+    }
+}
+
+/// Debounce decision for one poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebounceAction {
+    Wait,
+    Fire,
+}
+
+/// Pure debounce state machine: a change fires only after the signature has
+/// been stable for the whole debounce window.
+#[derive(Debug, Default)]
+pub struct Debouncer {
+    pending: Option<(Signature, Instant)>,
+}
+
+impl Debouncer {
+    pub fn observe(
+        &mut self,
+        observed: Signature,
+        now: Instant,
+        debounce: Duration,
+    ) -> DebounceAction {
+        match self.pending.take() {
+            None => {
+                self.pending = Some((observed, now));
+                DebounceAction::Wait
+            }
+            Some((previous, since)) if previous != observed => {
+                // Metadata moved again: restart the window.
+                self.pending = Some((observed, now));
+                DebounceAction::Wait
+            }
+            Some((previous, since)) if now.saturating_duration_since(since) < debounce => {
+                self.pending = Some((previous, since));
+                DebounceAction::Wait
+            }
+            Some(_) => DebounceAction::Fire,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.pending = None;
+    }
+}
+
+/// Exponential backoff for retrying an unreadable target.
+pub fn backoff_delay(attempt: u32, base: Duration, max: Duration) -> Duration {
+    let factor = 1u32.checked_shl(attempt.min(16)).unwrap_or(u32::MAX);
+    base.saturating_mul(factor).min(max)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchParams {
+    pub poll_interval: Duration,
+    pub debounce: Duration,
+    pub backoff_base: Duration,
+    pub backoff_max: Duration,
+}
+
+impl Default for WatchParams {
+    fn default() -> Self {
+        Self {
+            poll_interval: DEFAULT_POLL_INTERVAL,
+            debounce: DEFAULT_DEBOUNCE,
+            backoff_base: DEFAULT_BACKOFF_BASE,
+            backoff_max: DEFAULT_BACKOFF_MAX,
+        }
+    }
+}
+
+/// Owns the watcher thread. Dropping it cancels and joins.
+pub struct RuntimeWatchHandle {
+    cancel: CancellationToken,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl RuntimeWatchHandle {
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
+    }
+}
+
+impl Drop for RuntimeWatchHandle {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn watch_loop(
+    targets: WatchTargets,
+    base: ConfigLayers,
+    coordinator: Arc<ConfigCoordinator>,
+    cancel: CancellationToken,
+    params: WatchParams,
+) {
+    let paths = targets.paths();
+    // Start empty so the first stable sample is applied, even when the files
+    // already existed before the watcher started.
+    let mut baseline = Signature::new();
+    let mut debouncer = Debouncer::default();
+    let mut backoff_attempt = 0u32;
+    let mut last_unavailable: Option<String> = None;
+
+    while !cancel.is_cancelled() {
+        thread::sleep(params.poll_interval);
+        if cancel.is_cancelled() {
+            break;
+        }
+
+        let observed = signature(&paths);
+        if observed == baseline {
+            debouncer.reset();
+            continue;
+        }
+        if debouncer.observe(observed.clone(), Instant::now(), params.debounce)
+            != DebounceAction::Fire
+        {
+            continue;
+        }
+
+        match reload_from_targets(&targets, &base, &coordinator) {
+            ReloadOutcome::Applied { .. } | ReloadOutcome::Rejected { .. } => {
+                // Content is stable and was handled: wait for the next change
+                // instead of retrying the same bytes.
+                baseline = observed;
+                backoff_attempt = 0;
+                last_unavailable = None;
+            }
+            ReloadOutcome::Unavailable { errors, .. } => {
+                let summary = errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if last_unavailable.as_deref() != Some(summary.as_str()) {
+                    tracing::warn!(
+                        event = "config.watch.unavailable",
+                        attempts = backoff_attempt,
+                        reason = %summary,
+                        "runtime config watch target is unreadable; retrying with backoff"
+                    );
+                    last_unavailable = Some(summary);
+                }
+                let delay = backoff_delay(backoff_attempt, params.backoff_base, params.backoff_max);
+                backoff_attempt = backoff_attempt.saturating_add(1);
+                // Keep the baseline so the same change is retried, and reset
+                // the debounce so the retry is not delayed twice.
+                debouncer.reset();
+                thread::sleep(delay);
+            }
+        }
+    }
+}
+
+/// Start the watcher. The caller keeps the handle alive for as long as
+/// watching is desired.
+pub fn spawn_watcher(
+    targets: WatchTargets,
+    base: ConfigLayers,
+    coordinator: Arc<ConfigCoordinator>,
+    cancel: CancellationToken,
+    params: WatchParams,
+) -> RuntimeWatchHandle {
+    let thread_cancel = cancel.clone();
+    let handle = thread::Builder::new()
+        .name("phoenix-runtime-config-watch".to_string())
+        .spawn(move || watch_loop(targets, base, coordinator, thread_cancel, params))
+        .expect("spawn runtime config watcher");
+    RuntimeWatchHandle {
+        cancel,
+        thread: Some(handle),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::runtime_config::RuntimeConfig;
+
+    const MODELS: &str = r#"
+schema_version = 1
+
+[aliases]
+a = "p/m"
+b = "p/m"
+
+[[models]]
+canonical_id = "p/m"
+provider = "p"
+upstream_name = "m"
+display_name = "M"
+context_window = 1
+max_output_tokens = 1
+
+[models.cost_per_million]
+input = 0.0
+output = 0.0
+"#;
+
+    const PROVIDERS: &str = r#"
+schema_version = 1
+
+[[providers]]
+id = "p"
+base_url = "https://example.invalid/v1"
+"#;
+
+    fn operator(default_model: &str) -> String {
+        format!(
+            r#"
+schema_version = 1
+profile = "default"
+
+[defaults]
+default_provider = "p"
+
+[profiles.default]
+default_model = "{default_model}"
+"#
+        )
+    }
+
+    const PLUGINS: &str = r#"
+[plugins.alpha]
+enabled = true
+"#;
+
+    fn seed(dir: &Path) -> WatchTargets {
+        std::fs::create_dir_all(dir).expect("create temp dir");
+        let targets = WatchTargets {
+            models: dir.join("models.toml"),
+            providers: dir.join("providers.toml"),
+            operator: dir.join("operator.toml"),
+            plugin_enablement: Some(dir.join("plugins.toml")),
+        };
+        std::fs::write(&targets.models, MODELS).expect("write models");
+        std::fs::write(&targets.providers, PROVIDERS).expect("write providers");
+        std::fs::write(&targets.operator, operator("p/m")).expect("write operator");
+        std::fs::write(
+            targets.plugin_enablement.as_ref().expect("plugin path"),
+            PLUGINS,
+        )
+        .expect("write plugins");
+        targets
+    }
+
+    fn params() -> WatchParams {
+        WatchParams {
+            poll_interval: Duration::from_millis(10),
+            debounce: Duration::from_millis(20),
+            backoff_base: Duration::from_millis(10),
+            backoff_max: Duration::from_millis(50),
+        }
+    }
+
+    fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if condition() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        condition()
+    }
+
+    #[test]
+    fn debouncer_waits_for_a_stable_window() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let paths = targets.paths();
+        let observed = signature(&paths);
+        let now = Instant::now();
+        let debounce = Duration::from_millis(100);
+        let mut debouncer = Debouncer::default();
+
+        assert_eq!(
+            debouncer.observe(observed.clone(), now, debounce),
+            DebounceAction::Wait,
+            "first sample only starts the window"
+        );
+        assert_eq!(
+            debouncer.observe(observed.clone(), now + Duration::from_millis(50), debounce),
+            DebounceAction::Wait,
+            "the window has not elapsed yet"
+        );
+        assert_eq!(
+            debouncer.observe(observed, now + Duration::from_millis(120), debounce),
+            DebounceAction::Fire
+        );
+    }
+
+    #[test]
+    fn debouncer_restarts_when_the_signature_changes() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let paths = targets.paths();
+        let first = signature(&paths);
+        std::fs::write(&targets.models, format!("{MODELS}\n")).expect("touch models");
+        let second = signature(&paths);
+        assert_ne!(first, second);
+        let now = Instant::now();
+        let debounce = Duration::from_millis(100);
+        let mut debouncer = Debouncer::default();
+
+        assert_eq!(
+            debouncer.observe(first, now, debounce),
+            DebounceAction::Wait
+        );
+        assert_eq!(
+            debouncer.observe(second.clone(), now + Duration::from_millis(80), debounce),
+            DebounceAction::Wait,
+            "a new signature restarts the window"
+        );
+        assert_eq!(
+            debouncer.observe(second, now + Duration::from_millis(150), debounce),
+            DebounceAction::Fire
+        );
+    }
+
+    #[test]
+    fn backoff_grows_exponentially_and_is_capped() {
+        let base = Duration::from_millis(100);
+        let max = Duration::from_millis(500);
+        assert_eq!(backoff_delay(0, base, max), Duration::from_millis(100));
+        assert_eq!(backoff_delay(1, base, max), Duration::from_millis(200));
+        assert_eq!(backoff_delay(2, base, max), Duration::from_millis(400));
+        assert_eq!(backoff_delay(3, base, max), Duration::from_millis(500));
+        assert_eq!(backoff_delay(99, base, max), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn read_target_layers_fills_every_watched_section() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let layers = read_target_layers(&targets, &ConfigLayers::default()).expect("read targets");
+        assert!(layers.repo_defaults.models.is_some());
+        assert!(layers.repo_defaults.providers.is_some());
+        assert!(layers.operator.operator.is_some());
+        assert!(layers.workspace.plugins.contains_key("alpha"));
+    }
+
+    #[test]
+    fn reload_applies_valid_files_and_keeps_last_good_on_parse_error() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let coordinator = ConfigCoordinator::new(RuntimeConfig::default());
+        let base = ConfigLayers::default();
+
+        let outcome = reload_from_targets(&targets, &base, &coordinator);
+        assert_eq!(outcome, ReloadOutcome::Applied { version: 1 });
+        let applied = coordinator.snapshot();
+
+        std::fs::write(&targets.models, "schema_version = [broken").expect("corrupt models");
+        let outcome = reload_from_targets(&targets, &base, &coordinator);
+        match outcome {
+            ReloadOutcome::Rejected {
+                failures,
+                kept_version,
+            } => {
+                assert_eq!(kept_version, 1);
+                assert!(failures.iter().any(|failure| {
+                    failure.section == Section::ModelCatalog
+                        && failure.layer == LayerSource::RepoDefaults
+                }));
+            }
+            other => panic!("expected rejection, got {other:?}"),
+        }
+        assert_eq!(coordinator.version(), 1);
+        assert!(
+            Arc::ptr_eq(&applied, &coordinator.snapshot()),
+            "a malformed file must keep the last good snapshot"
+        );
+    }
+
+    #[test]
+    fn reload_rejects_an_invalid_candidate_but_keeps_the_snapshot() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let coordinator = ConfigCoordinator::new(RuntimeConfig::default());
+        let base = ConfigLayers::default();
+        reload_from_targets(&targets, &base, &coordinator);
+        let applied = coordinator.snapshot();
+
+        // Parses fine, but the operator now selects a model that does not
+        // exist in the catalog: the whole candidate is invalid.
+        std::fs::write(&targets.operator, operator("p/missing")).expect("write operator");
+        let outcome = reload_from_targets(&targets, &base, &coordinator);
+        assert!(matches!(
+            outcome,
+            ReloadOutcome::Rejected {
+                kept_version: 1,
+                ..
+            }
+        ));
+        assert!(Arc::ptr_eq(&applied, &coordinator.snapshot()));
+    }
+
+    #[test]
+    fn watcher_applies_changes_after_the_debounce() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let coordinator = Arc::new(ConfigCoordinator::new(RuntimeConfig::default()));
+        let handle = spawn_watcher(
+            targets.clone(),
+            ConfigLayers::default(),
+            Arc::clone(&coordinator),
+            CancellationToken::new(),
+            params(),
+        );
+
+        assert!(
+            wait_until(Duration::from_secs(5), || coordinator.version() >= 1),
+            "the watcher must apply the initial files"
+        );
+
+        std::fs::write(&targets.operator, operator("b")).expect("change operator");
+        assert!(
+            wait_until(Duration::from_secs(5), || coordinator.version() >= 2),
+            "a stable change must be applied"
+        );
+        assert_eq!(coordinator.snapshot().operator.default_model(), Some("b"));
+        handle.cancel();
+    }
+
+    #[test]
+    fn watcher_survives_a_vanishing_target_and_recovers() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        let coordinator = Arc::new(ConfigCoordinator::new(RuntimeConfig::default()));
+        let handle = spawn_watcher(
+            targets.clone(),
+            ConfigLayers::default(),
+            Arc::clone(&coordinator),
+            CancellationToken::new(),
+            params(),
+        );
+        assert!(wait_until(Duration::from_secs(5), || coordinator.version() >= 1));
+
+        // Force several failed read attempts (backoff path), then restore.
+        std::fs::remove_file(&targets.operator).expect("remove operator");
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            !handle.is_finished(),
+            "an unreadable target must not kill the watcher"
+        );
+        std::fs::write(&targets.operator, operator("b")).expect("restore operator");
+
+        assert!(
+            wait_until(Duration::from_secs(5), || coordinator.version() >= 2),
+            "the watcher must recover after the target returns"
+        );
+        assert_eq!(coordinator.snapshot().operator.default_model(), Some("b"));
+        handle.cancel();
+    }
+}
