@@ -72,7 +72,7 @@ function Get-PropertyValue([object]$source, [string]$name, $default) {
 }
 
 # ------------------------------------------------------------------ sources
-$rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue |
+$rustFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'crates') -Recurse -File -Filter '*.rs' |
     Where-Object { $_.FullName -notmatch '\\(tests?|examples|benches)(\\|$)' })
 $rustSources = @()
 foreach ($file in $rustFiles) {

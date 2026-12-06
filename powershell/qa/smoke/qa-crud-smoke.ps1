@@ -12,7 +12,7 @@ param(
   [string] $Out = 'qa/crud-smoke.json',
   [int] $TimeoutSec = 5
 )
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
 Set-Location $root
 

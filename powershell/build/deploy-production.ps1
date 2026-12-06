@@ -42,6 +42,7 @@ $installed = Join-Path $installRoot 'bin\phoenix.exe'
 function Write-Step([string]$message) { Write-Host "==> $message" -ForegroundColor Cyan }
 function Write-Ok([string]$message) { Write-Host "    OK  $message" -ForegroundColor Green }
 function Write-Bad([string]$message) { Write-Host "    FAIL $message" -ForegroundColor Red }
+$failed = $false
 
 if (-not (Test-Path $built)) {
     Write-Bad "the build is missing: $built"
@@ -51,7 +52,9 @@ if (-not (Test-Path $built)) {
 Write-Step "stopping the scheduled task $TaskName"
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($task) {
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    # The old service must be stopped before its binary is replaced: a failure
+    # here is a deployment failure, not something to ignore.
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     # Give the supervisor a moment to release the port and the store lock.
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 1
@@ -86,10 +89,12 @@ if (Test-Path (Join-Path $dist 'index.html')) {
     Write-Ok "the served frontend is the repository bundle at $dist"
 } else {
     Write-Bad 'frontend/dist has no index.html; the served UI would be stale'
+    $failed = $true
 }
 $legacyFrontend = Join-Path $installRoot 'frontend\dist'
 if (Test-Path $legacyFrontend) {
     Write-Bad "a second frontend copy exists at $legacyFrontend; only the repository bundle is served - retire it"
+    $failed = $true
 }
 
 Write-Step "starting the scheduled task $TaskName"
@@ -124,9 +129,11 @@ foreach ($e in $endpoints) {
             $code = [int]$_.Exception.Response.StatusCode
         }
         Write-Bad "$e -> HTTP $code"
+        $failed = $true
     }
 }
 
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Write-Step "the task state is $($task.State)"
+if ($failed) { exit 1 }
 exit 0

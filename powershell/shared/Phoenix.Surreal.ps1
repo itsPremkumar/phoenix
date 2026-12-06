@@ -128,13 +128,18 @@ function Test-SurrealAuth {
     }
     try {
         $prefix = Get-SurrealCommandPrefix -SurrealExe $SurrealExe
-        'RETURN 1;' | & $SurrealExe @prefix sql `
+        $probe = 'RETURN 1;' | & $SurrealExe @prefix sql `
             --endpoint $Endpoint `
             --username $Username `
             --password $Password `
             --namespace $Namespace `
-            --database $Database 2>&1 | Out-Null
-        return ($LASTEXITCODE -eq 0)
+            --database $Database 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            # Keep the probe quiet on success but never lose why it failed.
+            Write-Verbose "SurrealDB auth probe failed with exit code $LASTEXITCODE`: $($probe -join ' ')"
+            return $false
+        }
+        return $true
     }
     catch {
         return $false
