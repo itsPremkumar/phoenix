@@ -70,7 +70,8 @@ phoenix-security.workspace = true
 phoenix-superagent.workspace = true
 phoenix-swarm.workspace = true
 
-phoenix-tools.workspace = true
+# The voice routes use phoenix_tools::{wake_word, audio}.
+phoenix-tools = { workspace = true, default-features = false, features = ["multimodal"] }
 phoenix-vitals.workspace = true
 phoenix-voice.workspace = true
 phoenix-browser.workspace = true

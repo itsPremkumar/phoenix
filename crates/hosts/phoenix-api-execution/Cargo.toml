@@ -19,7 +19,8 @@ phoenix-plugins.workspace = true
 phoenix-research.workspace = true
 phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true
-phoenix-tools.workspace = true
+# execution/operator.rs uses phoenix_tools::computer.
+phoenix-tools = { workspace = true, default-features = false, features = ["computer"] }
 phoenix-vitals.workspace = true
 aes-gcm.workspace = true
 axum.workspace = true

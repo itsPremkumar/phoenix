@@ -196,22 +196,16 @@ repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
 
 # TODO(PA-10/PA-11, lean build) - verified by source inspection, not by a build:
-# The three heavy tool subsystems are now *optional* dependencies of
-# phoenix-tools (crates/plugins/tools/phoenix-tools/Cargo.toml:14-16,30,46,47)
-# but are still enabled by default there (:13), in phoenix-host-composition
-# (crates/hosts/phoenix-host-composition/Cargo.toml:12) and in phoenix-cli
-# (crates/hosts/phoenix-cli/Cargo.toml:26). Setting `default = []` in any of
-# those breaks compilation: the consumers are NOT cfg-gated, e.g.
-#   crates/hosts/phoenix-host-composition/src/lib.rs:215-228 uses
-#     phoenix_tools::{CodeModeConfig, CodeModeMode} unconditionally;
-#   crates/hosts/phoenix-api/src/routes/integrations/multimodal_voice.rs:14
-#     uses phoenix_tools::wake_word unconditionally;
-#   crates/hosts/phoenix-api-parity-rest/src/office.rs:816,845,907 uses
-#     phoenix_tools::{vision, ocr, audio} unconditionally;
-#   crates/hosts/phoenix-api-execution/src/execution/operator.rs:10 uses
-#     phoenix_tools::computer unconditionally.
-# Gating those host modules is outside this scope and was the earlier failed
-# attempt, so the defaults stay as they are and the workspace members stay.
+# phoenix-tools keeps its heavy subsystems optional and enables none by default
+# (crates/plugins/tools/phoenix-tools/Cargo.toml). The interactive/desktop set is
+# enabled explicitly by phoenix-host-composition's defaults and forwarded by
+# phoenix-cli's defaults; the API crates opt in only to what their source uses:
+#   phoenix-api: multimodal (routes/integrations/multimodal_voice.rs uses
+#     phoenix_tools::{wake_word, audio});
+#   phoenix-api-parity-rest: multimodal (office.rs uses vision, ocr, audio);
+#   phoenix-api-execution: computer (execution/operator.rs).
+# Remaining PA-10 work is source gating inside phoenix-tools/host-composition/
+# CLI; see docs/consolidation/audits/pa10-feature-gating-inventory.md.
 # `boa_engine/fuzz` is likewise required by
 # crates/plugins/tools/phoenix-code-mode/src/javascript.rs:266
 # (`.instructions_remaining()`), so it stays enabled at :365.
@@ -295,7 +289,9 @@ phoenix-pipeline = { path = "crates/plugins/scheduling/phoenix-pipeline" }
 phoenix-apply-patch = { path = "crates/plugins/tools/phoenix-apply-patch" }
 phoenix-unified-exec = { path = "crates/plugins/tools/phoenix-unified-exec" }
 phoenix-sandbox = { path = "crates/platform/security/phoenix-sandbox" }
-phoenix-tools = { path = "crates/plugins/tools/phoenix-tools" }
+# Heavy tools subsystems are off by default at the leaf; consumers opt in to
+# exactly what they serve (see the PA-10 comment above).
+phoenix-tools = { path = "crates/plugins/tools/phoenix-tools", default-features = false }
 phoenix-skills = { path = "crates/plugins/tools/phoenix-skills" }
 phoenix-office = { path = "crates/plugins/tools/phoenix-office" }
 phoenix-learning = { path = "crates/plugins/learning/phoenix-learning" }

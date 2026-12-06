@@ -21,17 +21,17 @@ required-features = ["verification-runtime"]
 verification-runtime = []
 tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 # Feature matrix (docs/superpowers/plans/2026-12-06-dev-production-separation.md):
-#   dev/test - all defaults: code-mode + computer + multimodal. The edit loop and
-#              the full suite keep every subsystem reachable.
+#   dev/test - all defaults: code-mode + computer + multimodal + documents +
+#              tree-sitter. The edit loop and the full suite keep every
+#              subsystem reachable.
 #   server   - lean headless set: enable only the subsystems the deployment uses.
-#              Until PA-10 gating completes, --no-default-features does not compile.
+#              --no-default-features drops this package's defaults; the PA-10
+#              source gating inside tools/host-composition is tracked separately.
 #   desktop  - interactive defaults: code-mode + computer + multimodal +
 #              documents + tree-sitter.
 # Features are never deleted, only isolated; every feature stays reachable in at
 # least one profile.
-# Feature-gated subsystems. Keep the toolkit defaults: source modules for
-# code-mode/computer/multimodal are not yet fully cfg-gated, so turning these
-# off breaks compilation. Lean-build work is tracked as PA-10.
+# The toolkit defaults live here (the host), not at the phoenix-tools leaf.
 default = ["code-mode", "computer", "multimodal", "documents", "tree-sitter"]
 code-mode = ["phoenix-host-composition/code-mode", "phoenix-tools/code-mode"]
 computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]
@@ -45,7 +45,9 @@ documents = [
 tree-sitter = ["phoenix-host-composition/tree-sitter", "phoenix-tools/tree-sitter"]
 
 [dependencies]
-phoenix-host-composition.workspace = true
+# The composition's own defaults are the desktop set; the CLI feature flags
+# below enable them explicitly so --no-default-features really drops them.
+phoenix-host-composition = { workspace = true, default-features = false }
 console-subscriber = { workspace = true, optional = true }
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true

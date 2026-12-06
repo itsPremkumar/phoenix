@@ -20,7 +20,8 @@ phoenix-storage-surrealdb = { workspace = true }
 phoenix-agent.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
-phoenix-tools.workspace = true
+# office.rs uses phoenix_tools::{vision, ocr, audio}.
+phoenix-tools = { workspace = true, default-features = false, features = ["multimodal"] }
 phoenix-channels.workspace = true
 phoenix-scheduler.workspace = true
 tokio-util.workspace = true

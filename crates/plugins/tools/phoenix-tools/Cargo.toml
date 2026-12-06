@@ -10,17 +10,10 @@ license.workspace = true
 # Heavy subsystems are opt-in. The standard build must not ship Boa (code
 # mode), OS automation or the multimodal stack unless an operator enables
 # them explicitly with --features (PA-10).
-# Defaults describe the interactive/desktop toolset; a lean server build turns
-# them off with --no-default-features and enables only what it serves.
-default = [
-    "code-mode",
-    "computer",
-    "multimodal",
-    "documents",
-    "documents-pdf",
-    "documents-xlsx",
-    "tree-sitter",
-]
+# No defaults at the leaf: the interactive/desktop set is enabled by the host
+# (phoenix-cli / phoenix-host-composition) and every other consumer opts in to
+# exactly the subsystems its source uses.
+default = []
 code-mode = ["dep:phoenix-code-mode"]
 computer = ["dep:phoenix-computer"]
 multimodal = ["dep:phoenix-multimodal"]
