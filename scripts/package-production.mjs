@@ -166,15 +166,17 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   // - phoenix-config's locator finds `config/{models,providers}.toml` and the
   //   operator template `config/operator/models.example.toml` beside the binary;
   // - phoenix-models, phoenix-provider-contracts and phoenix-core read
-  //   `config/generated/{model-catalog,model-pricing}.json`.
+  //   `config/generated/{model-catalog,model-pricing}.json`;
+  // - phoenix-voice reads `config/catalogs/voice_models.json`.
   // Staging the generated caches flat under `config/` made a packaged install
-  // silently fall back to compiled defaults (audit P0 #4).
+  // silently fall back to compiled defaults (audit P0 #4). catalog-manifest.json
+  // is build-time provenance with no runtime reader: it stays out of the package
+  // (the package manifest already hashes every shipped byte).
   mkdirSync(join(directory, "config", "generated"), { recursive: true });
   copy(join(root, "config", "models.toml"), join(directory, "config", "models.toml"));
   copy(join(root, "config", "providers.toml"), join(directory, "config", "providers.toml"));
   copy(join(root, "config", "generated", "model-catalog.json"), join(directory, "config", "generated", "model-catalog.json"));
   copy(join(root, "config", "generated", "model-pricing.json"), join(directory, "config", "generated", "model-pricing.json"));
-  copy(join(root, "config", "generated", "catalog-manifest.json"), join(directory, "config", "generated", "catalog-manifest.json"));
   mkdirSync(join(directory, "config", "operator"), { recursive: true });
   copy(join(root, "config", "operator", "models.example.toml"), join(directory, "config", "operator", "models.example.toml"));
   mkdirSync(join(directory, "config", "catalogs"), { recursive: true });

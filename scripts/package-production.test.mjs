@@ -1,12 +1,40 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import test from "node:test";
 import { recordFrontendArtifact, verificationFrontendDirectory } from "./frontend-artifact.mjs";
+import { parseToml } from "./generate-model-config.mjs";
 import { packageProduction, parseOptions, verifyProductionPackage, WINDOWS_LAUNCHER, UNIX_LAUNCHER } from "./package-production.mjs";
+import { ROOT } from "./production-inventory.mjs";
 
 const fingerprint = "a".repeat(64);
+
+/** Rust sources that open a runtime file; their string literals are the reader contract. */
+const READER_SOURCES = [
+  "crates/kernel/phoenix-config/src/model_config/locator.rs",
+  "crates/contracts/phoenix-provider-contracts/src/canonical/registry.rs",
+  "crates/plugins/models/phoenix-models/src/model_catalog/transports.rs",
+  "crates/kernel/phoenix-core/src/cost.rs",
+  "crates/plugins/tools/phoenix-voice/src/lib.rs",
+];
+
+function readerPaths() {
+  const paths = new Set();
+  for (const source of READER_SOURCES) {
+    const text = readFileSync(join(ROOT, source), "utf8");
+    for (const match of text.matchAll(/"([^"\n]+\.(?:toml|json))"/g)) paths.add(match[1]);
+  }
+  return [...paths];
+}
+
+function walk(directory, base = directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const target = join(directory, entry.name);
+    return entry.isDirectory() ? walk(target, base) : [relative(base, target).split(sep).join("/")];
+  });
+}
+
 function fixture(t) {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : join(tmpdir(), "opencode");
   mkdirSync(parent, { recursive: true });
@@ -67,17 +95,63 @@ test("staged package layout matches the runtime reader paths", (t) => {
   const options = fixture(t);
   const result = packageProduction(options);
   const config = join(result.directory, "config");
-  // phoenix-config locator: authorities and the operator template beside the binary.
-  for (const path of ["models.toml", "providers.toml", "operator/models.example.toml"]) {
-    assert.equal(existsSync(join(config, path)), true, `${path} must be staged where the locator searches`);
+  const readers = readerPaths();
+  const staged = walk(config).sort();
+  assert.deepEqual(staged, [
+    "catalogs/voice_models.json",
+    "generated/model-catalog.json",
+    "generated/model-pricing.json",
+    "models.toml",
+    "operator/models.example.toml",
+    "providers.toml",
+  ]);
+  for (const path of staged) {
+    const shipped = `config/${path}`;
+    // locator.rs names the authorities by file name; the cache readers name the
+    // full repo-relative path. Either form proves a reader opens the file.
+    assert.ok(
+      readers.some((reader) => shipped === reader || shipped.endsWith(`/${reader}`)),
+      `${shipped} must be staged where a reader searches (readers: ${readers.join(", ")})`,
+    );
   }
-  // phoenix-models / phoenix-provider-contracts / phoenix-core: generated caches.
-  for (const path of ["generated/model-catalog.json", "generated/model-pricing.json", "generated/catalog-manifest.json"]) {
-    assert.equal(existsSync(join(config, path)), true, `${path} must be staged under config/generated`);
-  }
-  // The old flat layout is not a reader path; staging it would hide the mismatch.
-  for (const path of ["model-catalog.json", "model-pricing.json", "catalog-manifest.json", "operator.toml.example"]) {
+  // The old flat layout and build-only provenance are not reader paths;
+  // staging them would hide the mismatch.
+  for (const path of ["model-catalog.json", "model-pricing.json", "catalog-manifest.json", "operator.toml.example", "generated/catalog-manifest.json"]) {
     assert.equal(existsSync(join(config, path)), false, `${path} is not consumed by any reader`);
+  }
+});
+
+test("the shipped example and production profile parse and stay within the Config schema", () => {
+  const source = readFileSync(join(ROOT, "crates/kernel/phoenix-config/src/lib.rs"), "utf8");
+  const start = source.indexOf("pub struct Config {");
+  assert.ok(start >= 0, "Config struct not found");
+  const end = source.indexOf("\n}", start);
+  const fields = new Set([...source.slice(start, end).matchAll(/pub (\w+):/g)].map((match) => match[1]));
+  const documents = {};
+  for (const path of ["phoenix.toml.example", "deploy/phoenix.production.toml"]) {
+    documents[path] = parseToml(readFileSync(join(ROOT, path), "utf8"), path);
+    for (const key of Object.keys(documents[path])) {
+      assert.ok(fields.has(key), `${path}: [${key}] is not a field of Config`);
+    }
+  }
+  assert.equal(typeof documents["phoenix.toml.example"].default_model, "string");
+  assert.equal(documents["phoenix.toml.example"].database.engine, "surreal");
+  assert.equal(documents["deploy/phoenix.production.toml"].auth.enabled, true);
+  assert.equal(documents["deploy/phoenix.production.toml"].server.bind, "127.0.0.1");
+  assert.equal(documents["deploy/phoenix.production.toml"].database.engine, "surreal");
+});
+
+test("templates document every runtime-config environment name", () => {
+  const names = [
+    "PHOENIX_DEFAULT_MODEL", "PHOENIX_ENABLE_PLUGINS", "PHOENIX_DISABLE_PLUGINS",
+    "PHOENIX_HOME", "PHOENIX_MODELS_CONFIG_FILE", "PHOENIX_PROVIDERS_CONFIG_FILE", "PHOENIX_OPERATOR_CONFIG_FILE",
+  ];
+  for (const path of ["phoenix.toml.example", "deploy/phoenix.production.toml"]) {
+    const text = readFileSync(join(ROOT, path), "utf8");
+    for (const name of names) assert.ok(text.includes(name), `${path} must document ${name}`);
+    for (const section of ["config/models.toml", "config/providers.toml", "operator.toml"]) {
+      assert.ok(text.includes(section), `${path} must point at ${section}`);
+    }
   }
 });
 
