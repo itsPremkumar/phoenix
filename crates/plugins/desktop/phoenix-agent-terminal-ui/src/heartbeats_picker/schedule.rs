@@ -1,4 +1,4 @@
-use phoenix_scheduler_cron::CronSchedule;
+use phoenix_scheduler_cron::cron::CronSchedule;
 
 /// Display classification of one cron field, derived from the canonical
 /// engine's value set (R3.3): `Any` is a full-range field, `Step(n)` is a
