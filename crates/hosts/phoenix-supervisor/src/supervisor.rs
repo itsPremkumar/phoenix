@@ -28,6 +28,12 @@ const STARTUP_PROGRESS_WINDOW: Duration = Duration::from_secs(60);
 /// becoming ready is still restarted eventually.
 const STARTUP_PROGRESS_MAX: Duration = Duration::from_secs(600);
 
+/// Minimum spacing between `phoenix.supervisor.startup.waiting` events while
+/// a boot is progress-extending past its grace. The health check that drives
+/// [`startup_still_progressing`] runs every health interval, so without this
+/// throttle a chatty slow boot would emit the event on every tick.
+const STARTUP_WAITING_LOG_INTERVAL: Duration = Duration::from_secs(30);
+
 /// Whether a boot should still be treated as starting rather than hung.
 ///
 /// The configured startup grace alone is too short on slow hosts: a real boot
@@ -50,10 +56,119 @@ fn startup_still_progressing(
     log_age.is_some_and(|age| age < progress_window)
 }
 
+/// Whether a boot is past its configured grace yet still treated as starting
+/// only because the server log keeps moving. This narrower state (a subset
+/// of [`startup_still_progressing`], which also covers the grace itself) is
+/// the "progress-extending" window in which `startup.waiting` is emitted:
+/// inside the grace there is nothing surprising to explain.
+fn startup_progress_extending(
+    elapsed: Duration,
+    grace: Duration,
+    log_age: Option<Duration>,
+    progress_window: Duration,
+    progress_max: Duration,
+) -> bool {
+    elapsed >= grace
+        && startup_still_progressing(elapsed, grace, log_age, progress_window, progress_max)
+}
+
+/// Whether a `startup.waiting` event may be emitted now: the first time, or
+/// once at least [`STARTUP_WAITING_LOG_INTERVAL`] has passed since the last
+/// one.
+fn startup_waiting_due(last_emitted: Option<Instant>, now: Instant) -> bool {
+    last_emitted
+        .is_none_or(|last| now.saturating_duration_since(last) >= STARTUP_WAITING_LOG_INTERVAL)
+}
+
 /// A schema incompatibility is terminal: the same binary fails the same way
 /// against the same database, so restarting only hides the deployment error.
 fn is_terminal_exit(exit: &Exit) -> bool {
     exit.code == Some(crate::EXIT_SCHEMA_INCOMPATIBLE)
+}
+
+/// One restart decision, extracted from the former `should_restart_for` so
+/// every decision can explain itself in a single `restart.decision` event.
+///
+/// `exit_code` is always present and numeric: -1 when the process died by
+/// signal (or otherwise has no code), a sentinel that cannot be a real exit
+/// code in this classification. `backoff_ms` is the deterministic backoff
+/// ceiling for `attempt` ([`BackoffPolicy::ceiling_for`]) when restarting
+/// and 0 when not; the actual jittered wait is logged separately by
+/// `wait_before_restart`. Taking the ceiling keeps the decision pure (no RNG
+/// draw) and guarantees logging can never change the wait that is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RestartDecision {
+    restart: bool,
+    terminal: bool,
+    policy: RestartPolicy,
+    exit_code: i64,
+    attempt: u32,
+    backoff_ms: u64,
+}
+
+/// The pure restart decision for one exit. Semantics are exactly those the
+/// former `should_restart_for` had: a terminal (schema-incompatible) exit
+/// never restarts whatever the policy; `Never` never restarts; `Always`
+/// always restarts; `OnFailure` restarts only a non-clean exit.
+fn restart_decision(
+    exit: &Exit,
+    policy: RestartPolicy,
+    attempt: u32,
+    backoff: &BackoffPolicy,
+) -> RestartDecision {
+    let terminal = is_terminal_exit(exit);
+    let restart = if terminal {
+        false
+    } else {
+        match policy {
+            RestartPolicy::Never => false,
+            RestartPolicy::Always => true,
+            RestartPolicy::OnFailure => !exit.is_clean(),
+        }
+    };
+    RestartDecision {
+        restart,
+        terminal,
+        policy,
+        exit_code: exit.code.map(i64::from).unwrap_or(-1),
+        attempt,
+        backoff_ms: if restart {
+            backoff.ceiling_for(attempt).as_millis() as u64
+        } else {
+            0
+        },
+    }
+}
+
+/// Emit `phoenix.supervisor.restart.decision` for one decision.
+///
+/// Every decision is emitted (restarts are rare and terminal exits must be
+/// visible), at INFO when the server will restart or the exit is terminal
+/// and at DEBUG for a routine policy decline (a clean exit under
+/// `on-failure`, or any exit under `never`), which is per-exit detail rather
+/// than a lifecycle milestone.
+fn log_restart_decision(decision: &RestartDecision) {
+    if decision.restart || decision.terminal {
+        tracing::info!(
+            attempt = decision.attempt,
+            exit_code = decision.exit_code,
+            terminal = decision.terminal,
+            policy = decision.policy.as_str(),
+            backoff_ms = decision.backoff_ms,
+            restart = decision.restart,
+            "phoenix.supervisor.restart.decision"
+        );
+    } else {
+        tracing::debug!(
+            attempt = decision.attempt,
+            exit_code = decision.exit_code,
+            terminal = decision.terminal,
+            policy = decision.policy.as_str(),
+            backoff_ms = decision.backoff_ms,
+            restart = decision.restart,
+            "phoenix.supervisor.restart.decision"
+        );
+    }
 }
 
 /// The local datastore sidecar writes its PID here on spawn and removes it on
@@ -316,6 +431,9 @@ impl Supervisor {
             let mut last_health = Instant::now();
             let mut last_recovery = Instant::now();
             let mut last_heartbeat = Instant::now();
+            // Per-child throttle state for `startup.waiting`; reset on every
+            // spawn alongside the other poll-loop instants above.
+            let mut last_startup_waiting_log: Option<Instant> = None;
             let event = loop {
                 tokio::select! {
                     _ = shutdown.cancelled() => break WatchEvent::Stop,
@@ -342,7 +460,10 @@ impl Supervisor {
                             }
                         }
                         if last_health.elapsed() >= health_interval {
-                            if !self.startup_in_progress(started_at) {
+                            if !self.startup_in_progress(
+                                started_at,
+                                &mut last_startup_waiting_log,
+                            ) {
                                 if let Some(probe) = &self.probe {
                                     let report = probe.probe().await;
                                     self.last_health = Some(report.clone());
@@ -519,9 +640,16 @@ impl Supervisor {
                     });
                     self.save_journal();
                     self.run_recovery_pass().await;
-                    if !self.should_restart_for(&exit) {
+                    let decision = restart_decision(
+                        &exit,
+                        self.config.service.restart_policy,
+                        attempt,
+                        &self.backoff,
+                    );
+                    log_restart_decision(&decision);
+                    if !decision.restart {
                         return SupervisorOutcome::PolicyRefused {
-                            reason: if is_terminal_exit(&exit) {
+                            reason: if decision.terminal {
                                 format!(
                                     "{reason}; the database schema is incompatible with this \
                                      binary, so a restart cannot help"
@@ -558,27 +686,48 @@ impl Supervisor {
         !matches!(self.config.service.restart_policy, RestartPolicy::Never)
     }
 
-    fn should_restart_for(&self, exit: &Exit) -> bool {
-        if is_terminal_exit(exit) {
-            return false;
-        }
-        match self.config.service.restart_policy {
-            RestartPolicy::Never => false,
-            RestartPolicy::Always => true,
-            RestartPolicy::OnFailure => !exit.is_clean(),
-        }
-    }
-
     /// A server that keeps writing its startup log is still starting, not
-    /// hung; see [`startup_still_progressing`].
-    fn startup_in_progress(&self, started_at: Instant) -> bool {
+    /// hung; see [`startup_still_progressing`]. While the boot is
+    /// progress-extending past its grace, emit `startup.waiting` at most
+    /// once per [`STARTUP_WAITING_LOG_INTERVAL`] (tracked by the caller in
+    /// the poll loop, reset per spawn): `elapsed_s` is the age of this
+    /// spawn, `grace_s` the configured startup grace, `log_age_s` the age
+    /// of the server log's last write (-1 if unknown; progress-extending
+    /// implies a fresh log, so this is defensive), and `cap_s` the hard
+    /// progress cap [`STARTUP_PROGRESS_MAX`].
+    fn startup_in_progress(
+        &self,
+        started_at: Instant,
+        last_waiting_log: &mut Option<Instant>,
+    ) -> bool {
+        let elapsed = started_at.elapsed();
+        let grace = Duration::from_secs(self.config.service.startup_grace_seconds);
         let log_age = std::fs::metadata(&self.paths.server_log)
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok());
+        if startup_progress_extending(
+            elapsed,
+            grace,
+            log_age,
+            STARTUP_PROGRESS_WINDOW,
+            STARTUP_PROGRESS_MAX,
+        ) {
+            let now = Instant::now();
+            if startup_waiting_due(*last_waiting_log, now) {
+                *last_waiting_log = Some(now);
+                tracing::debug!(
+                    elapsed_s = elapsed.as_secs(),
+                    grace_s = grace.as_secs(),
+                    log_age_s = log_age.map_or(-1, |age| age.as_secs() as i64),
+                    cap_s = STARTUP_PROGRESS_MAX.as_secs(),
+                    "phoenix.supervisor.startup.waiting"
+                );
+            }
+        }
         startup_still_progressing(
-            started_at.elapsed(),
-            Duration::from_secs(self.config.service.startup_grace_seconds),
+            elapsed,
+            grace,
             log_age,
             STARTUP_PROGRESS_WINDOW,
             STARTUP_PROGRESS_MAX,
@@ -946,6 +1095,190 @@ mod tests {
             ran: Duration::from_secs(3),
         };
         assert!(!is_terminal_exit(&ordinary));
+    }
+
+    #[test]
+    fn a_terminal_exit_is_reported_as_terminal() {
+        let backoff = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
+        let decision = restart_decision(
+            &Exit {
+                code: Some(crate::EXIT_SCHEMA_INCOMPATIBLE),
+                signal: None,
+                ran: Duration::from_secs(1),
+            },
+            RestartPolicy::Always,
+            1,
+            &backoff,
+        );
+        assert!(!decision.restart);
+        assert!(decision.terminal);
+        assert_eq!(
+            decision.exit_code,
+            i64::from(crate::EXIT_SCHEMA_INCOMPATIBLE)
+        );
+        assert_eq!(decision.policy, RestartPolicy::Always);
+        assert_eq!(decision.attempt, 1);
+        assert_eq!(decision.backoff_ms, 0);
+    }
+
+    #[test]
+    fn restart_decision_restarts_an_ordinary_crash_under_always() {
+        let backoff = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
+        let decision = restart_decision(
+            &Exit {
+                code: Some(1),
+                signal: None,
+                ran: Duration::from_secs(3),
+            },
+            RestartPolicy::Always,
+            3,
+            &backoff,
+        );
+        assert!(decision.restart);
+        assert!(!decision.terminal);
+        assert_eq!(decision.exit_code, 1);
+        assert_eq!(decision.policy.as_str(), "always");
+        // Zero jitter: the reported backoff is the exact ceiling for attempt 3.
+        assert_eq!(decision.backoff_ms, 4_000);
+        assert_eq!(
+            decision.backoff_ms,
+            backoff.ceiling_for(3).as_millis() as u64
+        );
+    }
+
+    #[test]
+    fn restart_decision_never_restarts_under_never_policy() {
+        let backoff = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
+        let decision = restart_decision(
+            &Exit {
+                code: Some(1),
+                signal: None,
+                ran: Duration::from_secs(3),
+            },
+            RestartPolicy::Never,
+            2,
+            &backoff,
+        );
+        assert!(!decision.restart);
+        assert!(!decision.terminal);
+        assert_eq!(decision.backoff_ms, 0);
+    }
+
+    #[test]
+    fn restart_decision_on_failure_only_restarts_non_clean_exits() {
+        let backoff = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
+        let clean = restart_decision(
+            &Exit {
+                code: Some(0),
+                signal: None,
+                ran: Duration::from_secs(3),
+            },
+            RestartPolicy::OnFailure,
+            2,
+            &backoff,
+        );
+        assert!(!clean.restart);
+        assert!(!clean.terminal);
+        assert_eq!(clean.backoff_ms, 0);
+
+        let crashed = restart_decision(
+            &Exit {
+                code: Some(2),
+                signal: None,
+                ran: Duration::from_secs(3),
+            },
+            RestartPolicy::OnFailure,
+            2,
+            &backoff,
+        );
+        assert!(crashed.restart);
+        assert!(!crashed.terminal);
+        assert_eq!(crashed.backoff_ms, 2_000);
+    }
+
+    #[test]
+    fn restart_decision_signal_exit_uses_minus_one_for_exit_code() {
+        let backoff = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
+        let decision = restart_decision(
+            &Exit {
+                code: None,
+                signal: Some(9),
+                ran: Duration::from_secs(3),
+            },
+            RestartPolicy::OnFailure,
+            1,
+            &backoff,
+        );
+        assert!(decision.restart);
+        assert!(!decision.terminal);
+        // No exit code exists for a signal death; -1 is the documented
+        // "absent" sentinel in the decision event.
+        assert_eq!(decision.exit_code, -1);
+    }
+
+    #[test]
+    fn startup_progress_extending_only_past_the_grace_with_a_moving_log() {
+        let grace = Duration::from_secs(30);
+        let window = Duration::from_secs(60);
+        let max = Duration::from_secs(600);
+        // Inside the grace the boot is starting, not progress-extending.
+        assert!(!startup_progress_extending(
+            Duration::from_secs(10),
+            grace,
+            Some(Duration::from_secs(1)),
+            window,
+            max
+        ));
+        // Past the grace while the log keeps moving: extending.
+        assert!(startup_progress_extending(
+            Duration::from_secs(120),
+            grace,
+            Some(Duration::from_secs(5)),
+            window,
+            max
+        ));
+        // Past the grace with a silent log: not extending.
+        assert!(!startup_progress_extending(
+            Duration::from_secs(120),
+            grace,
+            Some(Duration::from_secs(90)),
+            window,
+            max
+        ));
+        assert!(!startup_progress_extending(
+            Duration::from_secs(120),
+            grace,
+            None,
+            window,
+            max
+        ));
+        // The hard cap ends extending even over a chatty log.
+        assert!(!startup_progress_extending(
+            Duration::from_secs(601),
+            grace,
+            Some(Duration::from_secs(1)),
+            window,
+            max
+        ));
+    }
+
+    #[test]
+    fn startup_waiting_is_throttled_to_once_per_thirty_seconds() {
+        let base = Instant::now();
+        assert!(startup_waiting_due(None, base));
+        assert!(!startup_waiting_due(Some(base), base));
+        assert!(!startup_waiting_due(
+            Some(base),
+            base + Duration::from_secs(29)
+        ));
+        assert!(startup_waiting_due(
+            Some(base),
+            base + Duration::from_secs(30)
+        ));
+        assert!(startup_waiting_due(
+            Some(base),
+            base + Duration::from_secs(60)
+        ));
     }
 
     #[test]
