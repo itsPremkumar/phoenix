@@ -280,23 +280,6 @@ pub trait PluginStateStore: Send + Sync + std::fmt::Debug {
     fn save(&self, state: &RegistryState) -> Result<(), RegistryError>;
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Default)]
-struct MemoryPluginStateStore {
-    inner: std::sync::Mutex<RegistryState>,
-}
-
-impl PluginStateStore for MemoryPluginStateStore {
-    fn load(&self) -> Result<RegistryState, RegistryError> {
-        Ok(self.inner.lock().map_err(|e| RegistryError::Io(e.to_string()))?.clone())
-    }
-
-    fn save(&self, state: &RegistryState) -> Result<(), RegistryError> {
-        *self.inner.lock().map_err(|e| RegistryError::Io(e.to_string()))? = state.clone();
-        Ok(())
-    }
-}
-
 /// A file-backed plugin state store. Activations, grants and settings are
 /// written as JSON under the registry root so they survive a process restart
 /// (PA-02). Writes are atomic: a temporary file is written first and then
@@ -337,12 +320,14 @@ impl PluginStateStore for FilePluginStateStore {
 
     fn save(&self, state: &RegistryState) -> Result<(), RegistryError> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| RegistryError::Io(error.to_string()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| RegistryError::Io(error.to_string()))?;
         }
         let temporary = self.path.with_extension("json.tmp");
         let encoded = serde_json::to_string_pretty(state)
             .map_err(|error| RegistryError::Corrupt(error.to_string()))?;
-        std::fs::write(&temporary, encoded).map_err(|error| RegistryError::Io(error.to_string()))?;
+        std::fs::write(&temporary, encoded)
+            .map_err(|error| RegistryError::Io(error.to_string()))?;
         std::fs::rename(&temporary, &self.path)
             .map_err(|error| RegistryError::Io(error.to_string()))?;
         Ok(())
