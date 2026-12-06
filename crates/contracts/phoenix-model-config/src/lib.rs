@@ -11,6 +11,12 @@
 //! - [`rules_generated`]: rule data generated from the invariant spec, never
 //!   hand-edited.
 //!
+//! Model and provider counts are runtime facts: read them from the loaded
+//! config or `ResolvedCatalog::len()`, never from the generated `MODEL_COUNT` /
+//! `PROVIDER_COUNT` constants. Those constants are generation artifacts kept
+//! for the invariant spec and the JS parity tooling; no Rust code consumes
+//! them.
+//!
 //! The IO/lifecycle layer lives in `phoenix-config::model_config`.
 
 pub mod resolve;

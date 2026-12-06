@@ -153,6 +153,11 @@ catalog; the reload unit is the plugin registry entry, guarded by the same
   live; a broken plugin import keeps the old version running.
 
 ### Phase 5 - Compiled-count retirement + documentation (1 task)
+- Status 2026-12-06: inventory (config-read-inventory.md, committed 85bdb01c)
+  confirmed `MODEL_COUNT` has no Rust consumer; the runtime count is already
+  live at `phoenix-host-composition/src/model_config_plugin.rs:205`
+  (`catalog.len()`), so counts are documented as runtime-derived and the
+  generated constant stays a generation artifact only.
 - Runtime count (or startup drift warning); docs updated; `STATUS.md`
   regenerated.
 - Acceptance: full verification matrix below passes on one build.

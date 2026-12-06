@@ -249,6 +249,22 @@ mod tests {
     }
 
     #[test]
+    fn len_is_runtime_derived_from_loaded_models() {
+        let mut models = models();
+        let catalog = ResolvedCatalog::from_configs(&models, &providers());
+        assert_eq!(catalog.len(), catalog.models().len());
+
+        // A watcher reload that adds a model must move the count with it: the
+        // count is a property of the loaded catalog, not a compiled constant.
+        let mut added = models.models[0].clone();
+        added.canonical_id = "openai/gpt-4o".into();
+        models.models.push(added);
+        let reloaded = ResolvedCatalog::from_configs(&models, &providers());
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(reloaded.len(), reloaded.models().len());
+    }
+
+    #[test]
     fn from_tuple_constructs_without_validation() {
         let catalog: ResolvedCatalog = (&models(), &providers()).into();
         assert_eq!(catalog.resolve_alias("chat"), Some("openai/gpt-4o-mini"));
