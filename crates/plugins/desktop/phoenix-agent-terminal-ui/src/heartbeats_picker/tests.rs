@@ -308,6 +308,15 @@ fn the_interval_column_is_human_readable() {
 }
 
 #[test]
+fn the_interval_column_keeps_legacy_sunday_spellings() {
+    // R3.3 delegation preserves the stored legacy numbering at the display
+    // boundary: both 0 and 7 name Sunday, 1 names Monday.
+    assert_eq!(human_schedule("0 9 * * 0"), "Sundays 09:00");
+    assert_eq!(human_schedule("0 9 * * 7"), "Sundays 09:00");
+    assert_eq!(human_schedule("0 9 * * 6"), "Saturdays 09:00");
+}
+
+#[test]
 fn enter_opens_the_detail_drill_in_and_runs_the_resume_action() {
     let mut picker = HeartbeatsPicker::new(entries(), None, None, 24);
     assert_eq!(

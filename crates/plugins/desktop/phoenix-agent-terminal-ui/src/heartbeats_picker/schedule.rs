@@ -1,3 +1,9 @@
+use phoenix_scheduler_cron::CronSchedule;
+
+/// Display classification of one cron field, derived from the canonical
+/// engine's value set (R3.3): `Any` is a full-range field, `Step(n)` is a
+/// full-span `*/n` progression, `Value(v)` is a single value, and `Other`
+/// is anything the humanizer does not narrate (ranges and lists stay raw).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CronField {
     Any,
@@ -6,17 +12,27 @@ enum CronField {
     Other,
 }
 
-fn parse_cron_field(field: &str) -> CronField {
-    if field == "*" {
-        CronField::Any
-    } else if let Some(step) = field.strip_prefix("*/") {
-        step.parse::<u32>()
-            .map_or(CronField::Other, CronField::Step)
-    } else {
-        field
-            .parse::<u32>()
-            .map_or(CronField::Other, CronField::Value)
+fn classify_field(values: &[u32], min: u32, max: u32) -> CronField {
+    if values.is_empty() {
+        return CronField::Other;
     }
+    let full: Vec<u32> = (min..=max).collect();
+    if values == full {
+        return CronField::Any;
+    }
+    if values.len() == 1 {
+        return CronField::Value(values[0]);
+    }
+    if values[0] == min {
+        if let Some(step) = values.windows(2).next().map(|pair| pair[1] - pair[0]) {
+            let progression: Vec<u32> =
+                full.iter().step_by(step.max(1) as usize).copied().collect();
+            if step > 1 && values == progression.as_slice() {
+                return CronField::Step(step);
+            }
+        }
+    }
+    CronField::Other
 }
 
 fn cron_day_name(value: u32) -> Option<&'static str> {
@@ -30,6 +46,41 @@ fn cron_day_name(value: u32) -> Option<&'static str> {
         6 => "Saturday",
         _ => return None,
     })
+}
+
+/// Shift numeric day-of-week tokens from the stored legacy numbering
+/// (0 = Sunday … 6 = Saturday, with 7 also Sunday) into the canonical
+/// numbering (1 = Sunday … 7 = Saturday) before handing the expression to
+/// `CronSchedule`, so displayed weekday names keep their current meaning.
+fn translate_legacy_weekday_field(field: &str) -> String {
+    fn shift(token: &str) -> String {
+        match token.trim().parse::<u32>() {
+            Ok(7) => "1".to_string(),
+            Ok(value) => (value + 1).to_string(),
+            Err(_) => token.to_string(),
+        }
+    }
+    field
+        .split(',')
+        .map(|item| {
+            let (base, step) = match item.split_once('/') {
+                Some((base, step)) => (base, Some(step)),
+                None => (item, None),
+            };
+            let translated = if base == "*" || base == "?" {
+                base.to_string()
+            } else if let Some((from, to)) = base.split_once('-') {
+                format!("{}-{}", shift(from), shift(to))
+            } else {
+                shift(base)
+            };
+            match step {
+                Some(step) => format!("{translated}/{step}"),
+                None => translated,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[must_use]
@@ -47,11 +98,29 @@ pub fn human_schedule(expression: &str) -> String {
     if fields.len() != 5 {
         return trimmed.to_string();
     }
-    let minute = parse_cron_field(fields[0]);
-    let hour = parse_cron_field(fields[1]);
-    let dom = parse_cron_field(fields[2]);
-    let month = parse_cron_field(fields[3]);
-    let dow = parse_cron_field(fields[4]);
+    // R3.3: validation and field sets come from the canonical engine; the
+    // local surface-syntax classifier is gone.
+    let translated = format!(
+        "{} {} {} {} {}",
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[3],
+        translate_legacy_weekday_field(fields[4])
+    );
+    let Ok(schedule) = CronSchedule::parse(&translated, "UTC") else {
+        return trimmed.to_string();
+    };
+    let minute = classify_field(&schedule.minutes(), 0, 59);
+    let hour = classify_field(&schedule.hours(), 0, 23);
+    let dom = classify_field(&schedule.days_of_month(), 1, 31);
+    let month = classify_field(&schedule.months(), 1, 12);
+    let dow_values: Vec<u32> = schedule
+        .days_of_week()
+        .iter()
+        .map(|value| value - 1)
+        .collect();
+    let dow = classify_field(&dow_values, 0, 6);
     if month != CronField::Any {
         return trimmed.to_string();
     }
