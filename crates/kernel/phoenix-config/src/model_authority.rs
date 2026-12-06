@@ -26,7 +26,7 @@ use phoenix_model_config::schema::WireProtocol;
 use phoenix_security::Secret;
 
 use crate::model_config::{self, ModelConfig as Snapshot};
-use crate::{Config, ModelConfig as LegacyModel, ProviderConfig};
+use crate::{Config, ModelCatalogProvider, ModelConfig as LegacyModel, ProviderConfig};
 
 /// `true` when the operator tier resolved to a file the operator actually
 /// wrote, rather than the bundled `models.example.toml` template.
@@ -261,6 +261,62 @@ pub(crate) fn apply_authority(config: &mut Config) {
             context_window: None,
             vision_model: None,
             generation_model: None,
+        });
+    }
+
+    // ---- configured providers expose their whole catalog -------------------
+    //
+    // Everything above bridges only the model ids the operator pointed at.
+    // That is enough for `default_model` to resolve, but `/api/models` and the
+    // model router read this same table: a provider with one referenced model
+    // then appears to serve exactly one, which is what empties the composer's
+    // model menu while `config/models.toml` holds the provider's full catalog.
+    // A provider that is already configured can serve every model the
+    // authority lists for it, so bridge them all (the model loop below still
+    // skips anything unreachable).
+    let configured_providers: BTreeSet<String> = config
+        .providers
+        .iter()
+        .map(|provider| provider.id.clone())
+        .collect();
+    for (canonical_id, entry) in catalog.models() {
+        if entry.enabled && configured_providers.contains(&entry.provider) {
+            wanted_models.insert(canonical_id.clone());
+        }
+    }
+
+    // `/api/models/providers` (and the settings page behind it) reads
+    // `Config::model_catalog`, which the authority never filled: only legacy
+    // YAML could. Give every configured provider an entry so the provider list
+    // is not empty for a deployment that is actually configured. An existing
+    // legacy entry is never replaced.
+    for provider_id in &configured_providers {
+        if config
+            .model_catalog
+            .iter()
+            .any(|entry| entry.id == *provider_id)
+        {
+            continue;
+        }
+        let Some(entry) = catalog.provider_for(provider_id) else {
+            continue;
+        };
+        if !entry.enabled {
+            continue;
+        }
+        config.model_catalog.push(ModelCatalogProvider {
+            id: entry.id.clone(),
+            name: entry.display_name.clone(),
+            // The model authority carries no provider tier. "custom" is the
+            // honest unclassified value; guessing a free tier here would make
+            // the UI advertise a price nobody measured.
+            category: "custom".to_string(),
+            key_env: entry.api_key_env.clone(),
+            portal_url: String::new(),
+            free_tier_note: String::new(),
+            base_url: (!entry.base_url.is_empty()).then(|| entry.base_url.clone()),
+            default_use: None,
+            models: Vec::new(),
         });
     }
 

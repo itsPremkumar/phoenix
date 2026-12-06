@@ -34,6 +34,16 @@ max_output_tokens = 8192
 tags = ["chat"]
 enabled = true
 
+[[models]]
+canonical_id = "test/model-b"
+provider = "test"
+upstream_name = "model-b-wire"
+display_name = "Test model B"
+context_window = 64000
+max_output_tokens = 4096
+tags = ["chat"]
+enabled = true
+
 [aliases]
 model-a-alias = "test/model-a"
 "#;
@@ -109,6 +119,29 @@ fn operator_profile_default_bridges_into_the_legacy_shapes() {
             .iter()
             .any(|m| m.id == "test/model-a" && m.provider == "test"),
         "the authority model must be bridged"
+    );
+
+    // A provider the operator made reachable exposes its whole authority
+    // catalog, not only the model the default points at. `/api/models` and
+    // the model router both read this table, so bridging one pointer leaves
+    // the composer's model menu with a single row while the provider serves
+    // hundreds.
+    assert!(
+        config.models.iter().any(|m| m.id == "test/model-b"),
+        "an unreferenced model of a configured provider must be bridged"
+    );
+
+    // `/api/models/providers` reads this catalog; a configured provider that
+    // is absent here is invisible to the settings page.
+    let provider_catalog = config.model_catalog().expect("provider catalog");
+    let test_entry = provider_catalog
+        .iter()
+        .find(|entry| entry.id == "test")
+        .expect("the configured provider must appear in the provider catalog");
+    assert_eq!(test_entry.key_env.as_deref(), Some("TEST_API_KEY"));
+    assert_eq!(
+        test_entry.base_url.as_deref(),
+        Some("https://test.example/v1")
     );
     assert_eq!(
         config.resolve_model_id("model-a-alias").as_deref(),
