@@ -1,8 +1,10 @@
-{
-  "schema_version": 1,
-  "checker": "scripts/qa-delete-gate.ps1 -CheckAll",
-  "generated_utc": "2026-12-04T22:15:31.4670193Z",
-  "candidates": 0,
-  "failed_candidates": 0,
-  "results": []
+﻿{
+    "schema_version":  1,
+    "checker":  "scripts/qa-delete-gate.ps1 -CheckAll",
+    "generated_utc":  "2026-12-06T06:07:30.5446377Z",
+    "candidates":  0,
+    "failed_candidates":  0,
+    "results":  [
+
+                ]
 }

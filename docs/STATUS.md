@@ -2,15 +2,15 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-05T19:39:07.073Z
-Commit: 34b0586247b7aaf57e97f15add6321823327054d
+Generated: 2026-12-06T06:13:11.042Z
+Commit: ce13a1a71d409464bff4c8fc27be0957b38f5132
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
 ## Summary
 
-- workspace_packages: 167
-- rust_files_inspected: 2275
+- workspace_packages: 168
+- rust_files_inspected: 2300
 - gate_reports_present: 6
 - plugin_definitions: 86
 - reachable_plugins: 36
@@ -18,7 +18,7 @@ Commit: 34b0586247b7aaf57e97f15add6321823327054d
 - unresolved_plugins: 12
 - plugin_format_failures: 0
 - mirror_manifest_at_risk: 10
-- mirror_manifest_triaged: 573
+- mirror_manifest_triaged: 93
 - delete_gate_candidates: 0
 - delete_gate_failed_candidates: 0
 - endpoint_count: 839
@@ -26,17 +26,17 @@ Commit: 34b0586247b7aaf57e97f15add6321823327054d
 
 ## Source hashes
 
-- rust_source_fingerprint: 2d87bf37e82780b5d665ec062114d448c4bc04103010951f2a225212a4e01652
-- verification_input_fingerprint: a6b77df0a6c3c5129e806c71c53c8f8696b8425040682d1888a422d2e1250628
+- rust_source_fingerprint: 0e6db42acec94bb6f244ae4e287a5dd0a6fd7d031ec339c84ac8f2ee867846d0
+- verification_input_fingerprint: 2f72801bcab9063a9fc0245fabc2b3208de41aca91996f2cfd5682f7ca1a7d07
 
 ## Machine reports
 
 | Report | Present | SHA-256 | Summary |
 |---|---|---|---|
-| plugin_reachability | yes | 5f345e890a6149d0e2f75de92cf94f266786b9fabcab790e9fdbbe70551f4890 | {"plugin_definitions":86,"registered_plugins":19,"reachable_plugins":36,"unreachable_plugins":0,"library_only_plugins":47,"family_template_plugins":3,"unresolved_plugins":12,"unresolved_registration_sites":12} |
+| plugin_reachability | yes | 0de63856e86c5aadbf6b4627bb840346be42d73309aab4809c692424004ad9d0 | {"plugin_definitions":86,"registered_plugins":19,"reachable_plugins":36,"unreachable_plugins":0,"library_only_plugins":47,"family_template_plugins":3,"unresolved_plugins":12,"unresolved_registration_sites":12} |
 | plugin_format | yes | 52b902bb77cd7fa3720d7880d7f845d06919777f8389b23b6540859add5640cf | {"plugin_definitions":86,"snapshot_items":162,"baseline_items":162,"removed_items":0,"failures":0} |
-| mirror_manifest | yes | 2e27f62889663ea40ed03fff35935475e2801a9265a9b7f1d223fdffa6bd93a0 | {"mirror_files":573,"owned_mirrors":52,"at_risk_mirrors":10,"triaged_items":573,"triage_counts":{"M1":480,"M2":0,"M3":11,"M4":68,"M5":14}} |
-| delete_gate | yes | 8ad7af517e387857166f081a1f5b321257afd0d8c56259ccef43592df1d7bfe4 | {"candidates":0,"failed_candidates":0,"results":0} |
+| mirror_manifest | yes | 8ad0b6fe52c22c626d2e9fe72c609271089a56b93c29416cdd06531699737ca3 | {"mirror_files":93,"owned_mirrors":8,"at_risk_mirrors":10,"triaged_items":93,"triage_counts":{"M1":0,"M2":0,"M3":11,"M4":68,"M5":14}} |
+| delete_gate | yes | 6ebb1cf37ed587663aa1d34b406a469ed0d203a637b8b86a0cb5e2e39bc397ae | {"candidates":0,"failed_candidates":0,"results":0} |
 | endpoint_manifest | yes | 7832b75369272ec6e570ea3c8b008d16ee1c060cf3dd5bdca4c16b70cb361594 | {"endpoint_count":839} |
 | baseline_get | yes | aff364cc0c14e98b88fcac48202ca492c08489ac1e8b8251122048557bacfdae | {"result_count":322} |
 
