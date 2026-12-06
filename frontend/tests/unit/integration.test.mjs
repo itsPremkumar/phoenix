@@ -31,6 +31,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { relativeLibImports, requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
@@ -141,25 +142,23 @@ test("a read manifest with unwired entries reports the real count in amber", () 
 /** Transpile the real client to CJS and hand it a recording `./http`. */
 function loadIntegration(getImpl) {
   const calls = [];
-  const exports = {};
-  const compiled = ts.transpileModule(read("../../src/lib/integration.ts"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
   // W2 added `./api-envelope` (pure scalar readers) beside `./http`. Pin the
   // import set so the network can still only be reached through the stubbed
   // `./http`, while the real envelope helpers run unchanged.
   assert.deepEqual(relativeLibImports(read("../../src/lib/integration.ts")).sort(), [
     "./api-envelope", "./http",
   ]);
-  new Function("exports", "require", compiled)(exports, requireStub({
-    "./http": {
-      get: (path) => {
-        calls.push({ path, method: "GET" });
-        return getImpl(path);
+  const integration = commonJsModule("integration", {
+    require: requireStub({
+      "./http": {
+        get: (path) => {
+          calls.push({ path, method: "GET" });
+          return getImpl(path);
+        },
       },
-    },
-  }));
-  return { integration: exports, calls };
+    }),
+  });
+  return { integration, calls };
 }
 
 test("fetchIntegrationHealth reads GET /ops/integration-health", async () => {

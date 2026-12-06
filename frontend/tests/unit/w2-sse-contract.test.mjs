@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -130,23 +131,18 @@ test("NativeAuto leaves the source open and never adds a retry timer", async () 
 
 test("the memory blackboard stream keeps its frame names, payloads and teardown", () => {
   installFakeEventSource();
-  const sseCjs = { exports: {} };
-  new Function("exports", "require", transpile("../../src/lib/sse-channel.ts", ts.ModuleKind.CommonJS))(
-    sseCjs.exports, () => { throw new Error("sse-channel has no dependencies"); },
-  );
-  const memory = { exports: {} };
-  new Function("exports", "require", transpile("../../src/lib/memory.ts", ts.ModuleKind.CommonJS))(
-    memory.exports,
-    (spec) => {
+  const sseCjs = commonJsModule("sse-channel");
+  const memory = commonJsModule("memory", {
+    require: (spec) => {
       if (spec === "./http") return { get: async () => ({}), send: async () => ({}), asList: () => [], pick: () => null };
       if (spec === "./api-envelope") return stubModuleExports(spec);
-      if (spec === "./sse-channel") return sseCjs.exports;
+      if (spec === "./sse-channel") return sseCjs;
       throw new Error(`unexpected dependency ${spec}`);
     },
-  );
+  });
   const entries = [];
   const errors = [];
-  const dispose = memory.exports.streamBlackboardSection(
+  const dispose = memory.streamBlackboardSection(
     "team/alpha",
     (entry) => entries.push(entry),
     (event) => errors.push(event),

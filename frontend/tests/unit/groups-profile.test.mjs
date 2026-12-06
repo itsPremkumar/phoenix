@@ -15,15 +15,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { commonJsModule } from "../support/test-modules.mjs";
 
-const source = ts.transpileModule(readFileSync(new URL("../../src/lib/groups-profile-model.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-
-const model = {};
-new Function("exports", "require", source)(model, (d) => {
-  throw new Error(`groups-profile-model must have no imports, found ${d}`);
-});
+const model = commonJsModule("groups-profile-model");
 
 const {
   PROFILE_FIELDS,

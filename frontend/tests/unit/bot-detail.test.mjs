@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
@@ -22,32 +21,16 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  * LOADER NOTE. `bot-detail.ts` imports `./api-client`, `./bots`,
  * `./bot-working-status`, `./kanban`, `./bot-capabilities` and `./bot-routines`
  * with extensionless specifiers, so the repo's `data:text/javascript` trick
- * cannot resolve them. It is transpiled through `ts.transpileModule` and loaded
+ * cannot resolve them. The shared `commonJsModule` helper loads it as CommonJS
  * with an injected `require` that only satisfies those known dependencies and
- * asserts on anything else — the same pattern as `bots-activity-client.test.mjs`.
+ * refuses anything else.
  */
 
-const compiled = new Map(
-  ["api-client", "bots", "bot-working-status", "kanban", "bot-capabilities", "bot-routines", "bot-detail"].map((name) => [
-    name,
-    ts.transpileModule(readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-  ]),
-);
-
 function load(name, dependencies = {}) {
-  const exports = {};
-  new Function("exports", "require", "process", "console", compiled.get(name))(
-    exports,
-    (dependency) => {
-      assert.ok(Object.hasOwn(dependencies, dependency), `Unexpected dependency: ${dependency}`);
-      return dependencies[dependency];
-    },
-    { env: {} },
-    { error: () => {} },
-  );
-  return exports;
+  return commonJsModule(name, {
+    require: dependencies,
+    globals: { process: { env: {} }, console: { error: () => {} } },
+  });
 }
 
 // The collaborators are never called by the mapping helpers under test; they

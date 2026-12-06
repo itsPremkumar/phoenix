@@ -61,6 +61,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
@@ -158,16 +159,14 @@ const LIVE_HEALTH = {
 
 function loadIntegration(getImpl) {
   const calls = [];
-  const exports = {};
-  const compiled = ts.transpileModule(read("../../src/lib/integration.ts"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
   // W2's `./api-envelope` is a pure helper supplied by the shared stub map;
   // the recording `./http` remains the only transport the client can use.
-  new Function("exports", "require", compiled)(exports, requireStub({
-    "./http": { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } },
-  }));
-  return { integration: exports, calls };
+  const integration = commonJsModule("integration", {
+    require: requireStub({
+      "./http": { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } },
+    }),
+  });
+  return { integration, calls };
 }
 
 /* ── The real components ──────────────────────────────────────────────────── */

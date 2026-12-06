@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  commonJsModule,
   controllableHttpStubUrl,
   controllableStub,
   moduleUrl,
@@ -109,4 +110,71 @@ test("a stub whose specifier the module never imports fails loudly", async () =>
   // The failed load must not be cached as if it had succeeded.
   const time = await import(moduleUrl("time"));
   assert.equal(typeof time.parseTime, "function");
+});
+
+test("commonJsModule evaluates a lib module as CommonJS and returns its exports", () => {
+  const time = commonJsModule("time");
+  assert.equal(time.parseTime(1760000000), 1760000000000);
+  assert.equal(time.parseTime(null), null);
+});
+
+test("commonJsModule supplies require stubs and refuses an unknown specifier", async () => {
+  const goals = commonJsModule("goals", {
+    require: {
+      "./http": {
+        get: async (path) => {
+          assert.equal(path, "/goals/contracts");
+          return [{
+            id: "gc_1", owner_id: "u1", created_at: 1760000000.25, updated_at: 1760000010,
+            objective: "Ship digest", status: "active",
+          }];
+        },
+        send: async () => { throw new Error("unexpected send"); },
+        asList: (body, keys) => (Array.isArray(body) ? body : keys.flatMap((key) => (Array.isArray(body?.[key]) ? body[key] : []))),
+        pick: (obj, keys, fallback) => keys.map((key) => obj?.[key]).find((value) => value !== undefined && value !== null) ?? fallback,
+      },
+    },
+  });
+
+  assert.deepEqual(await goals.listGoalContracts(), [{
+    id: "gc_1", owner_id: "u1", created_at: 1760000000.25, updated_at: 1760000010,
+    objective: "Ship digest", status: "active",
+  }]);
+
+  assert.throws(
+    () => commonJsModule("goals"),
+    /commonJsModule\("goals"\): no require stub for "\.\/http"/,
+  );
+});
+
+test("commonJsModule accepts a require function", () => {
+  const requested = [];
+  const memory = commonJsModule("memory", {
+    require: (specifier) => {
+      requested.push(specifier);
+      if (specifier === "./http") return { get: async () => ({}), send: async () => ({}), asList: () => [], pick: () => null };
+      if (specifier === "./api-envelope") return { asRecord: (value) => value ?? {}, optBool: () => null, optNum: () => null };
+      if (specifier === "./sse-channel") return { subscribeSseChannel: () => () => {} };
+      throw new Error(`unexpected dependency ${specifier}`);
+    },
+  });
+
+  assert.deepEqual(requested.sort(), ["./api-envelope", "./http", "./sse-channel"]);
+  assert.equal(typeof memory.streamBlackboardSection, "function");
+});
+
+test("commonJsModule injects globals as free variables", async () => {
+  let fetched = 0;
+  const menu = commonJsModule("model-menu", {
+    globals: {
+      fetch: async () => {
+        fetched += 1;
+        return { ok: true, json: async () => ({ providers: [{ id: "p1", label: "Provider", tier: "free" }] }) };
+      },
+    },
+  });
+
+  assert.equal(fetched, 1, "the module's import-time read must use the injected fetch");
+  await menu.loadQuotaClaims();
+  assert.deepEqual(menu.QUICK_KEY_PROVIDERS, [{ id: "p1", label: "Provider", tier: "free" }]);
 });

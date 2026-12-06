@@ -152,6 +152,59 @@ export function moduleUrl(name, options = {}) {
   return url;
 }
 
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+const RESERVED_GLOBAL_NAMES = new Set(["require", "module", "exports"]);
+
+/**
+ * Evaluate a `src/lib` module as CommonJS, the way the bespoke
+ * `new Function("exports", "require", ...)` loaders do.
+ *
+ * `options.require` is either an object mapping an import specifier exactly as
+ * written in the module to the value `require` returns, or a function with that
+ * job (for example `requireStub` from `transitive-import-stubs.mjs`). An
+ * unmapped specifier throws with the module and specifier named instead of
+ * silently returning `{}` and failing later as an unrelated TypeError.
+ *
+ * `options.globals` maps free-variable names (`process`, `console`, `fetch`,
+ * ...) to values injected as extra parameters. Values stay live, so a test can
+ * hand over a recording function or a stub object; nothing is serialized.
+ *
+ * Each call evaluates a fresh instance and returns its `module.exports`.
+ * Unlike `moduleUrl`, nothing is cached, because the CJS suites assert on
+ * per-instance state.
+ */
+export function commonJsModule(name, options = {}) {
+  const requires = options?.require ?? {};
+  const globals = options?.globals ?? {};
+  const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isPlainObject(requires) && typeof requires !== "function") {
+    throw new TypeError("commonJsModule options.require must be an object mapping specifiers to values, or a require function");
+  }
+  if (!isPlainObject(globals)) {
+    throw new TypeError("commonJsModule options.globals must be an object mapping free-variable names to values");
+  }
+  const globalNames = Object.keys(globals);
+  for (const key of globalNames) {
+    if (!IDENTIFIER.test(key) || RESERVED_GLOBAL_NAMES.has(key)) {
+      throw new TypeError(`commonJsModule options.globals: ${JSON.stringify(key)} is not an injectable identifier`);
+    }
+  }
+  const source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const requireFn = typeof requires === "function"
+    ? requires
+    : (specifier) => {
+        if (Object.hasOwn(requires, specifier)) return requires[specifier];
+        throw new Error(`commonJsModule("${name}"): no require stub for ${JSON.stringify(specifier)}`);
+      };
+  const module = { exports: {} };
+  const evaluate = new Function("require", "module", "exports", ...globalNames, compiled);
+  evaluate(requireFn, module, module.exports, ...globalNames.map((key) => globals[key]));
+  return module.exports;
+}
+
 /** The transpiled presentation-catalog module, resolvable from nested data URLs. */
 export function uiCatalogUrl() {
   return moduleUrl("ui-catalog");
