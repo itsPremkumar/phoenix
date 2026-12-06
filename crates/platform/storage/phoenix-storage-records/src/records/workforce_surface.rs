@@ -20,6 +20,16 @@ pub struct BotModelConfigRow {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BotSettingsRow {
+    pub bot_name: String,
+    pub bot_id: String,
+    pub section: String,
+    pub value: serde_json::Value,
+    pub version: i64,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwarmIncidentRow {
     pub id: String,

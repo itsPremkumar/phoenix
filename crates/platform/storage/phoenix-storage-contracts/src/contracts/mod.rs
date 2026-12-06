@@ -277,7 +277,7 @@ pub use self::workforce::{
     WorkforceEventRow, MAX_SWARM_MEMBERS,
 };
 pub use self::workforce_surface::{
-    BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
+    BotModelConfigRow, BotRoutineRow, BotSettingsRow, ManagedSubagentRow, SwarmIncidentRow,
 };
 
 pub use self::assessment::{
