@@ -2598,11 +2598,61 @@ async fn get_swarm(
     Json(Value::Object(body)).into_response()
 }
 
+/// What `/api/swarms/{id}/start` must do to the bound goal before asking the
+/// repository to start the swarm. The repository only starts a swarm whose
+/// goal is active, while `POST /api/swarms` admits both in `planning`; without
+/// this step the start route refuses the exact state its sibling create route
+/// produces (the run-async route already activates a planning goal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartGoalPlan {
+    Activate,
+    AlreadyActive,
+    Refuse,
+}
+
+fn start_goal_plan(state: &str) -> StartGoalPlan {
+    match GoalState::parse(state) {
+        Some(GoalState::Planning) => StartGoalPlan::Activate,
+        Some(GoalState::Active) => StartGoalPlan::AlreadyActive,
+        _ => StartGoalPlan::Refuse,
+    }
+}
+
 async fn start_swarm(
     State(state): State<AppState>,
     principal: Principal,
     Path(swarm_id): Path<String>,
 ) -> Response {
+    let swarm = match swarm_or_404(&state, &swarm_id, &principal).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
+    };
+    let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the swarm's goal id is invalid",
+        );
+    };
+    let tasks = task_repository(&state, &principal);
+    let goal = match tasks.get_goal(goal_id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm goal not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    match start_goal_plan(&goal.state) {
+        StartGoalPlan::Activate => {
+            if let Err(error) = tasks.update_goal_state(goal_id, GoalState::Active).await {
+                return phoenix_error(error);
+            }
+        }
+        StartGoalPlan::AlreadyActive => {}
+        StartGoalPlan::Refuse => {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("swarm goal is `{}` and cannot be started", goal.state),
+            )
+        }
+    }
     match swarm_repository(&state, &principal)
         .start_swarm(&swarm_id, ACTOR)
         .await
@@ -3501,6 +3551,20 @@ async fn review_swarm_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starting_a_swarm_activates_only_a_planning_goal() {
+        // A freshly admitted swarm's goal is planning: start must activate it,
+        // exactly like the run-async route does.
+        assert_eq!(start_goal_plan("planning"), StartGoalPlan::Activate);
+        assert_eq!(start_goal_plan("active"), StartGoalPlan::AlreadyActive);
+        // A paused, cancelled or finished goal is a refusal with a reason, not
+        // a silent activation.
+        assert_eq!(start_goal_plan("paused"), StartGoalPlan::Refuse);
+        assert_eq!(start_goal_plan("cancelled"), StartGoalPlan::Refuse);
+        assert_eq!(start_goal_plan("completed"), StartGoalPlan::Refuse);
+        assert_eq!(start_goal_plan("not-a-state"), StartGoalPlan::Refuse);
+    }
 
     #[test]
     fn bot_template_secret_scan_blocks_and_redacts_credentials() {

@@ -2806,6 +2806,34 @@ pub async fn newest_swarm_consensus_body(
     newest_swarm_consensus(state, owner, swarm_id).await
 }
 
+/// The recovery actions a planning goal offers for its bound swarms.
+///
+/// `None` means the goal is not a recovery candidate: it is not planning, or
+/// live work (running/paused/aggregating) owns it. A never-started swarm
+/// (`planning`) and a terminal one are residue, not live work, so the goal
+/// stays visible for an explicit discard instead of being hidden forever.
+fn swarm_recovery_actions(goal_state: &str, swarm_states: &[String]) -> Option<Vec<&'static str>> {
+    if goal_state != GoalState::Planning.as_str() {
+        return None;
+    }
+    let live = swarm_states
+        .iter()
+        .any(|state| match SwarmState::parse(state) {
+            Some(SwarmState::Running | SwarmState::Paused | SwarmState::Aggregating) => true,
+            Some(_) => false,
+            // An unreadable state must not silently become discardable.
+            None => true,
+        });
+    if live {
+        return None;
+    }
+    Some(if swarm_states.is_empty() {
+        vec!["register", "discard"]
+    } else {
+        vec!["discard"]
+    })
+}
+
 async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Principal) -> Response {
     let owner = memory_owner_for_principal(&principal);
     let tasks = match swarm_task_repo(&state, &owner) {
@@ -2818,17 +2846,22 @@ async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Prin
         Err(error) => return phoenix_error(error),
     };
     let bound = match swarms.list_swarms(None, None, 200).await {
-        Ok(swarms) => swarms
-            .into_iter()
-            .map(|swarm| swarm.goal_id)
-            .collect::<std::collections::BTreeSet<_>>(),
+        Ok(swarms) => {
+            let mut by_goal: std::collections::BTreeMap<String, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for swarm in swarms {
+                by_goal.entry(swarm.goal_id).or_default().push(swarm.state);
+            }
+            by_goal
+        }
         Err(error) => return phoenix_error(error),
     };
     let mut orphans = Vec::new();
     for goal in goals {
-        if goal.state != phoenix_core::GoalState::Planning.as_str() || bound.contains(&goal.id) {
+        let swarm_states = bound.get(&goal.id).cloned().unwrap_or_default();
+        let Some(actions) = swarm_recovery_actions(&goal.state, &swarm_states) else {
             continue;
-        }
+        };
         let Ok(goal_id) = GoalId::from_str(&goal.id) else {
             continue;
         };
@@ -2839,15 +2872,17 @@ async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Prin
             "goal_id": goal.id,
             "objective": goal.description,
             "task_count": rows.len(),
+            "swarm_count": swarm_states.len(),
+            "swarm_states": swarm_states,
             "created_at": goal.created_at,
             "budget": goal.budget,
-            "actions": ["register", "discard"],
+            "actions": actions,
         }));
     }
     ok(json!({
         "orphans": orphans,
         "count": orphans.len(),
-        "note": "a planning goal with a task graph and no swarm is the residue of a partial create; recover registers the swarm from the persisted graph, discard removes the goal",
+        "note": "a planning goal is recoverable while no live swarm owns it: register recreates a missing swarm from the persisted graph, discard cancels never-started swarms and the goal",
     }))
 }
 
@@ -2939,15 +2974,45 @@ async fn swarm_recover(
             }))
         }
         "discard" => {
-            let bound = match swarms.list_swarms(Some(goal_id), None, 1).await {
+            let bound = match swarms.list_swarms(Some(goal_id), None, 32).await {
                 Ok(bound) => bound,
                 Err(error) => return phoenix_error(error),
             };
-            if !bound.is_empty() {
-                return conflict(format!(
-                    "goal {goal_id} has swarm `{}`; discard is refused because the graph is bound to live work",
-                    bound[0].id
-                ));
+            // Validate every bound swarm before mutating anything: a live swarm
+            // must refuse the whole discard, not leave half of it cancelled.
+            let mut to_cancel = Vec::new();
+            for swarm in &bound {
+                let Some(swarm_state) = SwarmState::parse(&swarm.state) else {
+                    return conflict(format!(
+                        "goal {goal_id} has swarm `{}` in unreadable state `{}`; refusing to discard it blindly",
+                        swarm.id, swarm.state
+                    ));
+                };
+                if swarm_state == SwarmState::Planning {
+                    to_cancel.push(swarm.id.clone());
+                } else if !swarm_state.is_terminal() {
+                    return conflict(format!(
+                        "goal {goal_id} has swarm `{}` in state `{}`; stop or finish it before discarding the goal",
+                        swarm.id, swarm.state
+                    ));
+                }
+            }
+            let mut cancelled_swarms = Vec::new();
+            for swarm_id in to_cancel {
+                // A never-started swarm is residue: cancel it with a named
+                // reason before the goal, so nothing can dispatch it later.
+                if let Err(error) = swarms
+                    .transition_swarm_state(
+                        &swarm_id,
+                        SwarmState::Cancelled,
+                        "recovery",
+                        Some("discarded before start"),
+                    )
+                    .await
+                {
+                    return phoenix_error(error);
+                }
+                cancelled_swarms.push(swarm_id);
             }
             match tasks
                 .update_goal_state(goal_id, phoenix_core::GoalState::Cancelled)
@@ -2957,7 +3022,8 @@ async fn swarm_recover(
                     "goal_id": goal_id.to_string(),
                     "action": "discard",
                     "cancelled": true,
-                    "note": "the planning goal is cancelled and its task graph retained for audit; the rows were never dispatched",
+                    "cancelled_swarms": cancelled_swarms,
+                    "note": "the planning goal is cancelled and its task graph retained for audit; never-started swarms were cancelled with a named reason and no row was dispatched",
                 })),
                 Err(error) => return phoenix_error(error),
             }
@@ -4354,6 +4420,41 @@ async fn bot_skill_distill(
 #[cfg(test)]
 mod hermes_parity_tests {
     use super::*;
+
+    #[test]
+    fn recovery_offers_discard_for_never_started_swarms_but_not_live_ones() {
+        // No swarm yet: the partial create can be registered or discarded.
+        assert_eq!(
+            swarm_recovery_actions("planning", &[]),
+            Some(vec!["register", "discard"])
+        );
+        // A never-started swarm is residue: discard is the only honest action.
+        assert_eq!(
+            swarm_recovery_actions("planning", &["planning".to_owned()]),
+            Some(vec!["discard"])
+        );
+        // A terminal swarm does not own live work either.
+        assert_eq!(
+            swarm_recovery_actions("planning", &["cancelled".to_owned()]),
+            Some(vec!["discard"])
+        );
+        // Live work owns the graph: recovery must stay out of it.
+        for live in ["running", "paused", "aggregating"] {
+            assert_eq!(
+                swarm_recovery_actions("planning", &[live.to_owned()]),
+                None,
+                "{live} must not be discardable"
+            );
+        }
+        // An unreadable state is not silently treated as residue.
+        assert_eq!(
+            swarm_recovery_actions("planning", &["not-a-state".to_owned()]),
+            None
+        );
+        // Only planning goals are recovery candidates.
+        assert_eq!(swarm_recovery_actions("active", &[]), None);
+        assert_eq!(swarm_recovery_actions("cancelled", &[]), None);
+    }
 
     #[test]
     fn distilled_skill_markdown_has_valid_frontmatter_and_steps() {
