@@ -194,3 +194,28 @@ Do not add embedded SurrealDB storage features, `mem://` endpoints, or local
 file databases to support tests. Treat `phoenix.toml`, `.env`, and
 `operator.toml` as live operator configuration and do not edit them during
 automated tooling work.
+
+### Isolated database test store
+
+DB-backed Rust suites must run through the wrapper so the production store is
+never a test host:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File powershell/tests/Run-IsolatedDbTests.ps1 `
+  -Command "cargo test -p phoenix-storage-surrealdb runtime_config -j 1"
+```
+
+`Run-IsolatedDbTests.ps1` starts (or reuses) a second SurrealDB instance on
+`127.0.0.1:18000` with its data under `%TEMP%\phoenix-test-store\<port>`, then
+exports the endpoint variables the tests read: `PHOENIX_SURREAL_ENDPOINT` and
+`PHOENIX_TEST_SURREAL_ENDPOINT` (`ws://127.0.0.1:18000`). It stops only the
+process it started, in a `finally` block, and propagates the command's exit
+code. It never stops or writes to the production store.
+
+- Override the port with `PHOENIX_TEST_SURREAL_PORT` (or `-Port`).
+- The store is unauthenticated on loopback by default. To exercise credential
+  handling, set both `PHOENIX_TEST_SURREAL_USER` and
+  `PHOENIX_TEST_SURREAL_PASS`; the wrapper exports them to the command as
+  `PHOENIX_SURREAL_USERNAME` / `PHOENIX_SURREAL_PASSWORD`.
+- `-KeepStore` leaves a store started by this run alive; the next run on the
+  same port reuses it.
