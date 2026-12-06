@@ -259,11 +259,36 @@ export async function localEndpointHealth(baseUrl: string): Promise<{ reachable:
   return get(`/models/local/health?base_url=${enc(baseUrl)}`);
 }
 
+/**
+ * A list read from a response, keeping "the server sent nothing" apart from
+ * "the server sent an empty list".
+ *
+ * GET /api/projects/{id}/war-room reports only project_id, phase,
+ * open_conflicts, pending_handoffs and recent_events (verified against the
+ * live route). The richer snapshot fields below are optional: a build that
+ * does not report them must not render as a measured zero.
+ */
+export interface ReportedList<T> {
+  /** True only when the response carried an array for this field. */
+  reported: boolean;
+  items: T[];
+}
+
+export function reportedList<T>(value: readonly T[] | null | undefined): ReportedList<T> {
+  return Array.isArray(value) ? { reported: true, items: [...value] } : { reported: false, items: [] };
+}
+
 export interface WarRoomSnapshot {
   project_id: string;
-  status: string;
-  state: Record<string, unknown>;
-  members: Array<{
+  /** The fields the execution route actually reports today. */
+  phase?: string;
+  open_conflicts?: number;
+  pending_handoffs?: number;
+  recent_events?: Array<Record<string, unknown>>;
+  /** Richer fields an older/other build may report; never assumed present. */
+  status?: string;
+  state?: Record<string, unknown>;
+  members?: Array<{
     bot_name: string;
     role_in_project: string;
     status: string;
@@ -271,7 +296,7 @@ export interface WarRoomSnapshot {
     joined_at: string;
     last_activity: string;
   }>;
-  active_locks: Array<{
+  active_locks?: Array<{
     lock_id: string;
     scope: string;
     path: string;
@@ -279,7 +304,7 @@ export interface WarRoomSnapshot {
     reason: string;
     expires_at: number;
   }>;
-  pending_lock_requests: Array<{
+  pending_lock_requests?: Array<{
     request_id: string;
     requester_bot: string;
     scope: string;
@@ -299,7 +324,7 @@ export interface WarRoomSnapshot {
   epistemic_claims?: WarRoomEpistemicClaim[];
   rsi_status?: WarRoomRSIStatus;
   trajectories?: WarRoomTrajectoryTrace[];
-  handoffs: Array<{
+  handoffs?: Array<{
     handoff_id: string;
     task_id: string;
     from_bot: string;
@@ -307,13 +332,13 @@ export interface WarRoomSnapshot {
     objective: string;
     status: string;
   }>;
-  decisions: Array<{
+  decisions?: Array<{
     decision_id: string;
     title: string;
     status: string;
     decided_by: string;
   }>;
-  events: Array<{
+  events?: Array<{
     seq: number;
     event_id: string;
     type: string;
@@ -321,7 +346,7 @@ export interface WarRoomSnapshot {
     payload: Record<string, unknown>;
     created_at: number;
   }>;
-  kill_switch: {
+  kill_switch?: {
     active: boolean;
     reason: string;
     paused_bots: Record<string, unknown>;

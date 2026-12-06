@@ -17,7 +17,7 @@ import {
   fetchSelfConfigStatus, inferSelfConfig, tuneSelfConfig,
   fetchMetaLineage, compileNextGenBlueprint, benchmarkBlueprint,
   fetchPerpetualStatus, startPerpetualDaemon, stopPerpetualDaemon, triggerPerpetualHeartbeat,
-  triggerPerpetualDiscovery, triggerPerpetualConsolidation, createPerpetualGoal,
+  triggerPerpetualDiscovery, triggerPerpetualConsolidation, createPerpetualGoal, reportedList,
   type PresenceMember, type ProjectStateSnapshot, type WarRoomSnapshot,
   type WarRoomCheckpoint, type WarRoomLeaderboardEntry, type WarRoomCanaryResult,
   type WarRoomAVOLineage, type WarRoomEpistemicClaim, type WarRoomRSIStatus, type WarRoomTrajectoryTrace,
@@ -870,6 +870,14 @@ function WarRoomTab(props: {
     }
   };
 
+  // The war-room route may omit these lists entirely (it does today). Keep
+  // "not reported" separate from a measured empty list so the panels cannot
+  // claim zero members/locks/events the Gateway never measured.
+  const memberList = reportedList(warRoom.data?.members);
+  const lockList = reportedList(warRoom.data?.active_locks);
+  const eventList = reportedList(warRoom.data?.events);
+  const paretoFrontier = reportedList(metaLineage.data?.pareto_frontier);
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -936,9 +944,13 @@ function WarRoomTab(props: {
           {/* Top: Emergency Status Bar */}
           <div className="flex items-center justify-between p-3 rounded-xl border border-border/60 bg-muted/20">
             <div className="flex items-center gap-2">
-              <span className={`size-2.5 rounded-full ${warRoom.data.kill_switch?.active ? "bg-rose-500 animate-ping" : "bg-emerald-500"}`} />
+              <span className={`size-2.5 rounded-full ${warRoom.data.kill_switch?.active ? "bg-rose-500 animate-ping" : warRoom.data.kill_switch ? "bg-emerald-500" : "bg-muted-foreground/50"}`} />
               <span className="text-xs font-bold">
-                {warRoom.data.kill_switch?.active ? "EMERGENCY STOP ENGAGED" : "Autonomous Workforce Active"}
+                {warRoom.data.kill_switch?.active
+                  ? "EMERGENCY STOP ENGAGED"
+                  : warRoom.data.kill_switch
+                    ? "Autonomous Workforce Active"
+                    : "Kill switch not reported"}
               </span>
               {warRoom.data.kill_switch?.reason && (
                 <span className="text-[11px] text-muted-foreground">({warRoom.data.kill_switch.reason})</span>
@@ -950,8 +962,8 @@ function WarRoomTab(props: {
                   {pendingApprovals.length} Approval Pending
                 </Badge>
               )}
-              <Badge tone={warRoom.data.kill_switch?.active ? "amber" : "green"}>
-                {warRoom.data.members.length} Active Bot(s)
+              <Badge tone={warRoom.data.kill_switch?.active ? "amber" : memberList.reported ? "green" : "gray"}>
+                {memberList.reported ? `${memberList.items.length} Active Bot(s)` : "Active bots not reported"}
               </Badge>
             </div>
           </div>
@@ -1218,11 +1230,13 @@ function WarRoomTab(props: {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Active Members & Presence */}
             <Panel title="Active Workforce Presence" hint="Registered bots & real-time assignments">
-              {warRoom.data.members.length === 0 ? (
+              {!memberList.reported ? (
+                <p className="text-xs text-muted-foreground">The Gateway did not report workforce members for this project.</p>
+              ) : memberList.items.length === 0 ? (
                 <EmptyState title="No bots currently joined" />
               ) : (
                 <div className="space-y-1.5">
-                  {warRoom.data.members.map((m) => (
+                  {memberList.items.map((m) => (
                     <div key={m.bot_name} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs">
                       <div>
                         <span className="font-semibold">{m.bot_name}</span>
@@ -1246,11 +1260,13 @@ function WarRoomTab(props: {
 
             {/* Resource Concurrency & Locks */}
             <Panel title="Resource Locks (Concurrency Control)" hint="File, dir, and task ownership locks">
-              {warRoom.data.active_locks.length === 0 ? (
+              {!lockList.reported ? (
+                <p className="text-xs text-muted-foreground">The Gateway did not report active locks for this project.</p>
+              ) : lockList.items.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No active locks. Workspace is clear for concurrent execution.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {warRoom.data.active_locks.map((lk) => (
+                  {lockList.items.map((lk) => (
                     <div key={lk.lock_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs font-mono">
                       <div>
                         <span className="font-semibold text-foreground">{lk.scope}:{lk.path}</span>
@@ -1399,7 +1415,7 @@ function WarRoomTab(props: {
                     status. */}
                 <Badge tone={avoLineage ? "green" : "gray"} data-avo-frontier={avoLineage ? "measured" : "unmeasured"}>
                   {avoLineage
-                    ? `Frontier: ${avoLineage.pareto_frontier.length} versions`
+                    ? `Frontier: ${(avoLineage.pareto_frontier ?? []).length} versions`
                     : "Frontier: not reported"}
                 </Badge>
                 <Badge tone={avoLineage ? "gray" : "gray"} data-avo-status={avoLineage ? "reported" : "not-reported"}>
@@ -1414,16 +1430,16 @@ function WarRoomTab(props: {
               </div>
             }
           >
-            {(!avoLineage || avoLineage.versions.length === 0) ? (
+            {(!avoLineage || (avoLineage.versions ?? []).length === 0) ? (
               <p className="text-xs text-muted-foreground py-2">No evolutionary mutations recorded in this workspace lineage yet. Click Mutate & Benchmark to run an autonomous variation step.</p>
             ) : (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-mono p-2 rounded-lg bg-muted/40">
                   <span className="text-muted-foreground">Lineage Head: <strong className="text-primary">{avoLineage.head_id || "None"}</strong></span>
-                  <span className="text-muted-foreground">Committed Lineage Size: <strong>{avoLineage.versions.length} versions</strong></span>
+                  <span className="text-muted-foreground">Committed Lineage Size: <strong>{(avoLineage.versions ?? []).length} versions</strong></span>
                 </div>
                 <div className="space-y-1.5 font-mono text-xs max-h-48 overflow-y-auto">
-                  {avoLineage.versions.slice(-4).reverse().map((v) => (
+                  {(avoLineage.versions ?? []).slice(-4).reverse().map((v) => (
                     <div key={v.version_id} className="p-2 rounded-lg bg-muted/30 border border-border/50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 truncate">
                         <span className="font-bold text-foreground">{v.version_id}</span>
@@ -1776,8 +1792,11 @@ function WarRoomTab(props: {
               {/* Generation Lineage & Benchmark Scorecards */}
               <div className="space-y-2">
                 <span className="font-semibold text-muted-foreground text-[11px]">Generational Lineage & Pareto Frontier:</span>
+                {!paretoFrontier.reported && (
+                  <p className="text-[11px] text-muted-foreground">The Gateway did not report a Pareto frontier for this project.</p>
+                )}
                 <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-[11px]">
-                  {metaLineage.data?.pareto_frontier.map((bp) => {
+                  {paretoFrontier.items.map((bp) => {
                     const isHead = bp.blueprint_id === metaLineage.data?.active_head?.blueprint_id;
                     const isBenchmarking = benchmarkingBp === bp.blueprint_id;
 
@@ -1941,7 +1960,7 @@ function WarRoomTab(props: {
                 </div>
 
                 <div className="space-y-1.5 max-h-48 overflow-y-auto font-mono text-[11px]">
-                  {perpetualStatus.data?.tasks.map((task) => (
+                  {reportedList(perpetualStatus.data?.tasks).items.map((task) => (
                     <div key={task.task_id} className="p-2 rounded-lg bg-muted/30 border border-border/40 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 truncate max-w-lg">
                         <Badge tone={task.status === "completed" ? "green" : "blue"}>{task.status}</Badge>
@@ -1973,11 +1992,13 @@ function WarRoomTab(props: {
 
           {/* 18. Flight Recorder Stream */}
           <Panel title="Flight Recorder (Event Stream)" hint="Audit timeline of autonomous decisions and tool operations">
-            {warRoom.data.events.length === 0 ? (
+            {!eventList.reported ? (
+              <p className="text-xs text-muted-foreground">The Gateway did not report an event stream for this project.</p>
+            ) : eventList.items.length === 0 ? (
               <p className="text-xs text-muted-foreground">No recent events recorded for this project.</p>
             ) : (
               <div className="max-h-60 overflow-y-auto space-y-1 font-mono text-[11px]">
-                {warRoom.data.events.slice(-15).reverse().map((ev, index) => (
+                {eventList.items.slice(-15).reverse().map((ev, index) => (
                   <div key={`${ev.event_id ?? "evt"}-${ev.seq ?? index}`} className="p-1.5 rounded bg-muted/30 flex items-start gap-2">
                     <span className="text-muted-foreground">#{ev.seq}</span>
                     <span className="font-semibold text-primary">{ev.type}</span>
