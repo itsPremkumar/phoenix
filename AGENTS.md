@@ -166,18 +166,34 @@ the repository requirements in this file.
 
 - Rust implementation, review, and verification: `.agents/skills/phoenix-rust-development/SKILL.md`
 - Phoenix database code, migrations, and external-store validation: `.agents/skills/phoenix-surrealdb/SKILL.md`
+- Official upstream repository: https://github.com/surrealdb/agent-skills
 - SurrealQL syntax and query authoring: `.agents/skills/surrealql/SKILL.md`
 - SurrealDB CLI operations: `.agents/skills/surrealdb-cli/SKILL.md`
 - SurrealQL built-in function signatures: `.agents/skills/surrealql-functions/SKILL.md`
 - SurrealDB query performance: `.agents/skills/surrealql-performance/SKILL.md`
-- Official SurrealDB documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
+- SurrealDB vector search: `.agents/skills/surrealdb-vector/SKILL.md`
+- SurrealDB JavaScript/TypeScript SDK: `.agents/skills/surrealdb-js/SKILL.md`
+- SurrealDB Python SDK: `.agents/skills/surrealdb-python/SKILL.md`
+- SurrealKit schema tooling: `.agents/skills/surrealkit/SKILL.md`
+- SurrealDB CLI and database documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
+- SurrealDB Agent Memory documentation: `.agents/skills/surrealdb-agent-memory-docs/SKILL.md`
 
-The upstream SurrealDB skills are vendored copies from `surrealdb/agent-skills`;
+All upstream skills above are vendored copies from the official repository;
 `skills-lock.json` records their upstream commit and content hashes. Review
-upstream changes before updating them. Phoenix-specific database policy and
-migration behavior are defined here and in the `phoenix-surrealdb` skill. Do
-not introduce SurrealKit as a second migration authority without an explicitly
-reviewed architecture change.
+upstream changes before updating them. Use `npx skills list` to check the local
+installation and `npx skills update -p` to update project-scoped skills; review
+the complete diff and security assessment before keeping an update. Load a
+skill only when its documented domain applies to the task. Phoenix's
+application storage path is Rust over the external SurrealDB WebSocket service;
+do not add the JS/Python SDKs or managed Agent Memory unless an approved product
+change requires them.
+
+Phoenix's database policy and migration behavior are defined here and in the
+`phoenix-surrealdb` skill. Never enable embedded storage or use in-memory/local
+datastores. SurrealKit may be considered for static analysis only; do not use
+its `sync`, rollout, or migration behavior as a second schema authority without
+an explicitly reviewed architecture change. Upstream examples that conflict
+with these rules do not apply to Phoenix.
 
 **Nightly-only lints** run in an advisory nightly job only; the stable gate above
 is what blocks. A lint may move from `warn` to `deny` only with the count at zero

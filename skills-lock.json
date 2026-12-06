@@ -1,5 +1,13 @@
 {
   "skills": {
+    "surrealdb-agent-memory-docs": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "eabfadb936b21b8c9b0622675856242a4f7356cb60b1bf185b8c53be3c4065d8",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-agent-memory-docs/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
     "surrealdb-cli": {
       "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
       "computedHash": "7631fa119e02807d54e42499ab6f8af0d2994ad0059d8eec549289890572e580",
@@ -13,6 +21,38 @@
       "computedHash": "0ad1023604e6a53ba5c698644938e452ed33a88b5a32f7c08d2ef236873aec98",
       "installMode": "copy",
       "skillPath": "skills/surrealdb-docs/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealdb-js": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "b33196795b6f0d65f1fef1e52c28454725bcb9a0bc1d7ee32266a8f05ca4a2ad",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-js/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealdb-python": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "346033ad82a6dfc0e0efe305c048d2c8a298201e0f697d867f9b2e3ca743e566",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-python/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealdb-vector": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "3e6dc3bdffcfeb4184eae23356969356015a4845d92980814071d97b86597ef0",
+      "installMode": "copy",
+      "skillPath": "skills/surrealdb-vector/SKILL.md",
+      "source": "surrealdb/agent-skills",
+      "sourceType": "github"
+    },
+    "surrealkit": {
+      "commit": "c8dc9ab87750a57a39c18d28d09e7fb2a90bfff6",
+      "computedHash": "4b220df31876d64c937e57f4a85770fb61518538915fe93dd6df08a75b1aaac5",
+      "installMode": "copy",
+      "skillPath": "skills/surrealkit/SKILL.md",
       "source": "surrealdb/agent-skills",
       "sourceType": "github"
     },
