@@ -92,12 +92,7 @@ pub struct SurrealCronRepository {
 }
 
 impl SurrealCronRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
     fn record_key(owner_id: &str, id: &str) -> String {
         format!("{}:{owner_id}{}:{id}", owner_id.len(), id.len())

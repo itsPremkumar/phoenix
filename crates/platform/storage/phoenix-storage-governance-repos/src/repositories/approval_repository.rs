@@ -13,12 +13,7 @@ pub struct SurrealApprovalRepository {
 }
 
 impl SurrealApprovalRepository {
-    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
-        Self {
-            core,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
 
     fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(error.to_string())

@@ -53,12 +53,7 @@ pub struct SurrealAutopilotRepository {
 }
 
 impl SurrealAutopilotRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
     fn note(raw: Option<&str>, max: usize, field: &str) -> Result<Option<String>> {
         let note = raw.map(str::trim).filter(|value| !value.is_empty());

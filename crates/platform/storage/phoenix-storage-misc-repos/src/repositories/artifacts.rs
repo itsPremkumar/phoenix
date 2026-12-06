@@ -66,12 +66,7 @@ pub struct SurrealArtifactRepository {
 }
 
 impl SurrealArtifactRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
     fn row(record: ArtifactRecord) -> ArtifactLineage {
         ArtifactLineage {

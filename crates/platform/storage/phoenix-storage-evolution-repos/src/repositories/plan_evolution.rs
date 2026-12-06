@@ -31,12 +31,7 @@ pub struct SurrealPlanEvolutionRepository {
 }
 
 impl SurrealPlanEvolutionRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
     fn storage(error: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(error.to_string())

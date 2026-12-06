@@ -33,12 +33,7 @@ pub struct SurrealManagedSubagentRepository {
 }
 
 impl SurrealManagedSubagentRepository {
-    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
-        Self {
-            core,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
     fn id(key: &str) -> RecordId {
         RecordId::new("managed_subagent", RecordIdKey::String(key.to_owned()))
     }

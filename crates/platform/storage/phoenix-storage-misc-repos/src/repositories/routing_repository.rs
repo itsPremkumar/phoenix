@@ -48,12 +48,7 @@ pub struct SurrealRoutingRepository {
 }
 
 impl SurrealRoutingRepository {
-    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
-        Self {
-            core,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
 }
 
 #[async_trait]

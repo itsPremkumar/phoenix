@@ -7,6 +7,36 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
 use crate::error::{SurrealError, SurrealResult};
 
+/// Declares the standard two-field repository constructor (N-03).
+///
+/// Every Surreal repository is a cloneable store handle plus an owner scope;
+/// only the store field name and type vary (`engine: SurrealEngine` in 21
+/// repositories, `core: SurrealCoreStore` in 15). The expansion is exactly the
+/// boilerplate those files carried:
+///
+/// ```ignore
+/// pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
+///     Self {
+///         engine,
+///         owner_id: owner_id.into(),
+///     }
+/// }
+/// ```
+///
+/// Divergent constructors (extra collaborators, a fixed owner scope, a nested
+/// store, an `Option` owner) intentionally do not use this macro.
+#[macro_export]
+macro_rules! storage_repo_new {
+    ($store:ident, $store_ty:ty) => {
+        pub fn new($store: $store_ty, owner_id: impl Into<String>) -> Self {
+            Self {
+                $store,
+                owner_id: owner_id.into(),
+            }
+        }
+    };
+}
+
 /// String form of a record id's key (String/Uuid/Number pass through, anything
 /// else serializes). Every repository previously carried a private copy.
 pub fn record_key_from_key_ref(key: &RecordIdKey) -> String {

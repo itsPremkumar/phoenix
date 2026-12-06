@@ -100,12 +100,7 @@ pub struct SurrealTaskRepository {
 }
 
 impl SurrealTaskRepository {
-    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
-        Self {
-            core,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
 
     fn key(id: &RecordId) -> String {
         super::common::record_key_from_id(id)

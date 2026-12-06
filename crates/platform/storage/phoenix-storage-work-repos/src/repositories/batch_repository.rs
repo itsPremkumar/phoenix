@@ -93,12 +93,7 @@ pub struct SurrealBatchRepository {
 }
 
 impl SurrealBatchRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
     async fn finish_once(
         &self,

@@ -76,12 +76,7 @@ pub struct SurrealJobRepository {
 }
 
 impl SurrealJobRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
-        Self {
-            engine,
-            owner_id: owner_id.into(),
-        }
-    }
+    phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
     fn kind(kind: &str, detail: Option<&str>) -> Result<()> {
         if kind.trim().is_empty()
             || kind.len() > 64
