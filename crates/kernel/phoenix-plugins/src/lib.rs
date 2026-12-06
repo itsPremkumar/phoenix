@@ -51,10 +51,12 @@ pub use phoenix_plugin_sdk::{
 };
 
 pub mod declarative;
+pub mod plugin_registry_handle;
 pub mod plugin_reload;
 pub mod registry;
 
 pub use declarative::DeclarativePlugin;
+pub use plugin_registry_handle::{PluginRegistryHandle, RegistryEvent};
 pub use plugin_reload::{
     fingerprint_plugin_tree, FnPluginLoader, PackagePluginLoader, PluginLayer, PluginLoader,
     PluginRegistration, PluginReloader, ReloadError, ReloadOutcome,

@@ -6,6 +6,7 @@ pub mod capabilities;
 pub mod capture;
 pub mod catalog_plugin;
 pub mod circuit;
+pub mod credential_layer;
 pub mod credentials;
 pub mod diagnostics;
 pub mod embeddings;
@@ -40,6 +41,7 @@ pub use capture::{
 };
 pub use catalog_plugin::ModelCatalogPlugin;
 pub use circuit::CircuitBreaker;
+pub use credential_layer::{CredentialError, CredentialLayer, ResolvedCredential};
 pub use credentials::{Credential, CredentialPool};
 pub use diagnostics::PublicDiagnostic;
 pub use embeddings::{
