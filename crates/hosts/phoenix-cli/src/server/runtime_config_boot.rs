@@ -2,16 +2,12 @@
 //!
 //! This module owns the process-lifetime pieces of the runtime-config
 //! integration: the boot snapshot, the single-writer coordinator, the reader
-//! handle and the debounced file watcher. It is deliberately inert until the
-//! gates open:
+//! handle and the debounced file watcher. It is declared as
+//! `pub mod runtime_config_boot;` from `server/mod.rs` and started by
+//! `serve.rs` once the store repositories are open.
 //!
-//! - G1 (`cargo test -p phoenix-config runtime_config`) registers
-//!   `runtime_config/handle.rs`, which exports [`RuntimeConfigHandle`].
-//! - G6 (`cargo check -p phoenix-cli`) unfreezes `serve.rs` and allows
-//!   `mod runtime_config_boot;` to be declared from `server/mod.rs`.
-//!
-//! Intended serve wiring after G6, at the startup point where the store
-//! repositories have opened and the configuration directory is resolvable:
+//! Serve wiring, at the startup point where the store repositories have
+//! opened and the configuration directory is resolvable:
 //!
 //! ```ignore
 //! let config_base = phoenix_config::Config::discover_path()

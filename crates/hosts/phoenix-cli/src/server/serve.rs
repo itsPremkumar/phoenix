@@ -299,7 +299,14 @@ async fn run_startup(
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await?;
-    startup_phase!("SurrealDB repositories opened", "SurrealDB adapters wired");
+    startup_phase!("SurrealDB repositories opened", "runtime config boot");
+    let config_base = phoenix_config::Config::discover_path()
+        .ok()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let runtime_config_boot =
+        super::runtime_config_boot::RuntimeConfigBoot::start(config.clone(), &config_base).await?;
+    startup_phase!("runtime config boot", "SurrealDB adapters wired");
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     // `unification` is already an Arc, and wire_surreal_adapters takes an
@@ -1792,6 +1799,7 @@ async fn run_startup(
         Duration::from_secs(30),
     )
     .await;
+    runtime_config_boot.shutdown().await;
     model_config_cancel.cancel();
     cancellation.cancel();
     if let Err(error) = surreal_changefeed_worker.await {
