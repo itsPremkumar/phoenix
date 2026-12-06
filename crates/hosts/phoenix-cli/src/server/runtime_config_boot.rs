@@ -28,7 +28,7 @@
 //! layer is loaded by `serve.rs` after the repositories open (architecture
 //! §2.2 step 4).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -120,8 +120,23 @@ impl RuntimeConfigBoot {
         config: Config,
         base: &Path,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
-        let targets = watch_targets(&config, base);
+        Self::start_with_targets(config, watch_targets(&config, base)).await
+    }
+
+    /// [`Self::start`] with explicit targets.
+    ///
+    /// The file targets are injected so tests can watch a tempdir without
+    /// touching the operator's real `operator.toml` (read-only to tooling).
+    async fn start_with_targets(
+        config: Config,
+        targets: WatchTargets,
+    ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
         let layers = boot_layers(&config);
+        let base = targets
+            .models
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         let boot = RuntimeConfig::from_boot(&config);
         let failures = boot.validate();
         if !failures.is_empty() {
@@ -201,14 +216,16 @@ impl RuntimeConfigBoot {
     }
 }
 
-/// Derive the watched files from the configuration layout.
+/// Derive the watched files from the real configuration layout.
 ///
 /// `base` is the configuration directory (`phoenix.toml`'s parent, the same
-/// base `store::StoreServer::from_config` resolves relative paths against);
-/// environment overrides that select a different config file are already
-/// folded into the caller's resolved path. The plugin overlay is optional and
-/// watched only when it exists: `read_target_layers` reports a missing target
-/// as an I/O failure, which would keep every reload in backoff.
+/// base `store::StoreServer::from_config` resolves relative paths against),
+/// and it owns the model catalog, provider definitions and plugin overlay.
+/// Operator selections do not live there: [`operator_config_path`] follows
+/// the model-config locator to the operator home. The plugin overlay is
+/// optional and watched only when it exists: `read_target_layers` reports a
+/// missing target as an I/O failure, which would keep every reload in
+/// backoff.
 pub(crate) fn watch_targets(config: &Config, base: &Path) -> WatchTargets {
     let plugin_overlay = base.join(PLUGIN_ENABLEMENT_FILE);
     let plugin_enablement = if plugin_overlay.is_file() {
@@ -226,9 +243,27 @@ pub(crate) fn watch_targets(config: &Config, base: &Path) -> WatchTargets {
     WatchTargets {
         models: base.join(MODELS_FILE),
         providers: base.join(PROVIDERS_FILE),
-        operator: base.join(OPERATOR_FILE),
+        operator: operator_config_path(base),
         plugin_enablement,
     }
+}
+
+/// The live operator selections file.
+///
+/// The model-config locator is the single source of truth for this path
+/// (`server::service::config_environment` exports its result as
+/// `PHOENIX_OPERATOR_CONFIG_FILE` to the serve child): the environment
+/// override wins, then `.phoenix/` in the cwd ancestors, then the Phoenix
+/// home. `base` is only the last resort when no home can be derived; the
+/// operator file never lives under the configuration directory on its own.
+fn operator_config_path(base: &Path) -> PathBuf {
+    phoenix_config::model_config::discover()
+        .map(|sources| sources.operator)
+        .unwrap_or_else(|_| {
+            phoenix_config::model_config::phoenix_home_dir()
+                .unwrap_or_else(|| base.to_path_buf())
+                .join(OPERATOR_FILE)
+        })
 }
 
 /// The workspace layer that is not carried by the watched files.
@@ -324,6 +359,19 @@ default_model = "{default_model}"
         std::fs::write(dir.join(OPERATOR_FILE), operator("p/m")).expect("write operator");
     }
 
+    /// Explicit targets for the injected-target tests: every file, including
+    /// the operator file, lives in the tempdir so the real operator home is
+    /// never read or written.
+    fn seed_targets(dir: &Path) -> WatchTargets {
+        seed(dir);
+        WatchTargets {
+            models: dir.join(MODELS_FILE),
+            providers: dir.join(PROVIDERS_FILE),
+            operator: dir.join(OPERATOR_FILE),
+            plugin_enablement: None,
+        }
+    }
+
     fn wait_for_version(handle: &RuntimeConfigHandle, version: u64, timeout: Duration) -> bool {
         let start = Instant::now();
         while start.elapsed() < timeout {
@@ -336,7 +384,7 @@ default_model = "{default_model}"
     }
 
     #[test]
-    fn watch_targets_follow_the_config_directory_layout() {
+    fn watch_targets_keep_models_providers_and_plugins_on_base() {
         let temp = tempfile::tempdir().expect("temp dir");
         seed(temp.path());
         std::fs::write(
@@ -349,11 +397,35 @@ default_model = "{default_model}"
 
         assert_eq!(targets.models, temp.path().join(MODELS_FILE));
         assert_eq!(targets.providers, temp.path().join(PROVIDERS_FILE));
-        assert_eq!(targets.operator, temp.path().join(OPERATOR_FILE));
         assert_eq!(
             targets.plugin_enablement.as_deref(),
             Some(temp.path().join(PLUGIN_ENABLEMENT_FILE).as_path())
         );
+    }
+
+    #[test]
+    fn operator_target_follows_the_operator_home_not_base() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let base = temp.path();
+
+        let targets = watch_targets(&Config::default(), base);
+
+        assert_eq!(
+            targets.operator.file_name(),
+            Some(std::ffi::OsStr::new(OPERATOR_FILE))
+        );
+        assert!(
+            !targets.operator.starts_with(base),
+            "operator.toml lives in the operator home, never under the configuration directory: {}",
+            targets.operator.display()
+        );
+        if let Some(explicit) = std::env::var_os(phoenix_config::model_config::ENV_OPERATOR) {
+            assert_eq!(
+                targets.operator,
+                PathBuf::from(explicit),
+                "the launcher's PHOENIX_OPERATOR_CONFIG_FILE override must win"
+            );
+        }
     }
 
     #[test]
@@ -393,10 +465,10 @@ default_model = "{default_model}"
     #[tokio::test]
     async fn start_applies_a_file_change_after_the_debounce() {
         let temp = tempfile::tempdir().expect("temp dir");
-        seed(temp.path());
-        let boot = RuntimeConfigBoot::start(Config::default(), temp.path())
-            .await
-            .expect("boot wiring");
+        let boot =
+            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+                .await
+                .expect("boot wiring");
         assert!(boot.watcher_running(), "seeded targets start the watcher");
         assert!(
             wait_for_version(boot.handle(), 1, Duration::from_secs(5)),
@@ -415,10 +487,10 @@ default_model = "{default_model}"
     #[tokio::test]
     async fn shutdown_stops_the_watcher() {
         let temp = tempfile::tempdir().expect("temp dir");
-        seed(temp.path());
-        let boot = RuntimeConfigBoot::start(Config::default(), temp.path())
-            .await
-            .expect("boot wiring");
+        let boot =
+            RuntimeConfigBoot::start_with_targets(Config::default(), seed_targets(temp.path()))
+                .await
+                .expect("boot wiring");
         let handle = boot.handle().clone();
         assert!(wait_for_version(&handle, 1, Duration::from_secs(5)));
         boot.shutdown().await;
@@ -436,7 +508,13 @@ default_model = "{default_model}"
     #[tokio::test]
     async fn missing_targets_are_non_fatal() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let boot = RuntimeConfigBoot::start(Config::default(), temp.path())
+        let targets = WatchTargets {
+            models: temp.path().join(MODELS_FILE),
+            providers: temp.path().join(PROVIDERS_FILE),
+            operator: temp.path().join(OPERATOR_FILE),
+            plugin_enablement: None,
+        };
+        let boot = RuntimeConfigBoot::start_with_targets(Config::default(), targets)
             .await
             .expect("watcher unavailability is non-fatal");
         assert!(!boot.watcher_running());
