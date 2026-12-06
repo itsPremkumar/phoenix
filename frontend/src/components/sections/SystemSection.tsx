@@ -8,6 +8,7 @@ import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, res
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
+import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Terminal, PlugZap, Trash2, Wand2, Globe, Pause, Play } from "lucide-react";
 
@@ -166,6 +167,9 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <SystemMonitorSection />
       </div>
+
+      {/* Audit trail — the append-only record behind every run, tool and message. */}
+      <AuditLogPanel />
 
       {/* Live status grid */}
       <div className="rounded-2xl border border-border/60 bg-card p-4">
