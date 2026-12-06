@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod credential_pool;
 pub mod credentials;
 pub mod consequence;
 pub mod execpolicy;
@@ -13,6 +14,7 @@ pub mod redact;
 pub mod router;
 pub mod scan;
 pub mod secret;
+pub mod secret_source;
 pub mod secrets;
 pub mod ssrf;
 pub mod taint;
