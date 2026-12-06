@@ -45,18 +45,18 @@ behavior in one subsystem; **L** = documentation/tooling noise only.
 | DUP-08 | Legacy eval/judge/default pointer repair repeated on every load | `phoenix-config/src/model_authority.rs`; thousands of identical warnings in service logs | logic | M | Resolve once and cache per pointer | in progress by consolidation executor |
 | DUP-09 | Authority snapshot re-read/re-parsed on every `Config::load` | `phoenix-config/src/model_config/loader.rs::load()` has no cache; `apply_authority` runs from every load path | logic | M | Metadata-keyed cached snapshot (`SourceStamp`: len+mtime) | active, deferred until measured (R1.5) |
 | DUP-10 | Case-only duplicate model ids with different prices/limits | `moark/deepseek-v4-flash` vs `moark/DeepSeek-V4-Flash`; `nano-gpt/.../kimi-k2-instruct` vs `.../Kimi-K2-Instruct` | data | H | Exact-case canonical ids; operator-approved reconciliation | active — proposal written, needs sign-off |
-| DUP-11 | `providers.toml` header count (205) disagrees with file/spec (232) | `config/providers.toml` header; spec counts | data | L | Actual block count (232) | active — fix in catalogue cleanup |
+| DUP-11 | `providers.toml` header count (205) disagrees with file/spec (232) | `config/providers.toml` header; spec counts | data | L | Actual block count (232) | resolved (`c65f10d2`) — header, spec and 232 actual `[[providers]]` blocks now agree |
 | DUP-12 | Zero limits are a deliberate unknown sentinel, historically also reported as errors | Rust test `allows_zero_as_unknown_canonical_model_limits`; 401 zero fields in shipped catalogue | data | M | Zero = unknown; negative/non-integer/missing = `E_LIMIT_INVALID` | resolved by ruling + commit `82acd894` |
 
 ## B. AI provider stack
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
-| DUP-13 | Two provider stacks: old `phoenix-agent-ai`/`phoenix-ai-providers` and new `phoenix-model-providers`/`phoenix-provider-formats` | Both crate trees exist; manifests still edge into the old facade | logic | H | New contracts/formats/model-providers | active — retirement order committed (`c0d9e6f8`) |
+| DUP-13 | Two provider stacks: old `phoenix-agent-ai`/`phoenix-ai-providers` and new `phoenix-model-providers`/`phoenix-provider-formats` | Both crate trees exist; manifests still edge into the old facade; re-audit 2026-12-06: exact fn copies remain inside the old stack (`estimator_counts…` 67 lines, `build_params` 63) | logic | H | New contracts/formats/model-providers | active — retirement order committed (`c0d9e6f8`) |
 | DUP-14 | Cost math appears under old and new names (but one engine) | `phoenix_agent_ai::canonical_cost` re-exports `phoenix_provider_contracts::cost::CostMath`; ai-types delegates too | shim | H | `phoenix-provider-contracts::cost` | active shim — fixtures pin it; move callers, then delete re-export |
 | DUP-15 | Generated model catalogue consumed from the old stack by the new path | `phoenix-models/src/model_catalog/transports.rs` imports `phoenix_agent_ai::models_generated` | shim + data | H | `phoenix_ai_types::models_generated` interim, then the model-providers loader | active — transportable now |
 | DUP-16 | Two TLS client builders with different roots/timeouts | Old `tls_certs_only` (native + `NODE_EXTRA_CA_CERTS`, once-per-process) vs new `ApiClient` (default roots + additive CAs, connect 30s/read 600s) | logic | H | One builder with an explicit semantics decision | blocked — `ApiClient` builder is `pub(crate)`; interim exact transport to ai-utils |
-| DUP-17 | Incompatible provider payload/trait APIs | Old sync `Provider::stream(&Model,&Context,...)` vs contracts async `stream(&ModelConfig,&str,&[Message],&[Tool])`; old `pub(crate)` builders vs pub formats builders | logic | H | Contracts + formats, per-provider port | blocked — needs Tier-2 wiremock parity |
+| DUP-17 | Incompatible provider payload/trait APIs | Old sync `Provider::stream(&Model,&Context,...)` vs contracts async `stream(&ModelConfig,&str,&[Message],&[Tool])`; old `pub(crate)` builders vs pub formats builders; re-audit 2026-12-06: `stream_anthropic`/`stream_openai_responses` bodies still identical (55 lines) | logic | H | Contracts + formats, per-provider port | blocked — needs Tier-2 wiremock parity |
 | DUP-18 | Unused manifest dependency on the old facade | `phoenix-model-providers/Cargo.toml:25` depends on `phoenix-agent-ai`, zero source references | copy | L | No edge | active — first safe deletion (Step 1) |
 | DUP-19 | `close_websocket_sessions` exists only in the old stack | `phoenix-ai-providers` Codex session module; zero hits in new crates | logic | M | New homes or formal coverage drop | blocked — port or record decision |
 
@@ -111,7 +111,7 @@ Storage audit completed 2026-12-05 (`docs/consolidation/audits/storage-duplicati
 
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
-| DUP-29 | True duplicate handlers/logic across API crates (goal-plan helpers byte-identical in `phoenix-api` and `phoenix-api-kernel`; `encrypt_channel_secret` cloned in execution + parity-rest; voice session re-implemented in core vs plugin) | Audit F01–F09 (see summary below) | logic | H | `phoenix_api_kernel` for goal/parity helpers; `phoenix_security::credentials` for channel-secret crypto; `phoenix-voice` routes for voice sessions | audit complete — delete local copies only after delegating to the kernel/security home |
+| DUP-29 | True duplicate handlers/logic across API crates (goal-plan helpers byte-identical in `phoenix-api` and `phoenix-api-kernel`; `encrypt_channel_secret` cloned in execution + parity-rest; voice session re-implemented in core vs plugin) | Audit F01–F09 (see summary below); re-audit 2026-12-06: `apply_goal_plan` (230 lines) and `generate_goal_plan` (91) still byte-identical | logic | H | `phoenix_api_kernel` for goal/parity helpers; `phoenix_security::credentials` for channel-secret crypto; `phoenix-voice` routes for voice sessions | audit complete — delete local copies only after delegating to the kernel/security home |
 | DUP-30 | Unguarded duplicate plugin registration can crash startup if supply lists overlap | `phoenix-host-composition` extra-plugin branches re-register builtin plugins without a `contains` guard (only one branch guards); `PluginSet::register` rejects duplicate IDs | logic | H | Guard every extra-plugin branch with `contains`, as the existing guarded branch does | audit complete — behavior-preserving guard fix queued |
 | DUP-31 | Endpoint/plugin QA ledgers are stale generated copies (839 vs 1,565 distinct method+paths; QA "duplicate IDs" are checker misattributions) | `config/qa/endpoint-manifest.json` (2026-11-25, no generator); source extraction: 1,567 bindings / 1,565 distinct, 1 exact collision (test-only) | copy | M | Regenerate ledgers from source with a checked-in generator; fix checker const resolution | generator added (`scripts/endpoint-manifest.mjs`, `--check`) + manifest regenerated 2026-12-06: 1,578 endpoints / 1,576 distinct method+paths, 1 duplicate key (test-only `GET /api/live`), 4 unresolved; inventory regenerated (`34b05862`, `0be109a5`) |
 
@@ -144,11 +144,15 @@ Highest-priority items:
 
 ## G. Frontend
 
+Re-audit 2026-12-06: `docs/consolidation/audits/duplication-reaudit-2026-12-06.md`
+(91 duplicate exported names vs 92; 8 exact function clusters vs 26; 23 strict-pattern
+test loaders left; 13 mixed-usage loaders newly recorded).
+
 | ID | Duplication | Evidence | Type | Risk | Canonical target | Status / gate |
 |---|---|---|---|---|---|---|
 | DUP-32 | Raw `fetch` surfaces outside the central relay wrapper | `phoenixFetch` is central; multimodal/quota/bot helpers have direct-fetch fallbacks (noted by the API-logging subagent) | surface | M | `phoenixFetch` for logging/transport consistency | active — instrument only where behavior is preserved |
 | DUP-33 | Two deployed copies of the web build | Repo `frontend/dist` and `%APPDATA%\phoenix\frontend\dist` (currently byte-identical: same `index.html` hash, same 57 assets) | copy | M | One deployed copy via `PHOENIX_FRONTEND_DIR`, or atomic deploy of both | active — deployment decision, not code deletion |
-| DUP-34 | Further component/view duplication | Not yet verified | surface | M | Shared components in `frontend/src/lib` / `components` | audit — frontend audit in flight |
+| DUP-34 | Further component/view duplication | Re-audit 2026-12-06: 91 duplicate exported names, 8 exact function clusters (top `Panel` 14, `capturingFetch` 14, `mentionSections` 13); `formatUptime`/`ramTone` still ×2 between `SystemMonitorSection` and `VitalsSection`; project DTO nullability drift remains | surface | M | Shared components in `frontend/src/lib` / `components` | active — see `docs/consolidation/audits/duplication-reaudit-2026-12-06.md` |
 
 Frontend audit completed 2026-12-05 (`docs/consolidation/audits/frontend-duplication.md`, 333 src
 files / 204 test files): 92 duplicate exported names, 220 duplicate type names, 26 exact
