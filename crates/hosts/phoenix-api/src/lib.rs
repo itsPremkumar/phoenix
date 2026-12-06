@@ -43,7 +43,7 @@ use futures_util::StreamExt;
 use phoenix_agent::runs_surface::message_json;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
-use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
+use phoenix_core::{ApprovalId, Correlation, GoalId, PhoenixError, RunId, TaskId, ThreadId};
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
@@ -57,6 +57,7 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+use tracing::Instrument as _;
 
 use crate::auth::AuthService;
 
@@ -828,6 +829,10 @@ pub fn router_with_extras(
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
         ))
+        // Outermost layer: every response — auth rejections, fallback 404s,
+        // plugin surfaces and panic conversions alike — carries the same
+        // correlation id in its header, span and (for errors) envelope.
+        .layer(middleware::from_fn(correlation_middleware))
 }
 
 fn handle_panic(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
@@ -1592,6 +1597,122 @@ fn frontend_directory() -> String {
         .into_iter()
         .find(|dir| std::path::Path::new(dir).join("index.html").exists())
         .unwrap_or_else(|| "frontend/dist".to_string())
+}
+
+/// Response header carrying the correlation id for a request.
+const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// Upper bound on an error body the correlation layer will rewrite in place
+/// to name its request id. Bodies without a declared length at or under
+/// this bound (streams, chunked payloads) are passed through untouched.
+const MAX_CORRELATION_ENVELOPE_BYTES: usize = 64 * 1024;
+
+/// Propagate one correlation id through the request: reuse a non-empty
+/// inbound `x-request-id` or mint one with [`Correlation::new`], expose it
+/// to handlers as a [`Correlation`] request extension, run the request
+/// inside an `http.request` span carrying `request_id`, and stamp the id
+/// on the response header and any JSON error envelope.
+async fn correlation_middleware(mut request: Request, next: Next) -> Response {
+    let mut correlation = Correlation::new();
+    if let Some(inbound) = inbound_request_id(request.headers()) {
+        correlation.request_id = inbound;
+    }
+    let request_id = correlation.request_id.clone();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    request.extensions_mut().insert(correlation);
+    let span = tracing::info_span!(
+        "http.request",
+        request_id = %request_id,
+        method = %method,
+        path = %path,
+    );
+    let mut response = next.run(request).instrument(span).await;
+    if let Ok(value) = axum::http::HeaderValue::from_str(&request_id) {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static(REQUEST_ID_HEADER),
+            value,
+        );
+    }
+    attach_request_id_to_error_envelope(&mut response, &request_id).await;
+    response
+}
+
+/// The inbound correlation id, if the caller supplied a usable one. Values
+/// that are blank, oversized or not header-safe are ignored so a fresh id
+/// is minted instead of echoing garbage into logs and responses.
+fn inbound_request_id(headers: &HeaderMap) -> Option<String> {
+    let value = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())?
+        .trim();
+    if value.is_empty() || value.len() > 256 {
+        return None;
+    }
+    axum::http::HeaderValue::from_str(value).ok()?;
+    Some(value.to_string())
+}
+
+/// Add `request_id` to a JSON error envelope (`{"detail": ...}` /
+/// `{"error": ...}`) so the body a client sees names the same id as the
+/// `x-request-id` header and the `http.request` span. This is the central
+/// conversion point: handlers build envelopes deep inside the stack without
+/// access to request extensions, so the id is woven in here, on the way
+/// out, rather than by threading it through every handler. Non-JSON,
+/// streamed or oversized bodies (rare for errors) pass through unchanged.
+async fn attach_request_id_to_error_envelope(response: &mut Response, request_id: &str) {
+    if !(response.status().is_client_error() || response.status().is_server_error()) {
+        return;
+    }
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    let declared_len = response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<usize>().ok());
+    if !declared_len.is_some_and(|len| len <= MAX_CORRELATION_ENVELOPE_BYTES) {
+        return;
+    }
+    if !is_json {
+        return;
+    }
+    let body = std::mem::take(response.body_mut());
+    let bytes = match axum::body::to_bytes(body, MAX_CORRELATION_ENVELOPE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            // The declared length promised a small body; if that promise
+            // broke, answer with an empty body at the same status rather
+            // than forwarding a truncated stream.
+            *response.body_mut() = axum::body::Body::empty();
+            response
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, "0".parse().unwrap());
+            return;
+        }
+    };
+    let rewritten = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|mut value| {
+            let object = value.as_object_mut()?;
+            if object.contains_key("request_id") {
+                return None;
+            }
+            object.insert(
+                "request_id".to_string(),
+                Value::String(request_id.to_string()),
+            );
+            serde_json::to_vec(&value).ok()
+        })
+        .unwrap_or_else(|| bytes.to_vec());
+    let len = rewritten.len();
+    *response.body_mut() = axum::body::Body::from(rewritten);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, len.to_string().parse().unwrap());
 }
 
 async fn security_headers(request: Request, next: Next) -> Response {
@@ -6229,6 +6350,170 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    /// One span captured by [`SpanCapture`]: its name and stringified fields.
+    #[derive(Clone, Debug)]
+    struct CapturedSpanEvent {
+        name: String,
+        fields: BTreeMap<String, String>,
+    }
+
+    /// Visitor that stringifies every recorded field. `%`-formatted values
+    /// arrive via `record_debug` (whose `Debug` impl forwards to `Display`),
+    /// plain strings via `record_str`; both land unquoted.
+    struct FieldCapture<'a>(&'a mut BTreeMap<String, String>);
+
+    impl tracing::field::Visit for FieldCapture<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    #[derive(Default)]
+    struct SpanCaptureInner {
+        active: std::sync::Mutex<BTreeMap<u64, CapturedSpanEvent>>,
+        finished: std::sync::Mutex<Vec<CapturedSpanEvent>>,
+    }
+
+    /// Minimal in-memory `tracing` subscriber: keeps every span's fields so
+    /// tests can assert on log/span context without a subscriber dependency.
+    /// Installed once as the global default (a test binary allows only one);
+    /// spans from sibling tests are captured too and simply ignored.
+    #[derive(Clone, Default)]
+    struct SpanCapture {
+        inner: std::sync::Arc<SpanCaptureInner>,
+    }
+
+    static NEXT_CAPTURED_SPAN_ID: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+
+    impl SpanCapture {
+        fn captured_events(&self) -> Vec<CapturedSpanEvent> {
+            let mut events = self.inner.finished.lock().unwrap().clone();
+            events.extend(self.inner.active.lock().unwrap().values().cloned());
+            events
+        }
+    }
+
+    impl tracing::Subscriber for SpanCapture {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::INFO
+        }
+
+        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
+            Some(tracing::LevelFilter::INFO)
+        }
+
+        fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            let raw = NEXT_CAPTURED_SPAN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut fields = BTreeMap::new();
+            span.record(&mut FieldCapture(&mut fields));
+            self.inner.active.lock().unwrap().insert(
+                raw,
+                CapturedSpanEvent {
+                    name: span.metadata().name().to_string(),
+                    fields,
+                },
+            );
+            tracing::span::Id::from_u64(raw)
+        }
+
+        fn record(&self, span: &tracing::span::Id, values: &tracing::span::Record<'_>) {
+            if let Some(captured) = self.inner.active.lock().unwrap().get_mut(&span.into_u64()) {
+                values.record(&mut FieldCapture(&mut captured.fields));
+            }
+        }
+
+        fn event(&self, _event: &tracing::Event<'_>) {}
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+
+        fn try_close(&self, id: tracing::span::Id) -> bool {
+            if let Some(captured) = self.inner.active.lock().unwrap().remove(&id.into_u64()) {
+                self.inner.finished.lock().unwrap().push(captured);
+            }
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn an_error_response_carries_the_request_id_from_its_span() {
+        let capture = SpanCapture::default();
+        // Only the first install wins; this module installs no other
+        // subscriber and this test runs once per binary.
+        let _ = tracing::subscriber::set_global_default(capture.clone());
+        // Sibling tests may have evaluated the `http.request` callsite
+        // before this subscriber existed; force interest to re-evaluate.
+        tracing::callsite::rebuild_interest_cache();
+
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/does-not-exist")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let header = response
+            .headers()
+            .get("x-request-id")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(!header.is_empty());
+        assert!(
+            capture
+                .captured_events()
+                .iter()
+                .any(|event| event.name == "http.request"
+                    && event.fields.get("request_id") == Some(&header)),
+            "a captured http.request span must carry the response header id {header}: {:?}",
+            capture.captured_events()
+        );
+
+        // The JSON error envelope names the same id, and a usable inbound
+        // id is reused instead of being reminted.
+        let app = Router::new()
+            .route(
+                "/boom",
+                get(|| async { api_error(StatusCode::INTERNAL_SERVER_ERROR, "boom") }),
+            )
+            .layer(middleware::from_fn(correlation_middleware));
+        let response = app
+            .oneshot(
+                Request::get("/boom")
+                    .header("x-request-id", "req_inbound_123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers().get("x-request-id").unwrap(),
+            "req_inbound_123"
+        );
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let envelope: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(envelope["request_id"], "req_inbound_123");
+        assert_eq!(envelope["detail"], "boom");
+    }
 
     #[test]
     fn thread_run_content_normalizes_supported_shapes_and_limits() {

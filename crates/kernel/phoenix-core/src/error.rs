@@ -192,6 +192,20 @@ impl PhoenixError {
         }
     }
 
+    /// Like [`Self::public_message`], but names the request's correlation id
+    /// for redacted server errors so a caller can quote it when asking for
+    /// the matching log/span records. A blank id falls back to
+    /// [`Self::public_message`].
+    pub fn public_message_with_correlation_id(&self, correlation_id: &str) -> String {
+        let correlation_id = correlation_id.trim();
+        match self {
+            PhoenixError::Storage(_) | PhoenixError::Internal(_) if !correlation_id.is_empty() => {
+                format!("internal error; see server logs for the correlation id {correlation_id}")
+            }
+            other => other.public_message(),
+        }
+    }
+
     pub fn provider(provider: impl Into<String>, message: impl Into<String>) -> Self {
         PhoenixError::Provider {
             provider: provider.into(),
@@ -230,6 +244,18 @@ mod tests {
     fn client_errors_are_not_retryable() {
         let err = PhoenixError::provider_status("openai", "bad request", 400);
         assert!(!err.is_retryable());
+    }
+
+    #[test]
+    fn internal_errors_name_the_correlation_id_when_supplied() {
+        let err = PhoenixError::Storage("disk /dev/sda failed".into());
+        let message = err.public_message_with_correlation_id("req_123");
+        assert!(message.contains("req_123"), "{message}");
+        assert!(!message.contains("/dev/sda"), "{message}");
+        assert_eq!(
+            err.public_message_with_correlation_id("  "),
+            err.public_message()
+        );
     }
 
     #[test]
