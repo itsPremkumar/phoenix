@@ -44,7 +44,7 @@ try {
     $out = Join-Path $tmp 'crud-smoke.json'
     Set-Content -LiteralPath $manifest -Value '{"endpoints":[{"method":"POST","path":"/qa-gate-self-test","crate":"stub"}]}'
     # Port 1 is reserved and has no listener on developer machines/CI runners.
-    & (Join-Path $repo 'scripts/qa-crud-smoke.ps1') -Base 'http://127.0.0.1:1' -Manifest $manifest -Out $out -TimeoutSec 2 | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-crud-smoke.ps1') -Base 'http://127.0.0.1:1' -Manifest $manifest -Out $out -TimeoutSec 2 | Out-Null
     Assert-Exit 'crud smoke rejects a dead server' 1 $LASTEXITCODE 'status=0 was accepted as a clean run'
     $report = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
     if ([int]$report.bugs -ne 1) {
@@ -55,7 +55,7 @@ try {
     }
 
     # --- DELETE GATE: an UNCOVERED capability row must fail closed
-    $gateDir = Join-Path $tmp 'config/qa/delete-gate'
+    $gateDir = Join-Path $tmp 'qa/delete-gate'
     New-Item -ItemType Directory -Force -Path $gateDir | Out-Null
     $uncovered = [ordered]@{
         classification       = 'DORMANT'
@@ -75,7 +75,7 @@ try {
         rollback_tag         = 'pre-qa-uncovered'
     }
     Set-Content -LiteralPath (Join-Path $gateDir 'qa-uncovered.evidence.json') -Value ($uncovered | ConvertTo-Json -Depth 8)
-    & (Join-Path $repo 'scripts/qa-delete-gate.ps1') -Root $tmp -Candidate 'qa-uncovered' | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-delete-gate.ps1') -Root $tmp -Candidate 'qa-uncovered' | Out-Null
     Assert-Exit 'delete gate rejects an UNCOVERED capability row' 1 $LASTEXITCODE 'an uncovered row was accepted'
     $packet = Get-Content -LiteralPath (Join-Path $gateDir 'qa-uncovered.json') -Raw | ConvertFrom-Json
     if ($packet.decision -ne 'KEEP') {
@@ -86,7 +86,7 @@ try {
     }
 
     # --- plugin format: a removed plugin ID without a migration entry fails
-    $qaDir = Join-Path $tmp 'config/qa'
+    $qaDir = Join-Path $tmp 'qa'
     New-Item -ItemType Directory -Force -Path $qaDir, (Split-Path -Parent $tmp\docs\PLUGIN_MIGRATIONS.md) | Out-Null
     $ledger = Join-Path $qaDir 'plugin-format-ledger.json'
     $migrations = Join-Path $tmp 'docs/PLUGIN_MIGRATIONS.md'
@@ -96,10 +96,10 @@ try {
     }
     Set-Content -LiteralPath $ledger -Value ($baseline | ConvertTo-Json -Depth 6)
     Set-Content -LiteralPath $migrations -Value "| Removed item | Kind | Replacement / alias | Stage | Evidence |`n|---|---|---|---|---|"
-    & (Join-Path $repo 'scripts/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
     Assert-Exit 'plugin format rejects an unmigrated removed ID' 1 $LASTEXITCODE 'a removed ID without a migration entry was accepted'
     Add-Content -LiteralPath $migrations -Value '| phoenix.qa.removed | plugin_id | phoenix.qa.canonical | S2 | equiv-removed-plugin |'
-    & (Join-Path $repo 'scripts/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
     Assert-Exit 'plugin format accepts a migrated removed ID' 0 $LASTEXITCODE 'a documented migration was rejected'
 
     # --- mirror manifest: unique tests with no wired owner fail in strict mode
@@ -107,10 +107,10 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mirror) | Out-Null
     Set-Content -LiteralPath $mirror -Value "// extracted from crates/qa-missing/src/lib.rs`n#[test]`nfn only_copy_of_test() {}"
     $mirrorReport = Join-Path $qaDir 'mirror-manifest.json'
-    & (Join-Path $repo 'scripts/qa-mirror-manifest.ps1') -Root $tmp -Out $mirrorReport -Strict | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-mirror-manifest.ps1') -Root $tmp -Out $mirrorReport -Strict | Out-Null
     Assert-Exit 'mirror manifest rejects tests with no wired owner' 1 $LASTEXITCODE 'a unique unwired mirror test was accepted'
     Set-Content -LiteralPath (Join-Path $tmp 'Cargo.toml') -Value "[package]`nname = `"qa-demo`"`n`n[[test]]`nname = `"removed_tests`"`npath = `"tests/cfg/qa-demo/src/removed_tests.rs`""
-    & (Join-Path $repo 'scripts/qa-mirror-manifest.ps1') -Root $tmp -Out $mirrorReport -Strict | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-mirror-manifest.ps1') -Root $tmp -Out $mirrorReport -Strict | Out-Null
     Assert-Exit 'mirror manifest accepts a wired owned mirror' 0 $LASTEXITCODE 'a wired mirror test was rejected'
     # The consolidation must keep triage inside the one manifest: no second file.
     $mirrorDoc = Get-Content -LiteralPath $mirrorReport -Raw | ConvertFrom-Json
@@ -121,10 +121,10 @@ try {
     # --- doc consistency: a hand-edited status doc must fail the governance gate
     $statusDoc = Join-Path $tmp 'docs/STATUS.md'
     Set-Content -LiteralPath $statusDoc -Value '# Hand-written status (no generated banner)'
-    & (Join-Path $repo 'scripts/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
     Assert-Exit 'governance gate rejects a hand-edited status doc' 1 $LASTEXITCODE 'a hand-edited STATUS.md was accepted'
     Set-Content -LiteralPath $statusDoc -Value '<!-- GENERATED by scripts/production-inventory.mjs -- DO NOT HAND-EDIT -->'
-    & (Join-Path $repo 'scripts/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
+    & (Join-Path $repo 'scripts/qa/qa-plugin-format.ps1') -Root $tmp -Migrations $migrations | Out-Null
     Assert-Exit 'governance gate accepts the generated status banner' 0 $LASTEXITCODE 'a generated STATUS.md was rejected'
 }
 finally {
