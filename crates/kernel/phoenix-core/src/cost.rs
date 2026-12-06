@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use phoenix_provider_contracts::cost::{CostInput, CostMath, CostRates, TokenCounts};
 use serde::{Deserialize, Serialize};
@@ -280,11 +280,13 @@ pub fn price_usage_default_from_path_with_flag(
 ) -> Option<f64> {
     if v2_enabled {
         let handle = match path {
-            Some(path) => GeneratedPricingHandle::from_file(path),
-            None => GeneratedPricingHandle::from_runtime_disk(),
+            Some(path) => GeneratedPricingHandle::cached_from_file(path),
+            None => GeneratedPricingHandle::cached_from_runtime_disk(),
         };
-        if let Some(cost) = handle.and_then(|handle| handle.exact_cost(model_id)) {
-            return price_usage(usage, &cost);
+        if let Ok(handle) = handle {
+            if let Some(cost) = handle.exact_cost(model_id) {
+                return price_usage(usage, &cost);
+            }
         }
     }
     price_usage_known(usage, model_cost(model_id).as_ref())
@@ -310,6 +312,107 @@ pub const GENERATED_PRICING_FILE: &str = "config/generated/model-pricing.json";
 
 /// Authoritative path override for the generated price map.
 pub const GENERATED_PRICING_FILE_ENV: &str = "PHOENIX_MODEL_PRICING_FILE";
+
+fn runtime_pricing_path() -> std::path::PathBuf {
+    std::env::var_os(GENERATED_PRICING_FILE_ENV)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(GENERATED_PRICING_FILE))
+}
+
+/// Identity of the pricing file a cached handle was parsed from.
+///
+/// `len` plus `mtime` catches an in-place rewrite; the canonical path keeps two
+/// files that happen to share a stamp apart. A file whose mtime is unavailable
+/// is never cached, because `(path, len)` alone could serve stale prices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PricingFileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+#[derive(Debug)]
+struct CachedPricing {
+    path: std::path::PathBuf,
+    stamp: PricingFileStamp,
+    handle: Arc<GeneratedPricingHandle>,
+}
+
+/// Single-entry cache for the generated price map.
+///
+/// The map is one artifact, so a hit replaces the previous entry instead of
+/// growing a table: eviction is replace-on-change. A failed stat, read or parse
+/// drops the entry rather than keeping a value that could be served later under
+/// a matching stamp.
+#[derive(Debug, Default)]
+struct PricingCache {
+    entry: Mutex<Option<CachedPricing>>,
+    #[cfg(test)]
+    parses: std::sync::atomic::AtomicUsize,
+}
+
+impl PricingCache {
+    fn load(&self, path: &std::path::Path) -> Result<Arc<GeneratedPricingHandle>, String> {
+        // Stat first: a missing/unreadable file is an error, never the old entry.
+        let metadata = std::fs::metadata(path).map_err(|error| {
+            format!("cannot read generated pricing {}: {error}", path.display())
+        })?;
+        let stamp = PricingFileStamp {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        };
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+
+        {
+            let mut entry = self.lock();
+            let hit = entry
+                .as_ref()
+                .filter(|cached| {
+                    stamp.modified.is_some() && cached.path == canonical && cached.stamp == stamp
+                })
+                .map(|cached| Arc::clone(&cached.handle));
+            if let Some(hit) = hit {
+                return Ok(hit);
+            }
+            // A changed (or unverifiable) file must not leave an old entry that
+            // a later matching stamp could resurrect: drop it before parsing.
+            *entry = None;
+        }
+
+        let json = std::fs::read_to_string(path).map_err(|error| {
+            format!("cannot read generated pricing {}: {error}", path.display())
+        })?;
+        let parsed = Arc::new(GeneratedPricingHandle::from_json(&json)?);
+        #[cfg(test)]
+        self.parses
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+        if stamp.modified.is_some() {
+            *self.lock() = Some(CachedPricing {
+                path: canonical,
+                stamp,
+                handle: Arc::clone(&parsed),
+            });
+        }
+        Ok(parsed)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<CachedPricing>> {
+        self.entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    fn parses(&self) -> usize {
+        self.parses.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn pricing_cache() -> &'static PricingCache {
+    static CACHE: OnceLock<PricingCache> = OnceLock::new();
+    CACHE.get_or_init(PricingCache::default)
+}
 
 impl GeneratedPricingHandle {
     /// Parses the `{ "canonical/id": { input, output, cache_read, cache_write } }`
@@ -363,11 +466,23 @@ impl GeneratedPricingHandle {
     /// default. Returns `None` when absent/invalid so callers keep the fallback.
     #[must_use]
     pub fn from_runtime_disk() -> Option<Self> {
-        let path = std::env::var_os(GENERATED_PRICING_FILE_ENV)
-            .filter(|value| !value.is_empty())
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from(GENERATED_PRICING_FILE));
-        Self::from_file(&path)
+        Self::from_file(&runtime_pricing_path())
+    }
+
+    /// Cached variant of [`Self::from_file`] used by the per-cost-call path.
+    ///
+    /// The cache key is the canonical path plus the file length and mtime, so
+    /// one stat replaces re-reading and re-parsing the whole generated map.
+    /// A missing or unreadable file is an error exactly like a fresh read: the
+    /// cache never masks it with an older parse. Invalid JSON is also an error
+    /// and drops the cached entry instead of poisoning it with partial prices.
+    pub fn cached_from_file(path: &std::path::Path) -> Result<Arc<Self>, String> {
+        pricing_cache().load(path)
+    }
+
+    /// Cached variant of [`Self::from_runtime_disk`] for the default hot path.
+    pub fn cached_from_runtime_disk() -> Result<Arc<Self>, String> {
+        Self::cached_from_file(&runtime_pricing_path())
     }
 
     pub fn len(&self) -> usize {
@@ -869,6 +984,137 @@ mod tests {
             true,
         );
         assert!(damaged.is_none(), "invalid file: {damaged:?}");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    const VALID_PRICING: &str = r#"{
+        "openai/gpt-4o-mini": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0}
+    }"#;
+
+    fn unique_pricing_path(label: &str) -> std::path::PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nonce = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "phoenix-pricing-cache-{}-{stamp}-{nonce}-{label}.json",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn pricing_cache_reuses_the_arc_until_the_file_changes() {
+        let path = unique_pricing_path("identity");
+        std::fs::write(&path, VALID_PRICING).expect("write pricing");
+        let cache = PricingCache::default();
+
+        let first = cache.load(&path).expect("first read parses");
+        assert_eq!(cache.parses(), 1);
+
+        let second = cache.load(&path).expect("second read");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "an unchanged file must return the same Arc"
+        );
+        assert_eq!(cache.parses(), 1, "an unchanged file must not re-parse");
+
+        // Same length, different mtime: the stamp must still invalidate.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open pricing");
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+            .expect("set mtime");
+        drop(file);
+
+        let third = cache.load(&path).expect("touched file");
+        assert!(
+            !Arc::ptr_eq(&first, &third),
+            "a touched file must be re-parsed"
+        );
+        assert_eq!(cache.parses(), 2);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pricing_cache_reparses_when_the_file_size_changes() {
+        let path = unique_pricing_path("size");
+        std::fs::write(&path, VALID_PRICING).expect("write pricing");
+        let cache = PricingCache::default();
+
+        let first = cache.load(&path).expect("first read parses");
+        std::fs::write(
+            &path,
+            r#"{
+                "openai/gpt-4o-mini": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0},
+                "openai/gpt-4o": {"input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 0}
+            }"#,
+        )
+        .expect("rewrite pricing");
+
+        let second = cache.load(&path).expect("changed file parses");
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "a changed file must re-parse"
+        );
+        assert_eq!(second.len(), 2, "the new content must win");
+        assert_eq!(cache.parses(), 2);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pricing_cache_reports_a_missing_file_instead_of_the_old_entry() {
+        let path = unique_pricing_path("missing");
+        std::fs::write(&path, VALID_PRICING).expect("write pricing");
+        let cache = PricingCache::default();
+        assert!(cache.load(&path).is_ok(), "seed the cache");
+        std::fs::remove_file(&path).expect("remove pricing");
+
+        let error = cache.load(&path).expect_err("a missing file is an error");
+        assert!(
+            error.contains("cannot read generated pricing"),
+            "unexpected error: {error}"
+        );
+        // The old entry must not be resurrected by a later failing stat.
+        assert!(cache.load(&path).is_err());
+    }
+
+    #[test]
+    fn pricing_cache_reports_malformed_json_without_poisoning_the_entry() {
+        let path = unique_pricing_path("malformed");
+        std::fs::write(&path, VALID_PRICING).expect("write pricing");
+        let cache = PricingCache::default();
+        let first = cache.load(&path).expect("valid pricing");
+        assert_eq!(cache.parses(), 1);
+
+        std::fs::write(&path, "{not json").expect("damage pricing");
+        let error = cache
+            .load(&path)
+            .expect_err("malformed pricing is an error");
+        assert!(
+            error.contains("invalid generated pricing"),
+            "unexpected error: {error}"
+        );
+        // The bad parse is not cached: the next read fails again, and the old
+        // good handle is never served for the damaged file.
+        assert!(cache.load(&path).is_err());
+
+        std::fs::write(
+            &path,
+            r#"{"openai/gpt-4o": {"input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 0}}"#,
+        )
+        .expect("repair pricing");
+        let repaired = cache.load(&path).expect("repaired pricing");
+        assert!(
+            !Arc::ptr_eq(&first, &repaired),
+            "repaired content must not reuse the pre-damage handle"
+        );
+        assert_eq!(cache.parses(), 2);
 
         let _ = std::fs::remove_file(&path);
     }
