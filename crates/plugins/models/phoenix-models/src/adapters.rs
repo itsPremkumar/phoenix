@@ -2049,12 +2049,68 @@ fn transport_detail(error: &reqwest::Error) -> String {
     text
 }
 
+/// Incremental newline splitter for streamed provider payloads.
+///
+/// Chunks are appended to one buffer and complete lines are handed out as
+/// ranges; the consumed prefix is reclaimed once per chunk instead of once per
+/// line. The old `drain(..=nl).collect()` moved the whole remaining buffer for
+/// every line, which is quadratic in the number of lines in a chunk.
+struct LineBuffer {
+    buf: String,
+    start: usize,
+}
+
+impl LineBuffer {
+    fn new() -> Self {
+        Self {
+            buf: String::new(),
+            start: 0,
+        }
+    }
+
+    fn push_str(&mut self, chunk: &str) {
+        if self.start > 0 {
+            let consumed = self.start;
+            self.buf.drain(..consumed);
+            self.start = 0;
+        }
+        self.buf.push_str(chunk);
+    }
+
+    /// The range of the next complete line, without its trailing `\n`.
+    fn next_line(&mut self) -> Option<std::ops::Range<usize>> {
+        let start = self.start;
+        let newline = self.buf[start..].find('\n')?;
+        let line = start..start + newline;
+        self.start = line.end + 1;
+        Some(line)
+    }
+
+    fn slice(&self, range: std::ops::Range<usize>) -> &str {
+        &self.buf[range]
+    }
+}
+
+/// The payload of an SSE `data:` line, if the line carries one.
+fn sse_data(line: &str) -> Option<&str> {
+    line.trim_end_matches(['\r', '\n'])
+        .strip_prefix("data:")
+        .map(str::trim_start)
+}
+
+/// The event name of an SSE `event:` line, if the line carries one.
+fn sse_event(line: &str) -> Option<&str> {
+    line.trim_end_matches(['\r', '\n'])
+        .strip_prefix("event:")
+        .map(str::trim_start)
+}
+
 fn sse_data_lines(
     resp: reqwest::Response,
     provider: &str,
 ) -> impl futures_util::Stream<Item = PResult<String>> + Send {
     let provider = provider.to_string();
-    let mut buf = String::new();
+    let mut lines = LineBuffer::new();
     let mut bytes = Box::pin(resp.bytes_stream());
     stream! {
         while let Some(chunk) = bytes.next().await {
@@ -2062,15 +2118,17 @@ fn sse_data_lines(
                 Ok(c) => c,
                 Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
-            buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl) = buf.find('\n') {
-                let line: String = buf.drain(..=nl).collect();
-                let line = line.trim_end_matches(['\r', '\n']).to_string();
-                if line.starts_with("data:") {
-                    let data = line["data:".len()..].trim_start().to_string();
-                    if data == "[DONE]" {
-                        return;
+            lines.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(range) = lines.next_line() {
+                let payload = {
+                    let line = lines.slice(range);
+                    match sse_data(line) {
+                        Some("[DONE]") => return,
+                        Some(data) => Some(data.to_string()),
+                        None => None,
                     }
+                };
+                if let Some(data) = payload {
                     yield Ok(data);
                 }
             }
@@ -2083,7 +2141,7 @@ fn sse_event_lines(
     provider: &str,
 ) -> impl futures_util::Stream<Item = PResult<(String, String)>> + Send {
     let provider = provider.to_string();
-    let mut buf = String::new();
+    let mut lines = LineBuffer::new();
     let mut bytes = Box::pin(resp.bytes_stream());
     stream! {
         let mut pending_event = String::new();
@@ -2092,14 +2150,18 @@ fn sse_event_lines(
                 Ok(c) => c,
                 Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
-            buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl) = buf.find('\n') {
-                let line: String = buf.drain(..=nl).collect();
-                let line = line.trim_end_matches(['\r', '\n']).to_string();
-                if line.starts_with("event:") {
-                    pending_event = line["event:".len()..].trim_start().to_string();
-                } else if line.starts_with("data:") {
-                    let data = line["data:".len()..].trim_start().to_string();
+            lines.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(range) = lines.next_line() {
+                let (event, data) = {
+                    let line = lines.slice(range);
+                    (
+                        sse_event(line).map(str::to_string),
+                        sse_data(line).map(str::to_string),
+                    )
+                };
+                if let Some(event) = event {
+                    pending_event = event;
+                } else if let Some(data) = data {
                     if data == "[DONE]" {
                         return;
                     }
@@ -2116,7 +2178,7 @@ fn ndjson_lines(
     provider: &str,
 ) -> impl futures_util::Stream<Item = PResult<String>> + Send {
     let provider = provider.to_string();
-    let mut buf = String::new();
+    let mut lines = LineBuffer::new();
     let mut bytes = Box::pin(resp.bytes_stream());
     stream! {
         while let Some(chunk) = bytes.next().await {
@@ -2124,11 +2186,17 @@ fn ndjson_lines(
                 Ok(c) => c,
                 Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
-            buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl) = buf.find('\n') {
-                let line: String = buf.drain(..=nl).collect();
-                let line = line.trim().to_string();
-                if !line.is_empty() {
+            lines.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(range) = lines.next_line() {
+                let payload = {
+                    let line = lines.slice(range).trim();
+                    if line.is_empty() {
+                        None
+                    } else {
+                        Some(line.to_string())
+                    }
+                };
+                if let Some(line) = payload {
                     yield Ok(line);
                 }
             }
@@ -2249,5 +2317,195 @@ mod tests {
             adapter.endpoint("/v1/chat/completions"),
             "https://openrouter.ai/api/v1/chat/completions"
         );
+    }
+
+    /// The same input split into different chunk boundaries: one piece, empty
+    /// pieces, one char per piece, and a split near the middle.
+    fn chunk_variants(input: &str) -> Vec<Vec<&str>> {
+        let mut variants = vec![vec![input], vec![""], vec!["", input, ""]];
+        let one_char: Vec<&str> = input
+            .char_indices()
+            .map(|(index, ch)| &input[index..index + ch.len_utf8()])
+            .collect();
+        variants.push(one_char);
+        let mid = (0..=input.len() / 2)
+            .rev()
+            .find(|index| input.is_char_boundary(*index))
+            .unwrap();
+        variants.push(vec![&input[..mid], &input[mid..]]);
+        variants
+    }
+
+    #[test]
+    fn the_line_buffer_yields_the_same_lines_as_the_old_drain_loop() {
+        fn old(chunks: &[&str]) -> Vec<String> {
+            let mut buf = String::new();
+            let mut out = Vec::new();
+            for chunk in chunks {
+                buf.push_str(chunk);
+                while let Some(nl) = buf.find('\n') {
+                    let line: String = buf.drain(..=nl).collect();
+                    out.push(line.trim_end_matches(['\r', '\n']).to_string());
+                }
+            }
+            out
+        }
+        fn new(chunks: &[&str]) -> Vec<String> {
+            let mut lines = LineBuffer::new();
+            let mut out = Vec::new();
+            for chunk in chunks {
+                lines.push_str(chunk);
+                while let Some(range) = lines.next_line() {
+                    let line = lines
+                        .slice(range)
+                        .trim_end_matches(['\r', '\n'])
+                        .to_string();
+                    out.push(line);
+                }
+            }
+            out
+        }
+        let input = "alpha\r\nbeta\n\nmulti-byte héllo 🦀\nno trailing newline";
+        for chunks in chunk_variants(input) {
+            assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
+        }
+    }
+
+    #[test]
+    fn the_sse_data_reader_extracts_the_same_payloads_as_before() {
+        fn old(chunks: &[&str]) -> Vec<String> {
+            let mut buf = String::new();
+            let mut out = Vec::new();
+            'chunks: for chunk in chunks {
+                buf.push_str(chunk);
+                while let Some(nl) = buf.find('\n') {
+                    let line: String = buf.drain(..=nl).collect();
+                    let line = line.trim_end_matches(['\r', '\n']).to_string();
+                    if line.starts_with("data:") {
+                        let data = line["data:".len()..].trim_start().to_string();
+                        if data == "[DONE]" {
+                            break 'chunks;
+                        }
+                        out.push(data);
+                    }
+                }
+            }
+            out
+        }
+        fn new(chunks: &[&str]) -> Vec<String> {
+            let mut lines = LineBuffer::new();
+            let mut out = Vec::new();
+            'chunks: for chunk in chunks {
+                lines.push_str(chunk);
+                while let Some(range) = lines.next_line() {
+                    let payload = sse_data(lines.slice(range)).map(str::to_string);
+                    match payload {
+                        Some(data) if data == "[DONE]" => break 'chunks,
+                        Some(data) => out.push(data),
+                        None => {}
+                    }
+                }
+            }
+            out
+        }
+        let input = "data: first\r\n\ndata: second\n: comment\ndata: multi héllo 🦀\n\ndata: [DONE]\ndata: after done\n";
+        for chunks in chunk_variants(input) {
+            assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
+        }
+    }
+
+    #[test]
+    fn the_sse_event_reader_pairs_the_same_events_as_before() {
+        fn old(chunks: &[&str]) -> Vec<(String, String)> {
+            let mut buf = String::new();
+            let mut out = Vec::new();
+            let mut pending_event = String::new();
+            'chunks: for chunk in chunks {
+                buf.push_str(chunk);
+                while let Some(nl) = buf.find('\n') {
+                    let line: String = buf.drain(..=nl).collect();
+                    let line = line.trim_end_matches(['\r', '\n']).to_string();
+                    if line.starts_with("event:") {
+                        pending_event = line["event:".len()..].trim_start().to_string();
+                    } else if line.starts_with("data:") {
+                        let data = line["data:".len()..].trim_start().to_string();
+                        if data == "[DONE]" {
+                            break 'chunks;
+                        }
+                        let event = std::mem::take(&mut pending_event);
+                        out.push((event, data));
+                    }
+                }
+            }
+            out
+        }
+        fn new(chunks: &[&str]) -> Vec<(String, String)> {
+            let mut lines = LineBuffer::new();
+            let mut out = Vec::new();
+            let mut pending_event = String::new();
+            'chunks: for chunk in chunks {
+                lines.push_str(chunk);
+                while let Some(range) = lines.next_line() {
+                    let (event, data) = {
+                        let line = lines.slice(range);
+                        (
+                            sse_event(line).map(str::to_string),
+                            sse_data(line).map(str::to_string),
+                        )
+                    };
+                    if let Some(event) = event {
+                        pending_event = event;
+                    } else if let Some(data) = data {
+                        if data == "[DONE]" {
+                            break 'chunks;
+                        }
+                        let event = std::mem::take(&mut pending_event);
+                        out.push((event, data));
+                    }
+                }
+            }
+            out
+        }
+        let input = "event: message_start\r\ndata: {\"a\": 1}\n\nevent: content\ndata: héllo 🦀\n\ndata: orphan\nevent: done\ndata: [DONE]\ndata: after done\n";
+        for chunks in chunk_variants(input) {
+            assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
+        }
+    }
+
+    #[test]
+    fn the_ndjson_reader_extracts_the_same_lines_as_before() {
+        fn old(chunks: &[&str]) -> Vec<String> {
+            let mut buf = String::new();
+            let mut out = Vec::new();
+            for chunk in chunks {
+                buf.push_str(chunk);
+                while let Some(nl) = buf.find('\n') {
+                    let line: String = buf.drain(..=nl).collect();
+                    let line = line.trim().to_string();
+                    if !line.is_empty() {
+                        out.push(line);
+                    }
+                }
+            }
+            out
+        }
+        fn new(chunks: &[&str]) -> Vec<String> {
+            let mut lines = LineBuffer::new();
+            let mut out = Vec::new();
+            for chunk in chunks {
+                lines.push_str(chunk);
+                while let Some(range) = lines.next_line() {
+                    let line = lines.slice(range).trim().to_string();
+                    if !line.is_empty() {
+                        out.push(line);
+                    }
+                }
+            }
+            out
+        }
+        let input = "{\"a\": 1}\r\n\n   \n{\"b\": \"héllo 🦀\"}\n{\"c\": 3}";
+        for chunks in chunk_variants(input) {
+            assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
+        }
     }
 }

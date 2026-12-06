@@ -158,6 +158,25 @@ impl Message {
         out
     }
 
+    /// The byte length of [`Message::text`] without building the string.
+    ///
+    /// [`Message::text`] joins text parts with a single `\n`, but only when
+    /// something was already written: an empty leading part does not produce a
+    /// separator. This mirrors that rule exactly while measuring, so callers
+    /// that only need the size stop allocating a full copy per message.
+    pub fn text_len(&self) -> usize {
+        let mut len = 0usize;
+        for part in &self.parts {
+            if let ContentPart::Text { text } = part {
+                if len > 0 {
+                    len += 1;
+                }
+                len += text.len();
+            }
+        }
+        len
+    }
+
     pub fn has_images(&self) -> bool {
         self.parts
             .iter()
@@ -201,6 +220,47 @@ mod tests {
         msg.parts.push(ContentPart::text("world"));
         assert_eq!(msg.text(), "hello\nworld");
         assert!(msg.has_images());
+    }
+
+    #[test]
+    fn text_len_equals_the_length_of_the_joined_text() {
+        let image = ContentPart::Image {
+            media_type: "image/png".into(),
+            url: Some("https://example.com/a.png".into()),
+            data_base64: None,
+        };
+        let file = ContentPart::File {
+            media_type: "text/plain".into(),
+            name: "notes.txt".into(),
+            data_base64: None,
+        };
+        let cases: Vec<Vec<ContentPart>> = vec![
+            vec![],
+            vec![ContentPart::text("")],
+            vec![ContentPart::text(""), ContentPart::text("a")],
+            vec![ContentPart::text("a"), ContentPart::text("")],
+            vec![ContentPart::text(""), ContentPart::text("")],
+            vec![ContentPart::text("héllo"), ContentPart::text("wörld")],
+            vec![ContentPart::text("🦀"), ContentPart::text("日本")],
+            vec![
+                ContentPart::text("one"),
+                image,
+                ContentPart::text("two"),
+                file,
+                ContentPart::text("three"),
+            ],
+        ];
+        for parts in cases {
+            let message = Message {
+                parts,
+                ..Message::user("")
+            };
+            assert_eq!(
+                message.text().len(),
+                message.text_len(),
+                "text_len diverged for {message:?}"
+            );
+        }
     }
 
     #[test]
