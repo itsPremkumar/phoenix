@@ -431,6 +431,16 @@ export const VIEW_REGISTRY = [
     load: () => import("@/components/sections/UtilitiesSection").then((m) => ({ default: m.UtilitiesSection })),
   },
   {
+    id: "runtime-config",
+    label: "Runtime config",
+    icon: SlidersHorizontal,
+    blurb: "Sections, versions, provider keys and reload from disk",
+    category: "system",
+    isPrimary: false,
+    tabOrder: 42,
+    load: () => import("@/components/sections/RuntimeConfigSection").then((m) => ({ default: m.RuntimeConfigSection })),
+  },
+  {
     id: "completion",
     label: "Completion",
     icon: ClipboardCheck,
@@ -479,16 +489,6 @@ export const VIEW_REGISTRY = [
     isPrimary: false,
     tabOrder: 34,
     load: () => import("@/components/sections/ReliabilitySection").then((m) => ({ default: m.ReliabilitySection })),
-  },
-  {
-    id: "runtime-config",
-    label: "Runtime config",
-    icon: SlidersHorizontal,
-    blurb: "Sections, versions, provider keys and reload from disk",
-    category: "system",
-    isPrimary: false,
-    tabOrder: 42,
-    load: () => import("@/components/sections/RuntimeConfigSection").then((m) => ({ default: m.RuntimeConfigSection })),
   },
 ] as const;
 

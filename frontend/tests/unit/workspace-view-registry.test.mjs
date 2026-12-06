@@ -47,7 +47,7 @@ const EXPECTED_REGISTRY_ORDER = [
   "agents", "vitals", "team", "channels", "workforce", "system", "integration",
   "settings", "workflows", "forge", "supervisor", "protocols", "apex",
   "intelligence", "execution-modes", "harness-lab", "proactive", "utilities",
-  "completion", "mods", "sentinel", "effects", "reliability", "runtime-config",
+  "runtime-config", "completion", "mods", "sentinel", "effects", "reliability",
 ];
 
 // The tab order WORKSPACE_TABS carried before the derivation: the primary row
