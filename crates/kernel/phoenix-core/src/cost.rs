@@ -515,11 +515,6 @@ impl RunCost {
     /// Returns `None` for NaN, infinities, negative amounts and amounts too
     /// large to represent. Unknown/invalid input is never silently converted
     /// into [`RunCost::zero()`], which means "measured zero", not "unknown".
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
     pub fn from_usd(usd: f64) -> Option<Self> {
         if !usd.is_finite() || usd < 0.0 {
             return None;

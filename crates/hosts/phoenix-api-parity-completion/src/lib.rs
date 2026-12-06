@@ -6,14 +6,9 @@
 //! All `crate::` paths inside the moved files refer to kernel items, so they
 //! are re-exported here to resolve locally without depending on `phoenix-api`.
 
-#![allow(dead_code, unused_variables, unused_imports)]
-
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::Json;
-use phoenix_core::PhoenixError;
+use axum::response::Response;
 use phoenix_storage_surrealdb::capability_ledger::{
-    CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
+    CapabilityLedger, LedgerRecord, RecordWithEvents,
 };
 
 // Byte-identical helpers live canonically in phoenix-api-kernel::parity_helpers;
@@ -180,6 +175,7 @@ pub mod completion_engine;
 #[cfg(test)]
 mod reexport_contract_tests {
     use super::*;
+    use phoenix_storage_surrealdb::capability_ledger::LedgerEvent;
 
     /// The historical `super::event_json` path must still resolve to the one
     /// canonical implementation, with byte-identical keys and sentence.

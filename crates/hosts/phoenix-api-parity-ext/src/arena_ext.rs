@@ -7,7 +7,6 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_security::identity::Principal;
-use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id,
@@ -16,8 +15,6 @@ use super::{
 use crate::AppState;
 
 const RUN: &str = "arena_run";
-const CONFIG: &str = "arena_config";
-const CONFIG_ID: &str = "config";
 
 pub fn router() -> Router<AppState> {
     Router::new()
