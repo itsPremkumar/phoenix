@@ -86,11 +86,16 @@ if ($DesktopAsset) {
     $SetupExe = Join-Path $env:TEMP $DesktopAsset.name
     Write-Host "==> Downloading $($DesktopAsset.name)..." -ForegroundColor Cyan
     Invoke-WebRequest -Uri $DesktopAsset.browser_download_url -OutFile $SetupExe
-    Start-Process -FilePath $SetupExe -ArgumentList "/S" -Wait
+    $installer = Start-Process -FilePath $SetupExe -ArgumentList "/S" -Wait -PassThru
+    if ($installer.ExitCode -ne 0) {
+        throw "The Phoenix desktop installer failed with exit code $($installer.ExitCode)."
+    }
     Remove-Item $SetupExe -Force -ErrorAction SilentlyContinue
     $InstalledExe = Join-Path $env:LOCALAPPDATA "Phoenix\Phoenix.exe"
     if (Test-Path $InstalledExe) {
         Start-Process -FilePath $InstalledExe
+    } else {
+        Write-Warning "The installer finished but $InstalledExe was not found; launch Phoenix from the Start menu."
     }
     Write-Host "Phoenix Desktop ($($Release.tag_name)) installed and launched!" -ForegroundColor Green
     return
@@ -124,16 +129,24 @@ foreach ($f in @("phoenix.toml.example:phoenix.toml", ".env.example:.env")) {
 Write-Host "`nPhoenix $($Release.tag_name) installed to $InstallDir" -ForegroundColor Green
 Write-Host "==> Installing & starting always-on self-healing service + tray icon..." -ForegroundColor Cyan
 & (Join-Path $InstallDir "phoenix.exe") service install --with-tray
+if ($LASTEXITCODE -ne 0) {
+    throw "phoenix service install --with-tray failed with exit code $LASTEXITCODE."
+}
 
+$healthy = $false
 for ($i = 0; $i -lt 30; $i++) {
     try {
         $resp = Invoke-WebRequest -Uri (Get-PhoenixHealthUrl) -UseBasicParsing -TimeoutSec 2
         if ($resp.StatusCode -eq 200) {
+            $healthy = $true
             Start-Process (Get-PhoenixUrl)
             break
         }
     } catch {
         Start-Sleep -Seconds 1
     }
+}
+if (-not $healthy) {
+    throw "Phoenix did not answer at $(Get-PhoenixHealthUrl) within 30 attempts; check 'phoenix service status'."
 }
 Write-Host "Phoenix is running (always-on + tray icon) at $(Get-PhoenixUrl)" -ForegroundColor Green

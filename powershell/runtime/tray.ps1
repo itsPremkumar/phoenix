@@ -164,10 +164,10 @@ function Set-Autostart {
     # Let the binary write the launcher: it captures PHOENIX_CONFIG and the
     # workspace directory. Writing a bare `"exe" tray` here silently breaks
     # login startup because the config (and .env secrets) are then not found.
-    if ($Enabled) {
-        & $Exe tray --install | Out-Null
-    } else {
-        & $Exe tray --uninstall | Out-Null
+    $action = if ($Enabled) { '--install' } else { '--uninstall' }
+    $output = & $Exe tray $action
+    if ($LASTEXITCODE -ne 0) {
+        throw "phoenix tray $action failed with exit code $LASTEXITCODE`: $($output -join ' ')"
     }
 }
 
@@ -187,7 +187,10 @@ function Stop-PhoenixService {
 }
 
 function Restart-PhoenixService {
-    Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WorkingDirectory $WorkingDir -WindowStyle Hidden -Wait | Out-Null
+    $stop = Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WorkingDirectory $WorkingDir -WindowStyle Hidden -Wait -PassThru
+    if ($stop.ExitCode -ne 0) {
+        Write-Warning "phoenix service stop exited with code $($stop.ExitCode); restarting anyway."
+    }
     Start-Sleep -Seconds 2
     Start-PhoenixService
 }
