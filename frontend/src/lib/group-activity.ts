@@ -27,21 +27,16 @@
 
 import { optNum } from "./api-envelope";
 
-export type ActivityState =
-  | "working"
-  | "idle"
-  | "blocked"
-  | "unresponsive"
-  | "crashed"
-  | "offline"
-  | "unknown";
+// The canonical activity vocabulary lives in `./group-coordination-model`
+// (the import-free presentation model). This module re-exports it so both
+// surfaces speak the same words. The import is type-only and is erased at
+// build time, so this module's runtime dependency set is unchanged.
+import type { ActivityState, ActivityTone, ClaimState } from "./group-coordination-model";
 
-export type ActivityTone = "busy" | "ok" | "warn" | "bad" | "off" | "unknown";
+export type { ActivityState, ActivityTone, ClaimState };
 
 /** How an agent's activity came to be attributed to this room. */
 export type Attribution = "explicit" | "roster_match" | "unattributed";
-
-export type ClaimState = "active" | "released" | "expired" | "orphaned";
 
 export interface RunFact {
   run_id: string | null;

@@ -1,6 +1,13 @@
 import { get, pick } from "./http";
 import { asRecord } from "./api-envelope";
-import type { ProjectEvent } from "./project-inspector";
+import type { ProjectConstitution, ProjectDecision, ProjectEvent, ProjectStateDigest } from "./project-inspector";
+
+// Canonical definitions live in `./project-inspector` (the single client for
+// the whole per-project surface). This digest is a projection of the same
+// routes, so its types are re-exported rather than mirrored. The optional
+// fields the digest does not read (project id echo, decision arch version,
+// constitution markdown/sha/updated_at) stay absent instead of being invented.
+export type { ProjectConstitution, ProjectDecision, ProjectEvent, ProjectStateDigest };
 
 /**
  * The read-only digest of one project, for the Projects view.
@@ -21,51 +28,12 @@ export type DetailSection<T> =
   | { status: "ok"; data: T }
   | { status: "error"; error: string };
 
-export interface ProjectStateDigest {
-  goal: string;
-  phase: string;
-  arch_version: string;
-  active_agents: number | null;
-  active_tasks: number | null;
-  blocked_tasks: number | null;
-  completed_tasks: number | null;
-  failed_tasks: number | null;
-  open_conflicts: number | null;
-  /** `null` is "never verified", which is not the same claim as "not verified yet". */
-  last_verified: string | null;
-  latest_decision: string | null;
-  open_risks: string[];
-  updated_at: string;
-}
-
-export interface ProjectDecision {
-  id: string;
-  title: string;
-  body: string;
-  reason: string;
-  made_by: string;
-  approved_by: string | null;
-  created_at: string;
-}
-
-// Canonical `ProjectEvent` lives in `./project-inspector` (the single
-// client for the whole per-project surface); this module's copy carried the
-// same fields with the same types, so it is re-exported here for existing
-// importers rather than defined twice.
-export type { ProjectEvent };
-
 export interface ProjectPendingWork {
   locks: number;
   lock_requests: number;
   approvals: number;
   checkpoints: number;
   handoffs: number;
-}
-
-export interface ProjectConstitution {
-  present: boolean;
-  /** The template the Gateway would seed from; `""` when it sent none. */
-  template: string;
 }
 
 /** Everything one project answered, plus the reason for anything it did not. */

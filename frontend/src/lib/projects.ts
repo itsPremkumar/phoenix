@@ -126,8 +126,13 @@ export async function deleteProject(id: string): Promise<void> {
 
 export interface ProjectThread {
   thread_id: string;
-  /** Absent is a real state; the UI shows the raw id rather than inventing a title. */
-  display_name: string;
+  /**
+   * Absent is a real state; the UI shows the raw id rather than inventing a
+   * title. `string | null` is the shared truth: this client maps an absent
+   * title to `"Untitled"`, the inspector keeps it `null`, and both are honest
+   * about "the server sent no name".
+   */
+  display_name: string | null;
   /**
    * When the conversation was created / last touched, per the server row.
    *
@@ -295,18 +300,30 @@ export interface CrewMember {
  * The project's group room. `null` is a real state, not a failure: a crew of
  * fewer than two agents has no room yet (`crew.py` provisions it at the 2nd
  * member and *parks* rather than deletes it on the way back down to one).
+ *
+ * `message_count`/`parked` are nullable because the read-only inspector reads
+ * the same row without defaulting: a missing count is unknown, not zero, and a
+ * missing park flag is unknown, not "active". This client still supplies the
+ * server defaults when it maps the row.
  */
 export interface CrewRoom {
   name: string;
   mode: string;
   moderator: string | null;
   members: string[];
-  message_count: number;
+  message_count: number | null;
   /** True when the room kept its history but is not currently active. */
-  parked: boolean;
+  parked: boolean | null;
 }
 
-/** Per-project coordination policy (`project-config/collaboration.json`). */
+/**
+ * Per-project coordination policy (`project-config/collaboration.json`).
+ *
+ * Intentionally NOT merged with `project-inspector.CollaborationSettings`:
+ * this client applies the server defaults (concrete values) because the
+ * settings form binds them to controlled inputs, while the read-only
+ * inspector keeps an absent field as `null`.
+ */
 export interface CollaborationSettings {
   orchestration_mode: string;
   moderator: string | null;
@@ -546,8 +563,13 @@ export interface TranscriptMessage {
  */
 export interface TranscriptDigest {
   messages: TranscriptMessage[];
-  total: number;
-  compacted_upto: number;
+  /**
+   * `null` is "the server did not report a count", never `0`. When mapping the
+   * crew memory this client substitutes the message-window length and `0`;
+   * the inspector keeps the honest `null`.
+   */
+  total: number | null;
+  compacted_upto: number | null;
   summary: string | null;
 }
 

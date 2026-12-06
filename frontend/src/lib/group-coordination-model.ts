@@ -7,6 +7,11 @@
  * `bun run test` (which globs `src/lib/*.test.mjs`) can assert them without a
  * bundler, a server, or a Gateway.
  *
+ * This file is also the canonical home of the shared activity vocabulary
+ * (`ActivityState`, `ActivityTone`, `ClaimState`); `group-activity.ts`
+ * re-exports them through a type-only import, which is erased at build time
+ * and so does not give that module a runtime dependency on this one.
+ *
  * Four rules this file exists to keep, and which the War Room renders literally:
  *
  * 1. **Activity and health are two axes.** `activity` answers "what is it

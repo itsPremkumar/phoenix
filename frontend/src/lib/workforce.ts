@@ -1,4 +1,43 @@
 import { get, send } from "./http";
+import type {
+  ProjectConstitution,
+  ProjectDecision,
+  ProjectStateDigest,
+  WarRoomCanaryResult,
+  WarRoomLeaderboardEntry,
+  WarRoomStandup,
+} from "./project-inspector";
+
+// The canonical project/War Room view types live in `./project-inspector` (the
+// single client for the whole per-project surface). This module keeps its old
+// exported names for existing importers, but they are the same type.
+export type {
+  WarRoomCanaryResult,
+  WarRoomLeaderboardEntry,
+  WarRoomStandup,
+};
+export type ProjectStateSnapshot = ProjectStateDigest;
+// The wire row identifies a decision by `decision_id`; the inspector normalises
+// that to `id`. Sharing every other field keeps the two mirrors from drifting.
+export type DecisionRecord = Omit<ProjectDecision, "id"> & { decision_id: string };
+
+/**
+ * Intentionally NOT merged with `project-inspector.WarRoomCostSummary`: the
+ * cost panel below divides spend by budget and formats token counts, so it
+ * relies on the non-null numbers this route reports, while the inspector's
+ * read-only view keeps an absent field as `null`.
+ */
+export interface WarRoomCostSummary {
+  project_id: string;
+  daily_budget_usd: number;
+  current_spend_24h: number;
+  budget_utilized_ratio: number;
+  bot_breakdown: Record<string, {
+    input_tokens: number;
+    output_tokens: number;
+    cost_usd: number;
+  }>;
+}
 
 export interface PresenceMember {
   project_id: string;
@@ -9,32 +48,6 @@ export interface PresenceMember {
   blocked_reason: string | null;
   joined_at: string;
   last_activity: string;
-}
-
-export interface ProjectStateSnapshot {
-  project_id: string;
-  goal: string;
-  phase: string;
-  active_tasks: number;
-  blocked_tasks: number;
-  completed_tasks: number;
-  failed_tasks: number;
-  active_agents: number;
-  arch_version: string;
-  latest_decision: string | null;
-  open_conflicts: number;
-  open_risks: string[];
-  last_verified: string | null;
-}
-
-export interface DecisionRecord {
-  decision_id: string;
-  title: string;
-  body: string;
-  reason: string;
-  made_by: string;
-  approved_by: string | null;
-  created_at: string;
 }
 
 export interface CandidatePick {
@@ -157,7 +170,7 @@ export async function fetchBotChat(botName: string): Promise<{ canonical_thread_
   return get(`/bots/${enc(botName)}/chat`);
 }
 
-export async function fetchConstitution(projectId: string): Promise<{ present: boolean; markdown?: string; sha16?: string }> {
+export async function fetchConstitution(projectId: string): Promise<ProjectConstitution> {
   return get(`/projects/${enc(projectId)}/constitution`);
 }
 
@@ -338,6 +351,16 @@ export interface WarRoomContractItem {
   created_at: string;
 }
 
+/**
+ * The Workforce dashboard's living-spec shape: `sections` is the raw map keyed
+ * by section key.
+ *
+ * Intentionally NOT merged with `project-inspector.WarRoomLivingSpec`: that
+ * type is the inspector's rendered view, where `Object.entries` has already
+ * flattened the map to an ordered array. `Record` and `Array` are different
+ * payloads, not different nullability, so a single canonical type would only
+ * force one consumer to narrow a union.
+ */
 export interface WarRoomLivingSpec {
   project_id: string;
   title: string;
@@ -349,31 +372,6 @@ export interface WarRoomLivingSpec {
     last_author_bot: string;
     version: number;
     updated_at: string;
-  }>;
-}
-
-export interface WarRoomCostSummary {
-  project_id: string;
-  daily_budget_usd: number;
-  current_spend_24h: number;
-  budget_utilized_ratio: number;
-  bot_breakdown: Record<string, {
-    input_tokens: number;
-    output_tokens: number;
-    cost_usd: number;
-  }>;
-}
-
-export interface WarRoomStandup {
-  project_id: string;
-  timestamp: string;
-  executive_summary: string;
-  blockers: string[];
-  stagnant_alerts: Array<{
-    task_id: string;
-    assignee_bot: string;
-    minutes_inactive: number;
-    recommendation: string;
   }>;
 }
 
@@ -402,28 +400,6 @@ export interface WarRoomCheckpoint {
   timestamp_iso: string;
   active_locks: Array<Record<string, unknown>>;
   contracts: Array<Record<string, unknown>>;
-}
-
-export interface WarRoomLeaderboardEntry {
-  bot_name: string;
-  challenges_attempted: number;
-  challenges_passed: number;
-  // Null while the bot has no measured attempts — never an invented default.
-  pass_rate: number | null;
-  avg_duration_seconds: number | null;
-  reputation_score: number | null;
-  rank: number;
-}
-
-export interface WarRoomCanaryResult {
-  probe_id: string;
-  target_port: number;
-  target_url: string;
-  status: "healthy" | "degraded" | "failed";
-  http_status: number | null;
-  latency_ms: number;
-  recommendation: string;
-  tested_at: string;
 }
 
 export async function createCheckpoint(projectId: string, tag = "manual"): Promise<WarRoomCheckpoint> {

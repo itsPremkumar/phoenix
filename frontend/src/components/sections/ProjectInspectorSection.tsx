@@ -141,7 +141,7 @@ function Count(props: { label: string; value: number | null; hint?: string }) {
 }
 
 /** A measured string, or an explicit unknown. */
-function Field2(props: { label: string; value: string | null; mono?: boolean }) {
+function Field2(props: { label: string; value: string | null | undefined; mono?: boolean }) {
   return (
     <div className="min-w-0">
       <p className="text-[10px] text-muted-foreground">{props.label}</p>

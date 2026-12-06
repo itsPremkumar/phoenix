@@ -1,6 +1,6 @@
 import { get } from "./http";
 import { asRecord } from "./api-envelope";
-import type { CrewMember, TranscriptMessage } from "./projects";
+import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
 
 /**
  * The full end-to-end read of ONE project.
@@ -101,16 +101,12 @@ async function section<T>(read: () => Promise<T>): Promise<InspectorSection<T>> 
 // Identity — the project row itself
 // ---------------------------------------------------------------------------
 
-export interface ProjectRecord {
-  id: string;
-  name: string;
-  instructions: string;
-  /** Free-form server-owned presentation metadata, kept verbatim. */
-  presentation: Record<string, unknown>;
-  status: string;
-  created_at: string;
-  updated_at: string;
-}
+// Canonical `Project` lives in `./projects` (the foundational project client);
+// this module's `ProjectRecord` was the same row minus the optional
+// company/folder markers, so it re-exports the canonical type rather than
+// declaring a second, narrower mirror. The optional fields simply stay absent
+// on records read here.
+export type ProjectRecord = Project;
 
 async function fetchProjectRecord(projectId: string): Promise<ProjectRecord> {
   const body = await get<unknown>(`/projects/${enc(projectId)}`);
@@ -139,7 +135,14 @@ async function fetchProjectRecord(projectId: string): Promise<ProjectRecord> {
 // ---------------------------------------------------------------------------
 
 export interface ProjectStateDigest {
-  project_id: string | null;
+  /**
+   * The project the snapshot belongs to, when the route echoes it.
+   *
+   * Optional because the compact digest in `project-detail` reads the same
+   * route without depending on the echo; `null` is "the server did not say",
+   * never a fabricated id.
+   */
+  project_id?: string | null;
   goal: string;
   phase: string;
   arch_version: string;
@@ -188,21 +191,18 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
 // Crew — members, the group room, and the coordination policy, in one read
 // ---------------------------------------------------------------------------
 
-// Canonical `CrewMember` lives in `./projects` (the foundational project
-// client); this module's copy was field-for-field identical, so it is
-// re-exported here for existing importers rather than defined twice.
-export type { CrewMember };
+// Canonical `CrewMember` and `CrewRoom` live in `./projects` (the foundational
+// project client); this module's copies were the same fields with the same (or
+// a more permissive) nullability, so they are re-exported here for existing
+// importers rather than defined twice.
+export type { CrewMember, CrewRoom };
 
-export interface CrewRoom {
-  name: string;
-  mode: string;
-  moderator: string | null;
-  members: string[];
-  message_count: number | null;
-  /** History kept, room inactive. Distinct from "no room". */
-  parked: boolean | null;
-}
-
+// Intentionally NOT merged with `projects.CollaborationSettings`: that client
+// applies the server's defaults (every field concrete) because the settings
+// form binds them to controlled inputs (`value={number}`, `checked={boolean}`),
+// while this read-only inspector keeps "the server did not say" as `null`.
+// A nullable canonical type would push null-handling into a form that never
+// sees null today.
 export interface CollaborationSettings {
   orchestration_mode: string;
   moderator: string | null;
@@ -318,14 +318,11 @@ async function fetchCrew(projectId: string): Promise<CrewView> {
 // Conversations
 // ---------------------------------------------------------------------------
 
-export interface ProjectConversation {
-  thread_id: string;
-  /** Absent is a real state; the raw id is shown rather than an invented title. */
-  display_name: string | null;
-  created_at: string;
-  updated_at: string;
-  metadata: Record<string, unknown> | null;
-}
+// Canonical `ProjectThread` lives in `./projects`; this module reads the same
+// `GET /projects/{id}/threads` rows, so it re-exports that type under its own
+// historical name instead of mirroring it. `display_name` is `string | null`:
+// both clients agree an absent title is a real state, never a fabricated id.
+export type ProjectConversation = ProjectThread;
 
 /** Server `limit` ceiling for `GET /projects/{id}/threads`. */
 const THREAD_PAGE_SIZE = 500;
@@ -379,33 +376,13 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
 // Shared memory (level 2) as an agent sees it
 // ---------------------------------------------------------------------------
 
-// Canonical `TranscriptMessage` lives in `./projects`; this module's copy
-// was field-for-field identical. (Not `war-room-model`'s namesake, whose
-// optional seq/author/body shape is a different payload.)
-export type { TranscriptMessage };
-
-export interface TranscriptDigest {
-  messages: TranscriptMessage[];
-  total: number | null;
-  compacted_upto: number | null;
-  summary: string | null;
-}
-
-export interface ProjectMemory {
-  project_id: string;
-  goal: string | null;
-  phase: string | null;
-  recent_decisions: Array<Record<string, unknown>>;
-  active_locks: string[];
-  constitution_hash: string;
-  transcript_digest: TranscriptDigest | null;
-  open_questions: Array<Record<string, unknown>>;
-  /** One line per agent: its most recent contribution. */
-  member_briefs: Record<string, string>;
-  /** Unanswered @mentions per agent — the per-agent work queue. */
-  pending_mentions: Record<string, Array<Record<string, unknown>>>;
-  updated_at: string;
-}
+// Canonical `TranscriptMessage`, `TranscriptDigest` and `ProjectMemory` live in
+// `./projects`; this module read the same memory envelope, so it re-exports
+// them rather than mirroring them. `total`/`compacted_upto` are `number | null`:
+// a count the server did not send is unknown, never zero. (Not
+// `war-room-model`'s namesake `TranscriptMessage`, whose optional
+// seq/author/body shape is a different payload.)
+export type { ProjectMemory, TranscriptDigest, TranscriptMessage };
 
 async function fetchMemory(projectId: string): Promise<ProjectMemory> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/memory`);
@@ -456,12 +433,17 @@ async function fetchMemory(projectId: string): Promise<ProjectMemory> {
 
 export interface ProjectConstitution {
   present: boolean | null;
-  /** Present when the project has one; absent when only a seed template exists. */
-  markdown: string | null;
-  sha16: string | null;
-  updated_at: string;
+  /**
+   * Present when the project has one; absent when only a seed template exists.
+   *
+   * Optional because the compact `project-detail` digest reads only
+   * `present`/`template` from the same route and must not invent the rest.
+   */
+  markdown?: string | null;
+  sha16?: string | null;
+  updated_at?: string;
   /** The seed the Gateway would write from, when it sent one. */
-  template: string | null;
+  template?: string | null;
 }
 
 async function fetchConstitution(projectId: string): Promise<ProjectConstitution> {
@@ -508,7 +490,12 @@ export interface ProjectDecision {
   body: string;
   reason: string;
   made_by: string;
-  arch_version: string;
+  /**
+   * The architecture version the decision was made under, when the route
+   * reports it. Optional because the compact `project-detail` digest does not
+   * read it from the same decisions list.
+   */
+  arch_version?: string;
   approved_by: string | null;
   created_at: string;
 }
@@ -736,12 +723,27 @@ export interface WarRoomContract {
   created_at: string;
 }
 
+/**
+ * The inspector's ordered view of the living spec.
+ *
+ * Intentionally NOT merged with `workforce.WarRoomLivingSpec`: that type is the
+ * wire shape (`sections` as a `Record` keyed by section key), while this one is
+ * the rendered shape (`Object.entries` flattened to an array). `Record` and
+ * `Array` are different payloads, not different nullability, so one canonical
+ * type would only force a consumer to narrow a union.
+ */
 export interface WarRoomLivingSpec {
   title: string;
   updated_at: string;
   sections: Array<{ section_key: string; title: string; content: string; last_author_bot: string; version: number | null; updated_at: string }>;
 }
 
+/**
+ * Intentionally NOT merged with `workforce.WarRoomCostSummary`: the Workforce
+ * cost panel divides spend by budget and formats token counts, so it relies on
+ * the non-null numbers that route reports, while this read-only view keeps an
+ * absent field as `null`.
+ */
 export interface WarRoomCostSummary {
   daily_budget_usd: number | null;
   current_spend_24h: number | null;
@@ -751,6 +753,8 @@ export interface WarRoomCostSummary {
 }
 
 export interface WarRoomStandup {
+  /** Echoed by the Workforce route; the inspector does not depend on it. */
+  project_id?: string;
   timestamp: string;
   executive_summary: string;
   active_bots: string[];
@@ -764,12 +768,16 @@ export interface WarRoomLeaderboardEntry {
   challenges_passed: number | null;
   /** Null while the bot has no measured attempts — never an invented default. */
   pass_rate: number | null;
+  /** Only the Workforce dashboard's route reports it; absent means unmeasured. */
+  avg_duration_seconds?: number | null;
   reputation_score: number | null;
   rank: number | null;
 }
 
 export interface WarRoomCanaryResult {
   probe_id: string;
+  /** Only the Workforce dashboard's route reports it; absent means unmeasured. */
+  target_port?: number;
   target_url: string;
   status: string;
   http_status: number | null;
