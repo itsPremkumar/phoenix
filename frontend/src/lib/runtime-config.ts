@@ -267,6 +267,345 @@ export function runtimeSectionRows(config: RuntimeConfig): RuntimeSectionRow[] {
   return rows;
 }
 
+/* ── UI defaults ───────────────────────────────────────────────────────── */
+
+/**
+ * `[ui]` workspace defaults and their per-user overrides.
+ *
+ * The workspace document carries (snake_case on the wire):
+ *
+ *   [ui]
+ *   theme_id = "dark"
+ *   locale = "en-US"
+ *   page_size = 50
+ *   [ui.pagination]
+ *   default_page_size = 50
+ *   max_page_size = 200
+ *   [ui.refresh]
+ *   list_refresh_ms = 5000
+ *   poll_backoff_base_ms = 1000
+ *   poll_backoff_max_ms = 30000
+ *
+ * Only theme, locale and page size have per-user overrides (the preference
+ * namespaces `ui.theme`, `ui.locale` and `ui.page_size`). Resolution reports
+ * the source of every effective field - override, workspace default or the
+ * built-in fallback - so a surface never presents a fallback as a choice the
+ * operator made. Absence stays `null`: a field the document did not carry is
+ * never invented as a default here.
+ */
+
+export const UI_THEME_IDS = ["light", "dark", "system"] as const;
+export type UiThemeId = (typeof UI_THEME_IDS)[number];
+
+/** Bounds from the runtime-configuration spec (RC-WS-04). */
+export const UI_PAGE_SIZE_MIN = 1;
+export const UI_PAGE_SIZE_MAX = 500;
+export const UI_REFRESH_MIN_MS = 1000;
+
+export interface UiPaginationDefaults {
+  defaultPageSize: number | null;
+  maxPageSize: number | null;
+}
+
+export interface UiRefreshDefaults {
+  listRefreshMs: number | null;
+  pollBackoffBaseMs: number | null;
+  pollBackoffMaxMs: number | null;
+}
+
+export interface UiDefaults {
+  themeId: string | null;
+  locale: string | null;
+  pageSize: number | null;
+  pagination: UiPaginationDefaults;
+  refresh: UiRefreshDefaults;
+}
+
+/** The per-user half: a partial `[ui]` document, every field optional. */
+export interface UiOverrides {
+  themeId?: string | null;
+  locale?: string | null;
+  pageSize?: number | null;
+}
+
+/** Last-resort values when neither the user nor the workspace chose one. */
+export const UI_DEFAULTS_FALLBACK: {
+  themeId: UiThemeId;
+  locale: string;
+  pageSize: number;
+  pagination: { defaultPageSize: number; maxPageSize: number };
+  refresh: { listRefreshMs: number; pollBackoffBaseMs: number; pollBackoffMaxMs: number };
+} = {
+  themeId: "system",
+  locale: "en",
+  pageSize: 50,
+  pagination: { defaultPageSize: 50, maxPageSize: 200 },
+  refresh: { listRefreshMs: 5000, pollBackoffBaseMs: 1000, pollBackoffMaxMs: 30000 },
+};
+
+export function isKnownThemeId(value: unknown): value is UiThemeId {
+  return typeof value === "string" && (UI_THEME_IDS as readonly string[]).includes(value);
+}
+
+/** A syntactically valid BCP-47 tag; `Intl.Locale` throws on garbage. */
+export function isI18nLocale(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    new Intl.Locale(value.trim());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isPageSize(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= UI_PAGE_SIZE_MIN &&
+    value <= UI_PAGE_SIZE_MAX
+  );
+}
+
+/** The `[ui]` record of a workspace-settings value, or of a bare `[ui]` document. */
+function uiDocument(value: unknown): Record<string, unknown> {
+  const root = asRecord(value);
+  if (root === null) return {};
+  return asRecord(root.ui) ?? root;
+}
+
+function sizeOrNull(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export function normalizeUiDefaults(value: unknown): UiDefaults {
+  const ui = uiDocument(value);
+  const pagination = asRecord(ui.pagination) ?? {};
+  const refresh = asRecord(ui.refresh) ?? {};
+  return {
+    themeId: optStr(ui.theme_id ?? ui.themeId ?? ui.theme),
+    locale: optStr(ui.locale),
+    pageSize: sizeOrNull(ui.page_size ?? ui.pageSize),
+    pagination: {
+      defaultPageSize: sizeOrNull(pagination.default_page_size ?? pagination.defaultPageSize),
+      maxPageSize: sizeOrNull(pagination.max_page_size ?? pagination.maxPageSize),
+    },
+    refresh: {
+      listRefreshMs: sizeOrNull(refresh.list_refresh_ms ?? refresh.listRefreshMs),
+      pollBackoffBaseMs: sizeOrNull(refresh.poll_backoff_base_ms ?? refresh.pollBackoffBaseMs),
+      pollBackoffMaxMs: sizeOrNull(refresh.poll_backoff_max_ms ?? refresh.pollBackoffMaxMs),
+    },
+  };
+}
+
+export interface UiDefaultsProblem {
+  field: string;
+  message: string;
+}
+
+/**
+ * Every reason the stored `[ui]` document cannot be applied as written.
+ * Unknown theme, invalid locale, page size outside 1..500, default above max,
+ * refresh below 1 s and a backoff base above its max are all named; a valid
+ * document yields an empty list.
+ */
+export function uiDefaultsProblems(defaults: UiDefaults): UiDefaultsProblem[] {
+  const problems: UiDefaultsProblem[] = [];
+  if (defaults.themeId !== null && !isKnownThemeId(defaults.themeId)) {
+    problems.push({
+      field: "ui.theme_id",
+      message: `Unknown theme "${defaults.themeId}"; known themes are ${UI_THEME_IDS.join(", ")}.`,
+    });
+  }
+  if (defaults.locale !== null && !isI18nLocale(defaults.locale)) {
+    problems.push({
+      field: "ui.locale",
+      message: `"${defaults.locale}" is not a valid i18n locale tag.`,
+    });
+  }
+  const pageSizeFields: Array<[string, number | null]> = [
+    ["ui.page_size", defaults.pageSize],
+    ["ui.pagination.default_page_size", defaults.pagination.defaultPageSize],
+    ["ui.pagination.max_page_size", defaults.pagination.maxPageSize],
+  ];
+  for (const [field, value] of pageSizeFields) {
+    if (value !== null && !isPageSize(value)) {
+      problems.push({
+        field,
+        message: `Page size must be an integer in ${UI_PAGE_SIZE_MIN}..${UI_PAGE_SIZE_MAX}, got ${value}.`,
+      });
+    }
+  }
+  const { defaultPageSize, maxPageSize } = defaults.pagination;
+  if (defaultPageSize !== null && maxPageSize !== null && defaultPageSize > maxPageSize) {
+    problems.push({
+      field: "ui.pagination",
+      message: `The default page size (${defaultPageSize}) must not exceed the maximum (${maxPageSize}).`,
+    });
+  }
+  const refreshFields: Array<[string, number | null]> = [
+    ["ui.refresh.list_refresh_ms", defaults.refresh.listRefreshMs],
+    ["ui.refresh.poll_backoff_base_ms", defaults.refresh.pollBackoffBaseMs],
+    ["ui.refresh.poll_backoff_max_ms", defaults.refresh.pollBackoffMaxMs],
+  ];
+  for (const [field, value] of refreshFields) {
+    if (value !== null && value < UI_REFRESH_MIN_MS) {
+      problems.push({
+        field,
+        message: `Refresh cadence must be at least ${UI_REFRESH_MIN_MS} ms, got ${value}.`,
+      });
+    }
+  }
+  const { pollBackoffBaseMs, pollBackoffMaxMs } = defaults.refresh;
+  if (pollBackoffBaseMs !== null && pollBackoffMaxMs !== null && pollBackoffBaseMs > pollBackoffMaxMs) {
+    problems.push({
+      field: "ui.refresh",
+      message: `The poll backoff base (${pollBackoffBaseMs} ms) must not exceed its maximum (${pollBackoffMaxMs} ms).`,
+    });
+  }
+  return problems;
+}
+
+export type UiValueSource = "override" | "default" | "fallback";
+
+export interface UiEffective<T> {
+  value: T;
+  source: UiValueSource;
+}
+
+export interface UiEffectiveDefaults {
+  themeId: UiEffective<UiThemeId>;
+  locale: UiEffective<string>;
+  pageSize: UiEffective<number>;
+  /** Problems in the stored defaults plus any rejected override. */
+  problems: UiDefaultsProblem[];
+}
+
+function resolveUiField<T>(
+  field: string,
+  override: unknown,
+  workspaceDefault: unknown,
+  fallback: T,
+  valid: (value: unknown) => value is T,
+  problems: UiDefaultsProblem[],
+): UiEffective<T> {
+  if (override !== undefined && override !== null) {
+    if (valid(override)) return { value: override, source: "override" };
+    problems.push({
+      field: `override.${field}`,
+      message: `The per-user override ${JSON.stringify(override)} is invalid and was ignored.`,
+    });
+  }
+  if (workspaceDefault !== undefined && workspaceDefault !== null && valid(workspaceDefault)) {
+    return { value: workspaceDefault, source: "default" };
+  }
+  return { value: fallback, source: "fallback" };
+}
+
+/**
+ * The effective defaults for one session: a valid override wins, then a valid
+ * workspace default, then the built-in fallback. An invalid theme is rejected
+ * exactly like any other invalid value - it never reaches the session.
+ */
+export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides = {}): UiEffectiveDefaults {
+  const problems = uiDefaultsProblems(defaults);
+  const maxPageSize = defaults.pagination.maxPageSize;
+  const usableMax = maxPageSize !== null && isPageSize(maxPageSize) ? maxPageSize : null;
+  const pageSizeFallback =
+    usableMax !== null ? Math.min(UI_DEFAULTS_FALLBACK.pageSize, usableMax) : UI_DEFAULTS_FALLBACK.pageSize;
+  return {
+    themeId: resolveUiField(
+      "theme_id",
+      overrides.themeId,
+      defaults.themeId,
+      UI_DEFAULTS_FALLBACK.themeId,
+      isKnownThemeId,
+      problems,
+    ),
+    locale: resolveUiField(
+      "locale",
+      overrides.locale,
+      defaults.locale,
+      UI_DEFAULTS_FALLBACK.locale,
+      isI18nLocale,
+      problems,
+    ),
+    pageSize: resolveUiField(
+      "page_size",
+      overrides.pageSize,
+      defaults.pageSize,
+      pageSizeFallback,
+      (value): value is number => isPageSize(value) && (usableMax === null || value <= usableMax),
+      problems,
+    ),
+    problems,
+  };
+}
+
+/** The `[ui]` document to write back, in the wire's snake_case. */
+export function uiDefaultsDocument(defaults: UiDefaults): Record<string, unknown> {
+  const ui: Record<string, unknown> = {};
+  if (defaults.themeId !== null) ui.theme_id = defaults.themeId;
+  if (defaults.locale !== null) ui.locale = defaults.locale;
+  if (defaults.pageSize !== null) ui.page_size = defaults.pageSize;
+  const pagination: Record<string, unknown> = {};
+  if (defaults.pagination.defaultPageSize !== null) {
+    pagination.default_page_size = defaults.pagination.defaultPageSize;
+  }
+  if (defaults.pagination.maxPageSize !== null) pagination.max_page_size = defaults.pagination.maxPageSize;
+  if (Object.keys(pagination).length > 0) ui.pagination = pagination;
+  const refresh: Record<string, unknown> = {};
+  if (defaults.refresh.listRefreshMs !== null) refresh.list_refresh_ms = defaults.refresh.listRefreshMs;
+  if (defaults.refresh.pollBackoffBaseMs !== null) {
+    refresh.poll_backoff_base_ms = defaults.refresh.pollBackoffBaseMs;
+  }
+  if (defaults.refresh.pollBackoffMaxMs !== null) {
+    refresh.poll_backoff_max_ms = defaults.refresh.pollBackoffMaxMs;
+  }
+  if (Object.keys(refresh).length > 0) ui.refresh = refresh;
+  return ui;
+}
+
+/**
+ * Replace only the `[ui]` subtree of a workspace-settings document, keeping
+ * every other section. A field the edit cleared is deleted, which is how
+ * "unset - use the next fallback" is expressed.
+ */
+export function mergeUiDefaults(sectionValue: unknown, defaults: UiDefaults): Record<string, unknown> {
+  const root = asRecord(sectionValue) ?? {};
+  const existingUi = asRecord(root.ui) ?? {};
+  const nextUi: Record<string, unknown> = { ...existingUi };
+  const document = uiDefaultsDocument(defaults);
+  for (const key of ["theme_id", "locale", "page_size"]) {
+    if (key in document) nextUi[key] = document[key];
+    else delete nextUi[key];
+  }
+  for (const group of ["pagination", "refresh"] as const) {
+    const existingGroup = asRecord(nextUi[group]) ?? {};
+    const nextGroup: Record<string, unknown> = { ...existingGroup };
+    const documentGroup = asRecord(document[group]) ?? {};
+    const ownedKeys =
+      group === "pagination"
+        ? ["default_page_size", "max_page_size"]
+        : ["list_refresh_ms", "poll_backoff_base_ms", "poll_backoff_max_ms"];
+    for (const key of ownedKeys) {
+      if (!(key in documentGroup)) delete nextGroup[key];
+    }
+    for (const [key, value] of Object.entries(documentGroup)) nextGroup[key] = value;
+    if (Object.keys(nextGroup).length > 0) nextUi[group] = nextGroup;
+    else delete nextUi[group];
+  }
+  const next: Record<string, unknown> = { ...root };
+  if (Object.keys(nextUi).length > 0) next.ui = nextUi;
+  else delete next.ui;
+  return next;
+}
+
 /* ── Provider keys ─────────────────────────────────────────────────────── */
 
 export interface ProviderKeyRow {

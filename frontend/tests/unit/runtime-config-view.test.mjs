@@ -219,6 +219,116 @@ test("provider key statuses are shown verbatim, or not reported", () => {
   assert.equal(mod.providerKeyStatusTone("mystery"), "gray");
 });
 
+/* ── UI defaults ───────────────────────────────────────────────────────── */
+
+test("ui defaults: the workspace default is applied to a new session", () => {
+  const defaults = mod.normalizeUiDefaults({
+    ui: {
+      theme_id: "dark",
+      locale: "fr-CA",
+      page_size: 25,
+      pagination: { default_page_size: 25, max_page_size: 100 },
+      refresh: { list_refresh_ms: 5000, poll_backoff_base_ms: 1000, poll_backoff_max_ms: 30000 },
+    },
+  });
+  assert.deepEqual(defaults, {
+    themeId: "dark",
+    locale: "fr-CA",
+    pageSize: 25,
+    pagination: { defaultPageSize: 25, maxPageSize: 100 },
+    refresh: { listRefreshMs: 5000, pollBackoffBaseMs: 1000, pollBackoffMaxMs: 30000 },
+  });
+  assert.deepEqual(mod.uiDefaultsProblems(defaults), []);
+
+  const effective = mod.resolveUiDefaults(defaults);
+  assert.equal(effective.themeId.value, "dark");
+  assert.equal(effective.themeId.source, "default");
+  assert.equal(effective.locale.value, "fr-CA");
+  assert.equal(effective.pageSize.value, 25);
+  assert.equal(effective.pageSize.source, "default");
+});
+
+test("ui defaults: an unknown theme or locale is rejected, never applied", () => {
+  const defaults = mod.normalizeUiDefaults({ theme_id: "neon", locale: "not a locale" });
+  const problems = mod.uiDefaultsProblems(defaults);
+  assert.ok(problems.some((problem) => problem.field === "ui.theme_id"));
+  assert.ok(problems.some((problem) => problem.field === "ui.locale"));
+
+  const effective = mod.resolveUiDefaults(defaults);
+  assert.equal(effective.themeId.value, "system", "the invalid theme falls back");
+  assert.equal(effective.themeId.source, "fallback");
+  assert.equal(effective.locale.value, "en");
+  assert.equal(effective.locale.source, "fallback");
+});
+
+test("ui defaults: a valid per-user override wins; an invalid one is ignored", () => {
+  const defaults = mod.normalizeUiDefaults({ theme_id: "dark", locale: "en", page_size: 25 });
+  const effective = mod.resolveUiDefaults(defaults, { themeId: "light", locale: "de-DE", pageSize: 10 });
+  assert.equal(effective.themeId.value, "light");
+  assert.equal(effective.themeId.source, "override");
+  assert.equal(effective.locale.value, "de-DE");
+  assert.equal(effective.pageSize.value, 10);
+  assert.equal(effective.pageSize.source, "override");
+
+  const ignored = mod.resolveUiDefaults(defaults, { themeId: "neon" });
+  assert.equal(ignored.themeId.value, "dark", "the workspace default still applies");
+  assert.equal(ignored.themeId.source, "default");
+  assert.ok(ignored.problems.some((problem) => problem.field === "override.theme_id"));
+});
+
+test("ui defaults: page size and refresh cadences are bounded", () => {
+  const problems = (value) => mod.uiDefaultsProblems(mod.normalizeUiDefaults(value));
+  assert.ok(problems({ page_size: 0 }).some((p) => p.field === "ui.page_size"));
+  assert.ok(problems({ page_size: 501 }).some((p) => p.field === "ui.page_size"));
+  assert.ok(problems({ page_size: 2.5 }).some((p) => p.field === "ui.page_size"));
+  assert.deepEqual(problems({ page_size: 500 }), []);
+  assert.ok(
+    problems({ pagination: { default_page_size: 100, max_page_size: 50 } }).some(
+      (p) => p.field === "ui.pagination",
+    ),
+  );
+  assert.ok(
+    problems({ refresh: { list_refresh_ms: 999 } }).some((p) => p.field === "ui.refresh.list_refresh_ms"),
+  );
+  assert.ok(
+    problems({ refresh: { poll_backoff_base_ms: 5000, poll_backoff_max_ms: 1000 } }).some(
+      (p) => p.field === "ui.refresh",
+    ),
+  );
+  // A page-size override above the workspace maximum is not applied.
+  const defaults = mod.normalizeUiDefaults({ page_size: 10, pagination: { max_page_size: 20 } });
+  const effective = mod.resolveUiDefaults(defaults, { pageSize: 300 });
+  assert.equal(effective.pageSize.value, 10);
+  assert.ok(effective.problems.some((p) => p.field === "override.page_size"));
+});
+
+test("ui defaults: saving merges only the [ui] subtree", () => {
+  const merged = mod.mergeUiDefaults(
+    {
+      server: { port: 8080 },
+      ui: { theme_id: "dark", extra: "kept", pagination: { max_page_size: 200, stale: 1 } },
+    },
+    {
+      themeId: "light",
+      locale: "en-GB",
+      pageSize: null,
+      pagination: { defaultPageSize: 20, maxPageSize: null },
+      refresh: { listRefreshMs: 2000, pollBackoffBaseMs: null, pollBackoffMaxMs: null },
+    },
+  );
+  assert.deepEqual(merged.server, { port: 8080 });
+  assert.equal(merged.ui.theme_id, "light");
+  assert.equal(merged.ui.locale, "en-GB");
+  assert.equal("page_size" in merged.ui, false, "a cleared field is removed");
+  assert.deepEqual(
+    merged.ui.pagination,
+    { stale: 1, default_page_size: 20 },
+    "the cleared max is removed; unknown keys survive",
+  );
+  assert.equal(merged.ui.extra, "kept", "unknown keys survive");
+  assert.deepEqual(merged.ui.refresh, { list_refresh_ms: 2000 });
+});
+
 /* ── View pins ─────────────────────────────────────────────────────────── */
 
 test("the provider-key input is a write-only password field that clears before submit", () => {
@@ -252,6 +362,21 @@ test("the view states loading, unavailable and not-reported honestly", () => {
   assert.match(section, /errMsg\(err\)/);
   assert.match(section, /not reported/);
   assert.match(section, /Reload from disk/);
+});
+
+test("the settings surface exposes [ui], [ui.pagination] and [ui.refresh] with bounds", () => {
+  assert.match(section, /function UiDefaultsCard/);
+  assert.match(section, /normalizeUiDefaults/);
+  assert.match(section, /uiDefaultsProblems/);
+  assert.match(section, /resolveUiDefaults/);
+  assert.match(section, /mergeUiDefaults/);
+  assert.match(section, /"ui\.theme"/);
+  assert.match(section, /"ui\.locale"/);
+  assert.match(section, /"ui\.page_size"/);
+  assert.match(section, /min=\{UI_PAGE_SIZE_MIN\}/);
+  assert.match(section, /max=\{UI_PAGE_SIZE_MAX\}/);
+  assert.match(section, /min=\{UI_REFRESH_MIN_MS\}/);
+  assert.match(section, /saveRuntimeConfigSection\(\s*"workspace_settings"/);
 });
 
 test("the workspace registry carries the runtime-config view", () => {

@@ -17,12 +17,17 @@
  *     rendered as an empty list.
  */
 
-import { useCallback, useMemo, useState } from "react";
-import { KeyRound, Loader2, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { KeyRound, Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 
 import { Badge, Btn, Field, Notice, Section, UnavailableNotice, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { readServerPreference } from "@/lib/preferences";
 import {
+  UI_PAGE_SIZE_MAX,
+  UI_PAGE_SIZE_MIN,
+  UI_REFRESH_MIN_MS,
+  UI_THEME_IDS,
   addProviderKey,
   configEditorText,
   configSaveFailure,
@@ -30,15 +35,23 @@ import {
   deleteProviderKey,
   fetchRuntimeConfig,
   listProviderKeys,
+  mergeUiDefaults,
+  normalizeUiDefaults,
   parseConfigEditorText,
   providerKeyStatusLabel,
   providerKeyStatusTone,
   reloadRuntimeConfig,
+  resolveUiDefaults,
+  runtimeSection,
   runtimeSectionRows,
   sanitizeConfigValue,
   saveRuntimeConfigSection,
+  uiDefaultsDocument,
+  uiDefaultsProblems,
   type ProviderKeyRow,
   type RuntimeConfigEntry,
+  type UiDefaults,
+  type UiOverrides,
 } from "@/lib/runtime-config";
 import { useAsyncRead } from "@/lib/use-async-read";
 
@@ -53,6 +66,13 @@ export function RuntimeConfigSection() {
   const onSaved = useCallback((entry: RuntimeConfigEntry) => {
     setSavedEntries((current) => ({ ...current, [entry.section]: entry }));
   }, []);
+
+  // The `[ui]` panel edits the same workspace_settings section the JSON editor
+  // below owns, so it reads the editor's latest saved entry first.
+  const configValue = read.state === "ok" ? read.value : null;
+  const workspaceEntry = configValue
+    ? (savedEntries["workspace_settings"] ?? runtimeSection(configValue, "workspace_settings"))
+    : null;
 
   const reloadFromDisk = async () => {
     if (reloadBusy) return;
@@ -114,6 +134,11 @@ export function RuntimeConfigSection() {
               />
             );
           })}
+          <UiDefaultsCard
+            key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
+            entry={workspaceEntry}
+            onSaved={onSaved}
+          />
           <ProviderKeysCard />
         </div>
       )}
@@ -260,6 +285,261 @@ function SectionEditor({
           ) : null}
         </>
       )}
+    </section>
+  );
+}
+
+/* ── UI defaults ───────────────────────────────────────────────────────── */
+
+/**
+ * `[ui]` workspace defaults with the per-user overrides that win over them.
+ *
+ * A structured editor for the `[ui]` subtree of workspace_settings: theme,
+ * locale and page size (overridable per user) plus the pagination and refresh
+ * cadences. Bounds are enforced before save, and the effective value for this
+ * user is previewed with its source, so a fallback is never shown as if the
+ * operator had chosen it.
+ */
+function UiDefaultsCard({
+  entry,
+  onSaved,
+}: {
+  entry: RuntimeConfigEntry | null;
+  onSaved: (entry: RuntimeConfigEntry) => void;
+}) {
+  const defaults = useMemo(() => normalizeUiDefaults(entry?.value), [entry?.value]);
+  const [overrides, setOverrides] = useState<UiOverrides>({});
+  const [themeId, setThemeId] = useState(defaults.themeId ?? "");
+  const [locale, setLocale] = useState(defaults.locale ?? "");
+  const [pageSize, setPageSize] = useState(defaults.pageSize === null ? "" : String(defaults.pageSize));
+  const [defaultPageSize, setDefaultPageSize] = useState(
+    defaults.pagination.defaultPageSize === null ? "" : String(defaults.pagination.defaultPageSize),
+  );
+  const [maxPageSize, setMaxPageSize] = useState(
+    defaults.pagination.maxPageSize === null ? "" : String(defaults.pagination.maxPageSize),
+  );
+  const [listRefreshMs, setListRefreshMs] = useState(
+    defaults.refresh.listRefreshMs === null ? "" : String(defaults.refresh.listRefreshMs),
+  );
+  const [backoffBaseMs, setBackoffBaseMs] = useState(
+    defaults.refresh.pollBackoffBaseMs === null ? "" : String(defaults.refresh.pollBackoffBaseMs),
+  );
+  const [backoffMaxMs, setBackoffMaxMs] = useState(
+    defaults.refresh.pollBackoffMaxMs === null ? "" : String(defaults.refresh.pollBackoffMaxMs),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      readServerPreference<{ mode?: string }>("ui.theme"),
+      readServerPreference<{ locale?: string }>("ui.locale"),
+      readServerPreference<{ page_size?: number }>("ui.page_size"),
+    ]).then(([theme, localePreference, page]) => {
+      if (!alive) return;
+      setOverrides({
+        themeId: theme.ok && theme.value?.mode ? theme.value.mode : null,
+        locale: localePreference.ok && localePreference.value?.locale ? localePreference.value.locale : null,
+        pageSize: page.ok && page.value?.page_size ? page.value.page_size : null,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const numberOrNull = (text: string): number | null => {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : null;
+  };
+
+  const edited: UiDefaults = {
+    themeId: themeId.trim() ? themeId.trim() : null,
+    locale: locale.trim() ? locale.trim() : null,
+    pageSize: numberOrNull(pageSize),
+    pagination: {
+      defaultPageSize: numberOrNull(defaultPageSize),
+      maxPageSize: numberOrNull(maxPageSize),
+    },
+    refresh: {
+      listRefreshMs: numberOrNull(listRefreshMs),
+      pollBackoffBaseMs: numberOrNull(backoffBaseMs),
+      pollBackoffMaxMs: numberOrNull(backoffMaxMs),
+    },
+  };
+  const problems = uiDefaultsProblems(edited);
+  const effective = resolveUiDefaults(edited, overrides);
+  const dirty = !configValuesEqual(uiDefaultsDocument(edited), uiDefaultsDocument(defaults));
+
+  const save = async () => {
+    if (entry === null || problems.length > 0 || saving || !dirty) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const next = await saveRuntimeConfigSection(
+        "workspace_settings",
+        mergeUiDefaults(entry.value, edited),
+        entry.version,
+      );
+      setNotice("UI defaults saved.");
+      onSaved(next);
+    } catch (err) {
+      setError(configSaveFailure(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-border/60 bg-card/40 p-3" data-panel="ui-defaults">
+      <header className="flex flex-wrap items-center gap-2">
+        <SlidersHorizontal className="size-3.5" />
+        <h3 className="text-xs font-semibold">UI defaults</h3>
+        <Badge tone={entry === null ? "amber" : "gray"}>
+          {entry === null
+            ? "workspace_settings not reported"
+            : `workspace version ${entry.version ?? "not reported"}`}
+        </Badge>
+      </header>
+      <p className="mt-0.5 text-[10px] text-muted-foreground">
+        `[ui]` defaults apply to new sessions; a per-user override wins over them. Page size is
+        bounded {UI_PAGE_SIZE_MIN}..{UI_PAGE_SIZE_MAX} and every refresh cadence is at least{" "}
+        {UI_REFRESH_MIN_MS} ms.
+      </p>
+
+      <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Theme id" hint={`one of ${UI_THEME_IDS.join(", ")}`}>
+          <input
+            className={inputCls}
+            value={themeId}
+            onChange={(event) => setThemeId(event.target.value)}
+            placeholder="system"
+            aria-label="ui theme id"
+          />
+        </Field>
+        <Field label="Locale" hint="a BCP-47 tag such as en-US">
+          <input
+            className={inputCls}
+            value={locale}
+            onChange={(event) => setLocale(event.target.value)}
+            placeholder="en"
+            aria-label="ui locale"
+          />
+        </Field>
+        <Field label="Page size" hint={`${UI_PAGE_SIZE_MIN}..${UI_PAGE_SIZE_MAX}`}>
+          <input
+            type="number"
+            min={UI_PAGE_SIZE_MIN}
+            max={UI_PAGE_SIZE_MAX}
+            className={inputCls}
+            value={pageSize}
+            onChange={(event) => setPageSize(event.target.value)}
+            aria-label="ui page size"
+          />
+        </Field>
+        <Field label="Default page size" hint="[ui.pagination].default_page_size">
+          <input
+            type="number"
+            min={UI_PAGE_SIZE_MIN}
+            max={UI_PAGE_SIZE_MAX}
+            className={inputCls}
+            value={defaultPageSize}
+            onChange={(event) => setDefaultPageSize(event.target.value)}
+            aria-label="ui default page size"
+          />
+        </Field>
+        <Field label="Max page size" hint="[ui.pagination].max_page_size">
+          <input
+            type="number"
+            min={UI_PAGE_SIZE_MIN}
+            max={UI_PAGE_SIZE_MAX}
+            className={inputCls}
+            value={maxPageSize}
+            onChange={(event) => setMaxPageSize(event.target.value)}
+            aria-label="ui max page size"
+          />
+        </Field>
+        <Field label="List refresh (ms)" hint="[ui.refresh].list_refresh_ms, at least 1 s">
+          <input
+            type="number"
+            min={UI_REFRESH_MIN_MS}
+            className={inputCls}
+            value={listRefreshMs}
+            onChange={(event) => setListRefreshMs(event.target.value)}
+            aria-label="ui list refresh"
+          />
+        </Field>
+        <Field label="Poll backoff base (ms)" hint="[ui.refresh].poll_backoff_base_ms">
+          <input
+            type="number"
+            min={UI_REFRESH_MIN_MS}
+            className={inputCls}
+            value={backoffBaseMs}
+            onChange={(event) => setBackoffBaseMs(event.target.value)}
+            aria-label="ui poll backoff base"
+          />
+        </Field>
+        <Field label="Poll backoff max (ms)" hint="[ui.refresh].poll_backoff_max_ms">
+          <input
+            type="number"
+            min={UI_REFRESH_MIN_MS}
+            className={inputCls}
+            value={backoffMaxMs}
+            onChange={(event) => setBackoffMaxMs(event.target.value)}
+            aria-label="ui poll backoff max"
+          />
+        </Field>
+      </div>
+
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        Effective for this user: theme{" "}
+        <span className="font-medium text-foreground">{effective.themeId.value}</span> (
+        {effective.themeId.source}), locale{" "}
+        <span className="font-medium text-foreground">{effective.locale.value}</span> (
+        {effective.locale.source}), page size{" "}
+        <span className="font-medium text-foreground">{effective.pageSize.value}</span> (
+        {effective.pageSize.source}).
+      </p>
+
+      {problems.length > 0 ? (
+        <ul className="mt-2 space-y-0.5" role="alert">
+          {problems.map((problem) => (
+            <li key={`${problem.field}:${problem.message}`} className="text-[11px] text-destructive">
+              {problem.field}: {problem.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Btn onClick={() => void save()} disabled={entry === null || problems.length > 0 || saving || !dirty}>
+          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+          {saving ? "Saving" : "Save UI defaults"}
+        </Btn>
+        <span className={`text-[10px] ${dirty ? "text-amber-500" : "text-muted-foreground"}`}>
+          {entry === null
+            ? "Nothing to save: the Gateway did not report workspace_settings"
+            : dirty
+              ? "Unsaved changes"
+              : "In sync with the Gateway"}
+        </span>
+      </div>
+
+      {error ? (
+        <div className="mt-2">
+          <Notice tone="warn" message={error} />
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="mt-2">
+          <Notice message={notice} />
+        </div>
+      ) : null}
     </section>
   );
 }
