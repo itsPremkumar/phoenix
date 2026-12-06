@@ -1,0 +1,786 @@
+//! Admin routes for runtime configuration and provider credentials.
+//!
+//! Runtime-config rows are configuration, never secrets: values are redacted
+//! with [`redact_secrets_in_value`] before they are stored and again before
+//! they are returned. Provider API keys live in the secret store
+//! (`phoenix_security::secret_source`, with pooled resolution in
+//! `phoenix_security::credential_pool`; both committed in 708dd1c3), so this
+//! surface only ever exposes references, hints and status - never key
+//! material.
+//!
+//! This module is deliberately inert until gate G5: it is not declared from
+//! `routes/mod.rs` yet. Register it there and mount [`router`] behind the auth
+//! middleware only after `cargo check -p phoenix-api` is green.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_config::runtime_config::Section;
+use phoenix_core::PhoenixError;
+use phoenix_security::identity::{Principal, Role};
+use phoenix_storage_surrealdb::{
+    redact_secrets_in_value, RuntimeConfigRepository, RuntimeConfigRow,
+};
+
+use crate::AppState;
+
+/// Storage contract a provider-key surface would need. No such contract
+/// exists in `phoenix-storage-contracts` today.
+const PROVIDER_KEY_STORE: &str = "ProviderKeyRepository";
+
+/// Source recorded on rows written by this surface.
+const ADMIN_SOURCE: &str = "admin";
+
+/// Note returned by writes: the row is durable but not live yet.
+const STORED_NOTE: &str =
+    "stored; the live runtime-config snapshot is applied by the reload coordinator";
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/admin/config", get(list_sections))
+        .route("/api/admin/config/reload", post(force_reload))
+        .route("/api/admin/config/{section}", put(put_section))
+        .route(
+            "/api/admin/providers/{id}/keys",
+            get(list_provider_keys).post(add_provider_key),
+        )
+        .route(
+            "/api/admin/providers/{id}/keys/{key_ref}",
+            delete(remove_provider_key),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Authorization
+// ---------------------------------------------------------------------------
+
+/// Owner, admin or operator may read and write runtime configuration.
+fn require_config_admin(principal: &Principal) -> Result<(), Response> {
+    if principal.has_role(Role::Owner)
+        || principal.has_role(Role::Admin)
+        || principal.has_role(Role::Operator)
+    {
+        Ok(())
+    } else {
+        Err(crate::api_error(
+            StatusCode::FORBIDDEN,
+            "owner, admin or operator privileges are required to manage runtime configuration",
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section helpers
+// ---------------------------------------------------------------------------
+
+fn parse_section(raw: &str) -> Option<Section> {
+    Section::ALL
+        .into_iter()
+        .find(|section| section.as_str() == raw)
+}
+
+fn section_names() -> String {
+    Section::ALL
+        .iter()
+        .map(|section| section.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One stored section, with secret-like fields replaced before serialization.
+fn section_json(row: &RuntimeConfigRow) -> Value {
+    json!({
+        "section": row.section,
+        "version": row.version,
+        "source": row.source,
+        "updated_at": row.updated_at,
+        // Stored values are redacted on write; redact again on read so a
+        // legacy or buggy writer can never leak a secret through this API.
+        "value": redact_secrets_in_value(&row.value),
+    })
+}
+
+fn conflict_response(section: &str, current_version: Option<i64>, detail: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "detail": detail,
+            "section": section,
+            "current_version": current_version,
+        })),
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// /api/admin/config
+// ---------------------------------------------------------------------------
+
+async fn list_sections(State(state): State<AppState>, principal: Principal) -> Response {
+    list_sections_with(&state.store, &principal).await
+}
+
+async fn list_sections_with(
+    repository: &dyn RuntimeConfigRepository,
+    principal: &Principal,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
+        return response;
+    }
+    let scope = crate::memory_owner_for_principal(principal);
+    match repository.list_runtime_config(&scope).await {
+        Ok(rows) => Json(json!({
+            "sections": rows.iter().map(section_json).collect::<Vec<_>>(),
+            "count": rows.len(),
+        }))
+        .into_response(),
+        Err(error) => crate::phoenix_error(error),
+    }
+}
+
+/// Request body for a section write. Deliberately not `Debug`: it carries
+/// configuration values that may look like secrets.
+#[derive(Deserialize)]
+struct PutSectionBody {
+    value: Value,
+    #[serde(default)]
+    expected_version: Option<i64>,
+}
+
+async fn put_section(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(section): Path<String>,
+    Json(body): Json<PutSectionBody>,
+) -> Response {
+    put_section_with(&state.store, &principal, &section, body).await
+}
+
+async fn put_section_with(
+    repository: &dyn RuntimeConfigRepository,
+    principal: &Principal,
+    raw_section: &str,
+    body: PutSectionBody,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
+        return response;
+    }
+    let Some(section) = parse_section(raw_section) else {
+        return crate::api_error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "unknown runtime config section `{raw_section}`; expected one of: {}",
+                section_names()
+            ),
+        );
+    };
+    if !body.value.is_object() {
+        return crate::api_error(
+            StatusCode::BAD_REQUEST,
+            "runtime config value must be a JSON object",
+        );
+    }
+    let scope = crate::memory_owner_for_principal(principal);
+    let current = match repository
+        .get_runtime_config(&scope, section.as_str())
+        .await
+    {
+        Ok(current) => current,
+        Err(error) => return crate::phoenix_error(error),
+    };
+    let current_version = current.as_ref().map(|row| row.version);
+    if let Some(expected) = body.expected_version {
+        if expected != current_version.unwrap_or(0) {
+            return conflict_response(
+                section.as_str(),
+                current_version,
+                &format!(
+                    "runtime config `{section}` changed: expected version {expected}, current version is {}",
+                    current_version.unwrap_or(0)
+                ),
+            );
+        }
+    }
+    let redacted = redact_secrets_in_value(&body.value);
+    let actor = principal.id.to_string();
+    match repository
+        .put_runtime_config(
+            &scope,
+            section.as_str(),
+            &redacted,
+            body.expected_version,
+            ADMIN_SOURCE,
+            &actor,
+        )
+        .await
+    {
+        Ok(row) => {
+            let mut payload = section_json(&row);
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("applied".to_string(), Value::Bool(false));
+                object.insert("note".to_string(), Value::String(STORED_NOTE.to_string()));
+            }
+            Json(payload).into_response()
+        }
+        Err(PhoenixError::Conflict(detail)) => {
+            // The repository rejected the write atomically; re-read only to
+            // report the version the caller should retry against.
+            let latest = repository
+                .get_runtime_config(&scope, section.as_str())
+                .await
+                .ok()
+                .flatten()
+                .map(|row| row.version);
+            conflict_response(section.as_str(), latest, &detail)
+        }
+        Err(error) => crate::phoenix_error(error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /api/admin/config/reload
+// ---------------------------------------------------------------------------
+
+/// A host-installed hook that forces a runtime-config reload.
+///
+/// The serve wiring layers `Extension` with an `Arc<dyn RuntimeConfigReload>`
+/// once the runtime-config coordinator exists. Without that hook the reload
+/// route reports that nothing was applied instead of pretending it reloaded.
+pub trait RuntimeConfigReload: Send + Sync {
+    /// Re-read every configured target and publish the result.
+    fn reload(&self) -> ReloadReport;
+}
+
+/// Outcome of a forced reload, serialized verbatim to the admin caller.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReloadReport {
+    pub applied: bool,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+}
+
+impl ReloadReport {
+    pub fn not_applied(reason: impl Into<String>) -> Self {
+        Self {
+            applied: false,
+            reason: reason.into(),
+            version: None,
+        }
+    }
+
+    pub fn reloaded(version: u64) -> Self {
+        Self {
+            applied: true,
+            reason: "runtime configuration reloaded".to_string(),
+            version: Some(version),
+        }
+    }
+}
+
+async fn force_reload(
+    principal: Principal,
+    hook: Option<Extension<std::sync::Arc<dyn RuntimeConfigReload>>>,
+) -> Response {
+    force_reload_with(&principal, hook.map(|Extension(hook)| hook))
+}
+
+fn force_reload_with(
+    principal: &Principal,
+    hook: Option<std::sync::Arc<dyn RuntimeConfigReload>>,
+) -> Response {
+    if let Err(response) = require_config_admin(principal) {
+        return response;
+    }
+    let report = match hook {
+        Some(hook) => hook.reload(),
+        None => ReloadReport::not_applied(
+            "no runtime-config reload hook is installed in this server composition",
+        ),
+    };
+    Json(report).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// /api/admin/providers/{id}/keys
+// ---------------------------------------------------------------------------
+
+/// No provider-key storage contract exists in the repository yet. Rather
+/// than inventing a store (or writing key material into `runtime_config`),
+/// every key route reports the missing contract and where keys belong.
+fn provider_keys_unavailable(provider: &str, operation: &str, key_ref: Option<&str>) -> Response {
+    let mut payload = serde_json::Map::new();
+    payload.insert("available".to_string(), Value::Bool(false));
+    payload.insert("provider".to_string(), json!(provider));
+    payload.insert("operation".to_string(), json!(operation));
+    payload.insert("key_ref".to_string(), json!(key_ref));
+    if operation == "GET" {
+        // A list request gets an empty list, never key material.
+        payload.insert("keys".to_string(), json!([]));
+    }
+    payload.insert("missing".to_string(), json!(PROVIDER_KEY_STORE));
+    payload.insert(
+        "detail".to_string(),
+        json!(format!(
+            "provider key storage is not available: `{PROVIDER_KEY_STORE}` is not defined in phoenix-storage-contracts"
+        )),
+    );
+    payload.insert(
+        "hint".to_string(),
+        json!(
+            "provider keys belong in the secret store (`phoenix_security::secret_source`), not in runtime_config"
+        ),
+    );
+    (StatusCode::NOT_IMPLEMENTED, Json(Value::Object(payload))).into_response()
+}
+
+fn list_keys_response(provider: &str) -> Response {
+    provider_keys_unavailable(provider, "GET", None)
+}
+
+fn add_key_response(provider: &str, body: &Value) -> Response {
+    // Write-only: the submitted secret is never read back out of the request,
+    // logged, persisted in runtime_config, or echoed in the response.
+    let _ = body;
+    provider_keys_unavailable(provider, "POST", None)
+}
+
+fn remove_key_response(provider: &str, key_ref: &str) -> Response {
+    provider_keys_unavailable(provider, "DELETE", Some(key_ref))
+}
+
+async fn list_provider_keys(principal: Principal, Path(provider): Path<String>) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    list_keys_response(&provider)
+}
+
+async fn add_provider_key(
+    principal: Principal,
+    Path(provider): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    add_key_response(&provider, &body)
+}
+
+async fn remove_provider_key(
+    principal: Principal,
+    Path((provider, key_ref)): Path<(String, String)>,
+) -> Response {
+    if let Err(response) = require_config_admin(&principal) {
+        return response;
+    }
+    remove_key_response(&provider, &key_ref)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use phoenix_security::identity::UserId;
+    use phoenix_storage_surrealdb::{RuntimeConfigAuditRow, REDACTED_SECRET};
+
+    fn owner() -> Principal {
+        Principal::user(UserId::new(), "owner@example.invalid", [Role::Owner].into())
+    }
+
+    fn viewer() -> Principal {
+        Principal::user(
+            UserId::new(),
+            "viewer@example.invalid",
+            [Role::Viewer].into(),
+        )
+    }
+
+    fn row(scope: &str, section: &str, value: Value, version: i64) -> RuntimeConfigRow {
+        RuntimeConfigRow {
+            record_id: format!("{scope}:{section}"),
+            owner_id: scope.to_string(),
+            section: section.to_string(),
+            value,
+            version,
+            source: "file".to_string(),
+            updated_at: "2026-12-06T00:00:00Z".to_string(),
+        }
+    }
+
+    /// Contract-compatible in-memory store. Tests never open a database: the
+    /// repository contract is the only surface the route logic uses.
+    #[derive(Default)]
+    struct FakeRuntimeConfigRepository {
+        rows: Mutex<BTreeMap<String, RuntimeConfigRow>>,
+        writes: Mutex<Vec<String>>,
+    }
+
+    impl FakeRuntimeConfigRepository {
+        fn stored(&self, scope: &str, section: &str) -> Option<RuntimeConfigRow> {
+            self.rows
+                .lock()
+                .unwrap()
+                .get(&format!("{scope}:{section}"))
+                .cloned()
+        }
+
+        fn write_count(&self) -> usize {
+            self.writes.lock().unwrap().len()
+        }
+    }
+
+    #[async_trait]
+    impl RuntimeConfigRepository for FakeRuntimeConfigRepository {
+        async fn list_runtime_config(
+            &self,
+            scope: &str,
+        ) -> phoenix_core::Result<Vec<RuntimeConfigRow>> {
+            Ok(self
+                .rows
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|row| row.owner_id == scope)
+                .cloned()
+                .collect())
+        }
+
+        async fn get_runtime_config(
+            &self,
+            scope: &str,
+            section: &str,
+        ) -> phoenix_core::Result<Option<RuntimeConfigRow>> {
+            Ok(self.stored(scope, section))
+        }
+
+        async fn put_runtime_config(
+            &self,
+            scope: &str,
+            section: &str,
+            value: &Value,
+            expected_version: Option<i64>,
+            source: &str,
+            actor: &str,
+        ) -> phoenix_core::Result<RuntimeConfigRow> {
+            if !value.is_object() {
+                return Err(PhoenixError::Invalid(
+                    "runtime config values must be JSON objects".to_string(),
+                ));
+            }
+            let mut rows = self.rows.lock().unwrap();
+            let key = format!("{scope}:{section}");
+            let current = rows.get(&key).map(|row| row.version).unwrap_or(0);
+            if let Some(expected) = expected_version {
+                if expected != current {
+                    return Err(PhoenixError::Conflict(format!(
+                        "runtime config `{section}` changed: expected version {expected}"
+                    )));
+                }
+            }
+            let stored = RuntimeConfigRow {
+                record_id: key.clone(),
+                owner_id: scope.to_string(),
+                section: section.to_string(),
+                value: value.clone(),
+                version: current + 1,
+                source: source.to_string(),
+                updated_at: "2026-12-06T00:00:00Z".to_string(),
+            };
+            rows.insert(key, stored.clone());
+            self.writes
+                .lock()
+                .unwrap()
+                .push(format!("{section}@{} by {actor}", stored.version));
+            Ok(stored)
+        }
+
+        async fn append_config_audit(
+            &self,
+            _entry: &RuntimeConfigAuditRow,
+        ) -> phoenix_core::Result<()> {
+            Ok(())
+        }
+
+        async fn list_config_audit(
+            &self,
+            _scope: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<RuntimeConfigAuditRow>> {
+            Ok(Vec::new())
+        }
+    }
+
+    async fn body_json(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("response body");
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[test]
+    fn every_runtime_section_name_is_accepted_and_others_are_not() {
+        for section in Section::ALL {
+            assert_eq!(parse_section(section.as_str()), Some(section));
+        }
+        assert_eq!(parse_section("Models"), None);
+        assert_eq!(parse_section(""), None);
+    }
+
+    #[tokio::test]
+    async fn expected_version_zero_matches_a_section_that_does_not_exist_yet() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let created = put_section_with(
+            &repository,
+            &principal,
+            "workspace_settings",
+            PutSectionBody {
+                value: json!({"theme": "dark"}),
+                expected_version: Some(0),
+            },
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+
+        let stale = put_section_with(
+            &repository,
+            &principal,
+            "workspace_settings",
+            PutSectionBody {
+                value: json!({"theme": "light"}),
+                expected_version: Some(0),
+            },
+        )
+        .await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn list_redacts_secret_like_values_even_for_unredacted_rows() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let scope = crate::memory_owner_for_principal(&principal);
+        repository.rows.lock().unwrap().insert(
+            format!("{scope}:providers"),
+            row(
+                &scope,
+                "providers",
+                json!({"model": "m", "api_key": "sk-live-123", "nested": {"token": "tok-456"}}),
+                3,
+            ),
+        );
+
+        let response = list_sections_with(&repository, &principal).await;
+        let (status, body) = body_json(response).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["sections"][0]["section"], "providers");
+        assert_eq!(body["sections"][0]["version"], 3);
+        assert_eq!(body["sections"][0]["source"], "file");
+        assert_eq!(body["sections"][0]["updated_at"], "2026-12-06T00:00:00Z");
+        assert_eq!(body["sections"][0]["value"]["api_key"], REDACTED_SECRET);
+        assert_eq!(
+            body["sections"][0]["value"]["nested"]["token"],
+            REDACTED_SECRET
+        );
+        assert_eq!(body["sections"][0]["value"]["model"], "m");
+        let text = body.to_string();
+        assert!(!text.contains("sk-live-123"), "{text}");
+        assert!(!text.contains("tok-456"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn put_redacts_secrets_before_storing_and_in_the_response() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let response = put_section_with(
+            &repository,
+            &principal,
+            "providers",
+            PutSectionBody {
+                value: json!({"api_key": "sk-live-123", "enabled": true}),
+                expected_version: None,
+            },
+        )
+        .await;
+        let (status, body) = body_json(response).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["section"], "providers");
+        assert_eq!(body["version"], 1);
+        assert_eq!(body["source"], ADMIN_SOURCE);
+        assert_eq!(body["applied"], false);
+        assert_eq!(body["value"]["api_key"], REDACTED_SECRET);
+        assert_eq!(body["value"]["enabled"], true);
+        assert!(!body.to_string().contains("sk-live-123"));
+
+        let stored = repository
+            .stored(&crate::memory_owner_for_principal(&principal), "providers")
+            .expect("row was stored");
+        assert_eq!(stored.value["api_key"], REDACTED_SECRET);
+        assert!(!stored.value.to_string().contains("sk-live-123"));
+    }
+
+    #[tokio::test]
+    async fn stale_expected_version_is_a_409_with_no_write() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let first = put_section_with(
+            &repository,
+            &principal,
+            "models",
+            PutSectionBody {
+                value: json!({"default": "m1"}),
+                expected_version: None,
+            },
+        )
+        .await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(repository.write_count(), 1);
+
+        let stale = put_section_with(
+            &repository,
+            &principal,
+            "models",
+            PutSectionBody {
+                value: json!({"default": "m2"}),
+                expected_version: Some(99),
+            },
+        )
+        .await;
+        let (status, body) = body_json(stale).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["section"], "models");
+        assert_eq!(body["current_version"], 1);
+        assert_eq!(repository.write_count(), 1);
+        let stored = repository
+            .stored(&crate::memory_owner_for_principal(&principal), "models")
+            .expect("row was stored");
+        assert_eq!(stored.value["default"], "m1");
+    }
+
+    #[tokio::test]
+    async fn unknown_section_and_non_object_value_are_400_without_writing() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+
+        let unknown = put_section_with(
+            &repository,
+            &principal,
+            "not-a-section",
+            PutSectionBody {
+                value: json!({}),
+                expected_version: None,
+            },
+        )
+        .await;
+        let (status, body) = body_json(unknown).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["detail"].as_str().unwrap().contains("model_catalog"));
+
+        let scalar = put_section_with(
+            &repository,
+            &principal,
+            "models",
+            PutSectionBody {
+                value: json!("sk-live-123"),
+                expected_version: None,
+            },
+        )
+        .await;
+        let (status, body) = body_json(scalar).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!body.to_string().contains("sk-live-123"));
+
+        assert_eq!(repository.write_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn viewers_cannot_read_or_write_runtime_config() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = viewer();
+
+        assert_eq!(
+            list_sections_with(&repository, &principal).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let write = put_section_with(
+            &repository,
+            &principal,
+            "models",
+            PutSectionBody {
+                value: json!({}),
+                expected_version: None,
+            },
+        )
+        .await;
+        assert_eq!(write.status(), StatusCode::FORBIDDEN);
+        assert_eq!(repository.write_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn reload_is_honest_without_a_hook_and_forwards_when_installed() {
+        struct RecordingHook {
+            version: u64,
+        }
+        impl RuntimeConfigReload for RecordingHook {
+            fn reload(&self) -> ReloadReport {
+                ReloadReport::reloaded(self.version)
+            }
+        }
+
+        let principal = owner();
+        let (status, body) = body_json(force_reload_with(&principal, None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["applied"], false);
+        assert!(body["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no runtime-config reload hook"));
+
+        let hook: Arc<dyn RuntimeConfigReload> = Arc::new(RecordingHook { version: 7 });
+        let (status, body) = body_json(force_reload_with(&principal, Some(hook))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["applied"], true);
+        assert_eq!(body["version"], 7);
+    }
+
+    #[tokio::test]
+    async fn provider_key_routes_name_the_missing_store_and_never_echo_a_secret() {
+        let (status, body) = body_json(list_keys_response("openai")).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body["available"], false);
+        assert_eq!(body["keys"], json!([]));
+        assert_eq!(body["missing"], PROVIDER_KEY_STORE);
+        assert!(body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("phoenix-storage-contracts"));
+        assert!(body["hint"].as_str().unwrap().contains("secret_source"));
+
+        let submitted = json!({"key": "sk-live-123", "label": "prod"});
+        let (status, body) = body_json(add_key_response("openai", &submitted)).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert!(!body.to_string().contains("sk-live-123"), "{body}");
+
+        let (status, body) = body_json(remove_key_response("openai", "prod-key-1")).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body["key_ref"], "prod-key-1");
+        assert_eq!(body["operation"], "DELETE");
+    }
+}
