@@ -13,6 +13,86 @@ pub fn now_ts() -> f64 {
     chrono::Utc::now().timestamp_millis() as f64 / 1000.0
 }
 
+/// Timestamp fields in a company document are epoch seconds (`now_ts`), but
+/// legacy documents written before that convention may still hold RFC3339
+/// strings. Accept both shapes and reject anything else with a clear error.
+mod timestamp {
+    use std::fmt;
+
+    use serde::de::{self, Deserializer, Visitor};
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<f64, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(Timestamp)
+    }
+
+    pub fn deserialize_option<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_option(OptionalTimestamp)
+    }
+
+    struct Timestamp;
+
+    impl<'de> Visitor<'de> for Timestamp {
+        type Value = f64;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("epoch seconds as a number or an RFC3339 timestamp string")
+        }
+
+        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(value as f64)
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(value as f64)
+        }
+
+        fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            chrono::DateTime::parse_from_rfc3339(value.trim())
+                .map(|parsed| parsed.timestamp_millis() as f64 / 1000.0)
+                .map_err(|error| {
+                    E::custom(format!(
+                        "invalid timestamp '{value}': expected epoch seconds as a number or an RFC3339 timestamp ({error})"
+                    ))
+                })
+        }
+    }
+
+    struct OptionalTimestamp;
+
+    impl<'de> Visitor<'de> for OptionalTimestamp {
+        type Value = Option<f64>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("null, epoch seconds as a number, or an RFC3339 timestamp string")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_any(Timestamp).map(Some)
+        }
+    }
+}
+
 pub mod basis {
     pub const MEASURED: &str = "measured";
     pub const SEED: &str = "seed";
@@ -103,7 +183,7 @@ pub struct KeyResult {
     pub current_basis: String,
     #[serde(default = "yes")]
     pub higher_is_better: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub measured_at: Option<f64>,
     #[serde(default)]
     pub source_kpi_id: Option<String>,
@@ -144,7 +224,7 @@ pub struct Objective {
     pub owner_unit_id: Option<String>,
     #[serde(default)]
     pub project_ids: Vec<String>,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub created_at: f64,
 }
 
@@ -245,6 +325,7 @@ fn department_kind() -> String {
 pub struct Employment {
     #[serde(default = "emp_id")]
     pub employment_id: String,
+    #[serde(alias = "bot_name")]
     pub agent_handle: String,
     #[serde(default = "employee_type")]
     pub employment_type: String,
@@ -256,13 +337,13 @@ pub struct Employment {
     pub unit_id: Option<String>,
     #[serde(default)]
     pub reports_to_handle: Option<String>,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub hired_at: f64,
     #[serde(default)]
     pub backup_agent_handle: Option<String>,
     #[serde(default = "review_cadence")]
     pub review_cadence_days: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub last_review_at: Option<f64>,
     #[serde(default)]
     pub performance_score: Option<f64>,
@@ -312,11 +393,11 @@ pub struct Accountability {
     pub active_agent_handle: Option<String>,
     #[serde(default)]
     pub scope: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub last_reviewed_at: Option<f64>,
     #[serde(default)]
     pub failover_reason: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub failover_at: Option<f64>,
 }
 
@@ -346,9 +427,9 @@ pub struct ApprovalRequest {
     pub status: String,
     #[serde(default = "company_actor")]
     pub requested_by: String,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub requested_at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub decided_at: Option<f64>,
     #[serde(default)]
     pub decided_by: Option<String>,
@@ -381,7 +462,7 @@ pub struct ProjectLink {
     pub status: String,
     #[serde(default = "unmeasured")]
     pub status_basis: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub last_synced_at: Option<f64>,
 }
 
@@ -449,7 +530,7 @@ pub struct ScheduleLink {
     pub owner_agent_handle: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub next_run_at: Option<f64>,
 }
 
@@ -538,7 +619,7 @@ pub struct CostLedger {
     pub budget_total_usd: Option<f64>,
     #[serde(default)]
     pub measured_run_ids: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub last_measured_at: Option<f64>,
     #[serde(default)]
     pub measured_run_count: i64,
@@ -549,9 +630,9 @@ pub struct TickRecord {
     #[serde(default = "tick_id")]
     pub tick_id: String,
     pub company_id: String,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub started_at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub finished_at: Option<f64>,
     #[serde(default)]
     pub duration_ms: Option<f64>,
@@ -605,6 +686,7 @@ pub struct CompanyMetrics {
     pub health_percent: Option<f64>,
     #[serde(default = "unmeasured")]
     pub health_basis: String,
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub measured_at: Option<f64>,
 }
 
@@ -655,13 +737,13 @@ pub struct CompanyDoc {
     pub recent_outcomes: Vec<String>,
     #[serde(default)]
     pub last_ritual_at: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub legacy_figures_imported_at: Option<f64>,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub created_at: f64,
-    #[serde(default = "now_ts")]
+    #[serde(default = "now_ts", deserialize_with = "timestamp::deserialize")]
     pub updated_at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "timestamp::deserialize_option")]
     pub archived_at: Option<f64>,
     #[serde(default = "schema_version")]
     pub revision: u32,
@@ -886,4 +968,73 @@ pub trait CompanyOsRepository: Send + Sync {
         basis: Option<&str>,
         limit: usize,
     ) -> Result<Vec<crate::companies::CompanyFigureRow>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The exact payload seeded by `seed/007_company.surql`. It predates the
+    /// epoch-seconds convention and stores `hired_at` as RFC3339 strings,
+    /// which used to fail `GET /api/companies` with
+    /// `invalid type: string "2026-01-01T00:00:00Z", expected f64`.
+    const SEEDED_LEGACY_PAYLOAD: &str = r#"{"company_id":"co-phoenix-labs","name":"Phoenix Autonomous Systems","slug":"phoenix-autonomous-systems","archetype":"software_agency","description":"Autonomous multi-agent enterprise software engineering organization.","state":"active","charter":{"mission":"","vision":"","values":[],"constraints":[],"autonomy_tier":"T1_advise","budget_total_usd":null,"budget_daily_usd":null,"currency":"USD"},"departments":[{"id":"dept-eng","name":"Engineering & R&D","description":"Full-stack runtime, plugins, and backend services.","lead_agent":"coder"},{"id":"dept-qa","name":"Verification & Safety","description":"Security reviews, code contracts, and runtime tests.","lead_agent":"reviewer"}],"roles":[{"role_id":"role-lead-dev","title":"Principal Engineer","department":"Engineering & R&D","responsibilities":["Plugin architecture","API routers"],"required_capabilities":["code.write","git.commit"]},{"role_id":"role-qa-lead","title":"Lead Verification Specialist","department":"Verification & Safety","responsibilities":["Zero-deletion checks","Compiler diagnostics"],"required_capabilities":["code.review","test.execute"]}],"employments":[{"employment_id":"emp-coder","bot_name":"coder","role_id":"role-lead-dev","department_id":"dept-eng","employment_type":"agent","status":"active","performance_score":98.5,"hired_at":"2026-01-01T00:00:00Z"},{"employment_id":"emp-reviewer","bot_name":"reviewer","role_id":"role-qa-lead","department_id":"dept-qa","employment_type":"agent","status":"active","performance_score":99.0,"hired_at":"2026-01-01T00:00:00Z"}]}"#;
+
+    #[test]
+    fn company_doc_accepts_rfc3339_timestamps_from_seeded_payload() {
+        let doc: CompanyDoc =
+            serde_json::from_str(SEEDED_LEGACY_PAYLOAD).expect("legacy company payload parses");
+        assert_eq!(doc.company_id, "co-phoenix-labs");
+        assert_eq!(doc.employments.len(), 2);
+        assert_eq!(doc.employments[0].agent_handle, "coder");
+        assert_eq!(doc.employments[0].hired_at, 1_767_225_600.0);
+        assert_eq!(doc.employments[1].agent_handle, "reviewer");
+        assert_eq!(doc.employments[1].hired_at, 1_767_225_600.0);
+    }
+
+    #[test]
+    fn company_doc_accepts_rfc3339_optional_timestamps() {
+        let doc: CompanyDoc = serde_json::from_str(
+            r#"{"name":"optional","archived_at":"2026-01-01T00:00:00Z","employments":[{"agent_handle":"coder","last_review_at":"2026-01-01T00:00:00Z"}]}"#,
+        )
+        .expect("optional RFC3339 timestamps parse");
+        assert_eq!(doc.archived_at, Some(1_767_225_600.0));
+        assert_eq!(doc.employments[0].last_review_at, Some(1_767_225_600.0));
+    }
+
+    #[test]
+    fn company_doc_accepts_numeric_epoch_timestamps() {
+        let doc: CompanyDoc = serde_json::from_str(
+            r#"{"name":"numeric","created_at":1767225600,"updated_at":1767225600.5,"archived_at":1767225600,"employments":[{"agent_handle":"coder","hired_at":1767225600,"last_review_at":1767225600}]}"#,
+        )
+        .expect("numeric timestamps parse");
+        assert_eq!(doc.created_at, 1_767_225_600.0);
+        assert_eq!(doc.updated_at, 1_767_225_600.5);
+        assert_eq!(doc.archived_at, Some(1_767_225_600.0));
+        assert_eq!(doc.employments[0].hired_at, 1_767_225_600.0);
+        assert_eq!(doc.employments[0].last_review_at, Some(1_767_225_600.0));
+    }
+
+    #[test]
+    fn company_doc_rejects_unknown_timestamp_shapes() {
+        let error = serde_json::from_str::<CompanyDoc>(r#"{"name":"bad","created_at":true}"#)
+            .expect_err("a boolean is not a timestamp");
+        assert!(
+            error
+                .to_string()
+                .contains("expected epoch seconds as a number or an RFC3339 timestamp string"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn company_doc_rejects_malformed_timestamp_strings() {
+        let error =
+            serde_json::from_str::<CompanyDoc>(r#"{"name":"bad","created_at":"yesterday"}"#)
+                .expect_err("a non-RFC3339 string is not a timestamp");
+        assert!(
+            error.to_string().contains("invalid timestamp 'yesterday'"),
+            "{error}"
+        );
+    }
 }
