@@ -10,7 +10,7 @@ This file is shipped as the package's `README.md`.
 
 ## What a package contains
 
-`scripts/package-production.mjs` stages an exclusive new directory (it never
+`scripts/packaging/package-production.mjs` stages an exclusive new directory (it never
 overwrites an earlier install):
 
 ```text
@@ -49,7 +49,7 @@ runtime reader, so it is not shipped; every shipped byte is already hashed in
 From a source checkout (the package itself has no scripts):
 
 ```powershell
-node scripts/package-production.mjs --verify path/to/package
+node scripts/packaging/package-production.mjs --verify path/to/package
 ```
 
 The read-only check compares every file against `build-manifest.json` and

@@ -85,7 +85,7 @@ Consequences: keep one typed Rust schema (`phoenix-model-config`) so format is a
 
 ## 6. Duplicate-prevention invariants I1â€“I10
 
-Implemented in `scripts/check-model-config.mjs` (JS gate) and `phoenix-model-config/src/validate.rs` (typed Rust validation). Failure codes are stable.
+Implemented in `scripts/model-config/check-model-config.mjs` (JS gate) and `phoenix-model-config/src/validate.rs` (typed Rust validation). Failure codes are stable.
 
 | ID | Invariant | Failure code |
 |---|---|---|
@@ -1746,7 +1746,7 @@ Delete / replace:
 - `config/catalogs/profiles.toml` + `BUILTIN_PROFILES`
 - `config/operator/models.example.toml` stays as template (not a duplicate)
 
-**Gate:** `node scripts/generate-model-config.mjs --check` green; `node scripts/check-model-config.mjs` 10/10; count parity 8,874/205; no dangling references in source/CI.
+**Gate:** `node scripts/model-config/generate-model-config.mjs --check` green; `node scripts/model-config/check-model-config.mjs` 10/10; count parity 8,874/205; no dangling references in source/CI.
 
 #### Stage E â€” operator live config (manual, user-applied)
 
@@ -1793,8 +1793,8 @@ Every stage has a git tag at its boundary (`pre-model-config-deletion`, `stage-b
 ### 5. Verification commands
 
 ```bash
-node scripts/check-model-config.mjs              # 10/10 invariants
-node scripts/generate-model-config.mjs --check   # byte-identical caches
+node scripts/model-config/check-model-config.mjs              # 10/10 invariants
+node scripts/model-config/generate-model-config.mjs --check   # byte-identical caches
 git grep -nE 'include_(str|bytes|dir)!.*(model|provider|catalog|pricing)' -- crates/
 git grep -n 'BUILTIN_MODEL_CATALOG|BUILTIN_PROFILES|RAW_MODELS|curated_table'
 phoenix config models doctor
@@ -2114,7 +2114,7 @@ Feature flag `PHOENIX_MODEL_CONFIG_V2 = off | shadow | on`.
 
 ### 8. Duplicate-prevention CI invariants
 
-Implement in `scripts/check-model-config.mjs` + Rust tests in `phoenix-model-config/src/validate.rs`:
+Implement in `scripts/model-config/check-model-config.mjs` + Rust tests in `phoenix-model-config/src/validate.rs`:
 
 | ID | Invariant | Failure message |
 |---|---|---|

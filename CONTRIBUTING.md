@@ -16,13 +16,13 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 
 1. **No gate is weakened.** CI gates (`.github/workflows/*`) and their local
    scripts only gain checks; removals need signed delete-gate evidence via
-   `scripts/qa-delete-gate.ps1`.
+   `scripts/qa/qa-delete-gate.ps1`.
 2. **No plugin surface is removed silently.** Any removed plugin ID, route,
    tool, service key or health endpoint needs a row in
    [`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md) naming the
    replacement and evidence.
 3. **`docs/STATUS.md` is generated.** Regenerate with
-   `node scripts/production-inventory.mjs`; never hand-edit it.
+   `node scripts/inventory/production-inventory.mjs`; never hand-edit it.
 4. **Live operator config is read-only.** `phoenix.toml`, `.env`, `llm.yaml`,
    `.endpoints.env` are never modified by tooling; proposed patches go to
    `docs/PROPOSED_OPERATOR_PATCHES.md`.
@@ -37,11 +37,11 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 
 ```bash
 cd frontend && bun install --frozen-lockfile && bun run verify && cd ..
-node scripts/check-model-config.mjs
-node --test scripts/production-build.test.mjs scripts/package-production.test.mjs \
-  scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs \
-  scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs \
-  scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs \
+node scripts/model-config/check-model-config.mjs
+node --test scripts/packaging/production-build.test.mjs scripts/packaging/package-production.test.mjs \
+  scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs \
+  scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs \
+  scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs \
   scripts/scripted-provider.test.mjs
 powershell -File tests/qa-gates/gate_self_test.ps1
 cargo check --workspace --locked -j 1

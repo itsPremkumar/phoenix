@@ -30,7 +30,7 @@ a fix timeline and credit if you want it.
 - Secrets live in gitignored `.env` / OS credential stores. Tracked templates
   (`.env.example`, `config/secrets.example.env`) must contain env **names**
   with blank values only — CI fails on any secret-looking literal
-  (`scripts/check-model-config.mjs`, invariant I5) and on parity drift between
+  (`scripts/model-config/check-model-config.mjs`, invariant I5) and on parity drift between
   the two templates.
 - Dependencies are scanned (OSV-backed) with a committed baseline; CI fails on
   new high/critical findings. `zip` is pinned to the fixed major (≥ 9).
