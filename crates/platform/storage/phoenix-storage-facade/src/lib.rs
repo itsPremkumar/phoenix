@@ -115,6 +115,7 @@ pub use repositories::repair_repository::SurrealRepairRepository;
 pub use repositories::routing_repository::SurrealRoutingRepository;
 pub use repositories::run_recovery::SurrealRunRecoveryRepository;
 pub use repositories::run_repository::SurrealRunRepository;
+pub use repositories::runtime_config_repository::SurrealRuntimeConfigRepository;
 pub use repositories::scheduled_repository::SurrealScheduledJobRepository;
 pub use repositories::scope::SurrealScopeRepository;
 pub use repositories::scorecard_repository::SurrealScorecardRepository;

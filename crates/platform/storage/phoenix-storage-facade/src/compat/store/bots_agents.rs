@@ -711,6 +711,62 @@ impl crate::BotConfigRepository for Store {
 }
 
 #[async_trait::async_trait]
+impl crate::RuntimeConfigRepository for Store {
+    async fn list_runtime_config(
+        &self,
+        scope: &str,
+    ) -> phoenix_core::Result<Vec<crate::RuntimeConfigRow>> {
+        self.repositories
+            .runtime_config
+            .list_runtime_config(scope)
+            .await
+    }
+    async fn get_runtime_config(
+        &self,
+        scope: &str,
+        section: &str,
+    ) -> phoenix_core::Result<Option<crate::RuntimeConfigRow>> {
+        self.repositories
+            .runtime_config
+            .get_runtime_config(scope, section)
+            .await
+    }
+    async fn put_runtime_config(
+        &self,
+        scope: &str,
+        section: &str,
+        value: &serde_json::Value,
+        expected_version: Option<i64>,
+        source: &str,
+        actor: &str,
+    ) -> phoenix_core::Result<crate::RuntimeConfigRow> {
+        self.repositories
+            .runtime_config
+            .put_runtime_config(scope, section, value, expected_version, source, actor)
+            .await
+    }
+    async fn append_config_audit(
+        &self,
+        entry: &crate::RuntimeConfigAuditRow,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .runtime_config
+            .append_config_audit(entry)
+            .await
+    }
+    async fn list_config_audit(
+        &self,
+        scope: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::RuntimeConfigAuditRow>> {
+        self.repositories
+            .runtime_config
+            .list_config_audit(scope, limit)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
 impl crate::BotRepository for Store {
     async fn create_bot_profile_proposal(
         &self,

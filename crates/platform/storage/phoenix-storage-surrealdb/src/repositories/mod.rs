@@ -48,6 +48,7 @@ pub use phoenix_storage_misc_repos::repositories::repair_repository;
 pub use phoenix_storage_misc_repos::repositories::routing_repository;
 pub use phoenix_storage_misc_repos::repositories::run_recovery;
 pub use phoenix_storage_work_repos::repositories::run_repository;
+pub use phoenix_storage_misc_repos::repositories::runtime_config_repository;
 pub use phoenix_storage_work_repos::repositories::scheduled_repository;
 pub use phoenix_storage_governance_repos::repositories::scope;
 pub use phoenix_storage_evolution_repos::repositories::scorecard_repository;

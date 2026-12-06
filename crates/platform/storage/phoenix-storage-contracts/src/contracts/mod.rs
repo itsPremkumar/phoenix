@@ -84,8 +84,10 @@ pub use crate::records::restore;
 pub use crate::records::routing;
 pub mod routing_repository;
 pub use crate::records::rsi;
+pub use crate::records::runtime_config;
 pub mod run_recovery;
 pub mod run_repository;
+pub mod runtime_config_repository;
 pub mod scheduled;
 pub mod scope;
 pub mod scorecard_repository;
@@ -236,6 +238,10 @@ pub use self::routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, R
 pub use self::routing_repository::RoutingRepository;
 pub use self::rsi::RecordedPrediction;
 pub use self::run_repository::RunRepository;
+pub use self::runtime_config::{RuntimeConfigAuditRow, RuntimeConfigRow};
+pub use self::runtime_config_repository::{
+    redact_secrets_in_value, RuntimeConfigRepository, REDACTED_SECRET,
+};
 pub use self::scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,

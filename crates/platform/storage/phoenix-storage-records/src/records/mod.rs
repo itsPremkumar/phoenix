@@ -39,6 +39,7 @@ pub mod repair;
 pub mod restore;
 pub mod routing;
 pub mod rsi;
+pub mod runtime_config;
 pub mod search;
 pub mod skills;
 pub mod threads;

@@ -31,6 +31,7 @@ pub mod repositories {
     pub mod bot_config_repository;
     pub mod expert_repository;
     pub mod routing_repository;
+    pub mod runtime_config_repository;
 }
 
 
