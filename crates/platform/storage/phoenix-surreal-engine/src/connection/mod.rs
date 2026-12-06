@@ -305,8 +305,62 @@ impl MigrationStatus {
     }
 
     pub fn database_latest(&self) -> u32 {
-        self.applied.iter().map(|row| row.version).max().unwrap_or(0)
+        self.applied
+            .iter()
+            .map(|row| row.version)
+            .max()
+            .unwrap_or(0)
     }
+}
+
+/// Coarse, static error kind for `phoenix.db.migration.failed`. Derived from the
+/// error variant only: the payload of a `SurrealError::Query` can embed the
+/// failed statement text, so it must never be formatted into the event.
+fn migration_error_kind(error: &SurrealError) -> &'static str {
+    match error {
+        SurrealError::Connect(_) => "connect",
+        SurrealError::Locked(_) => "locked",
+        SurrealError::Query(_) => "query",
+        SurrealError::Transaction(_) => "transaction",
+        SurrealError::Record(_) => "record",
+        SurrealError::Health(_) => "health",
+        SurrealError::Backup(_) => "backup",
+        SurrealError::Other(_) => "other",
+    }
+}
+
+/// Emit the once-per-open migration preflight (`phoenix.db.migration.preflight`).
+///
+/// Field choices: `pending` is the *count* of pending versions
+/// (`MigrationStatus::pending` is a `Vec<u32>`); the individual versions
+/// are announced by their own apply events, so no list is dumped at INFO.
+/// `drift` is the drift's `Display` text when present and an empty string
+/// when there is none, so the field is present on every preflight event.
+/// The underlying drift still fails the boot immediately after this log.
+fn log_migration_preflight(status: &MigrationStatus) {
+    let drift = status
+        .drift
+        .as_ref()
+        .map(|drift| drift.to_string())
+        .unwrap_or_default();
+    tracing::info!(
+        database_latest = status.database_latest(),
+        binary_latest = status.supported_latest,
+        pending = status.pending.len(),
+        drift = %drift,
+        "phoenix.db.migration.preflight"
+    );
+}
+
+/// Emit a failed migration apply (`phoenix.db.migration.failed`). Carries only the
+/// version and the static error kind — never the error payload or DDL. The
+/// original error is still returned to the caller unchanged.
+fn log_migration_failed(version: u32, error: &SurrealError) {
+    tracing::error!(
+        version = version,
+        error_kind = migration_error_kind(error),
+        "phoenix.db.migration.failed"
+    );
 }
 
 impl SurrealEngine {
@@ -537,7 +591,8 @@ impl SurrealEngine {
             return Err(SurrealError::Query(format!(
                 "{} requires the versioned migration runner (checksum verification and the \
                  attestation ledger); disable {} before enabling staged consolidation",
-                migrations::CONSOLIDATION_BOOT_ENV, LEGACY_SCHEMA_INIT_ENV
+                migrations::CONSOLIDATION_BOOT_ENV,
+                LEGACY_SCHEMA_INIT_ENV
             )));
         }
         self.migrate_memory_fact_schemafull().await?;
@@ -639,19 +694,18 @@ impl SurrealEngine {
             self.execute_schema_statement(statement).await?;
         }
 
-        let applied = self.read_applied_migrations().await?;
-
-        // DDL uses the same resolver as `configured_owner()`, so a changed
-        // owner.json cannot produce a migration/default mismatch.
-        let owners = resolve_owner_values();
-        let all = migrations::migrations(owners.as_config());
-
-        // Verify against *all* embedded files, including the server-scoped and
-        // staged ones, so a recorded version is never reported as unknown and
-        // a changed staged file is still fail-closed drift. Verification is
-        // read-only; applying the staged files requires the explicit opt-in.
-        let verification_set = migrations::all_embedded_migrations(owners.as_config());
-        if let Err(drift) = migrations::verify_applied_migrations(&applied, &verification_set) {
+        // Preflight through `migration_status()` so `phoenix db status` and
+        // the boot decision are the same computation, announced once per
+        // open with the exact versions. Verification inside it runs against
+        // *all* embedded files, including the server-scoped and staged
+        // ones, so a recorded version is never reported as unknown and a
+        // changed staged file is still fail-closed drift; applying the
+        // staged files still requires the explicit opt-in below. The
+        // ledger bootstrap above guarantees `schema_version` exists for
+        // the status read.
+        let status = self.migration_status().await?;
+        log_migration_preflight(&status);
+        if let Some(drift) = &status.drift {
             return Err(SurrealError::Query(format!(
                 "schema migration drift detected: {drift}. Phoenix refuses to start: \
                  migration files are append-only. Restore the original file from version \
@@ -659,16 +713,20 @@ impl SurrealEngine {
             )));
         }
 
+        // DDL uses the same resolver as `configured_owner()`, so a changed
+        // owner.json cannot produce a migration/default mismatch.
+        let owners = resolve_owner_values();
+        let all = migrations::migrations(owners.as_config());
+
         let remote = matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. });
         let applicable: Vec<migrations::Migration> = all
             .into_iter()
-            .filter(|migration| {
-                migration.kind != MigrationKind::ServerPermissions || remote
-            })
+            .filter(|migration| migration.kind != MigrationKind::ServerPermissions || remote)
             .collect();
-        let pending = migrations::pending_migrations(&applied, &applicable);
+        let pending = migrations::pending_migrations(&status.applied, &applicable);
 
-        if migrate_on_start_is_validate_only() && !applied.is_empty() && !pending.is_empty() {
+        if migrate_on_start_is_validate_only() && !status.applied.is_empty() && !pending.is_empty()
+        {
             return Err(SurrealError::Query(format!(
                 "the database has {} pending schema migration(s) and {MIGRATE_ON_START_ENV} is \
                  `validate`: run `phoenix db migrate` as an explicit release step, or unset the \
@@ -686,7 +744,8 @@ impl SurrealEngine {
         // verification, and only with a captured attestation for every touched
         // owner/table.
         if consolidation_enabled {
-            self.apply_consolidation_migrations(&applied, &owners).await?;
+            self.apply_consolidation_migrations(&status.applied, &owners)
+                .await?;
         }
         Ok(())
     }
@@ -694,34 +753,55 @@ impl SurrealEngine {
     /// Execute every DDL group of one migration, then record its version and
     /// checksum only after all groups succeeded. A crash mid-migration leaves
     /// the version unrecorded; re-applying idempotent DDL on the next boot is
-    /// safe.
+    /// safe. Announces `phoenix.db.migration.apply.start` before and
+    /// `phoenix.db.migration.apply.finish` (with `duration_ms`) after success; a
+    /// failure emits `phoenix.db.migration.failed` and returns the original error.
     async fn apply_migration(&self, migration: &migrations::Migration) -> SurrealResult<()> {
+        let started = std::time::Instant::now();
         tracing::info!(
             version = migration.version,
             name = migration.name,
-            "applying schema migration"
+            "phoenix.db.migration.apply.start"
         );
-        for statement in &migration.statements {
-            self.execute_schema_statement(statement).await?;
+        let result: SurrealResult<()> = async {
+            for statement in &migration.statements {
+                self.execute_schema_statement(statement).await?;
+            }
+            let row = SchemaVersionRow {
+                version: i64::from(migration.version),
+                name: migration.name.to_string(),
+                checksum: migration.checksum.clone(),
+                applied_at: epoch_millis_string(),
+            };
+            let _: Option<SchemaVersionRow> = self
+                .db
+                .upsert(record_id("schema_version", migration.version.to_string()))
+                .content(row)
+                .await
+                .map_err(|error| {
+                    SurrealError::Query(format!(
+                        "cannot record schema migration {}: {error}",
+                        migration.name
+                    ))
+                })?;
+            Ok(())
         }
-        let row = SchemaVersionRow {
-            version: i64::from(migration.version),
-            name: migration.name.to_string(),
-            checksum: migration.checksum.clone(),
-            applied_at: epoch_millis_string(),
-        };
-        let _: Option<SchemaVersionRow> = self
-            .db
-            .upsert(record_id("schema_version", migration.version.to_string()))
-            .content(row)
-            .await
-            .map_err(|error| {
-                SurrealError::Query(format!(
-                    "cannot record schema migration {}: {error}",
-                    migration.name
-                ))
-            })?;
-        Ok(())
+        .await;
+        match result {
+            Ok(()) => {
+                tracing::info!(
+                    version = migration.version,
+                    name = migration.name,
+                    duration_ms = started.elapsed().as_millis() as u64,
+                    "phoenix.db.migration.apply.finish"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                log_migration_failed(migration.version, &error);
+                Err(error)
+            }
+        }
     }
 
     /// Apply the staged 0026-0029 files behind the explicit boot opt-in.
@@ -848,7 +928,8 @@ impl SurrealEngine {
             if !existing.iter().any(|name| name == &table) {
                 continue;
             }
-            let statement = format!("UPDATE {table} SET owner_id = $owner WHERE owner_id = $legacy;");
+            let statement =
+                format!("UPDATE {table} SET owner_id = $owner WHERE owner_id = $legacy;");
             self.execute_with(
                 &statement,
                 vec![
@@ -882,10 +963,7 @@ impl SurrealEngine {
                 format!("UPDATE {table} SET owner_id = $current WHERE owner_id = $previous;");
             self.execute_with(
                 &statement,
-                vec![
-                    ("current", value(current)),
-                    ("previous", value(previous)),
-                ],
+                vec![("current", value(current)), ("previous", value(previous))],
             )
             .await?;
         }
@@ -937,11 +1015,9 @@ impl SurrealEngine {
             .take(0)
             .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
         Ok(match info.get("tables") {
-            surrealdb::types::Value::Object(tables) => tables
-                .clone()
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect(),
+            surrealdb::types::Value::Object(tables) => {
+                tables.clone().into_iter().map(|(name, _)| name).collect()
+            }
             _ => Vec::new(),
         })
     }
@@ -1135,8 +1211,7 @@ impl SurrealEngine {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         {
             return Err(SurrealError::Query(
-                "database names must contain 1..128 letters, digits, underscores or hyphens"
-                    .into(),
+                "database names must contain 1..128 letters, digits, underscores or hyphens".into(),
             ));
         }
         self.db
@@ -1453,22 +1528,15 @@ impl crate::StorageHealthRepository for SurrealEngine {
     }
 
     async fn health_check(&self) -> phoenix_core::Result<()> {
-        self.health_check_with_timeout(std::time::Duration::from_millis(
-            HEALTH_CHECK_TIMEOUT_MS,
-        ))
-        .await
+        self.health_check_with_timeout(std::time::Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
+            .await
     }
 
     async fn health_check_with_timeout(
         &self,
         timeout: std::time::Duration,
     ) -> phoenix_core::Result<()> {
-        match tokio::time::timeout(
-            timeout,
-            SurrealEngine::health_check(self),
-        )
-        .await
-        {
+        match tokio::time::timeout(timeout, SurrealEngine::health_check(self)).await {
             Ok(result) => {
                 result.map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))
             }
@@ -1730,8 +1798,12 @@ mod tests {
         assert!(is_retryable_conflict("Write conflict: can be retried"));
         assert!(is_retryable_conflict("Transaction conflict"));
         assert!(is_retryable_conflict("too many concurrent transactions"));
-        assert!(!is_retryable_conflict("Found field 'x' with incorrect type"));
-        assert!(!is_retryable_conflict("There was a problem with the database"));
+        assert!(!is_retryable_conflict(
+            "Found field 'x' with incorrect type"
+        ));
+        assert!(!is_retryable_conflict(
+            "There was a problem with the database"
+        ));
         assert!(!is_retryable_conflict("syntax error"));
     }
 
@@ -1784,7 +1856,10 @@ mod tests {
             })
             .await
             .expect_err("validation errors are returned");
-        assert!(error.to_string().contains("deliberate validation error"), "{error}");
+        assert!(
+            error.to_string().contains("deliberate validation error"),
+            "{error}"
+        );
         assert_eq!(
             failed_attempts.load(Ordering::SeqCst),
             1,
@@ -1806,7 +1881,9 @@ mod tests {
 
     async fn staged_versions(engine: &SurrealEngine) -> Vec<i64> {
         engine
-            .query::<VersionRow>("SELECT version FROM schema_version WHERE version >= 26 ORDER BY version;")
+            .query::<VersionRow>(
+                "SELECT version FROM schema_version WHERE version >= 26 ORDER BY version;",
+            )
             .await
             .expect("schema_version is readable")
             .into_iter()
@@ -1958,5 +2035,302 @@ mod tests {
             .await
             .expect("staged rows verify with the opt-in off");
         assert_eq!(staged_versions(&engine).await.len(), staged.len());
+    }
+
+    /// One tracing event captured by [`MigrationEventCapture`]: its level
+    /// and stringified fields (the `message` field carries the event name).
+    #[derive(Clone, Debug)]
+    struct CapturedMigrationEvent {
+        level: String,
+        fields: std::collections::BTreeMap<String, String>,
+    }
+
+    impl CapturedMigrationEvent {
+        fn message(&self) -> Option<&str> {
+            self.fields.get("message").map(String::as_str)
+        }
+
+        fn field(&self, name: &str) -> Option<&str> {
+            self.fields.get(name).map(String::as_str)
+        }
+    }
+
+    /// Visitor that stringifies every recorded field (mirrors the
+    /// phoenix-api `SpanCapture` / serve.rs `StartupEventCapture`
+    /// precedents): plain strings via `record_str`, `%`-formatted and
+    /// numeric values via `record_debug`.
+    struct MigrationFieldCapture<'a>(&'a mut std::collections::BTreeMap<String, String>);
+
+    impl tracing::field::Visit for MigrationFieldCapture<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    #[derive(Default)]
+    struct MigrationEventCaptureInner {
+        events: std::sync::Mutex<Vec<CapturedMigrationEvent>>,
+    }
+
+    /// Minimal in-memory `tracing` subscriber capturing events only, so
+    /// migration log events can be asserted on without a subscriber
+    /// dependency (this crate does not depend on `tracing-subscriber`).
+    /// Installed once as the global default (a test binary allows only
+    /// one); events from sibling tests are captured too and filtered by
+    /// message, with distinctive field values where exact matching matters.
+    #[derive(Clone, Default)]
+    struct MigrationEventCapture {
+        inner: std::sync::Arc<MigrationEventCaptureInner>,
+    }
+
+    static NEXT_MIGRATION_EVENT_SPAN_ID: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+    static MIGRATION_EVENT_CAPTURE: std::sync::OnceLock<MigrationEventCapture> =
+        std::sync::OnceLock::new();
+
+    impl MigrationEventCapture {
+        fn install() -> Self {
+            let capture = MIGRATION_EVENT_CAPTURE.get_or_init(MigrationEventCapture::default);
+            // Only the first install wins; this module installs no other
+            // subscriber and this test runs once per binary.
+            let _ = tracing::subscriber::set_global_default(capture.clone());
+            // Sibling tests may have evaluated tracing callsites before
+            // this subscriber existed; force interest to re-evaluate.
+            tracing::callsite::rebuild_interest_cache();
+            capture.clone()
+        }
+
+        fn events(&self) -> Vec<CapturedMigrationEvent> {
+            self.inner.events.lock().unwrap().clone()
+        }
+    }
+
+    impl tracing::Subscriber for MigrationEventCapture {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::INFO
+        }
+
+        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
+            Some(tracing::LevelFilter::INFO)
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(
+                NEXT_MIGRATION_EVENT_SPAN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            )
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut fields = std::collections::BTreeMap::new();
+            event.record(&mut MigrationFieldCapture(&mut fields));
+            self.inner
+                .events
+                .lock()
+                .unwrap()
+                .push(CapturedMigrationEvent {
+                    level: event.metadata().level().to_string(),
+                    fields,
+                });
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+
+        fn try_close(&self, _id: tracing::span::Id) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pending_migration_is_announced_before_it_is_applied() {
+        let capture = MigrationEventCapture::install();
+        let engine = SurrealEngine::open_uninitialized(&memory_config())
+            .await
+            .expect("engine opens without applying a schema");
+
+        // Expected fresh-database preflight values, computed with the same
+        // pure helpers the boot path uses. The memory endpoint is not
+        // remote, so server-permissions migrations are not applicable.
+        let owners = resolve_owner_values();
+        let expected_pending = migrations::migrations(owners.as_config())
+            .into_iter()
+            .filter(|migration| migration.kind != MigrationKind::ServerPermissions)
+            .count()
+            .to_string();
+        let expected_binary_latest = migrations::all_embedded_migrations(owners.as_config())
+            .iter()
+            .map(|migration| migration.version)
+            .max()
+            .unwrap_or(0)
+            .to_string();
+
+        let baseline = capture.events().len();
+        engine
+            .apply_versioned_migrations_with_policy(false)
+            .await
+            .expect("normal migrations apply on a fresh database");
+        let events = capture.events();
+        let fresh = &events[baseline..];
+
+        // The capture is process-global, so sibling tests' fresh engines
+        // interleave identical events after the baseline; assertions anchor
+        // on this run's fresh-database preflight values and on the first
+        // apply start/finish pair (matched by version) after it. This run's
+        // own complete sequence is always present after a successful apply,
+        // and no sequence at all is present when the events do not exist.
+        let preflight_index = fresh
+            .iter()
+            .position(|event| {
+                event.message() == Some("phoenix.db.migration.preflight")
+                    && event.field("database_latest") == Some("0")
+                    && event.field("pending") == Some(expected_pending.as_str())
+            })
+            .expect("the fresh database is announced by a preflight event");
+        let preflight = &fresh[preflight_index];
+        assert_eq!(preflight.level, "INFO");
+        assert_eq!(
+            preflight.field("binary_latest"),
+            Some(expected_binary_latest.as_str())
+        );
+        assert_eq!(
+            preflight.field("drift"),
+            Some(""),
+            "no drift on a fresh database"
+        );
+
+        let (offset, start) = fresh[preflight_index..]
+            .iter()
+            .enumerate()
+            .find(|(_, event)| event.message() == Some("phoenix.db.migration.apply.start"))
+            .expect("a pending migration is announced before it is applied");
+        let start_index = preflight_index + offset;
+        assert_eq!(start.level, "INFO");
+        let version = start
+            .field("version")
+            .expect("apply start carries a version");
+        assert!(start.field("name").is_some_and(|name| !name.is_empty()));
+
+        let finish = fresh[start_index..]
+            .iter()
+            .find(|event| {
+                event.message() == Some("phoenix.db.migration.apply.finish")
+                    && event.field("version") == Some(version)
+            })
+            .expect("the announced migration finishes after its start");
+        assert_eq!(finish.level, "INFO");
+        assert!(finish.field("name").is_some_and(|name| !name.is_empty()));
+        assert!(
+            finish
+                .field("duration_ms")
+                .and_then(|value| value.parse::<u64>().ok())
+                .is_some(),
+            "apply finish carries a numeric duration_ms"
+        );
+    }
+
+    #[test]
+    fn migration_preflight_logs_exact_versions_pending_and_drift() {
+        let capture = MigrationEventCapture::install();
+        let status = MigrationStatus {
+            applied: vec![migrations::AppliedMigration {
+                version: 7,
+                name: "0007_skill".to_string(),
+                checksum: "recorded-checksum".to_string(),
+            }],
+            supported_latest: 424_242,
+            pending: (8..=20).collect(),
+            drift: Some(migrations::MigrationDrift::UnknownVersion(999_999)),
+        };
+        log_migration_preflight(&status);
+
+        let events = capture.events();
+        let event = events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.message() == Some("phoenix.db.migration.preflight")
+                    && event.field("binary_latest") == Some("424242")
+            })
+            .expect("the preflight event is captured");
+        assert_eq!(event.level, "INFO");
+        assert_eq!(event.field("database_latest"), Some("7"));
+        // `pending` is the count: individual versions are announced one by
+        // one by the apply events, never dumped as a list at INFO.
+        assert_eq!(event.field("pending"), Some("13"));
+        let drift = event.field("drift").expect("drift field is always present");
+        assert!(
+            drift.contains("999999"),
+            "drift names the unknown version: {drift}"
+        );
+
+        // Absent drift is logged as an empty field, so consumers can rely
+        // on the field being present on every preflight event.
+        let mut clean_status = status;
+        clean_status.supported_latest = 424_243;
+        clean_status.drift = None;
+        log_migration_preflight(&clean_status);
+        let clean = capture
+            .events()
+            .into_iter()
+            .rev()
+            .find(|event| {
+                event.message() == Some("phoenix.db.migration.preflight")
+                    && event.field("binary_latest") == Some("424243")
+            })
+            .expect("the clean preflight event is captured");
+        assert_eq!(clean.field("drift"), Some(""));
+        assert_eq!(clean.field("pending"), Some("13"));
+    }
+
+    #[test]
+    fn migration_failure_logs_version_and_error_kind_without_ddl() {
+        let capture = MigrationEventCapture::install();
+        let ddl = "DEFINE TABLE secret_ddl_table SCHEMAFULL";
+        let error = SurrealError::Query(format!("schema statement failed: {ddl}"));
+        log_migration_failed(424_242, &error);
+
+        // The kind is derived from the error variant only — static strings,
+        // never from the error payload, which can embed statement text.
+        let kinds = [
+            (SurrealError::Connect("x".into()), "connect"),
+            (SurrealError::Locked("x".into()), "locked"),
+            (SurrealError::Query("x".into()), "query"),
+            (SurrealError::Transaction("x".into()), "transaction"),
+            (SurrealError::Record("x".into()), "record"),
+            (SurrealError::Health("x".into()), "health"),
+            (SurrealError::Backup("x".into()), "backup"),
+            (SurrealError::Other("x".into()), "other"),
+        ];
+        for (variant, kind) in &kinds {
+            assert_eq!(migration_error_kind(variant), *kind);
+        }
+
+        let events = capture.events();
+        let event = events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.message() == Some("phoenix.db.migration.failed")
+                    && event.field("version") == Some("424242")
+            })
+            .expect("the failed apply event is captured");
+        assert_eq!(event.level, "ERROR");
+        assert_eq!(event.field("error_kind"), Some("query"));
+        assert!(
+            !event
+                .fields
+                .values()
+                .any(|value| value.contains("secret_ddl_table") || value.contains("DEFINE")),
+            "the failed event must never carry DDL text: {:?}",
+            event.fields
+        );
     }
 }
