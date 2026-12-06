@@ -1,6 +1,7 @@
 pub use phoenix_api_cognitive::cognitive;
 pub use phoenix_api_collaboration::collaboration;
 pub use phoenix_api_core::core;
+pub mod admin_config;
 pub mod parity;
 pub mod company;
 pub mod models_quota_claims;

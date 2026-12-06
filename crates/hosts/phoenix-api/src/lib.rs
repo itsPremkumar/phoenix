@@ -10,6 +10,7 @@
 pub use phoenix_api_kernel::{auth, ownership};
 pub mod plugin;
 pub mod routes;
+pub mod runtime_config_state;
 pub mod server;
 
 pub use plugin::ApiPlugin;
@@ -559,6 +560,7 @@ pub fn router_with_extras(
         // under the auth + security layers.
         .merge(routes::parity::router())
         .merge(routes::models_quota_claims::router())
+        .merge(routes::admin_config::router())
 
         .merge(memory_routes)
         .merge(workforce::router())

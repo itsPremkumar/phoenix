@@ -8,9 +8,9 @@
 //! surface only ever exposes references, hints and status - never key
 //! material.
 //!
-//! This module is deliberately inert until gate G5: it is not declared from
-//! `routes/mod.rs` yet. Register it there and mount [`router`] behind the auth
-//! middleware only after `cargo check -p phoenix-api` is green.
+//! Declared from `routes/mod.rs` and mounted in `router_with_extras` behind
+//! the API auth middleware. Every handler still authorizes the caller as
+//! owner, admin or operator before touching configuration.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

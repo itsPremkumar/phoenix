@@ -39,6 +39,7 @@ phoenix-core.workspace = true
 
 
 phoenix-config.workspace = true
+phoenix-model-config.workspace = true
 phoenix-contracts.workspace = true
 
 

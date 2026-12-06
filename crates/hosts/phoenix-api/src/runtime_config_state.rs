@@ -1,12 +1,12 @@
-//! AppState compatibility adapter for runtime configuration (inert file).
+//! AppState compatibility adapter for runtime configuration.
 //!
 //! This module is the `(a) AppState - adapter before deletion` step of the
 //! runtime-configuration integration architecture
 //! (`docs/superpowers/specs/2026-12-06-runtime-config-integration-architecture.md`,
 //! §2.1 and §4). It wraps `RuntimeConfigHandle` in the shape `AppState` will
-//! expose and is deliberately **not** declared from `phoenix-api/src/lib.rs`
-//! yet: an undeclared Rust module is inert, so this file cannot enter the
-//! queued build or contaminate a gate (§3.2 of the architecture).
+//! expose. It is declared from `phoenix-api/src/lib.rs`; implementing
+//! `RuntimeConfigAccess` for `AppState` additionally needs the
+//! `runtime_config` field on `AppStateFields` (phoenix-api-kernel).
 //!
 //! ## Adapter phases (§4.2) and the deletion gate
 //!
@@ -47,12 +47,11 @@
 //!
 //! ## Registration
 //!
-//! Registering this file needs G1 (`handle`/`view` declared in
-//! `phoenix_config::runtime_config`) and G5 (`phoenix-api/src/lib.rs`
-//! unfrozen). The gated wiring change is: add `phoenix-model-config` to
-//! `phoenix-api/Cargo.toml`, declare `pub mod runtime_config_state;`, and
-//! implement `RuntimeConfigAccess for AppState` behind the compatibility
-//! field. Verification: `cargo test -p phoenix-api -j 1 runtime_config_state`.
+//! Declared from `phoenix-api/src/lib.rs`; `phoenix-model-config` is a direct
+//! dependency because the adapter exposes `ResolvedCatalog`. Implementing
+//! `RuntimeConfigAccess for AppState` is the remaining wiring step and needs
+//! the compatibility field on `AppStateFields`. Verification:
+//! `cargo test -p phoenix-api -j 1 runtime_config_state`.
 
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
