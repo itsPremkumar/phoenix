@@ -13,11 +13,14 @@
 //! - [`watch`] - the debounced, resilient file watcher
 
 pub mod coordinator;
+pub mod handle;
 pub mod precedence;
 pub mod snapshot;
+pub mod view;
 pub mod watch;
 
 pub use coordinator::{Applied, ConfigCoordinator, ReloadRejected, ReloadSource};
+pub use handle::{RuntimeConfigHandle, VersionReceiver};
 pub use precedence::{
     resolve_layers, ConfigLayers, Layer, LayerError, LayerSource, WorkspaceOverrides,
 };
@@ -25,6 +28,7 @@ pub use snapshot::{
     ModelCatalogSection, OperatorSelections, PluginEnablement, RuntimeConfig, Section,
     SectionError, WorkspaceSettings,
 };
+pub use view::{ConfigView, ModelSource, SectionSource};
 pub use watch::{
     backoff_delay, read_target_layers, reload_from_targets, spawn_watcher, DebounceAction,
     Debouncer, ReloadOutcome, RuntimeWatchHandle, TargetError, TargetErrorKind, WatchParams,
