@@ -1,0 +1,102 @@
+# Docker build context for deploy/Dockerfile.production (context: repository root).
+# Docker only reads .dockerignore at the context root; deploy/.dockerignore is inert.
+# Keep this file in sync with scripts/production-build.test.mjs.
+#
+# Everything the image build actually reads must stay: Cargo.toml/Cargo.lock,
+# crates/, config/ (migrations, endpoints.json, qa waivers, catalogs, schemas),
+# assets/ (icons + visualiser), powershell/runtime/tray.ps1, scripts/,
+# frontend/ sources, deploy/, rust-toolchain.toml and .cargo/config.toml.
+
+# VCS, CI and agent scratch
+.git/
+.github/
+.gitattributes
+.gitignore
+.config/
+.superpowers/
+.zcode/
+.zwork/
+.worktrees/
+.phoenix-worktrees/
+hermes-agent/
+agent-workspace/
+.tmp/
+
+# Build output and package caches
+target/
+**/target/
+dist/
+frontend/dist/
+coverage/
+*.tsbuildinfo
+node_modules/
+**/node_modules/
+**/.pnpm-store/
+**/.npm-cache/
+apps/
+
+# Local runtime state, datastores and retained backups
+.phoenix*/
+.phoenix*
+.workbuddy-ai/
+.freebuff/
+state/
+workspace/
+runs/
+backups/
+surreal-data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.surrealdb*
+*.bak
+*.bak*
+
+# Secrets and live operator configuration (tracked *.example templates stay)
+.env
+.env.*
+**/.env
+**/.env.*
+*.env
+**/*.env
+phoenix.toml
+phoenix.interim.toml
+phoenix.test.toml
+operator.toml
+llm.yaml
+keys.toml
+.endpoints.env
+.phoenix-agent-run.toml
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.p12
+*.pfx
+*.crt
+*.secrets.*
+.cargo-env.sh
+
+# Logs and local test output
+*.log
+**/*.log
+test-*.txt
+history.txt
+playwright-report/
+test-results/
+**/playwright/.auth/
+.verification/
+**/.verification/
+smoke-*
+build.err.txt
+phoenix-coverage-output.json
+
+# Dev-only source trees the production image does not compile
+docs/
+examples/
+tests/
+seed/
+benchmarks/
+goose-reference/

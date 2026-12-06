@@ -7,6 +7,47 @@ import { ROOT } from "./production-inventory.mjs";
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
 
+/**
+ * Docker-style .dockerignore matching: anchored per-segment globs, `**`
+ * crossing directories, a matching parent directory excluding everything
+ * below it, and the last matching rule winning (`!` re-includes).
+ */
+function dockerIgnored(rules, path) {
+  const glob = (pattern) => {
+    let source = "";
+    for (let index = 0; index < pattern.length; index += 1) {
+      const char = pattern[index];
+      if (char === "*" && pattern[index + 1] === "*") {
+        index += 1;
+        if (pattern[index + 1] === "/") {
+          index += 1;
+          source += "(?:.*/)?";
+        } else {
+          source += ".*";
+        }
+      } else if (char === "*") source += "[^/]*";
+      else if (char === "?") source += "[^/]";
+      else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+    return new RegExp(`^${source}$`);
+  };
+  const compiled = rules
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => {
+      const negated = line.startsWith("!");
+      const body = (negated ? line.slice(1) : line).replace(/\/+$/, "");
+      return { negated, regex: glob(body) };
+    });
+  const segments = path.split("/");
+  const candidates = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  let ignored = false;
+  for (const rule of compiled) {
+    if (candidates.some((candidate) => rule.regex.test(candidate))) ignored = !rule.negated;
+  }
+  return ignored;
+}
+
 test("the production image entrypoint builds the current workspace and actual CLI binary", () => {
   // The image entrypoint lives under deploy/ (build context is still the repo root).
   assert.ok(existsSync(join(ROOT, "deploy/Dockerfile.production")), "deploy/Dockerfile.production must exist");
@@ -57,6 +98,35 @@ test("container context excludes nested build output, credentials and retained d
   for (const pattern of ["**/node_modules/", "**/target/", "**/.verification/", ".env", ".env.*", "**/.env", "**/.env.*", "**/*.surrealdb*/", "llm.yaml", "state/", "*.bak*"]) {
     assert.ok(ignore.split(/\r?\n/).includes(pattern), `missing context exclusion: ${pattern}`);
   }
+});
+
+test("the repository-root Docker context keeps secrets out and build inputs in", () => {
+  // Docker only reads .dockerignore at the context root; compose and CI both
+  // build from `.`, so deploy/.dockerignore alone cannot guard `COPY . .`.
+  assert.ok(existsSync(join(ROOT, ".dockerignore")), "the root build context needs its own .dockerignore");
+  const rules = readFileSync(join(ROOT, ".dockerignore"), "utf8").split(/\r?\n/);
+  const ignored = (path) => dockerIgnored(rules, path);
+  for (const excluded of [
+    ".env", ".env.local", ".endpoints.env", "phoenix.toml", "operator.toml", "llm.yaml", "keys.toml",
+    ".phoenix-agent-run.toml", ".phoenix/state.json", "seed/001_skills.surql", "seed/.env",
+    "target/release/phoenix", "apps/downloader/target/debug/app", "frontend/node_modules/react/index.js",
+    "node_modules/x", ".git/config", ".verification/receipt.json", "debug.log", "backups/phoenix.dump",
+    "surreal-data/LOCK", "phoenix.surrealdb/LOCK", "history.txt", ".superpowers/ledger.md",
+    ".zcode/plans/plan.md", ".zwork/state.json", "agent-workspace/notes.md", "docs/qa/ledger.md",
+    "frontend/dist/index.html", "runs/e2e/trace.zip", "workspace/tmp.txt", "state/x",
+    "phoenix.db", "phoenix.db-wal", "certs/server.pem",
+  ]) assert.ok(ignored(excluded), `root .dockerignore must exclude ${excluded}`);
+  for (const input of [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+    "crates/hosts/phoenix-cli/Cargo.toml", "crates/platform/storage/phoenix-storage-schema/src/migrations.rs",
+    "crates/platform/security/phoenix-security/build.rs",
+    "config/endpoints.json", "config/migrations/0001_base.surql", "config/qa/registration-waivers.json",
+    "config/catalogs/themes/phoenix.json",
+    "assets/icons/phoenix.ico", "assets/visualiser/chart_template.html", "powershell/runtime/tray.ps1",
+    "scripts/frontend-artifact.mjs", "scripts/production-inventory.mjs",
+    "frontend/package.json", "frontend/bun.lock", "frontend/src/main.tsx", "frontend/vite.config.ts",
+    "deploy/Dockerfile.production", "deploy/docker-compose.yml", "phoenix.toml.example",
+  ]) assert.ok(!ignored(input), `root .dockerignore must keep build input ${input}`);
 });
 
 test("local compose preserves loopback without pretending bridge publishing can reach it", () => {
