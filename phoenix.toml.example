@@ -127,7 +127,9 @@ retention_days = 90
 # Set to false for keyword-only retrieval.
 hybrid_search = true
 # Use the built-in local embedder when no embedding provider is configured. It needs no
-# API key and no network, so hybrid retrieval works out of the box.
+# API key and no network, but it is a deterministic token-hash embedder: this build has
+# no semantic local model, so the vector half of hybrid retrieval is lexical hashing.
+# Configure an embedding provider below for semantic recall.
 local_embedder = true
 # An embedding provider, for the semantic half of hybrid retrieval. The provider is
 # looked up in the `providers` table, so its base URL and API key are shared with
