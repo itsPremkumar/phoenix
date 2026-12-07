@@ -273,8 +273,6 @@ dependency and performance work.
 - SurrealQL built-in function signatures: `.agents/skills/surrealql-functions/SKILL.md`
 - SurrealDB query performance: `.agents/skills/surrealql-performance/SKILL.md`
 - SurrealDB vector search: `.agents/skills/surrealdb-vector/SKILL.md`
-- SurrealDB JavaScript/TypeScript SDK: `.agents/skills/surrealdb-js/SKILL.md`
-- SurrealDB Python SDK: `.agents/skills/surrealdb-python/SKILL.md`
 - SurrealKit schema tooling: `.agents/skills/surrealkit/SKILL.md`
 - SurrealDB CLI and database documentation lookup: `.agents/skills/surrealdb-docs/SKILL.md`
 - SurrealDB Agent Memory documentation: `.agents/skills/surrealdb-agent-memory-docs/SKILL.md`
