@@ -25,7 +25,6 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Memory::{LocalAlloc, LPTR};
-use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, ResumeThread,
     WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE,
@@ -535,26 +534,32 @@ unsafe fn spawn_restricted_inner(
 
     let mut startup: STARTUPINFOW = std::mem::zeroed();
     startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    let mut pipe_handles: Vec<HANDLE> = Vec::new();
-    let mut pipe_read: HANDLE = std::ptr::null_mut();
+    let mut pipe_reader: Option<std::io::PipeReader> = None;
+    let mut pipe_writer: Option<std::io::PipeWriter> = None;
     if capture_stdout {
-        let mut read_end: HANDLE = std::ptr::null_mut();
-        let mut write_end: HANDLE = std::ptr::null_mut();
-        if CreatePipe(&mut read_end, &mut write_end, std::ptr::null(), 0) == 0 {
-            CloseHandle(restricted_token);
-            return Err(SandboxError::Backend(format!(
-                "CreatePipe failed with error {}",
-                GetLastError()
-            )));
-        }
-        SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        use std::os::windows::io::AsRawHandle as _;
+
+        let (reader, writer) = match std::io::pipe() {
+            Ok(pipe) => pipe,
+            Err(error) => {
+                CloseHandle(restricted_token);
+                return Err(SandboxError::Backend(format!(
+                    "cannot create the stdout pipe: {error}"
+                )));
+            }
+        };
+        SetHandleInformation(reader.as_raw_handle(), HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(
+            writer.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        );
         startup.dwFlags |= STARTF_USESTDHANDLES;
         startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        startup.hStdOutput = write_end;
-        startup.hStdError = write_end;
-        pipe_read = read_end;
-        pipe_handles.push(write_end);
+        startup.hStdOutput = writer.as_raw_handle();
+        startup.hStdError = writer.as_raw_handle();
+        pipe_reader = Some(reader);
+        pipe_writer = Some(writer);
     } else {
         let input = GetStdHandle(STD_INPUT_HANDLE);
         let output = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -591,12 +596,8 @@ unsafe fn spawn_restricted_inner(
     );
     CloseHandle(restricted_token);
     if spawned == 0 {
-        for handle in &pipe_handles {
-            CloseHandle(*handle);
-        }
-        if !pipe_read.is_null() {
-            CloseHandle(pipe_read);
-        }
+        drop(pipe_writer);
+        drop(pipe_reader);
         return Err(SandboxError::Backend(format!(
             "CreateProcessAsUserW failed with error {}",
             GetLastError()
@@ -629,24 +630,19 @@ unsafe fn spawn_restricted_inner(
     ResumeThread(process_info.hThread);
     CloseHandle(process_info.hThread);
 
-    let reader = if capture_stdout && !pipe_read.is_null() {
-        for handle in &pipe_handles {
-            CloseHandle(*handle);
-        }
-        let read_handle = pipe_read as isize;
-        Some(std::thread::spawn(move || {
+    // The child owns its inherited copy of the write end; closing ours lets the
+    // reader observe end-of-file when the child exits.
+    drop(pipe_writer);
+    let reader = pipe_reader.map(|mut reader| {
+        std::thread::spawn(move || {
             use std::io::Read;
-            use std::os::windows::io::FromRawHandle as _;
-            // SAFETY: `read_handle` is the owning read end of the pipe created for this
-            // child; the handle is moved into the thread and `File` closes it on drop.
-            let mut file = unsafe { std::fs::File::from_raw_handle(read_handle as *mut c_void) };
             let mut buffer = Vec::new();
-            let _ = file.read_to_end(&mut buffer);
+            if let Err(error) = reader.read_to_end(&mut buffer) {
+                tracing::warn!("could not read the sandboxed stdout: {error}");
+            }
             buffer
-        }))
-    } else {
-        None
-    };
+        })
+    });
 
     WaitForSingleObject(process_info.hProcess, INFINITE);
     let mut exit_code: u32 = 0;

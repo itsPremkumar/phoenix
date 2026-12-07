@@ -10,7 +10,6 @@ use super::SystemProxyDecision;
 use system_configuration::core_foundation::array::CFArray;
 use system_configuration::core_foundation::array::CFArrayRef;
 use system_configuration::core_foundation::base::CFEqual;
-use system_configuration::core_foundation::base::CFGetTypeID;
 use system_configuration::core_foundation::base::CFIndex;
 use system_configuration::core_foundation::base::CFType;
 use system_configuration::core_foundation::base::CFTypeRef;
@@ -29,7 +28,6 @@ use system_configuration::core_foundation::string::CFString;
 use system_configuration::core_foundation::string::CFStringRef;
 use system_configuration::core_foundation::url::CFURL;
 use system_configuration::core_foundation::url::CFURLCreateWithString;
-use system_configuration::core_foundation::url::CFURLGetTypeID;
 use system_configuration::core_foundation::url::CFURLRef;
 use system_configuration::dynamic_store::SCDynamicStoreBuilder;
 
@@ -459,19 +457,14 @@ fn cf_i32_value(proxy: &ProxyDictionary, key: CFStringRef) -> Option<i32> {
 }
 
 fn cf_url_value(proxy: &ProxyDictionary, key: CFStringRef) -> Option<CFURL> {
-    proxy.find(key).and_then(|value| {
-        // SAFETY: `value` is a live CFType borrowed from the dictionary; both type-ID
-        // queries only inspect it.
-        if unsafe { CFGetTypeID(value.as_CFTypeRef()) == CFURLGetTypeID() } {
-            // SAFETY: The type check above established that the value is a CFURL; the
-            // get rule retains it for the lifetime of the returned wrapper.
-            Some(unsafe { CFURL::wrap_under_get_rule(value.as_CFTypeRef() as CFURLRef) })
-        } else {
-            value
-                .downcast::<CFString>()
-                .and_then(|value| cf_url(value.to_string().as_str()))
-        }
-    })
+    let value = proxy.find(key)?;
+    if let Some(url) = value.downcast::<CFURL>() {
+        Some(url)
+    } else {
+        value
+            .downcast::<CFString>()
+            .and_then(|value| cf_url(value.to_string().as_str()))
+    }
 }
 
 fn cf_string_equals(value: &CFString, expected: CFStringRef) -> bool {

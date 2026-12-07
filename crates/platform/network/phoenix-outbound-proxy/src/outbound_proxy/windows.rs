@@ -9,7 +9,6 @@ use super::no_proxy_matches_origin;
 use super::parse_proxy_list;
 use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::Foundation::TRUE;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_AUTODETECTION_FAILED;
@@ -336,21 +335,25 @@ fn wide_null(value: &str) -> Vec<u16> {
 ///
 /// `ptr` must point to a null-terminated UTF-16 string that stays valid for the call.
 unsafe fn wide_ptr_to_string(ptr: PWSTR) -> String {
-    let mut len = 0;
-    // SAFETY: The caller guarantees `ptr` is a valid null-terminated string, so each
-    // `ptr.add(len)` stays in bounds until the terminator is reached.
-    while unsafe { *ptr.add(len) } != 0 {
-        len += 1;
-    }
-    // SAFETY: `ptr` is valid for `len` initialized UTF-16 elements, as established by
-    // the scan above, and is not mutated during the copy.
-    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // SAFETY: The caller guarantees `ptr` is a valid null-terminated UTF-16 string
+    // that stays valid for the call. The scan stops at the terminator, so the slice
+    // spans only initialized elements up to (not including) the terminator.
+    let slice = unsafe {
+        let mut len = 0;
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+        std::slice::from_raw_parts(ptr, len)
+    };
     String::from_utf16_lossy(slice)
 }
 
 fn last_error() -> u32 {
-    // SAFETY: `GetLastError` reads thread-local state and has no preconditions.
-    unsafe { GetLastError() }
+    // `Error::last_os_error` is the safe std wrapper around `GetLastError`;
+    // `unsigned_abs` preserves the error code's 32 bits from the signed carrier.
+    std::io::Error::last_os_error()
+        .raw_os_error()
+        .map_or(0, i32::unsigned_abs)
 }
 
 fn classify_winhttp_error(code: u32) -> RouteFailureClass {
