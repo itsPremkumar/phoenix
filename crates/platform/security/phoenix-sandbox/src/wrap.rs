@@ -97,7 +97,7 @@ pub fn wrap_command(
         });
     }
 
-    #[allow(unreachable_code)]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     Err(SandboxError::Unsupported)
 }
 

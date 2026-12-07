@@ -3,9 +3,7 @@ pub mod cron_tool;
 // The no-op `CronPlugin` wrapper was never constructed outside its own tests;
 // scheduling is driven by `phoenix-scheduler::SchedulerPlugin` (PA-08).
 
-use chrono::{
-    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,
-};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
@@ -514,11 +512,6 @@ pub fn summarize(
 
 pub fn now() -> DateTime<Utc> {
     Utc::now()
-}
-
-#[allow(dead_code)]
-fn time_of(hour: u32, minute: u32) -> NaiveTime {
-    NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_else(|| NaiveTime::MIN)
 }
 
 #[cfg(test)]

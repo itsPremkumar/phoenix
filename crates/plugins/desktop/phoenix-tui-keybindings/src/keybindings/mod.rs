@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeybindingDefinition {
     pub default_keys: &'static [&'static str],
-    #[allow(dead_code)]
     pub description: &'static str,
     pub default_key_scope: Option<&'static str>,
 }
