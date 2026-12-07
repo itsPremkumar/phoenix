@@ -2,8 +2,10 @@
 
 Status: in progress · Owner: engineering · Updated continuously as lanes report.
 
-Updated 2026-12-07: 37 landings recorded, 8 open ladder items; strictness
-scoreboard refreshed (unsafe 100 from 137, allow/expect 1,117 from 1,177).
+Updated 2026-12-07: 40 landings recorded, 8 open ladder items; strictness
+scoreboard refreshed (unsafe 100 from 137, allow/expect 1,117 from 1,177); the
+automated bypass ratchet now refuses baseline growth, and ratchet slices 17-18
+plus FFI wrapper test round 2 landed.
 
 ## Scope
 Every UI surface and data path: views that fail to render, details missing from the
@@ -100,10 +102,11 @@ the matrix section above.
 
 ## Strictness scoreboard (2026-12-07)
 Source: [unsafe-boundary register](audits/unsafe-boundary-register.md) (`7a0b0dd7`)
-and the strictness commits since the last tracker refresh: ratchet slices 15-16
-(`65459ab3`, `924ecc1c`), Clippy-verified `phoenix-provider-contracts`
-(`3883a300`), unsafe elimination groups B/C/A (`8b66deef`, `6d720394`,
-`5c874ba5`), then the register itself.
+and the strictness commits since the last tracker refresh: ratchet slices 15-18
+(`65459ab3`, `924ecc1c`, `2cd1b773`, `c7d31cf4`), FFI wrapper test round 2
+(`ce8c4aef`, register 48/95 tested), Clippy-verified
+`phoenix-provider-contracts` (`3883a300`), unsafe elimination groups B/C/A
+(`8b66deef`, `6d720394`, `5c874ba5`), then the register itself.
 
 | Metric | Baseline | Current | Evidence |
 |---|---:|---:|---|
@@ -132,7 +135,7 @@ Scheduler state: a **15-min no-bypass loop** keeps checking that no new
 suppression or bypass lands, and an **hourly cargo gate** runs the strict Cargo
 gates once an hour.
 
-Bypass ratchet: `node scripts/qa/rust-bypass-check.mjs` fails on growth over `scripts/qa/rust-bypass-baseline.json` (unit tests: `node --test scripts/qa/rust-bypass-check.test.mjs`); refresh the baseline only from a clean HEAD extraction and review the diff.
+Bypass ratchet: the automated bypass ratchet now exists (`scripts/qa/rust-bypass-check.mjs`, adopted `e3a523f9`, hardened `d3b023f2`). It inventories unsafe sites and lint suppressions per file and REFUSES any baseline update that increases counts; `node scripts/qa/rust-bypass-check.mjs` fails on growth over `scripts/qa/rust-bypass-baseline.json` (unit tests: `node --test scripts/qa/rust-bypass-check.test.mjs`); refresh the baseline only from a clean HEAD extraction and review the diff. Current inventory: 2,679 Rust files / 216 unsafe / 1,300 suppressions. It reads higher than the register because it scans every tracked `.rs` file (tests, examples and vendored skill sources included) and counts every `unsafe` occurrence and allow/expect attribute, while the register counts workspace-crate source only (100 unsafe / 1,117 suppressions, excluding 11 `cfg_attr`-wrapped attributes).
 
 ## Known environment causes (not product bugs)
 - Host memory pressure (~248 MB free of 5.9 GB) during long Rust builds slows or fails
@@ -241,6 +244,18 @@ progress ledger and is not upgraded here.
 - 2026-12-07 Waivers - `ce13a1a7`
 - 2026-12-07 Fix-forward compile breaks - `661e8e6c`, `861e6ef9`,
   `97f02eee`, `af581455`, `10efd9f9`, `a7c68b13`
+- 2026-12-07 Bypass ratchet - The automated bypass ratchet now exists
+  (`scripts/qa/rust-bypass-check.mjs`): it inventories unsafe sites and lint
+  suppressions per file and refuses any baseline update that increases counts
+  (adopted `e3a523f9`, hardened `d3b023f2`); unit tests live in
+  `scripts/qa/rust-bypass-check.test.mjs`.
+- 2026-12-07 Strict ratchet slices 17-18 - Allows removed in continuity,
+  durable-storage, incident and persistence with agent-ai narrowed (slice 17),
+  and in tui-code-preview, browser, misc-repos and graph-engine (slice 18).
+  Tests queued. `2cd1b773`, `c7d31cf4`
+- 2026-12-07 FFI wrapper tests round 2 - WinHTTP helpers, proxy decisions and
+  pid guards covered; the register records 48/95 FFI sites tested (tests
+  queued). `ce8c4aef`
 
 Blocked evidence (2026-12-07): phoenix-api suite 39 pass/52 fail, where 45 are
 pre-existing memory-scheme DB opens and 7 non-DB failures are under active fix;
