@@ -10,9 +10,6 @@ use crate::schema::EMBEDDING_DIMENSION;
 
 const GRAPH_SCORE_SATURATION: usize = 3;
 
-const KNN_CANDIDATES: usize = 128;
-const KNN_EF: usize = 256;
-
 pub use crate::repositories::common::RecallWeights;
 
 /// Canonical recall contract (owned by `phoenix-storage-contracts`). The

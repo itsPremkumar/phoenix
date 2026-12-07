@@ -1,7 +1,6 @@
 use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use std::sync::Arc;
 use surrealdb::types::SurrealValue;
 
 use crate::{engine::value, error::SurrealError, SurrealEngine};

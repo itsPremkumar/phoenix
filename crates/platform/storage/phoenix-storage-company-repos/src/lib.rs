@@ -2,8 +2,6 @@
 //! Repository implementations moved from phoenix-storage-surrealdb.
 //! The parent re-exports these modules so all historical paths keep working.
 
-#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
-
 pub use phoenix_storage_contracts::*;
 pub use phoenix_storage_core_repos::*;
 pub use phoenix_storage_live::changefeed;
