@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
     "checker":  "scripts/qa-plugin-reachability.ps1",
-    "generated_utc":  "2026-12-06T06:06:30.6146301Z",
+    "generated_utc":  "2026-12-07T02:21:26.4491903Z",
     "method":  "PluginSet registration -\u003e PhoenixPlugin::activate() -\u003e register_service/register_tool/register_required_route -\u003e explicit non-self call site; generated report and workspace-wide runtime seams excluded; test-only code excluded; classification separates reachable, family_template and library_only (crate imported elsewhere but never mounted) from registered_unconsumed/unwired_unconsumed, which are the only unreachable buckets that fail the gate; governance adds explicit classification counts and waiver expiry lookup for unresolved sites as report-only triage",
     "summary":  {
                     "rust_files_scanned":  2257,
@@ -860,7 +860,7 @@
                     {
                         "id":  "phoenix.codeintel.core",
                         "type":  "CodeIntelPlugin",
-                        "definition":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs:32",
+                        "definition":  "crates/plugins/memory/phoenix-graph-engine/src/codeintel/mod.rs:33",
                         "registered_at":  [
 
                                           ],
@@ -1244,7 +1244,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  809
+                                              "line":  812
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1256,7 +1256,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.durable",
                                               "path":  "crates/hosts/phoenix-cli/src/server/serve.rs",
-                                              "line":  829
+                                              "line":  871
                                           },
                                           {
                                               "kind":  "explicit",
@@ -1446,7 +1446,7 @@
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "FilesystemPlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:6950",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:6956",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:924"
                                           ],
@@ -1482,7 +1482,7 @@
                     {
                         "id":  "phoenix.fleet.core",
                         "type":  "FleetPlugin",
-                        "definition":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs:26",
+                        "definition":  "crates/plugins/delegation/phoenix-fleet/src/lib.rs:24",
                         "registered_at":  [
 
                                           ],
@@ -1587,7 +1587,7 @@
                     {
                         "id":  "phoenix.governance.core",
                         "type":  "GovernancePlugin",
-                        "definition":  "crates/plugins/governance/phoenix-governance/src/lib.rs:84",
+                        "definition":  "crates/plugins/governance/phoenix-governance/src/lib.rs:82",
                         "registered_at":  [
 
                                           ],
@@ -1695,7 +1695,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "group_chat",
                                               "path":  "crates/plugins/tools/phoenix-tools/src/lib.rs",
-                                              "line":  28
+                                              "line":  30
                                           },
                                           {
                                               "kind":  "explicit",
@@ -3153,7 +3153,7 @@
                                               "kind":  "explicit",
                                               "artifact":  "phoenix.swarm.core",
                                               "path":  "crates/hosts/phoenix-api/src/lib.rs",
-                                              "line":  207
+                                              "line":  209
                                           },
                                           {
                                               "kind":  "explicit",
@@ -3208,7 +3208,7 @@
                     {
                         "id":  "phoenix.tools.filesystem",
                         "type":  "ToolBundlePlugin",
-                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:256",
+                        "definition":  "crates/plugins/tools/phoenix-tools/src/lib.rs:259",
                         "registered_at":  [
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:935",
                                               "crates/hosts/phoenix-host-composition/src/lib.rs:947",
@@ -3465,6 +3465,24 @@
                                           {
                                               "kind":  "explicit",
                                               "artifact":  "/api/plugins/phoenix.company.workspace/v1",
+                                              "path":  "frontend/src/lib/company-directory.ts",
+                                              "line":  7
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "company.workspace",
+                                              "path":  "frontend/src/lib/company-directory.ts",
+                                              "line":  7
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "phoenix.company.workspace",
+                                              "path":  "frontend/src/lib/company-directory.ts",
+                                              "line":  7
+                                          },
+                                          {
+                                              "kind":  "explicit",
+                                              "artifact":  "/api/plugins/phoenix.company.workspace/v1",
                                               "path":  "frontend/src/lib/workspace-api.ts",
                                               "line":  9
                                           },
@@ -3481,7 +3499,7 @@
                                               "line":  9
                                           }
                                       ],
-                        "consumer_count":  3,
+                        "consumer_count":  6,
                         "reachable":  true,
                         "classification":  "reachable",
                         "library_evidence":  1
