@@ -1,5 +1,3 @@
-#![allow(unused_imports, unused_variables, dead_code)]
-
 pub mod assembler;
 pub mod checkpoint_routes;
 pub mod connectors;

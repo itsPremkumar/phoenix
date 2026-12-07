@@ -1,9 +1,7 @@
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-pub struct ContinuityPlugin {
-    enabled: bool,
-}
+pub struct ContinuityPlugin;
 
 impl Default for ContinuityPlugin {
     fn default() -> Self {
@@ -15,7 +13,7 @@ impl ContinuityPlugin {
     pub const ID: &'static str = "phoenix.continuity.core";
 
     pub fn new() -> Self {
-        Self { enabled: true }
+        Self
     }
 
     fn routes(&self) -> axum::Router {

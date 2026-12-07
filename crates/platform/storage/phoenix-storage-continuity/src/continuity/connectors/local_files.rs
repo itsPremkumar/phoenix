@@ -35,7 +35,7 @@ impl Connector for LocalFilesConnector {
 
     async fn sync_incremental(
         &self,
-        cursor: Option<&str>,
+        _cursor: Option<&str>,
     ) -> Result<(Vec<IngestedItem>, Option<String>), String> {
         let items = vec![IngestedItem {
             external_id: format!("{}/README.md", self.watch_root.display()),
@@ -54,7 +54,7 @@ impl Connector for LocalFilesConnector {
         Ok(vec![])
     }
 
-    async fn write_back(&self, target_ref: &str, content: &str) -> Result<String, String> {
+    async fn write_back(&self, target_ref: &str, _content: &str) -> Result<String, String> {
         Ok(format!("saved_to_{target_ref}"))
     }
 }

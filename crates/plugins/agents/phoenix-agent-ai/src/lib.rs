@@ -1,5 +1,10 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::large_enum_variant, clippy::result_large_err)]
+// The facade returns `Result<_, ProviderError>` from its stream entry points;
+// `ProviderError` is owned by `phoenix-ai-utils`, and boxing it here would
+// change this crate's public API for every caller. The wire-shape enums that
+// originally motivated `large_enum_variant` now live in `phoenix-ai-types`, so
+// that lint no longer applies here.
+#![allow(clippy::result_large_err)]
 
 // Deprecation notes (W3, master plan §8.3): the legacy re-exports below remain
 // the default A-stack compatibility facade. Canonical homes are:
@@ -56,15 +61,15 @@ pub use stream::{
 };
 
 // Canonical W3 surfaces (additive re-exports; legacy events/usage stay default).
-pub use phoenix_provider_contracts::{
-    cost as canonical_cost, events as canonical_events, usage_marker as canonical_usage_marker,
-};
 pub use canonical_bridge::{
     event_from_canonical, event_to_canonical, message_from_canonical, message_to_canonical,
     upgrade_stream, usage_from_canonical, usage_to_canonical,
 };
 pub use oauth_token_bridge::{
     validate_token_response, TokenFieldError, TokenFieldOptions, ValidatedTokenFields,
+};
+pub use phoenix_provider_contracts::{
+    cost as canonical_cost, events as canonical_events, usage_marker as canonical_usage_marker,
 };
 
 pub use utils::json_parse::{

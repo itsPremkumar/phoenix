@@ -55,7 +55,7 @@ impl Connector for FeishuConnector {
         Ok(vec![])
     }
 
-    async fn write_back(&self, target_ref: &str, content: &str) -> Result<String, String> {
+    async fn write_back(&self, target_ref: &str, _content: &str) -> Result<String, String> {
         if self.app_secret.is_none() {
             return Err("Missing Feishu app_secret for writeback".into());
         }

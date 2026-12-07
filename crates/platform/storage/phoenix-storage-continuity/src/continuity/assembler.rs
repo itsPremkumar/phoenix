@@ -1,4 +1,4 @@
-use crate::continuity::context_graph::{ContextDecision, ContextFact, ContextSensitivity};
+use crate::continuity::context_graph::{ContextDecision, ContextFact};
 use crate::continuity::policy::{CrossPlatformPolicy, DestinationPrivacyLevel, PolicyVerdict};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};

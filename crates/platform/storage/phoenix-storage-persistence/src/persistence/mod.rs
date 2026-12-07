@@ -8,8 +8,6 @@
 //! tagged checkpoint row adapter, and the runtime keys/queries of the workflow
 //! store unchanged.
 
-#![allow(unused_imports, dead_code)]
-
 pub mod backup;
 pub mod checkpoint;
 pub mod idempotency;

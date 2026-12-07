@@ -364,7 +364,6 @@ fn provider_failure_event(entry: &IncidentLogEntry, worker_pids: &WorkerPidMap) 
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn classify_incident_entry(
     entry: &IncidentLogEntry,
     worker_pids: &WorkerPidMap,
@@ -379,18 +378,25 @@ pub fn classify_incident_entry(
     if let Some(captures) = STDERR_FORWARD.captures(&entry.msg) {
         let worker = captures.get(1).map_or("", |m| m.as_str());
         let body = captures.get(2).map_or("", |m| m.as_str());
-        let body = classify_worker_stderr_body(worker, body, true)?;
-        return Some(incident_event(
-            entry,
-            body.severity,
-            IncidentCategory::Supervisor,
-            body.event_class,
-            body.subject,
-            body.summary,
-            body.tokens,
-        ));
+        return classify_worker_stderr_body(worker, body, true).map(|stderr_event| {
+            incident_event(
+                entry,
+                stderr_event.severity,
+                IncidentCategory::Supervisor,
+                stderr_event.event_class,
+                stderr_event.subject,
+                stderr_event.summary,
+                stderr_event.tokens,
+            )
+        });
     }
 
+    classify_supervisor_section(entry, msg)
+        .or_else(|| classify_recovery_section(entry, msg))
+        .or_else(|| classify_worker_section(entry, msg, worker_id))
+}
+
+fn classify_supervisor_section(entry: &IncidentLogEntry, msg: &str) -> Option<IncidentEvent> {
     if SUPERVISOR_LISTENING.is_match(msg) {
         return Some(event(
             entry,
@@ -518,7 +524,10 @@ pub fn classify_incident_entry(
             ),
         ));
     }
+    None
+}
 
+fn classify_recovery_section(entry: &IncidentLogEntry, msg: &str) -> Option<IncidentEvent> {
     if let Some(captures) = RECOVERED.captures(msg) {
         let worker = captures.get(1).map_or("", |m| m.as_str());
         let operations = captures.get(2).map_or("", |m| m.as_str());
@@ -647,7 +656,14 @@ pub fn classify_incident_entry(
             msg,
         ));
     }
+    None
+}
 
+fn classify_worker_section(
+    entry: &IncidentLogEntry,
+    msg: &str,
+    worker_id: Option<&str>,
+) -> Option<IncidentEvent> {
     if let Some(captures) = EVICTED_IDLE.captures(msg) {
         let worker = captures.get(1).map_or("", |m| m.as_str());
         let idle = captures.get(2).map_or("", |m| m.as_str());

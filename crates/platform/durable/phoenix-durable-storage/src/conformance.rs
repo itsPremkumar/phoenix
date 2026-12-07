@@ -1,19 +1,14 @@
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
 use phoenix_durable_core::commit::{CommitBatch, Tx};
 use phoenix_durable_core::entry::{Entry, EntryData};
 use phoenix_durable_core::storage::{
     DocumentRow, HistoryMode, MemoRow, OwnershipLease, SessionSnapshot, StorageBackend, StorageCaps,
 };
 use phoenix_durable_core::task::{
-    ConversationRow, Ownership, Submission, SubmissionPayload, SubmissionStatus, TaskRecord,
-    TaskStatus, UnansweredReason,
+    Ownership, Submission, SubmissionPayload, SubmissionStatus, TaskRecord, TaskStatus,
 };
 use phoenix_durable_core::{new_id, Ctx};
-
-type MakeBackend =
-    Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<dyn StorageBackend>, String>> + Send + Sync>;
 
 fn batch_with_entry(cid: &str, content: &str) -> CommitBatch {
     let mut tx = Tx::new(0);
@@ -287,15 +282,4 @@ pub fn seed_conversation(cid: &str) -> CommitBatch {
     let mut tx = Tx::new(0);
     tx.create_conversation(cid.to_string(), Ownership::conversation(cid.to_string()));
     tx.into_batch().expect("batch")
-}
-
-#[allow(dead_code)]
-fn entry_parity() {
-    let _ = Entry::new(Entry::USER, EntryData::Reset { note: None }, 0);
-    let _ = UnansweredReason::RunFailed;
-    let _ = ConversationRow {
-        id: String::new(),
-        ownership: Ownership::Ownerless,
-        created_at: 0,
-    };
 }

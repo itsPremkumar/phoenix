@@ -42,7 +42,6 @@ fn glm_53_flash(base_url: &str) -> Model {
     }
 }
 
-#[allow(clippy::similar_names)]
 async fn normalized_result(model: &Model) -> Value {
     let context = crate::types::Context {
         system_prompt: Some("You are a helpful assistant. Be concise.".into()),
@@ -62,7 +61,7 @@ async fn normalized_result(model: &Model) -> Value {
     });
     let stream = stream_openai_completions(model, &context, Some(&options));
     let result = stream.result().await;
-    let content: Vec<Value> = result
+    let normalized_content: Vec<Value> = result
         .content
         .iter()
         .map(|block| match block {
@@ -89,7 +88,7 @@ async fn normalized_result(model: &Model) -> Value {
         })
         .collect();
     json!({
-        "content": content,
+        "content": normalized_content,
         "usage": {
             "input": result.usage.input,
             "output": result.usage.output,

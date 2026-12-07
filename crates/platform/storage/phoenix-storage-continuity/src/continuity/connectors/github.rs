@@ -42,7 +42,7 @@ impl Connector for GitHubConnector {
 
     async fn sync_incremental(
         &self,
-        cursor: Option<&str>,
+        _cursor: Option<&str>,
     ) -> Result<(Vec<IngestedItem>, Option<String>), String> {
         let dummy_items = vec![IngestedItem {
             external_id: format!("{}/{}/issues/42", self.repo_owner, self.repo_name),
@@ -61,11 +61,11 @@ impl Connector for GitHubConnector {
         Ok((dummy_items, next_cursor))
     }
 
-    async fn search(&self, query: &str) -> Result<Vec<IngestedItem>, String> {
+    async fn search(&self, _query: &str) -> Result<Vec<IngestedItem>, String> {
         Ok(vec![])
     }
 
-    async fn write_back(&self, target_ref: &str, content: &str) -> Result<String, String> {
+    async fn write_back(&self, target_ref: &str, _content: &str) -> Result<String, String> {
         if self.token.is_none() {
             return Err("Missing GitHub token for write operations".into());
         }

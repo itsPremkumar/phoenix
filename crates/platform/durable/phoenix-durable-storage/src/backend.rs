@@ -8,7 +8,7 @@ use phoenix_durable_core::storage::{
     CommittedRecord, DocumentHistoryRow, DocumentRow, EntryRow, MemoRow, OwnershipLease,
     SessionSnapshot, StorageBackend, StorageCaps,
 };
-use phoenix_durable_core::task::{ConversationRow, Submission, TaskRecord};
+use phoenix_durable_core::task::ConversationRow;
 use phoenix_durable_core::Ctx;
 use serde::{Deserialize, Serialize};
 use surrealdb::engine::any::Any;
@@ -175,17 +175,6 @@ impl SurrealStorage {
             .map_err(query_err)?;
         let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
         Ok(rows.first().map(|r| r.seq as u64).unwrap_or(0))
-    }
-
-    async fn write_seq(&self, seq: Seq) -> Result<(), StorageError> {
-        self.db
-            .query("UPSERT durable_meta:global SET seq = $seq;")
-            .bind(("seq", seq as i64))
-            .await
-            .map_err(query_err)?
-            .check()
-            .map_err(query_err)?;
-        Ok(())
     }
 }
 

@@ -157,13 +157,15 @@ pub fn parse_incident_log_line(line: &str) -> Option<IncidentLogEntry> {
     })
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn pid_number(value: &serde_json::Value) -> Option<i64> {
     value.as_i64().or_else(|| {
         value
             .as_f64()
             .filter(|n| n.fract() == 0.0)
-            .map(|n| n as i64)
+            // Integral f64 values print without a fractional part, so the
+            // decimal round-trip converts exactly in the pid range and fails
+            // (instead of saturating) outside i64.
+            .and_then(|n| n.to_string().parse().ok())
     })
 }
 
