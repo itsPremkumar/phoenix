@@ -530,3 +530,75 @@ pub fn capture(
 pub fn perform(_action: &ElementAction, _handle: isize, _allow_paste: bool) -> Result<(), String> {
     Err("the desktop-control backend is compiled for Windows".into())
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bmp_bytes_writes_a_24_bit_header_and_appends_the_pixels() {
+        let pixels = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+        let file = bmp_bytes(pixels.clone(), 1, 2);
+
+        assert_eq!(file[0], b'B');
+        assert_eq!(file[1], b'M');
+        // File size, reserved word and pixel offset.
+        assert_eq!(u32::from_le_bytes(file[2..6].try_into().unwrap()), 54 + 8);
+        assert_eq!(u32::from_le_bytes(file[6..10].try_into().unwrap()), 0);
+        assert_eq!(u32::from_le_bytes(file[10..14].try_into().unwrap()), 54);
+        // DIB header: size, dimensions, planes, depth and compression.
+        assert_eq!(u32::from_le_bytes(file[14..18].try_into().unwrap()), 40);
+        assert_eq!(i32::from_le_bytes(file[18..22].try_into().unwrap()), 1);
+        assert_eq!(i32::from_le_bytes(file[22..26].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(file[26..28].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(file[28..30].try_into().unwrap()), 24);
+        assert_eq!(u32::from_le_bytes(file[30..34].try_into().unwrap()), 0);
+        // Image size, resolution and palette counts.
+        assert_eq!(u32::from_le_bytes(file[34..38].try_into().unwrap()), 8);
+        assert_eq!(u32::from_le_bytes(file[38..42].try_into().unwrap()), 2835);
+        assert_eq!(u32::from_le_bytes(file[42..46].try_into().unwrap()), 2835);
+        assert_eq!(u32::from_le_bytes(file[46..50].try_into().unwrap()), 0);
+        assert_eq!(u32::from_le_bytes(file[50..54].try_into().unwrap()), 0);
+        assert_eq!(&file[54..], pixels.as_slice());
+    }
+
+    #[test]
+    fn bmp_bytes_pads_each_scan_line_to_a_four_byte_boundary() {
+        // A 3-pixel-wide 24-bit row is 9 bytes and is padded to 12.
+        let file = bmp_bytes(vec![0u8; 12], 3, 1);
+        assert_eq!(u32::from_le_bytes(file[34..38].try_into().unwrap()), 12);
+        assert_eq!(file.len(), 54 + 12);
+    }
+
+    #[test]
+    fn truncate_chars_keeps_text_at_or_below_the_limit() {
+        assert_eq!(truncate_chars("", 3), "");
+        assert_eq!(truncate_chars("short", 10), "short");
+        assert_eq!(truncate_chars("exact", 5), "exact");
+        assert_eq!(truncate_chars("héllo", 5), "héllo");
+    }
+
+    #[test]
+    fn truncate_chars_never_splits_a_multibyte_character() {
+        // `max` is a byte index once the text is longer than `max` characters;
+        // the loop backs off to the previous character boundary.
+        assert_eq!(truncate_chars("héllo", 2), "h");
+        assert_eq!(truncate_chars("héllo", 3), "hé");
+        assert_eq!(truncate_chars("a🚀b", 2), "a");
+        assert_eq!(truncate_chars("abc", 0), "");
+    }
+
+    #[test]
+    fn perform_reports_a_window_that_is_gone() {
+        let error = perform(&ElementAction::Click { index: 0 }, 0, false).unwrap_err();
+        assert_eq!(error, "the window is gone");
+        let error = perform(&ElementAction::Hover { index: 0 }, 0, false).unwrap_err();
+        assert_eq!(error, "the window is gone");
+    }
+
+    #[test]
+    fn perform_refuses_paste_before_touching_the_window() {
+        let error = perform(&ElementAction::PasteClipboard { index: 0 }, 0, false).unwrap_err();
+        assert_eq!(error, "paste through the model is not enabled");
+    }
+}

@@ -183,4 +183,38 @@ mod tests {
         let result = unsafe { libc::kill(-(child.id() as libc::pid_t), 0) };
         assert_eq!(result, -1);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unopenable_pid_reports_the_operating_system_error() {
+        let error = ProcessTree::attach(u32::MAX)
+            .err()
+            .expect("u32::MAX is not an openable process");
+        assert!(error.raw_os_error().is_some(), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn terminate_without_an_assigned_job_does_nothing() {
+        let tree = ProcessTree { job: None };
+        tree.terminate();
+        tree.terminate();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_of_pid_zero_has_no_process_group() {
+        let tree = ProcessTree::attach(0).expect("attach is infallible on unix");
+        assert!(tree.pgid.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_of_a_missing_group_treats_esrch_as_already_gone() {
+        // 100_000_000 exceeds every supported platform's pid maximum, so the
+        // group cannot exist and `kill` returns ESRCH, which `terminate` ignores.
+        let tree = ProcessTree::attach(100_000_000).expect("attach is infallible on unix");
+        assert_eq!(tree.pgid, Some(100_000_000));
+        tree.terminate();
+    }
 }

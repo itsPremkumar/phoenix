@@ -19,7 +19,11 @@ Baseline and triage trail:
 - Test coverage: `7a9b0d78` added safe-contract tests (no site or wrapper
   changed). A second round (working tree, uncommitted) adds pure-helper tests in
   `phoenix-outbound-proxy` and argument-validation tests in
-  `phoenix-agent-types-platform`; no site or wrapper changed.
+  `phoenix-agent-types-platform`; no site or wrapper changed. A third round
+  (working tree, uncommitted) adds `phoenix-computer` pure-helper and
+  window-gone tests, `phoenix-unified-exec` process-tree error/no-op tests, and
+  `phoenix-supervisor` signal-rejection and Windows console error-mapping
+  tests; no site or wrapper changed.
 
 **Current total: 100 sites in 11 crates** (122 - 22 = 100, reconciled below).
 
@@ -233,8 +237,11 @@ invalid-SID and missing-root error paths.
 | computer_windows.rs:319 | Win32 GDI/input | `send_key` block: `SendInput` | yes | yes | no |
 | computer_windows.rs:446 | C-ABI | unsafe extern fn type in the `EnumWindows` declaration | yes | yes | no |
 
-The crate's tests cover the platform-independent `computer.rs` decision layer,
-not the Windows FFI.
+The crate's tests cover the platform-independent `computer.rs` decision layer.
+On Windows they also cover the pure `bmp_bytes`/`truncate_chars` helpers and the
+`perform` window-gone and paste-refusal error paths; the `EnumWindows` capture,
+GDI desktop capture and synthetic input remain untested (see "Untestable in
+CI").
 
 ### phoenix-security - 6 sites
 
@@ -276,7 +283,12 @@ point has no safe library API and no CI test.
 
 `terminate_kills_the_assigned_tree_and_drop_is_idempotent` (Windows) and
 `terminate_kills_every_process_in_the_group` (Unix) exercise attach,
-terminate and drop.
+terminate and drop. On Windows,
+`an_unopenable_pid_reports_the_operating_system_error` covers the error mapping
+and `terminate_without_an_assigned_job_does_nothing` the no-job path; on Unix,
+`attach_of_pid_zero_has_no_process_group` and
+`terminate_of_a_missing_group_treats_esrch_as_already_gone` cover the group
+bookkeeping and the ESRCH branch without spawning.
 
 ### phoenix-agent-types - 2 sites
 
@@ -298,10 +310,11 @@ the documented no-op.
 | Site | Justification | Unsafe operation / FFI call | SAFETY | Wrapper | Test |
 |---|---|---|---|---|---|
 | process.rs:165 | OS signal | `kill(pid, signal)` | yes | yes | yes |
-| process.rs:234 | OS signal | `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)` | yes | yes | no |
+| process.rs:234 | OS signal | `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)` | yes | yes | yes |
 
-The supervisor tests are `#[cfg(all(test, unix))]`; the Windows console-signal
-path is untested.
+The supervisor tests are `#[cfg(all(test, unix))]` except for a Windows test of
+the `GenerateConsoleCtrlEvent` error mapping (`request_stop(u32::MAX)`); the
+successful CTRL_BREAK delivery to a live console process group is untested.
 
 ### phoenix-tui-palette - 1 site
 
@@ -336,10 +349,10 @@ The crate's tests cover delegation, not the watchdog reap path.
 | phoenix-vitals | 3 | yes | yes | yes |
 | phoenix-unified-exec | 4 | yes | yes | yes |
 | phoenix-agent-types | 2 | yes | yes | yes |
-| phoenix-supervisor | 2 | yes | yes | **no** |
+| phoenix-supervisor | 2 | yes | yes | yes |
 | phoenix-tui-palette | 1 | yes | yes | yes |
 | phoenix-superagent | 1 | yes | yes | **no** |
-| **Total** | **100** | **100/100 (100%)** | **94/95 non-test (98.9%)** | **48/95 non-test (50.5%)** |
+| **Total** | **100** | **100/100 (100%)** | **94/95 non-test (98.9%)** | **49/95 non-test (51.6%)** |
 
 Five sites are test-only (3 in `process.rs`, 1 in `dirs.rs`, 1 in
 `unified-exec/process.rs`); they are exercised by construction and excluded
@@ -441,16 +454,19 @@ root).
    mapping); the OS-bound `resolve`/`configuration` entry points still need a
    live proxy/PAC environment, and non-null `GlobalWideString` ownership is
    untestable without `unsafe` in the test.
-2. **phoenix-computer - 8 sites, zero tests.** Desktop capture and synthetic
-   input are hard to assert deterministically; at minimum test the pure
-   `bmp_bytes`/`truncate_chars` helpers and the "window gone" error paths.
+2. **phoenix-computer - 8 sites, zero FFI tests.** The pure
+   `bmp_bytes`/`truncate_chars` helpers and the `perform` window-gone and
+   paste-refusal paths now have Windows tests; desktop capture and synthetic
+   input still need an interactive desktop to assert deterministically.
 3. **phoenix-security - 6 sites, 1 not behind a safe API, 2 untested.** The
-   bubblewrap binary is the only remaining unwrapped site; document it as a
-   binary-entry boundary or move the argv marshalling into a testable safe
-   helper. The macOS `ptrace` call remains untestable in CI.
-4. **phoenix-supervisor Windows stop path - 1 site.** `GenerateConsoleCtrlEvent`
-   is only exercised on Unix tests. Add a Windows process-group test mirroring
-   the Unix one.
+   bubblewrap binary is the only remaining unwrapped site; it is a
+   binary-entry boundary, and its `bwrap_argv` marshalling helper is Linux-only
+   (`#[cfg(all(target_os = "linux", bwrap_available))]`) with Linux-only tests,
+   so non-Linux builds compile only the refusal stub. The macOS `ptrace` call
+   remains untestable in CI.
+4. **phoenix-supervisor Windows stop path - 1 site.** The invalid-group error
+   mapping now has a Windows test; a successful CTRL_BREAK delivery still needs
+   a real console process group.
 5. **phoenix-superagent watchdog - 1 site.** Cover the expired-job reap with a
    short-lived child process and assert the job is removed and the child exits.
 6. **phoenix-agent-types-platform tty success path - 3 sites.** The calls are
@@ -466,7 +482,11 @@ root).
 ## 8. Untestable in CI
 
 - `phoenix-security` `bin/bwrap.rs` (28): needs a Linux host with vendored
-  bubblewrap/libcap and a user namespace; exposes no safe library API.
+  bubblewrap/libcap and a user namespace; exposes no safe library API. The
+  `bwrap_argv` marshalling helper and its tests are
+  `#[cfg(all(target_os = "linux", bwrap_available))]`, so on non-Linux builds
+  only the platform-refusal `main` compiles and there is no argv helper to
+  exercise.
 - `phoenix-security` macOS `ptrace(PT_DENY_ATTACH)` (78): needs a macOS host and
   permanently disables debugging of the calling process.
 - `phoenix-agent-types-platform` `terminal.rs` success path (73, 76, 85):
@@ -484,4 +504,13 @@ root).
   276, 319): needs an interactive desktop session; `SendInput`/`SetCursorPos`
   move the real pointer and inject keystrokes, and the GDI capture depends on
   the visible desktop. The `on_window` callback (27, 30) is only reachable
-  through `EnumWindows`.
+  through `EnumWindows`. The pure `bmp_bytes`/`truncate_chars` helpers and the
+  `perform` window-gone/paste-refusal paths are tested on Windows; the input
+  calls inside 210, 276 and 319 are not.
+- `phoenix-unified-exec` job-object ownership (36, 83): the success path is
+  covered through spawned children; assigning the test runner itself to the
+  kill-on-close job would terminate the runner on drop, so handle validity for
+  the current process cannot be tested.
+- `phoenix-supervisor` `GenerateConsoleCtrlEvent` (234): the invalid-group error
+  mapping is tested on Windows, but delivering CTRL_BREAK to a live console
+  process group needs an interactive console and would interrupt it.

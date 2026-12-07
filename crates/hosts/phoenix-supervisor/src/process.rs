@@ -294,4 +294,27 @@ mod tests {
         let error = terminate_pid(u32::MAX).expect_err("u32::MAX is not a pid_t");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     }
+
+    #[test]
+    fn every_signal_entry_point_rejects_a_pid_wider_than_pid_t() {
+        for result in [
+            terminate_pid(u32::MAX),
+            force_kill_pid(u32::MAX),
+            request_stop(u32::MAX),
+        ] {
+            let error = result.expect_err("u32::MAX is not a pid_t");
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn the_console_signal_reports_an_error_for_an_invalid_process_group() {
+        let error = request_stop(u32::MAX).expect_err("u32::MAX is not a process group");
+        assert!(error.raw_os_error().is_some(), "{error}");
+    }
 }
