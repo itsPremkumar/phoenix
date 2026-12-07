@@ -20,7 +20,7 @@ use crate::providers::conversation::message::Message;
 use crate::providers::errors::ProviderError;
 use crate::providers::formats::openai::{
     create_request, create_request_for_model_with_options, get_cost, get_usage,
-    record_response_metadata, response_to_message, response_to_streaming_message,
+    record_response_metadata, response_to_message, response_to_streaming_message, ModelNames,
     OpenAiFormatOptions,
 };
 use crate::providers::formats::openai_responses::responses_api_to_streaming_message;
@@ -63,8 +63,10 @@ impl OpenAiCompatibleProvider {
     ) -> Result<Value, ProviderError> {
         create_request_for_model_with_options(
             model_config,
-            wire_model,
-            capability_model,
+            ModelNames {
+                wire: wire_model,
+                capability: capability_model,
+            },
             system,
             messages,
             tools,

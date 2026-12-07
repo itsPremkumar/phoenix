@@ -4,9 +4,8 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 
 macro_rules! memory_contract {
-    ($($name:ident ($($arguments:tt)*) -> $output:ty;)*) => {
+    ($($name:ident (&self $(, $argument:ident : $argument_type:ty)*) -> $output:ty;)*) => {
         #[async_trait]
-        #[allow(unused_variables)]
         pub trait MemoryRepository: Send + Sync {
             fn scoped_to(&self, owner_id: &str) -> Arc<dyn MemoryRepository>;
             async fn insert_memory_record(&self, row: &MemoryRow, index_body: &str) -> Result<()>;
@@ -14,7 +13,8 @@ macro_rules! memory_contract {
             async fn update_memory_record(&self, id: &str, patch: &MemoryRecordPatch) -> Result<bool>;
             async fn delete_memory_record(&self, id: &str) -> Result<bool>;
             async fn get_memory(&self, id: &str) -> Result<Option<MemoryRow>>;
-            $(async fn $name($($arguments)*) -> Result<$output> {
+            $(async fn $name(&self $(, $argument: $argument_type)*) -> Result<$output> {
+                $(let _ = &$argument;)*
                 Err(PhoenixError::Unavailable(format!(
                     "memory repository operation {} is not implemented by this backend", stringify!($name)
                 )))
@@ -23,7 +23,7 @@ macro_rules! memory_contract {
             fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> { None }
             fn repository_owner_id(&self) -> Option<&str> { None }
             async fn remember_substrate_record(
-                &self, request: &crate::memory_substrate::RememberRequest,
+                &self, _request: &crate::memory_substrate::RememberRequest,
             ) -> Result<String> {
                 Err(PhoenixError::Unavailable(
                     "this memory repository does not provide the canonical substrate writer".into(),
@@ -32,41 +32,41 @@ macro_rules! memory_contract {
             async fn insert_canonical_memory_row(&self, row: &MemoryRow) -> Result<()> {
                 self.insert_memory_record(row, "").await
             }
-            async fn forget_substrate_record(&self, record_id: &str) -> Result<Option<bool>> {
+            async fn forget_substrate_record(&self, _record_id: &str) -> Result<Option<bool>> {
                 Ok(None)
             }
             async fn trace_substrate_recall(
                 &self,
-                record_id: &str,
-                session: Option<&str>,
-                query: &str,
-                rank: usize,
+                _record_id: &str,
+                _session: Option<&str>,
+                _query: &str,
+                _rank: usize,
             ) -> Result<bool> {
                 Ok(false)
             }
             async fn replace_working_context_record(
                 &self,
-                thread_id: &str,
-                request: &crate::memory_substrate::RememberRequest,
+                _thread_id: &str,
+                _request: &crate::memory_substrate::RememberRequest,
             ) -> Result<String> {
                 Err(PhoenixError::Unavailable(
                     "this memory repository does not provide the canonical working-memory writer".into(),
                 ))
             }
             async fn recall_substrate_records(
-                &self, query: &crate::memory_substrate::RecallQuery,
+                &self, _query: &crate::memory_substrate::RecallQuery,
             ) -> Result<Option<Vec<crate::memory_substrate::RecallHit>>> {
                 Ok(None)
             }
             async fn get_substrate_record(
-                &self, record_id: &str,
+                &self, _record_id: &str,
             ) -> Result<Option<crate::memory_substrate::MemoryRecord>> { Ok(None) }
             async fn list_substrate_records(
-                &self, workspace: Option<&str>, state: Option<&str>, limit: usize,
+                &self, _workspace: Option<&str>, _state: Option<&str>, _limit: usize,
             ) -> Result<Option<Vec<crate::memory_substrate::MemoryRecord>>> { Ok(None) }
             fn has_native_memory_recall(&self) -> bool { false }
             async fn native_memory_recall(
-                &self, query: &str, scope: Option<&str>, embedding: Option<&[f32]>, candidate_limit: usize,
+                &self, _query: &str, _scope: Option<&str>, _embedding: Option<&[f32]>, _candidate_limit: usize,
             ) -> Result<Option<Vec<NativeMemoryHit>>> { Ok(None) }
             async fn cognitive_overview(&self, scope: &str) -> Result<Vec<(String, usize)>> {
                 Ok(vec![

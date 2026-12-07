@@ -1620,8 +1620,10 @@ pub fn create_request_with_options(
     let (wire_model_name, _) = extract_reasoning_effort(&model_config.model_name);
     create_request_for_model_with_options(
         model_config,
-        &wire_model_name,
-        &model_config.model_name,
+        ModelNames {
+            wire: &wire_model_name,
+            capability: &model_config.model_name,
+        },
         system,
         messages,
         tools,
@@ -1631,11 +1633,20 @@ pub fn create_request_with_options(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The wire name and the capability name for the model a request targets.
+///
+/// The wire name is what the provider receives in the payload; the capability
+/// name is what reasoning and catalog lookups resolve against. They differ when
+/// a model alias or a reasoning-effort suffix is involved.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelNames<'a> {
+    pub wire: &'a str,
+    pub capability: &'a str,
+}
+
 pub fn create_request_for_model_with_options(
     model_config: &ModelConfig,
-    wire_model_name: &str,
-    capability_model_name: &str,
+    model_names: ModelNames<'_>,
     system: &str,
     messages: &[Message],
     tools: &[Tool],
@@ -1643,6 +1654,10 @@ pub fn create_request_for_model_with_options(
     for_streaming: bool,
     format_options: OpenAiFormatOptions,
 ) -> anyhow::Result<Value, Error> {
+    let ModelNames {
+        wire: wire_model_name,
+        capability: capability_model_name,
+    } = model_names;
     let (model_name, legacy_reasoning_effort) = extract_reasoning_effort(capability_model_name);
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
     let supports_xai_effort = supports_xai_reasoning_effort(&model_name);

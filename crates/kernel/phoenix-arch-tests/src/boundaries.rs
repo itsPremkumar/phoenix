@@ -76,7 +76,7 @@ pub fn workspace_edges(
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Dependency {
-        Simple(#[allow(dead_code)] String),
+        Simple(String),
         Detailed {
             #[serde(default)]
             path: Option<String>,
@@ -90,7 +90,7 @@ pub fn workspace_edges(
     impl Dependency {
         fn package_name(&self) -> Option<String> {
             match self {
-                Dependency::Simple(_) => None,
+                Dependency::Simple(_version) => None,
                 Dependency::Detailed { package, .. } => package.clone(),
             }
         }
@@ -164,7 +164,7 @@ fn workspace_path_dependencies(
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum WorkspaceDependency {
-        Simple(#[allow(dead_code)] String),
+        Simple(String),
         Detailed {
             #[serde(default)]
             path: Option<String>,
@@ -182,7 +182,7 @@ fn workspace_path_dependencies(
     let mut names = BTreeMap::new();
     for (key, dependency) in &workspace.workspace.dependencies {
         let (is_path, package) = match dependency {
-            WorkspaceDependency::Simple(_) => (false, None),
+            WorkspaceDependency::Simple(_version) => (false, None),
             WorkspaceDependency::Detailed { path, package } => (path.is_some(), package.clone()),
         };
         if is_path {

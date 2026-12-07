@@ -101,7 +101,7 @@ pub fn parse_manifest(contents: &str, label: &str) -> Result<MemberManifest, Gat
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum RawDependency {
-        Simple(#[allow(dead_code)] String),
+        Simple(String),
         Detailed(DependencySpec),
     }
 
@@ -220,7 +220,7 @@ pub fn workspace_dependencies(
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum RawDependency {
-        Simple(#[allow(dead_code)] String),
+        Simple(String),
         Detailed {
             #[serde(default)]
             version: Option<String>,

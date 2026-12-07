@@ -963,12 +963,15 @@ where
 
     #[derive(Deserialize, Debug)]
     #[serde(tag = "type", rename_all = "snake_case")]
-    #[allow(clippy::enum_variant_names)]
     enum ContentBlockDelta {
-        TextDelta { text: String },
-        InputJsonDelta { partial_json: String },
-        ThinkingDelta { thinking: String },
-        SignatureDelta { signature: String },
+        #[serde(rename = "text_delta")]
+        Text { text: String },
+        #[serde(rename = "input_json_delta")]
+        InputJson { partial_json: String },
+        #[serde(rename = "thinking_delta")]
+        Thinking { thinking: String },
+        #[serde(rename = "signature_delta")]
+        Signature { signature: String },
     }
 
     struct ThinkingState {
@@ -1092,24 +1095,24 @@ where
                 EVENT_CONTENT_BLOCK_DELTA => {
                     if let Some(delta) = event.data.get("delta") {
                         match serde_json::from_value::<ContentBlockDelta>(delta.clone()) {
-                            Ok(ContentBlockDelta::TextDelta { text }) => {
+                            Ok(ContentBlockDelta::Text { text }) => {
                                 let mut message = Message::assistant().with_text(&text);
                                 message.id = message_id.clone();
                                 yield (Some(message), None);
                             }
-                            Ok(ContentBlockDelta::InputJsonDelta { partial_json }) => {
+                            Ok(ContentBlockDelta::InputJson { partial_json }) => {
                                 if let Some(call) = block_index(&event.data)
                                     .and_then(|index| accumulated_tool_calls.get_mut(&index))
                                 {
                                     call.arguments.push_str(&partial_json);
                                 }
                             }
-                            Ok(ContentBlockDelta::ThinkingDelta { thinking: t }) => {
+                            Ok(ContentBlockDelta::Thinking { thinking: t }) => {
                                 if let Some(ref mut state) = thinking {
                                     state.text.push_str(&t);
                                 }
                             }
-                            Ok(ContentBlockDelta::SignatureDelta { signature: s }) => {
+                            Ok(ContentBlockDelta::Signature { signature: s }) => {
                                 if let Some(ref mut state) = thinking {
                                     state.signature.push_str(&s);
                                 }

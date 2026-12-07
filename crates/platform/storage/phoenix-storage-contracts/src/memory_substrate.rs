@@ -895,18 +895,28 @@ fn trigger_when_value(json: Option<&serde_json::Value>) -> SurrealResult<Value> 
     Ok(value(json.clone()))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Classification fields that identify how a substrate record is indexed.
+struct RecordClass<'a> {
+    category: &'a str,
+    pillar: &'a str,
+    state: &'a str,
+    kind: &'a str,
+}
+
 fn record_body(
     record_id: &str,
     req: &RememberRequest,
-    category: &str,
-    pillar: &str,
-    state: &str,
-    kind: &str,
+    class: RecordClass<'_>,
     agent_id: Option<&str>,
     supersedes: Option<&str>,
     embedding: &[f32],
 ) -> SurrealResult<Object> {
+    let RecordClass {
+        category,
+        pillar,
+        state,
+        kind,
+    } = class;
     let timestamp = now();
     let memory_type = req
         .memory_type
@@ -1038,7 +1048,17 @@ async fn write_record(
     }
     let embedding_f64: Vec<f64> = embedding.iter().map(|item| f64::from(*item)).collect();
     let body = record_body(
-        &record_id, req, category, pillar, state, kind, agent_id, supersedes, &embedding,
+        &record_id,
+        req,
+        RecordClass {
+            category,
+            pillar,
+            state,
+            kind,
+        },
+        agent_id,
+        supersedes,
+        &embedding,
     )?;
     let embedder = crate::support::HashingEmbedding::default();
     substrate
@@ -1518,10 +1538,12 @@ impl MemorySubstrate {
                     let body = record_body(
                         &record_id,
                         &next,
-                        "context",
-                        &next.pillar,
-                        "active",
-                        default_memory_type("context"),
+                        RecordClass {
+                            category: "context",
+                            pillar: &next.pillar,
+                            state: "active",
+                            kind: default_memory_type("context"),
+                        },
                         None,
                         previous,
                         &embedding,
@@ -3407,10 +3429,12 @@ mod tests {
         let body = record_body(
             "memory:test",
             &req,
-            "knowledge",
-            "experiential",
-            "active",
-            "semantic",
+            RecordClass {
+                category: "knowledge",
+                pillar: "experiential",
+                state: "active",
+                kind: "semantic",
+            },
             None,
             None,
             &[],
@@ -3440,10 +3464,12 @@ mod tests {
         let body = record_body(
             "memory:test",
             &req,
-            "knowledge",
-            "experiential",
-            "active",
-            "semantic",
+            RecordClass {
+                category: "knowledge",
+                pillar: "experiential",
+                state: "active",
+                kind: "semantic",
+            },
             None,
             None,
             &[],

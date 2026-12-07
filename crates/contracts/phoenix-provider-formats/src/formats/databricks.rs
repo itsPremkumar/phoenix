@@ -360,7 +360,6 @@ pub fn format_tools(tools: &[Tool], _model_name: &str) -> anyhow::Result<Vec<Val
     Ok(result)
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let original = &response["choices"][0]["message"];
     let mut content = Vec::new();
@@ -490,7 +489,6 @@ fn is_claude_model(model_name: &str) -> bool {
     model_name.contains("claude")
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn create_request(
     model_config: &ModelConfig,
     system: &str,
