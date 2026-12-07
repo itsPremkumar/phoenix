@@ -396,8 +396,6 @@ impl ProcessHandle {
 
 struct Session {
     id: u32,
-    #[allow(dead_code)]
-    command: String,
     tty: bool,
     state: Arc<SessionState>,
     process: ProcessHandle,
@@ -406,11 +404,6 @@ struct Session {
 
 impl Session {
     async fn spawn(id: u32, request: SpawnRequest) -> Result<Self, ExecError> {
-        let command = if request.args.is_empty() {
-            request.program.clone()
-        } else {
-            format!("{} {}", request.program, request.args.join(" "))
-        };
         let (state, epoch) = SessionState::new(if request.tty { 1 } else { 2 });
         let process = if request.tty {
             spawn_pty(&request, Arc::clone(&state))?
@@ -419,7 +412,6 @@ impl Session {
         };
         Ok(Self {
             id,
-            command,
             tty: request.tty,
             state,
             process,

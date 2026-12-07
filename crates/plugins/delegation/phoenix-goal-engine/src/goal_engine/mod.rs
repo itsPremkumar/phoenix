@@ -106,7 +106,6 @@ pub struct GoalEngine {
 }
 
 impl GoalEngine {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(params: GoalEngineParams) -> Self {
         let GoalEngineParams {
             config,
