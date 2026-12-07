@@ -2,7 +2,8 @@
 
 Status: in progress · Owner: engineering · Updated continuously as lanes report.
 
-Updated 2026-12-07: 37 landings recorded, 8 open ladder items.
+Updated 2026-12-07: 37 landings recorded, 8 open ladder items; strictness
+scoreboard refreshed (unsafe 100 from 137, allow/expect 1,117 from 1,177).
 
 ## Scope
 Every UI surface and data path: views that fail to render, details missing from the
@@ -96,6 +97,40 @@ the matrix section above.
   metadata for `openrouter/nvidia/nemotron-3.5-lightning:free`, record the
   operator confirmation in model config (or enable strict mode), and prove a
   tool-call round-trip.
+
+## Strictness scoreboard (2026-12-07)
+Source: [unsafe-boundary register](audits/unsafe-boundary-register.md) (`7a0b0dd7`)
+and the strictness commits since the last tracker refresh: ratchet slices 15-16
+(`65459ab3`, `924ecc1c`), Clippy-verified `phoenix-provider-contracts`
+(`3883a300`), unsafe elimination groups B/C/A (`8b66deef`, `6d720394`,
+`5c874ba5`), then the register itself.
+
+| Metric | Baseline | Current | Evidence |
+|---|---:|---:|---|
+| `unsafe` sites | 137 | **100** | Register recount: 122 - 22 eliminated = 100 sites in 11 crates |
+| `allow`/`expect` attributes | 1,177 | **1,117** | Register count; 11 more are `cfg_attr`-wrapped and not counted (1,128 with them) |
+| `#![forbid(unsafe_code)]` roots | not recorded | **157 in 155 crates** | Register section 6 |
+| Clippy-verified crates | - | **phoenix-provider-contracts** | `cargo clippy -D warnings` green at `3883a300` |
+
+End state: the 155 forbid crates contain no `unsafe` in their own source;
+`phoenix-tools` and the vendored `swiftide-core`/`swiftide-indexing` are also at
+zero without a forbid root. The remaining 100 sites are all class A OS/vendor
+boundaries in 11 FFI-exception crates that cannot reach zero without deleting
+the functionality they exist for: `phoenix-outbound-proxy` (37),
+`phoenix-agent-types-platform` (27), `phoenix-sandbox` (9),
+`phoenix-computer` (8), `phoenix-security` (6), `phoenix-unified-exec` (4),
+`phoenix-vitals` (3), `phoenix-agent-types` (2), `phoenix-supervisor` (2),
+`phoenix-tui-palette` (1), `phoenix-superagent` (1). Upstream gaps: no safe API
+for CFNetwork/WinHTTP proxy discovery, termios/signal/sysctl/Win32
+process-console calls, Win32 security tokens and DACLs, GDI capture and
+synthetic input, `prctl`/`ptrace`/`setrlimit`, Win32 process image paths, job
+objects/POSIX process-group signalling, glibc allocator tuning, process
+signalling or `poll`. Per-crate justification and the dependency-level unsafe
+that remains regardless are in the register.
+
+Scheduler state: a **15-min no-bypass loop** keeps checking that no new
+suppression or bypass lands, and an **hourly cargo gate** runs the strict Cargo
+gates once an hour.
 
 ## Known environment causes (not product bugs)
 - Host memory pressure (~248 MB free of 5.9 GB) during long Rust builds slows or fails
