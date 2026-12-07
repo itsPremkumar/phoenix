@@ -14,6 +14,15 @@ use crate::cli::{
     MemoryScopeArgs, MemorySubcommand, MemorySummarizeArgs, SurrealMemorySubcommand,
 };
 
+/// The embedder the direct SurrealDB recall path uses.
+///
+/// It goes through the same typed-config selection as the server and
+/// repository memory paths, so a configured embedding provider is honoured
+/// instead of being silently replaced by the hashing embedder.
+fn recall_embedder(config: &Config) -> std::sync::Arc<dyn phoenix_memory::Embedder> {
+    phoenix_memory::embedder_for(config)
+}
+
 async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Result<()> {
     use phoenix_storage_surrealdb::{
         RecallQuery, SurrealConfig, SurrealEngine, SurrealMemoryStore,
@@ -90,7 +99,7 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
                 scope,
                 limit,
             } => {
-                let vector = phoenix_memory::HashingEmbedder::default().embed_sync(&query);
+                let vector = recall_embedder(config).embed(&query).await?;
                 let result = memory
                     .recall(&RecallQuery::hybrid(
                         &query,
@@ -560,6 +569,39 @@ mod tests {
             .service::<phoenix_memory::ConsensusService>("phoenix.memory.consensus")
             .is_ok());
         host.shutdown().await.unwrap();
+    }
+
+    fn config_with_embedding_provider() -> Config {
+        let mut config = Config::default();
+        config.memory.embedding_provider = Some("local-ollama".into());
+        config.memory.embedding_model = Some("nomic-embed-text".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "local-ollama".into(),
+            kind: phoenix_core::ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434".into(),
+            ..phoenix_config::ProviderConfig::default()
+        });
+        config
+    }
+
+    #[test]
+    fn surreal_recall_uses_the_configured_embedding_provider() {
+        let embedder = recall_embedder(&config_with_embedding_provider());
+        assert_eq!(embedder.model_name(), "nomic-embed-text");
+        assert!(
+            !embedder.is_local_computation(),
+            "a configured provider must not be replaced by the local hashing embedder"
+        );
+    }
+
+    #[test]
+    fn surreal_recall_without_a_provider_uses_the_hashing_embedder() {
+        let embedder = recall_embedder(&Config::default());
+        assert_eq!(
+            embedder.model_name(),
+            phoenix_memory::HashingEmbedder::default().model_name()
+        );
+        assert!(embedder.is_local_computation());
     }
 }
 
