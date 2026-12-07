@@ -35,7 +35,7 @@ phoenix-browser.workspace = true
 phoenix-graph-engine.workspace = true
 
 phoenix-decisions.workspace = true
-phoenix-documents = { workspace = true, optional = true, default-features = false }
+phoenix-documents = { workspace = true, optional = true }
 # Code Mode (Boa) is feature-gated and off by default (PA-10); enable it
 # explicitly with `--features code-mode`.
 phoenix-code-mode = { workspace = true, optional = true }

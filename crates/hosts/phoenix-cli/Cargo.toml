@@ -47,7 +47,7 @@ tree-sitter = ["phoenix-host-composition/tree-sitter", "phoenix-tools/tree-sitte
 [dependencies]
 # The composition's own defaults are the desktop set; the CLI feature flags
 # below enable them explicitly so --no-default-features really drops them.
-phoenix-host-composition = { workspace = true, default-features = false }
+phoenix-host-composition.workspace = true
 console-subscriber = { workspace = true, optional = true }
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
