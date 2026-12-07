@@ -1584,6 +1584,7 @@ impl ToolRegistry {
         // The code_mode config is needed both while filtering specs above and
         // as a field of the registry; bind it at function scope so the struct
         // literal below can use it regardless of the feature-gated block.
+        #[cfg(feature = "code-mode")]
         let code_mode = clamped_code_mode(config);
         Ok(Self {
             jail,
@@ -1653,6 +1654,7 @@ impl ToolRegistry {
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
+            #[cfg(feature = "code-mode")]
             code_mode,
             specs,
             plugins: std::collections::HashMap::new(),
@@ -2258,6 +2260,7 @@ impl ToolRegistry {
                 == Some(code_mode::OPERATION_EXECUTE);
         #[cfg(not(feature = "code-mode"))]
         let is_code_mode_execute = false;
+        #[cfg(feature = "code-mode")]
         if is_code_mode_execute {
             return strictest_decision(self.code_mode_decision(arguments), base);
         }
