@@ -1,6 +1,6 @@
 use crate::session_snapshot::{
     snapshot_checksum, validate_snapshot_state, ImportRecord, SessionSnapshot,
-    SessionSnapshotRepository, SNAPSHOT_FORMAT_VERSION,
+    SessionSnapshotRepository,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -233,9 +233,4 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
             .map(Self::import_row)
             .ok_or_else(|| PhoenixError::Storage("resolve_import returned no record".into()))
     }
-}
-
-#[allow(dead_code)]
-fn _default_version() -> i64 {
-    SNAPSHOT_FORMAT_VERSION
 }

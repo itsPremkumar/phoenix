@@ -7,7 +7,6 @@ use serde_json::json;
 
 #[derive(Debug, Deserialize)]
 pub struct NavigateRequest {
-    #[allow(dead_code)]
     pub url: String,
 }
 

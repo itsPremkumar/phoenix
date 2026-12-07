@@ -1,5 +1,3 @@
-#![allow(unused_imports, dead_code)]
-
 pub mod ast_grep;
 pub mod code_exec;
 #[cfg(feature = "tree-sitter")]

@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 //! Miscellaneous repositories moved from phoenix-storage-surrealdb.
 
-#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
-
 pub use phoenix_storage_contracts::*;
 pub use phoenix_storage_core_repos::*;
 

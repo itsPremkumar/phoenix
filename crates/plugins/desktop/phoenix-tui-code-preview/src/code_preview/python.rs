@@ -445,7 +445,6 @@ pub fn preview_python_code(code: &str) -> CodePreview {
     CodePreview::python(String::new())
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[must_use]
 pub fn preview_ipython_code(code: &str) -> CodePreview {
     let trimmed = js_trim_end(code);
