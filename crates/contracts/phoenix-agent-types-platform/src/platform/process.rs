@@ -150,14 +150,31 @@ pub fn process_executable_path(_pid: u32) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(unix)]
+fn send_signal(pid: libc::pid_t, signal: libc::c_int) -> std::io::Result<()> {
+    // SAFETY: `kill` has no memory-safety preconditions; `pid` is a `pid_t` and `signal`
+    // is a plain signal number, and the result is checked here.
+    if unsafe { libc::kill(pid, signal) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(unix)]
+fn set_sigint_disposition(handler: libc::sighandler_t) -> std::io::Result<()> {
+    // SAFETY: `handler` is `SIG_DFL`, `SIG_IGN`, or a valid `extern "C"` function pointer
+    // with the signal-handler ABI, and `signal` only changes this process's SIGINT
+    // disposition.
+    if unsafe { libc::signal(libc::SIGINT, handler) } == libc::SIG_ERR {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub fn stop_own_process_group() -> anyhow::Result<()> {
-    // SAFETY: `kill(0, SIGTSTP)` targets this process group; signal numbers are plain
-    // integers and the call has no memory-safety preconditions.
-    if unsafe { libc::kill(0, libc::SIGTSTP) } != 0 {
-        anyhow::bail!(
-            "stopping the process group failed: {}",
-            std::io::Error::last_os_error()
-        );
+    if let Err(error) = send_signal(0, libc::SIGTSTP) {
+        anyhow::bail!("stopping the process group failed: {error}");
     }
     Ok(())
 }
@@ -168,28 +185,15 @@ extern "C" fn swallow_sigint(_signal: libc::c_int) {}
 #[cfg(unix)]
 pub fn ignore_sigint_for_suspend() -> anyhow::Result<()> {
     let handler: extern "C" fn(libc::c_int) = swallow_sigint;
-    // SAFETY: `handler` is a valid `extern "C"` function pointer with the signal-handler
-    // ABI and `signal` only installs it for the current process.
-    if unsafe { libc::signal(libc::SIGINT, handler as libc::sighandler_t) } == libc::SIG_ERR {
-        anyhow::bail!(
-            "ignoring SIGINT for suspend failed: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    Ok(())
+    set_sigint_disposition(handler as libc::sighandler_t)
+        .map_err(|error| anyhow::anyhow!("ignoring SIGINT for suspend failed: {error}"))
 }
 
 #[cfg(unix)]
 pub fn restore_default_sigint() -> anyhow::Result<()> {
-    // SAFETY: `SIG_DFL` is the documented default-disposition constant and `signal`
-    // only changes this process's SIGINT handler.
-    if unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) } == libc::SIG_ERR {
-        anyhow::bail!(
-            "restoring the default SIGINT after suspend failed: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    Ok(())
+    set_sigint_disposition(libc::SIG_DFL).map_err(|error| {
+        anyhow::anyhow!("restoring the default SIGINT after suspend failed: {error}")
+    })
 }
 
 #[cfg(not(unix))]
@@ -212,16 +216,13 @@ fn pid_exists(pid: u32) -> std::io::Result<bool> {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return Ok(false);
     };
-    // SAFETY: `kill(pid, 0)` only probes existence; `pid` is a converted `pid_t` and the
-    // call has no memory-safety preconditions.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return Ok(true);
-    }
-    let error = std::io::Error::last_os_error();
-    match error.raw_os_error() {
-        Some(libc::ESRCH) => Ok(false),
-        Some(libc::EPERM) => Ok(true),
-        _ => Err(error),
+    match send_signal(pid, 0) {
+        Ok(()) => Ok(true),
+        Err(error) => match error.raw_os_error() {
+            Some(libc::ESRCH) => Ok(false),
+            Some(libc::EPERM) => Ok(true),
+            _ => Err(error),
+        },
     }
 }
 
@@ -286,14 +287,28 @@ mod darwin {
         std::mem::size_of::<KinfoProc>() == 648 && std::mem::offset_of!(KinfoProc, p_stat) == 36
     );
 
+    impl KinfoProc {
+        fn zeroed_layout() -> Self {
+            Self {
+                p_starttime: libc::timeval {
+                    tv_sec: 0,
+                    tv_usec: 0,
+                },
+                _p_vmspace: std::ptr::null_mut(),
+                _p_sigacts: std::ptr::null_mut(),
+                _p_flag: 0,
+                p_stat: 0,
+                _rest: [0; 611],
+            }
+        }
+    }
+
     pub(super) fn kinfo_proc(pid: u32) -> std::io::Result<Option<KinfoProc>> {
         let Ok(pid) = libc::pid_t::try_from(pid) else {
             return Ok(None);
         };
         let mut name = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
-        // SAFETY: `KinfoProc` is a C-layout struct of integers, pointers and a byte
-        // array; all-zero is a valid bit pattern and `sysctl` fills it below.
-        let mut info: KinfoProc = unsafe { std::mem::zeroed() };
+        let mut info = KinfoProc::zeroed_layout();
         let mut length = std::mem::size_of::<KinfoProc>();
         // SAFETY: `name` is a live 4-element MIB array, `info`/`length` are valid
         // out-parameters sized to `KinfoProc`, and the old-value pointers are null.
@@ -471,6 +486,16 @@ mod liveness_tests {
     }
 
     #[test]
+    fn the_signal_wrapper_reports_a_missing_process() {
+        assert_eq!(
+            send_signal(libc::pid_t::MAX, 0)
+                .expect_err("no process can own the maximum pid")
+                .raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+
+    #[test]
     fn a_nonexistent_pid_reads_dead_through_the_fallback() {
         assert!(!is_process_alive(100_000_000).expect("liveness probe"));
     }
@@ -563,17 +588,16 @@ mod darwin_process_record_tests {
         assert_eq!(live.map(process_start_id), live.map(ps_lstart_identity));
         assert!(is_process_alive(pid).unwrap());
         child.kill().unwrap();
-        // SAFETY: `libc::siginfo_t` is a C-layout struct with a valid all-zero bit
-        // pattern; `waitid` initializes it below.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
         assert_eq!(
-            // SAFETY: `info` is a live out-parameter and `pid` is the child just killed;
-            // `waitid` with WNOWAIT only observes that child's state.
+            // SAFETY: `info.as_mut_ptr()` is a valid out-parameter for one `siginfo_t` and
+            // `pid` is the child just killed; `waitid` with WNOWAIT only observes that
+            // child's state, and the initialized result is never read.
             unsafe {
                 libc::waitid(
                     libc::P_PID,
                     pid,
-                    &raw mut info,
+                    info.as_mut_ptr(),
                     libc::WEXITED | libc::WNOWAIT,
                 )
             },
@@ -625,18 +649,12 @@ mod suspend_shield_tests {
             "default",
             "the resume restored the default disposition"
         );
-        // SAFETY: Restores the disposition observed at the start of the test using the
-        // documented SIG_IGN/SIG_DFL constants; no memory is involved.
-        unsafe {
-            libc::signal(
-                libc::SIGINT,
-                if before == "ignored" {
-                    libc::SIG_IGN
-                } else {
-                    libc::SIG_DFL
-                },
-            );
-        }
+        set_sigint_disposition(if before == "ignored" {
+            libc::SIG_IGN
+        } else {
+            libc::SIG_DFL
+        })
+        .expect("restore the disposition observed at the start of the test");
     }
 }
 

@@ -49,8 +49,10 @@ fn terminal_reply_reader_leaves_one_burst_typed_suffix_on_the_descriptor() {
             burst.len()
         );
 
+        let in_fd = reader.as_raw_fd();
         let (answered, reply, carried) = read_terminal_reply(
-            reader.as_raw_fd(),
+            &mut reader,
+            in_fd,
             case.query,
             Duration::from_secs(1),
             case.csi,
@@ -80,7 +82,7 @@ fn terminal_reply_reader_leaves_one_burst_typed_suffix_on_the_descriptor() {
 
 #[test]
 fn terminal_reply_reader_retains_incomplete_control_reply_separately_from_typeahead() {
-    let (reader, mut writer) = std::io::pipe().expect("create isolated input pipe");
+    let (mut reader, mut writer) = std::io::pipe().expect("create isolated input pipe");
     let prefix = b"/plu";
     let incomplete = b"\x1b]11;rgb:1e/1e\r\r";
     let burst = [prefix.as_slice(), incomplete.as_slice()].concat();
@@ -90,8 +92,10 @@ fn terminal_reply_reader_retains_incomplete_control_reply_separately_from_typeah
     );
     drop(writer);
 
+    let in_fd = reader.as_raw_fd();
     let (answered, reply, carried) = read_terminal_reply(
-        reader.as_raw_fd(),
+        &mut reader,
+        in_fd,
         b"\x1b]11;?\x07",
         Duration::from_secs(1),
         false,

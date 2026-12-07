@@ -141,6 +141,18 @@ mod tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    fn set_env(name: &str, value: Option<&std::ffi::OsStr>) {
+        // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
+        // tests; `name`/`value` are plain borrowed data and no other thread in this test
+        // binary reads or writes the same variables concurrently.
+        unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+
     fn with_env(names: &[(&str, Option<&str>)], body: impl FnOnce()) {
         let _guard = ENV_LOCK
             .lock()
@@ -150,26 +162,11 @@ mod tests {
             .map(|(name, _)| (*name, std::env::var_os(name)))
             .collect();
         for (name, value) in names {
-            // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
-            // tests; `name`/`value` are plain borrowed data and no other thread in this
-            // test binary reads or writes the same variables concurrently.
-            unsafe {
-                match value {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
-                }
-            }
+            set_env(name, (*value).map(std::ffi::OsStr::new));
         }
         body();
         for (name, value) in previous {
-            // SAFETY: Same invariant as above: the lock is held until this restore
-            // completes and the previous values are owned `OsString`s.
-            unsafe {
-                match value {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
-                }
-            }
+            set_env(name, value.as_deref());
         }
     }
 

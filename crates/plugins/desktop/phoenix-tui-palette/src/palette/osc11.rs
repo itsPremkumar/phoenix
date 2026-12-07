@@ -230,11 +230,10 @@ fn query_terminal_inner(
 ) -> Option<Vec<u8>> {
     use std::io::IsTerminal;
     use std::io::Write;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsFd, AsRawFd};
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let in_fd = stdin.as_raw_fd();
 
     let both_tty = stdin.is_terminal() && stdout.is_terminal();
     if !both_tty {
@@ -247,7 +246,11 @@ fn query_terminal_inner(
         out.flush().ok()?;
     }
 
-    let (answered, reply, carried) = read_terminal_reply(in_fd, query, timeout, stop_at_csi_final);
+    // A duplicated descriptor reads the terminal without consuming stdin's buffer.
+    let mut reader = std::fs::File::from(stdin.as_fd().try_clone_to_owned().ok()?);
+    let in_fd = reader.as_raw_fd();
+    let (answered, reply, carried) =
+        read_terminal_reply(&mut reader, in_fd, query, timeout, stop_at_csi_final);
     carry_typed_ahead(&carried);
     if !answered {
         note_consumed_unreplayable(&reply);
@@ -257,7 +260,8 @@ fn query_terminal_inner(
 }
 
 #[cfg(unix)]
-fn read_terminal_reply(
+fn read_terminal_reply<R: std::io::Read>(
+    reader: &mut R,
     in_fd: std::os::fd::RawFd,
     query: &[u8],
     timeout: std::time::Duration,
@@ -268,7 +272,7 @@ fn read_terminal_reply(
     let deadline = Instant::now() + timeout;
     let mut split = ProbeSplit::for_query(query, stop_at_csi_final);
     let answered = loop {
-        let Some(byte) = read_terminal_byte(in_fd, deadline) else {
+        let Some(byte) = read_terminal_byte(reader, in_fd, deadline) else {
             break false;
         };
         match split.feed(byte) {
@@ -277,7 +281,7 @@ fn read_terminal_reply(
             ProbeStep::Overflow => break false,
             ProbeStep::AwaitStringTerminator => {
                 let terminator_deadline = Instant::now() + std::time::Duration::from_millis(5);
-                if let Some(byte) = read_terminal_byte(in_fd, terminator_deadline) {
+                if let Some(byte) = read_terminal_byte(reader, in_fd, terminator_deadline) {
                     split.finish_string_terminator(byte);
                 }
                 break true;
@@ -290,22 +294,22 @@ fn read_terminal_reply(
 }
 
 #[cfg(unix)]
-fn read_terminal_byte(fd: std::os::fd::RawFd, deadline: std::time::Instant) -> Option<u8> {
+fn read_terminal_byte<R: std::io::Read>(
+    reader: &mut R,
+    fd: std::os::fd::RawFd,
+    deadline: std::time::Instant,
+) -> Option<u8> {
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() || !wait_readable(fd, remaining) {
             return None;
         }
-        let mut byte = 0u8;
-        // SAFETY: `byte` is a live one-byte buffer and `fd` is a valid stdin descriptor
-        // borrowed for this call; `read` writes at most one byte into it.
-        let count = unsafe { libc::read(fd, std::ptr::addr_of_mut!(byte).cast(), 1) };
-        if count == 1 {
-            return Some(byte);
-        }
-        if count != -1 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-        {
-            return None;
+        let mut byte = [0u8; 1];
+        match reader.read(&mut byte) {
+            Ok(1) => return Some(byte[0]),
+            Ok(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
         }
     }
 }

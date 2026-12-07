@@ -42,12 +42,9 @@ impl TransportListener for tokio::net::UnixListener {
 }
 
 #[cfg(unix)]
-const MAX_SUN_PATH: usize = {
-    // SAFETY: `libc::sockaddr_un` is a plain C struct (a family integer plus a byte
-    // array) for which the all-zero bit pattern is valid; only `sun_path.len()` is read.
-    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    address.sun_path.len() - 1
-};
+const MAX_SUN_PATH: usize = std::mem::size_of::<libc::sockaddr_un>()
+    - std::mem::offset_of!(libc::sockaddr_un, sun_path)
+    - 1;
 
 #[cfg(unix)]
 pub struct UnixSocketAddress {

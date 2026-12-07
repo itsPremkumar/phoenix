@@ -3,7 +3,7 @@ use std::fs::File;
 #[cfg(unix)]
 use std::io;
 #[cfg(unix)]
-use std::os::unix::io::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 
 #[cfg(unix)]
 const SANE_CONTROL_CHARS: [(usize, u8); 12] = [
@@ -67,27 +67,37 @@ fn tty() -> Option<File> {
 }
 
 #[cfg(unix)]
+fn read_attrs(fd: RawFd) -> Option<libc::termios> {
+    // SAFETY: `libc::termios` is a plain C struct of integers and a byte array for which
+    // the all-zero bit pattern is a valid value; `tcgetattr` initializes it on success.
+    let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is a live descriptor borrowed by the caller and `attrs` is a valid,
+    // writable `termios` for the duration of the call.
+    if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
+        return None;
+    }
+    Some(attrs)
+}
+
+#[cfg(unix)]
+fn write_attrs(fd: RawFd, attrs: &libc::termios) -> bool {
+    // SAFETY: `fd` is live and `attrs` is an initialized `termios` that outlives the call.
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, std::ptr::from_ref(attrs)) == 0 }
+}
+
+#[cfg(unix)]
 pub fn restart_output() {
     let Some(tty) = tty() else {
         return;
     };
     let fd = tty.as_raw_fd();
-    // SAFETY: `libc::termios` is a plain C struct of integers and a byte array for which
-    // the all-zero bit pattern is a valid value; `tcgetattr` initializes it below.
-    let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: `fd` is the live descriptor owned by `tty` and `attrs` is a valid,
-    // writable `termios` for the duration of the call.
-    if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
+    let Some(mut attrs) = read_attrs(fd) else {
         return;
-    }
+    };
     let restored = attrs;
     attrs.c_iflag &= !libc::IXON;
-    // SAFETY: `fd` is live and both `attrs` and `restored` are initialized `termios`
-    // values that outlive each `tcsetattr` call.
-    unsafe {
-        if libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) == 0 {
-            let _ = libc::tcsetattr(fd, libc::TCSANOW, &raw const restored);
-        }
+    if write_attrs(fd, &attrs) {
+        let _ = write_attrs(fd, &restored);
     }
 }
 
@@ -101,20 +111,14 @@ pub fn ensure_cooked_tty() -> TtyCooked {
         return TtyCooked::Unavailable;
     };
     let fd = tty.as_raw_fd();
-    // SAFETY: `libc::termios` is a plain C struct whose all-zero bit pattern is valid;
-    // `tcgetattr` initializes it below.
-    let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: `fd` is the live descriptor owned by `tty` and `attrs` is a valid,
-    // writable `termios` for the duration of the call.
-    if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
+    let Some(mut attrs) = read_attrs(fd) else {
         return TtyCooked::Unavailable;
-    }
+    };
     if cooked(&attrs) {
         return TtyCooked::AlreadyCooked;
     }
     make_sane(&mut attrs);
-    // SAFETY: `fd` is live and `attrs` is an initialized `termios` that outlives the call.
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) } != 0 {
+    if !write_attrs(fd, &attrs) {
         let _ = io::Write::write_all(
             &mut io::stderr(),
             b"Phoenix: a raw terminal could not be repaired.\n",
@@ -185,6 +189,14 @@ mod tests {
         assert_eq!(attrs.c_cc[libc::VEOF], 4);
         assert_eq!(attrs.c_cc[libc::VMIN], 1);
         assert_eq!(attrs.c_lflag & libc::ECHOCTL, 0);
+    }
+
+    #[test]
+    fn a_non_tty_descriptor_reports_no_termios_instead_of_failing_unsafely() {
+        let (reader, _writer) = std::io::pipe().expect("create an isolated pipe");
+        let fd = reader.as_raw_fd();
+        assert!(read_attrs(fd).is_none());
+        assert!(!write_attrs(fd, &attrs_with(0)));
     }
 }
 
