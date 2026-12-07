@@ -2,7 +2,7 @@
 
 Status: in progress · Owner: engineering · Updated continuously as lanes report.
 
-Updated 2026-12-07: 16 landings recorded, 8 open ladder items.
+Updated 2026-12-07: 26 landings recorded, 8 open ladder items.
 
 ## Scope
 Every UI surface and data path: views that fail to render, details missing from the
@@ -44,8 +44,10 @@ the matrix section above.
 
 - **BUG-02 (S2) provider transport** - Open. The default OpenRouter chat call
   fails with `error sending request for url`; a 401/403 would return an HTTP
-  response, so this is DNS/TLS/proxy/egress, not auth. Nothing recorded here
-  touched the provider transport (the pricing cache `c3f319b1` is adjacent only).
+  response, so this is DNS/TLS/proxy/egress, not auth. 2026-12-07 verdict:
+  environment/transient network failure or BUG-04 starvation, not auth; the
+  verdict produced no code fix. Transport cause chains and a bounded connect
+  timeout landed at the adapter boundary (`a9bb4f71`, tests queued).
   Next: from the service account run `curl.exe -s -i --max-time 8
   https://openrouter.ai/api/v1/chat/completions` plus one live stream probe with
   a benign prompt; capture `server.log` and the run record error, and
@@ -54,8 +56,12 @@ the matrix section above.
 - **BUG-04 (S1) unresponsive under load** - Mitigation in source, deploy
   pending: watcher/stream termination fixes, bounded health-signal status,
   collaboration termination watchdog, supervisor probe-timeout margin and
-  failure-window streak decay. The API still went unresponsive during the
-  matrix probe. Next: deploy the current source, then run a load probe
+  failure-window streak decay. Bounded serve fixes (`8dd5b9ac`, tests queued)
+  bound the health body, admitted mention replies and shutdown deadlines; the
+  2026-12-07 audit confirms `9201fd66`, `c689e3c2`, `c4429abf`, `24ecfdd7` and
+  `f647cf91` in HEAD and names per-query timeout, AF-03, the skills walk and
+  stalled supervised awaits as residual classes. The API still went unresponsive
+  during the matrix probe. Next: deploy the current source, then run a load probe
   (concurrent chat streams + slow API reads) and sample tokio-console/task dump
   during the stall; discriminate a blocking stream path from event-loop
   starvation, and verify the collab watcher restarts instead of parking.
@@ -65,12 +71,10 @@ the matrix section above.
   queued). Next: re-probe the route after deploying it; if still empty, trace
   provider-registry population in the model catalog plugin and pin a test that
   a configured openrouter provider appears in the list.
-- **BUG-06 (S3) autopilot 503 when disabled** - Open: autonomy is off in the
-  operator config and the status route answers 503 instead of a disabled
-  payload. Next: settle the contract (expected 200 with an `enabled:false`
-  payload), change the handler at
-  `phoenix-api-cognitive/src/cognitive/autopilot.rs:50-59`, add a
-  disabled-state test, and keep 503 only for a real failure.
+- **BUG-06 (S3) autopilot 503 when disabled** - Fix in source, deploy pending:
+  autonomy is off in the operator config and the status route now answers a 200
+  degraded payload instead of 503 (`40e15ce9`, test queued). Next: verify the
+  disabled-state test and deploy; keep 503 only for a real failure.
 - **BUG-07 (S3) memory-budget/embedder degradation** - Open: memory retrieval
   exceeds the 1500 ms turn budget and HashingEmbedder is used because no
   embedding model is configured. Honest warning + null embedder on disabled
@@ -154,4 +158,37 @@ progress ledger and is not upgraded here.
   comparison, full-project optimization plan, production readiness program,
   runtime configuration master execution plan.
   `f57aaa9e`, `81859d41`, `c121512a`, `ebe75970`
+- 2026-12-07 Strict ratchet slices 8-10 - Allows removed in goal-engine,
+  unified-exec, filesystem and memory-types (slice 8) and in codegraph,
+  computer, documents and kanban plus CardDraft/CardScope arg structs (slice
+  10); slice 9 was a no-op. Tests queued. `88bc6bac`, `1a7771dc`
+- 2026-12-07 Unsafe triage group 2 + CLI forbid - IsTerminal rewrite,
+  signal-helper hardening and a duplicate kill removed; `phoenix-cli` gains
+  `forbid(unsafe_code)` with an audited process-group wrapper. Tests queued.
+  `abf3a30b`, `b7a717a0`
+- 2026-12-07 Deduplication clusters - Exact duplicate UI helpers consolidated
+  onto shared primitives (`6ceeed56`); overlapping vitals and company-directory
+  reads shared (`98d01349`); drifted project/war-room mirror types reconciled
+  (`a1bbf148`); terminal-ui daemon client and direct transport re-exported from
+  their owner, 1,317 lines removed (`406977d9`). Test status is quoted from the
+  commits and not upgraded here.
+- 2026-12-07 BUG-06 autopilot status - A disabled autopilot answers a 200
+  degraded payload instead of 503 (test queued). `40e15ce9`
+- 2026-12-07 BUG-02 verdict + transport diagnostics - Verdict:
+  environment/transient network failure or BUG-04 starvation, not auth; no fix
+  commit came from the verdict. Transport cause chains and a bounded connect
+  timeout landed at the adapter boundary (tests queued). `a9bb4f71`
+- 2026-12-07 BUG-04 bounded serve fixes - Health body, admitted mention replies
+  and shutdown deadlines are bounded (tests queued); the audit confirms
+  `9201fd66`, `c689e3c2`, `c4429abf`, `24ecfdd7` and `f647cf91` in HEAD and
+  names per-query timeout, AF-03, the skills walk and stalled supervised awaits
+  as residual classes. `8dd5b9ac`
+- 2026-12-07 Runtime config AppState adapter - `RuntimeConfigState` moved to the
+  API kernel with the boot adapter on `AppState` (tests queued). `eaa91693`
+- 2026-12-07 Packaging gate artifact refresh - Script gates verified and the
+  generated model rules and endpoint manifest refreshed. `4ce402b4`
+- 2026-12-07 Duplication register - Status refreshed from the latest measured
+  state. `282dd9e9`
+- 2026-12-07 Master execution plan - Statuses refreshed from verified landings
+  (9 landed / 30 gated per the ledger). `72667950`
 
