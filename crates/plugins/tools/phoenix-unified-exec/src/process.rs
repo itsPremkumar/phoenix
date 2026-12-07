@@ -29,11 +29,13 @@ impl ProcessTree {
     pub fn terminate(&self) {
         #[cfg(windows)]
         if let Some(job) = &self.job {
+            use std::os::windows::io::AsRawHandle;
+
             // SAFETY: `job` owns a live job-object handle created by
             // `CreateJobObjectW`; `TerminateJobObject` only uses that handle.
             unsafe {
                 windows_sys::Win32::System::JobObjects::TerminateJobObject(
-                    job.0 as windows_sys::Win32::Foundation::HANDLE,
+                    job.0.as_raw_handle(),
                     1,
                 );
             }
@@ -56,12 +58,13 @@ impl ProcessTree {
 }
 
 #[cfg(windows)]
-struct JobHandle(isize);
+struct JobHandle(std::os::windows::io::OwnedHandle);
 
 #[cfg(windows)]
 impl JobHandle {
     fn create_for(pid: u32) -> io::Result<Self> {
         use std::mem::{size_of, zeroed};
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -72,57 +75,41 @@ impl JobHandle {
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
-        // SAFETY: Every handle returned by the Win32 calls below is checked before use
-        // and closed exactly once on every error path; the initialized
-        // `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` is passed with its exact size.
+        // SAFETY: Every handle returned by the Win32 calls below is checked before use.
+        // The job handle is adopted exactly once by `OwnedHandle`, which closes it on
+        // every later error path and on drop; the process handle is closed exactly once
+        // on every path; and the initialized `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` is
+        // passed with its exact size.
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() || job == INVALID_HANDLE_VALUE {
                 return Err(io::Error::last_os_error());
             }
+            let job = OwnedHandle::from_raw_handle(job);
 
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             let configured = SetInformationJobObject(
-                job,
+                job.as_raw_handle(),
                 JobObjectExtendedLimitInformation,
                 &info as *const _ as *const _,
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
             if configured == 0 {
-                let error = io::Error::last_os_error();
-                CloseHandle(job);
-                return Err(error);
+                return Err(io::Error::last_os_error());
             }
 
             let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid);
             if process.is_null() {
-                let error = io::Error::last_os_error();
-                CloseHandle(job);
-                return Err(error);
+                return Err(io::Error::last_os_error());
             }
-            let assigned = AssignProcessToJobObject(job, process);
+            let assigned = AssignProcessToJobObject(job.as_raw_handle(), process);
             let error = (assigned == 0).then(io::Error::last_os_error);
             CloseHandle(process);
             if let Some(error) = error {
-                CloseHandle(job);
                 return Err(error);
             }
-            Ok(Self(job as isize))
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for JobHandle {
-    fn drop(&mut self) {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE as isize {
-            // SAFETY: `self.0` is the job handle this value owns and it is closed
-            // exactly once here; no copy of the handle escapes the type.
-            unsafe {
-                CloseHandle(self.0 as windows_sys::Win32::Foundation::HANDLE);
-            }
+            Ok(Self(job))
         }
     }
 }

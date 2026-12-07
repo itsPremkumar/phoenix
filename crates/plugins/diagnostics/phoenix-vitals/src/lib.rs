@@ -809,24 +809,17 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
 }
 
 pub fn process_exists(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        windows::process_is_alive(pid)
+    if pid == 0 {
+        return false;
     }
-    #[cfg(not(windows))]
-    {
-        if pid == 0 {
-            return false;
-        }
-        let mut system = System::new_with_specifics(RefreshKind::nothing());
-        let pids = [Pid::from_u32(pid)];
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            true,
-            ProcessRefreshKind::nothing(),
-        );
-        system.process(Pid::from_u32(pid)).is_some()
-    }
+    let mut system = System::new_with_specifics(RefreshKind::nothing());
+    let pids = [Pid::from_u32(pid)];
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(Pid::from_u32(pid)).is_some()
 }
 
 pub fn process_name(pid: u32) -> Option<String> {
@@ -854,57 +847,10 @@ pub fn process_name(pid: u32) -> Option<String> {
 
 #[cfg(windows)]
 mod windows {
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-
-    const STILL_ACTIVE: u32 = 259;
-    const ERROR_ACCESS_DENIED: u32 = 5;
-    const ERROR_INVALID_PARAMETER: u32 = 87;
-
-    pub(super) enum Probe {
-        Gone,
-        Alive,
-        Unreadable,
-    }
-
-    pub(super) fn probe(pid: u32) -> Probe {
-        if pid == 0 {
-            return Probe::Gone;
-        }
-        // SAFETY: `OpenProcess` has no memory-safety preconditions; any pid value is
-        // accepted and the result is either a valid owned handle or null, checked below.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            // SAFETY: `GetLastError` reads thread-local state and has no preconditions.
-            return match unsafe { GetLastError() } {
-                ERROR_INVALID_PARAMETER => Probe::Gone,
-                ERROR_ACCESS_DENIED => Probe::Unreadable,
-                _ => Probe::Gone,
-            };
-        }
-        let mut exit_code: u32 = 0;
-        // SAFETY: `handle` is a live process handle opened above and `exit_code` is a
-        // valid `u32` out-parameter for the duration of the call.
-        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
-        // SAFETY: `handle` is owned by this function and is not used again after this
-        // close; `CloseHandle` accepts any valid, non-null handle exactly once.
-        unsafe { CloseHandle(handle) };
-        if ok == 0 {
-            return Probe::Unreadable;
-        }
-        if exit_code == STILL_ACTIVE {
-            Probe::Alive
-        } else {
-            Probe::Gone
-        }
-    }
-
-    pub(super) fn process_is_alive(pid: u32) -> bool {
-        !matches!(probe(pid), Probe::Gone)
-    }
 
     pub(super) fn process_name(pid: u32) -> Option<String> {
         if pid == 0 {
