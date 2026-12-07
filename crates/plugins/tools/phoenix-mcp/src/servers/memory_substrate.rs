@@ -325,16 +325,16 @@ impl SubstrateMemoryServer {
         let params = params.0;
         let substrate = self.state.substrate().await?;
         let records = substrate
-            .list_records(
-                &self.state.owner,
-                "",
-                "",
-                None,
-                Some("context"),
-                Some("active"),
-                None,
-                params.limit.clamp(1, 50),
-            )
+            .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+                owner: &self.state.owner,
+                workspace: "",
+                project: "",
+                pillar: None,
+                category: Some("context"),
+                state: Some("active"),
+                about: None,
+                limit: params.limit.clamp(1, 50),
+            })
             .await
             .map_err(failed)?;
         json(&records)

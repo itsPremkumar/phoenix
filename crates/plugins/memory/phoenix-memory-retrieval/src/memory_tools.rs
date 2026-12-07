@@ -656,16 +656,16 @@ impl PhoenixTool for MemoryContextTool {
         };
         if let Some(substrate) = self.service.substrate() {
             if let Ok(rows) = substrate
-                .list_records(
-                    &self.service.owner_id(),
-                    TOOL_SCOPE,
-                    "",
-                    None,
-                    Some("context"),
-                    Some("active"),
-                    None,
+                .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+                    owner: &self.service.owner_id(),
+                    workspace: TOOL_SCOPE,
+                    project: "",
+                    pillar: None,
+                    category: Some("context"),
+                    state: Some("active"),
+                    about: None,
                     limit,
-                )
+                })
                 .await
             {
                 let mut seen: std::collections::HashSet<String> =

@@ -582,24 +582,24 @@ mod tests {
         let (runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
         let bot = repositories
             .bots
-            .create_bot(
-                "scope-bot",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                Some(Budget {
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "scope-bot",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: Some(Budget {
                     max_steps: Some(2),
                     ..Default::default()
                 }),
-                1,
-                Some(&serde_json::json!({"behavior_mode":"advanced"})),
-                "operator",
-            )
+                max_concurrency: 1,
+                metadata: Some(&serde_json::json!({"behavior_mode":"advanced"})),
+                actor: "operator",
+            })
             .await
             .unwrap();
         let mut request = request(&repositories, directory.path()).await;
@@ -631,40 +631,40 @@ mod tests {
         let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
         let scoped_bot = repositories
             .bots
-            .create_bot(
-                "scoped-memory-bot",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                Some(&serde_json::json!({"memory_scope": "bot"})),
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "scoped-memory-bot",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: Some(&serde_json::json!({"memory_scope": "bot"})),
+                actor: "operator",
+            })
             .await
             .unwrap();
         let other_bot = repositories
             .bots
-            .create_bot(
-                "other-memory-bot",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                Some(&serde_json::json!({"memory_scope": "bot"})),
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "other-memory-bot",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: Some(&serde_json::json!({"memory_scope": "bot"})),
+                actor: "operator",
+            })
             .await
             .unwrap();
 
@@ -690,21 +690,21 @@ mod tests {
 
         let plain = repositories
             .bots
-            .create_bot(
-                "shared-memory-bot",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: "shared-memory-bot",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
         let mut third = request(&repositories, directory.path()).await;

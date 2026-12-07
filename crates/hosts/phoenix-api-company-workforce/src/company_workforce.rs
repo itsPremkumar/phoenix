@@ -2938,16 +2938,16 @@ async fn swarm_recover(
             }
             let members: Vec<(String, Option<String>)> = Vec::new();
             let swarm = match swarms
-                .create_swarm(
+                .create_swarm(phoenix_storage_surrealdb::SwarmSpec {
                     goal_id,
-                    phoenix_storage_surrealdb::SwarmStrategy::GoalDag,
-                    Some("Recovered coordinator swarm"),
-                    8,
-                    None,
-                    None,
-                    &members,
-                    "recovery",
-                )
+                    strategy: phoenix_storage_surrealdb::SwarmStrategy::GoalDag,
+                    name: Some("Recovered coordinator swarm"),
+                    max_concurrency: 8,
+                    budget: None,
+                    plan_summary: None,
+                    members: &members,
+                    actor: "recovery",
+                })
                 .await
                 .map_err(phoenix_error)
             {

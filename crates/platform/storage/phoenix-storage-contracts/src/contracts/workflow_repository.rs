@@ -5,6 +5,21 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::Result;
 
+/// Mutable run fields applied by a workflow executor step.
+#[derive(Debug, Clone, Default)]
+pub struct WorkflowRunUpdate<'a> {
+    pub id: &'a str,
+    pub state: Option<&'a str>,
+    pub current_node: Option<&'a str>,
+    pub results: Option<&'a str>,
+    pub signals: Option<&'a str>,
+    pub events: Option<&'a str>,
+    pub drift: Option<&'a str>,
+    pub error: Option<Option<&'a str>>,
+    /// Stamp the terminal timestamp; `Some(None)` clears it (e.g. a replay).
+    pub ended_at: Option<Option<&'a str>>,
+}
+
 #[async_trait]
 pub trait WorkflowRepository: Send + Sync {
     async fn insert_workflow(&self, row: &WorkflowRow) -> Result<()>;
@@ -25,19 +40,7 @@ pub trait WorkflowRepository: Send + Sync {
         workflow_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<WorkflowRunRow>>;
-    async fn update_workflow_run(
-        &self,
-        id: &str,
-        state: Option<&str>,
-        current_node: Option<&str>,
-        results: Option<&str>,
-        signals: Option<&str>,
-        events: Option<&str>,
-        drift: Option<&str>,
-        error: Option<Option<&str>>,
-        // Stamp the terminal timestamp; `Some(None)` clears it (e.g. a replay).
-        ended_at: Option<Option<&str>>,
-    ) -> Result<bool>;
+    async fn update_workflow_run(&self, update: WorkflowRunUpdate<'_>) -> Result<bool>;
     /// Bind a run to a project (persists run.project_id).
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool>;
     async fn append_workflow_run_event(&self, event: &WorkflowRunEventRow) -> Result<i64>;

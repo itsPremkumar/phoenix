@@ -59,16 +59,16 @@ impl Store {
     ) -> phoenix_core::Result<crate::workforce::SwarmRow> {
         self.repositories
             .swarms
-            .create_swarm(
+            .create_swarm(crate::SwarmSpec {
                 goal_id,
-                crate::SwarmStrategy::default(),
+                strategy: crate::SwarmStrategy::default(),
                 name,
                 max_concurrency,
                 budget,
                 plan_summary,
                 members,
                 actor,
-            )
+            })
             .await
     }
 
@@ -86,7 +86,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::workforce::SwarmRow> {
         self.repositories
             .swarms
-            .create_swarm(
+            .create_swarm(crate::SwarmSpec {
                 goal_id,
                 strategy,
                 name,
@@ -95,7 +95,7 @@ impl Store {
                 plan_summary,
                 members,
                 actor,
-            )
+            })
             .await
     }
 
@@ -318,28 +318,9 @@ impl crate::SwarmRepository for Store {
     forward_scoped_to!(swarms, SwarmRepository);
     async fn create_swarm(
         &self,
-        goal_id: phoenix_core::GoalId,
-        strategy: crate::SwarmStrategy,
-        name: Option<&str>,
-        max_concurrency: u32,
-        budget: Option<crate::SwarmBudget>,
-        plan_summary: Option<&str>,
-        members: &[(String, Option<String>)],
-        actor: &str,
+        spec: crate::SwarmSpec<'_>,
     ) -> phoenix_core::Result<crate::SwarmRow> {
-        self.repositories
-            .swarms
-            .create_swarm(
-                goal_id,
-                strategy,
-                name,
-                max_concurrency,
-                budget,
-                plan_summary,
-                members,
-                actor,
-            )
-            .await
+        self.repositories.swarms.create_swarm(spec).await
     }
     async fn get_swarm(&self, id: &str) -> phoenix_core::Result<Option<crate::SwarmRow>> {
         self.repositories.swarms.get_swarm(id).await

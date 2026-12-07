@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use phoenix_storage_surrealdb::EvolutionRepository;
+use phoenix_storage_surrealdb::contracts::{EvolutionCandidateSpec, EvolutionEvaluationSpec};
 
 use crate::candidate::{Candidate, CandidateState};
 use crate::config::{EvolutionTarget, TargetKind};
@@ -124,21 +125,21 @@ impl CandidateRegistry {
         let constraints_json =
             serde_json::to_string(&candidate.constraints).unwrap_or_else(|_| "[]".to_string());
         self.store
-            .insert_evolution_candidate(
-                &candidate.id,
-                &candidate.experiment_id,
-                candidate.iteration as i64,
-                candidate.target_kind.as_str(),
-                &candidate.target_name,
-                &candidate.body,
-                candidate.parent_id.as_deref(),
-                candidate.state.as_str(),
-                score_json.as_deref(),
-                candidate.composite,
-                &constraints_json,
-                candidate.rejection_reason.as_deref(),
-                candidate.rationale.as_deref(),
-            )
+            .insert_evolution_candidate(EvolutionCandidateSpec {
+                id: &candidate.id,
+                experiment_id: &candidate.experiment_id,
+                iteration: candidate.iteration as i64,
+                target_kind: candidate.target_kind.as_str(),
+                target_name: &candidate.target_name,
+                body: &candidate.body,
+                parent_id: candidate.parent_id.as_deref(),
+                state: candidate.state.as_str(),
+                score_json: score_json.as_deref(),
+                composite: candidate.composite,
+                constraints_json: &constraints_json,
+                rejection_reason: candidate.rejection_reason.as_deref(),
+                rationale: candidate.rationale.as_deref(),
+            })
             .await
             .map_err(|error| EvolutionError::Storage(error.to_string()))?;
         Ok(())
@@ -170,17 +171,17 @@ impl CandidateRegistry {
         report_json: Option<&str>,
     ) -> Result<()> {
         self.store
-            .insert_evolution_evaluation(
+            .insert_evolution_evaluation(EvolutionEvaluationSpec {
                 id,
                 experiment_id,
                 candidate_id,
                 dataset_name,
                 split,
-                examples as i64,
+                examples: examples as i64,
                 score,
                 metrics_json,
                 report_json,
-            )
+            })
             .await
             .map_err(|error| EvolutionError::Storage(error.to_string()))?;
         Ok(())

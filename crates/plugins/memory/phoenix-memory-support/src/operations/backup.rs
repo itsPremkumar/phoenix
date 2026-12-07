@@ -284,16 +284,16 @@ pub async fn export_substrate_bundle(
     let owner = service.owner_id();
     let cap = limit.clamp(1, 256);
     let raw_records = substrate
-        .list_records(
-            &owner,
-            workspace.trim(),
-            "",
-            None,
-            None,
-            Some("active"),
-            None,
-            cap,
-        )
+        .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+            owner: &owner,
+            workspace: workspace.trim(),
+            project: "",
+            pillar: None,
+            category: None,
+            state: Some("active"),
+            about: None,
+            limit: cap,
+        })
         .await
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
 

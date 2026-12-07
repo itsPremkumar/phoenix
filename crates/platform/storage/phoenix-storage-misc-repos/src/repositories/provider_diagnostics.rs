@@ -1,6 +1,6 @@
 use crate::provider_diagnostics::{
-    validate_diagnostic, FailureClass, ProviderDiagnostic, ProviderDiagnosticsRepository,
-    ProviderRoute,
+    validate_diagnostic, FailureClass, ProviderDiagnostic, ProviderDiagnosticEntry,
+    ProviderDiagnosticsRepository, ProviderRoute,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -83,15 +83,18 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
 
     async fn record(
         &self,
-        provider: &str,
-        model: &str,
-        failure_class: Option<FailureClass>,
-        status: Option<i64>,
-        latency_ms: i64,
-        attempt: i64,
-        recovered: bool,
-        detail: Option<&str>,
+        entry: ProviderDiagnosticEntry<'_>,
     ) -> Result<ProviderDiagnostic> {
+        let ProviderDiagnosticEntry {
+            provider,
+            model,
+            failure_class,
+            status,
+            latency_ms,
+            attempt,
+            recovered,
+            detail,
+        } = entry;
         validate_diagnostic(provider, model)?;
         let id = phoenix_core::EventId::new().to_string();
         let records: Vec<ProviderDiagnosticRecord> = self

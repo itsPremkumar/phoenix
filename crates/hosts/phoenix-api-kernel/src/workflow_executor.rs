@@ -21,7 +21,9 @@ use std::sync::Arc;
 
 use phoenix_agent::AgentRunner;
 use phoenix_core::ThreadId;
-use phoenix_storage_surrealdb::{WorkflowRepository, WorkflowRunEventRow, WorkflowRunRow};
+use phoenix_storage_surrealdb::{
+    WorkflowRepository, WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate,
+};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -242,7 +244,12 @@ impl WorkflowExecutor {
             if token.is_cancelled() {
                 state = "cancelled".to_string();
                 self.workflows
-                    .update_workflow_run(run_id, Some("cancelled"), None, None, None, None, None, None, Some(Some(&chrono::Utc::now().to_rfc3339())))
+                    .update_workflow_run(WorkflowRunUpdate {
+                        id: run_id,
+                        state: Some("cancelled"),
+                        ended_at: Some(Some(&chrono::Utc::now().to_rfc3339())),
+                        ..Default::default()
+                    })
                     .await
                     .ok();
                 self.record_event(run_id, "run.cancelled", None, json!({"reason": "executor cancelled"})).await;
@@ -264,7 +271,12 @@ impl WorkflowExecutor {
                     state = "completed".to_string();
                     let now = chrono::Utc::now().to_rfc3339();
                     self.workflows
-                        .update_workflow_run(run_id, Some("completed"), None, None, None, None, None, None, Some(Some(&now)))
+                        .update_workflow_run(WorkflowRunUpdate {
+                            id: run_id,
+                            state: Some("completed"),
+                            ended_at: Some(Some(&now)),
+                            ..Default::default()
+                        })
                         .await
                         .ok();
                     self.record_event(run_id, "run.completed", None, json!({"nodes": nodes.len()})).await;
@@ -281,7 +293,12 @@ impl WorkflowExecutor {
                 if let Some(node_id) = awaiting {
                     state = "awaiting_approval".to_string();
                     self.workflows
-                        .update_workflow_run(run_id, Some("awaiting_approval"), Some(node_id.as_str()), None, None, None, None, None, None)
+                        .update_workflow_run(WorkflowRunUpdate {
+                            id: run_id,
+                            state: Some("awaiting_approval"),
+                            current_node: Some(node_id.as_str()),
+                            ..Default::default()
+                        })
                         .await
                         .ok();
                     self.record_event(
@@ -310,7 +327,12 @@ impl WorkflowExecutor {
             if node_requires_approval(&node) {
                 state = "awaiting_approval".to_string();
                 self.workflows
-                    .update_workflow_run(run_id, Some("awaiting_approval"), Some(node_id.as_str()), None, None, None, None, None, None)
+                    .update_workflow_run(WorkflowRunUpdate {
+                        id: run_id,
+                        state: Some("awaiting_approval"),
+                        current_node: Some(node_id.as_str()),
+                        ..Default::default()
+                    })
                     .await
                     .ok();
                 self.record_event(
@@ -328,7 +350,13 @@ impl WorkflowExecutor {
                         map.insert(node_id.clone(), result.clone());
                     }
                     self.workflows
-                        .update_workflow_run(run_id, Some("running"), Some(node_id.as_str()), Some(&results.to_string()), None, None, None, None, None)
+                        .update_workflow_run(WorkflowRunUpdate {
+                            id: run_id,
+                            state: Some("running"),
+                            current_node: Some(node_id.as_str()),
+                            results: Some(&results.to_string()),
+                            ..Default::default()
+                        })
                         .await
                         .ok();
                     self.record_event(run_id, "node.completed", Some(node_id.as_str()), json!({"result": result})).await;
@@ -369,17 +397,15 @@ impl WorkflowExecutor {
     ) {
         let now = chrono::Utc::now().to_rfc3339();
         self.workflows
-            .update_workflow_run(
-                &run.id,
-                Some("failed"),
-                node,
-                Some(&results.to_string()),
-                None,
-                None,
-                None,
-                Some(Some(reason)),
-                Some(Some(&now)),
-            )
+            .update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                state: Some("failed"),
+                current_node: node,
+                results: Some(&results.to_string()),
+                error: Some(Some(reason)),
+                ended_at: Some(Some(&now)),
+                ..Default::default()
+            })
             .await
             .ok();
         self.record_event(run.id.as_str(), "run.failed", node, json!({"error": reason})).await;

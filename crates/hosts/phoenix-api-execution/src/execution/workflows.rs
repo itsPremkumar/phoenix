@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use phoenix_storage_surrealdb::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
-    WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 
 use phoenix_api_kernel::AppState;
@@ -420,17 +420,13 @@ async fn step_run(
     }
     let updated = state
         .workflows()
-        .update_workflow_run(
-            &run.id,
-            Some("running"),
-            Some(node),
-            Some(&results.to_string()),
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
+        .update_workflow_run(WorkflowRunUpdate {
+            id: &run.id,
+            state: Some("running"),
+            current_node: Some(node),
+            results: Some(&results.to_string()),
+            ..Default::default()
+        })
         .await;
     match updated {
         Ok(true) => {
@@ -495,7 +491,11 @@ async fn signal_run(
     let signals = serde_json::to_string(&signals).unwrap_or_else(|_| "[]".into());
     let updated = state
         .workflows()
-        .update_workflow_run(&run.id, None, None, None, Some(&signals), None, None, None, None)
+        .update_workflow_run(WorkflowRunUpdate {
+            id: &run.id,
+            signals: Some(&signals),
+            ..Default::default()
+        })
         .await;
     match updated {
         Ok(true) => {
@@ -664,17 +664,11 @@ async fn patch_run(
     }
     let updated = state
         .workflows()
-        .update_workflow_run(
-            &run.id,
-            None,
-            None,
-            Some(&results.to_string()),
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
+        .update_workflow_run(WorkflowRunUpdate {
+            id: &run.id,
+            results: Some(&results.to_string()),
+            ..Default::default()
+        })
         .await;
     match updated {
         Ok(true) => Json(json!({"id": run.id, "results": results})).into_response(),
@@ -830,34 +824,30 @@ async fn approve_node(
     if approved {
         let _ = state
             .workflows()
-            .update_workflow_run(
-                &run.id,
-                Some("running"),
-                Some(node_id.as_str()),
-                Some(&results.to_string()),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                state: Some("running"),
+                current_node: Some(node_id.as_str()),
+                results: Some(&results.to_string()),
+                ..Default::default()
+            })
             .await;
         maybe_advance(&state, &run.id);
     } else {
         let now = chrono::Utc::now().to_rfc3339();
         let _ = state
             .workflows()
-            .update_workflow_run(
-                &run.id,
-                Some("failed"),
-                Some(node_id.as_str()),
-                Some(&results.to_string()),
-                None,
-                None,
-                None,
-                Some(Some(&format!("node `{node_id}` was rejected by the owner ({decision})"))),
-                Some(Some(&now)),
-            )
+            .update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                state: Some("failed"),
+                current_node: Some(node_id.as_str()),
+                results: Some(&results.to_string()),
+                error: Some(Some(&format!(
+                    "node `{node_id}` was rejected by the owner ({decision})"
+                ))),
+                ended_at: Some(Some(&now)),
+                ..Default::default()
+            })
             .await;
     }
     Json(json!({"id": run.id, "node": node_id, "decision": decision, "approved": approved}))
@@ -1354,7 +1344,11 @@ async fn set_run_state(
     }
     let updated = state
         .workflows()
-        .update_workflow_run(&run.id, Some(new_state), None, None, None, None, None, None, None)
+        .update_workflow_run(WorkflowRunUpdate {
+            id: &run.id,
+            state: Some(new_state),
+            ..Default::default()
+        })
         .await;
     match updated {
         Ok(true) => {

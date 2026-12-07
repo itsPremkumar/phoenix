@@ -630,31 +630,11 @@ impl crate::GoalContractRepository for Store {
     }
     async fn create_goal_assessment(
         &self,
-        _goal_id: phoenix_core::GoalId,
-        _name: &str,
-        _metric: &str,
-        _direction: &str,
-        _baseline: f64,
-        _target: f64,
-        _tolerance: f64,
-        _min_improvement: f64,
-        _max_iterations: u32,
-        _patience: u32,
+        _spec: crate::GoalAssessmentSpec<'_>,
     ) -> phoenix_core::Result<crate::GoalAssessment> {
         self.repositories
             .goal_contracts
-            .create_goal_assessment(
-                _goal_id,
-                _name,
-                _metric,
-                _direction,
-                _baseline,
-                _target,
-                _tolerance,
-                _min_improvement,
-                _max_iterations,
-                _patience,
-            )
+            .create_goal_assessment(_spec)
             .await
     }
     async fn list_goal_assessments(
@@ -935,34 +915,9 @@ impl crate::McpTaskRepository for Store {
     }
     async fn apply_snapshot(
         &self,
-        task_id: &str,
-        lease_owner: &str,
-        status: &str,
-        result_json: Option<&str>,
-        result_preview: Option<&str>,
-        result_truncated: bool,
-        result_artifact_json: Option<&str>,
-        input_required_json: Option<&str>,
-        error: Option<&str>,
-        next_poll_at: Option<&str>,
-        polled_at: &str,
+        request: crate::SnapshotApplyRequest<'_>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .mcp_tasks
-            .apply_snapshot(
-                task_id,
-                lease_owner,
-                status,
-                result_json,
-                result_preview,
-                result_truncated,
-                result_artifact_json,
-                input_required_json,
-                error,
-                next_poll_at,
-                polled_at,
-            )
-            .await
+        self.repositories.mcp_tasks.apply_snapshot(request).await
     }
     async fn release_claim(
         &self,

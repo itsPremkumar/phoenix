@@ -102,7 +102,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::evolution::EvolutionCandidateRow> {
         self.repositories
             .evolution
-            .insert_evolution_candidate(
+            .insert_evolution_candidate(crate::EvolutionCandidateSpec {
                 id,
                 experiment_id,
                 iteration,
@@ -116,7 +116,7 @@ impl Store {
                 constraints_json,
                 rejection_reason,
                 rationale,
-            )
+            })
             .await
     }
 
@@ -161,7 +161,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::evolution::EvolutionEvaluationRow> {
         self.repositories
             .evolution
-            .insert_evolution_evaluation(
+            .insert_evolution_evaluation(crate::EvolutionEvaluationSpec {
                 id,
                 experiment_id,
                 candidate_id,
@@ -171,7 +171,7 @@ impl Store {
                 score,
                 metrics_json,
                 report_json,
-            )
+            })
             .await
     }
 
@@ -331,9 +331,16 @@ impl Store {
     ) -> phoenix_core::Result<crate::feedback::FeedbackEvent> {
         self.repositories
             .learning
-            .record_feedback(
-                kind, tool, success, error_kind, message, run_id, thread_id, digest,
-            )
+            .record_feedback(crate::FeedbackSubmission {
+                kind,
+                tool,
+                success,
+                error_kind,
+                message,
+                run_id,
+                thread_id,
+                digest,
+            })
             .await
     }
 
@@ -400,7 +407,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::mods::ModRule> {
         self.repositories
             .mods
-            .upsert_rule(
+            .upsert_rule(crate::ModRuleSpec {
                 id,
                 name,
                 origin,
@@ -409,7 +416,7 @@ impl Store {
                 argument_contains,
                 action,
                 reason,
-            )
+            })
             .await
     }
 
@@ -822,38 +829,9 @@ impl crate::EvolutionRepository for Store {
     }
     async fn insert_evolution_candidate(
         &self,
-        id: &str,
-        experiment_id: &str,
-        iteration: i64,
-        target_kind: &str,
-        target_name: &str,
-        body: &str,
-        parent_id: Option<&str>,
-        state: &str,
-        score_json: Option<&str>,
-        composite: Option<f64>,
-        constraints_json: &str,
-        rejection_reason: Option<&str>,
-        rationale: Option<&str>,
+        spec: crate::EvolutionCandidateSpec<'_>,
     ) -> phoenix_core::Result<crate::evolution::EvolutionCandidateRow> {
-        self.repositories
-            .evolution
-            .insert_evolution_candidate(
-                id,
-                experiment_id,
-                iteration,
-                target_kind,
-                target_name,
-                body,
-                parent_id,
-                state,
-                score_json,
-                composite,
-                constraints_json,
-                rejection_reason,
-                rationale,
-            )
-            .await
+        self.repositories.evolution.insert_evolution_candidate(spec).await
     }
     async fn list_evolution_candidates(
         &self,
@@ -879,30 +857,9 @@ impl crate::EvolutionRepository for Store {
     }
     async fn insert_evolution_evaluation(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        dataset_name: &str,
-        split: &str,
-        examples: i64,
-        score: f64,
-        metrics_json: &str,
-        report_json: Option<&str>,
+        spec: crate::EvolutionEvaluationSpec<'_>,
     ) -> phoenix_core::Result<crate::evolution::EvolutionEvaluationRow> {
-        self.repositories
-            .evolution
-            .insert_evolution_evaluation(
-                id,
-                experiment_id,
-                candidate_id,
-                dataset_name,
-                split,
-                examples,
-                score,
-                metrics_json,
-                report_json,
-            )
-            .await
+        self.repositories.evolution.insert_evolution_evaluation(spec).await
     }
     async fn list_evolution_evaluations(
         &self,
@@ -1032,21 +989,9 @@ impl crate::EvolutionRepository for Store {
 impl crate::LearningRepository for Store {
     async fn record_feedback(
         &self,
-        kind: crate::FeedbackKind,
-        tool: Option<&str>,
-        success: Option<bool>,
-        error_kind: Option<&str>,
-        message: Option<&str>,
-        run_id: Option<&str>,
-        thread_id: Option<&str>,
-        digest: Option<&str>,
+        feedback: crate::FeedbackSubmission<'_>,
     ) -> phoenix_core::Result<crate::feedback::FeedbackEvent> {
-        self.repositories
-            .learning
-            .record_feedback(
-                kind, tool, success, error_kind, message, run_id, thread_id, digest,
-            )
-            .await
+        self.repositories.learning.record_feedback(feedback).await
     }
     async fn list_feedback(
         &self,
@@ -1110,28 +1055,9 @@ impl crate::LearningRepository for Store {
 impl crate::ModRepository for Store {
     async fn upsert_rule(
         &self,
-        id: &str,
-        name: &str,
-        origin: &str,
-        position: i64,
-        command_pattern: &str,
-        argument_contains: Option<&str>,
-        action: &str,
-        reason: &str,
+        spec: crate::ModRuleSpec<'_>,
     ) -> phoenix_core::Result<crate::mods::ModRule> {
-        self.repositories
-            .mods
-            .upsert_rule(
-                id,
-                name,
-                origin,
-                position,
-                command_pattern,
-                argument_contains,
-                action,
-                reason,
-            )
-            .await
+        self.repositories.mods.upsert_rule(spec).await
     }
     async fn list_rules(
         &self,

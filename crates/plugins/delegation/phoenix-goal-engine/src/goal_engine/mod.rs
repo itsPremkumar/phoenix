@@ -668,28 +668,28 @@ impl GoalEngine {
             for index in 0..count {
                 let bot = self
                     .bots
-                    .create_bot(
-                        &staff::autopilot_bot_name(&role, &row.goal_id, index),
-                        None,
-                        &role,
-                        Some(
+                    .create_bot(phoenix_storage_surrealdb::BotSpec {
+                        name: &staff::autopilot_bot_name(&role, &row.goal_id, index),
+                        display_name: None,
+                        role: &role,
+                        soul: Some(
                             SpecialistRole::parse(&role)
                                 .map(SpecialistRole::instruction)
                                 .unwrap_or_default(),
                         ),
-                        None,
-                        Some("engineering"),
-                        &[],
-                        &[],
-                        &[],
-                        None,
-                        2,
-                        Some(&serde_json::json!({
+                        model: None,
+                        department: Some("engineering"),
+                        capabilities: &[],
+                        toolsets: &[],
+                        skills: &[],
+                        budget: None,
+                        max_concurrency: 2,
+                        metadata: Some(&serde_json::json!({
                             "source": "autopilot",
                             "goal_id": row.goal_id,
                         })),
-                        "autopilot",
-                    )
+                        actor: "autopilot",
+                    })
                     .await?;
                 created.push(bot.id.clone());
             }

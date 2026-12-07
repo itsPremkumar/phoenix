@@ -104,16 +104,16 @@ async fn record_feedback(
     };
     match state
         .learning()
-        .record_feedback(
+        .record_feedback(phoenix_storage_surrealdb::FeedbackSubmission {
             kind,
-            body.tool.as_deref(),
-            body.success,
-            body.error_kind.as_deref(),
-            body.message.as_deref(),
-            body.run_id.as_deref(),
-            body.thread_id.as_deref(),
-            None,
-        )
+            tool: body.tool.as_deref(),
+            success: body.success,
+            error_kind: body.error_kind.as_deref(),
+            message: body.message.as_deref(),
+            run_id: body.run_id.as_deref(),
+            thread_id: body.thread_id.as_deref(),
+            digest: None,
+        })
         .await
     {
         Ok(event) => (StatusCode::CREATED, Json(json!({"id": event.id}))).into_response(),

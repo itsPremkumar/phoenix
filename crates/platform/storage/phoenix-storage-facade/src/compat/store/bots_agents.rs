@@ -157,7 +157,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::workforce::BotRow> {
         self.repositories
             .bots
-            .create_bot(
+            .create_bot(crate::BotSpec {
                 name,
                 display_name,
                 role,
@@ -171,7 +171,7 @@ impl Store {
                 max_concurrency,
                 metadata,
                 actor,
-            )
+            })
             .await
     }
 
@@ -329,7 +329,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::workforce::AgentMessageRow> {
         self.repositories
             .agent_messages
-            .send_agent_message(
+            .send_agent_message(crate::AgentMessageDraft {
                 swarm_id,
                 topic,
                 from_bot,
@@ -338,7 +338,7 @@ impl Store {
                 content,
                 payload,
                 correlation_id,
-            )
+            })
             .await
     }
 
@@ -523,27 +523,11 @@ impl crate::AgentMessageRepository for Store {
     forward_scoped_to!(agent_messages, crate::AgentMessageRepository);
     async fn send_agent_message(
         &self,
-        swarm_id: Option<&str>,
-        topic: Option<&str>,
-        from_bot: &str,
-        to_bot: Option<&str>,
-        kind: Option<&str>,
-        content: &str,
-        payload: Option<&serde_json::Value>,
-        correlation_id: Option<&str>,
+        draft: crate::AgentMessageDraft<'_>,
     ) -> phoenix_core::Result<crate::AgentMessageRow> {
         self.repositories
             .agent_messages
-            .send_agent_message(
-                swarm_id,
-                topic,
-                from_bot,
-                to_bot,
-                kind,
-                content,
-                payload,
-                correlation_id,
-            )
+            .send_agent_message(draft)
             .await
     }
     async fn list_agent_messages(
@@ -821,38 +805,9 @@ impl crate::BotRepository for Store {
     forward_scoped_to!(bots, BotRepository);
     async fn create_bot(
         &self,
-        name: &str,
-        display_name: Option<&str>,
-        role: &str,
-        soul: Option<&str>,
-        model: Option<&str>,
-        department: Option<&str>,
-        capabilities: &[String],
-        toolsets: &[String],
-        skills: &[String],
-        budget: Option<phoenix_core::Budget>,
-        max_concurrency: u32,
-        metadata: Option<&serde_json::Value>,
-        actor: &str,
+        spec: crate::BotSpec<'_>,
     ) -> phoenix_core::Result<crate::BotRow> {
-        self.repositories
-            .bots
-            .create_bot(
-                name,
-                display_name,
-                role,
-                soul,
-                model,
-                department,
-                capabilities,
-                toolsets,
-                skills,
-                budget,
-                max_concurrency,
-                metadata,
-                actor,
-            )
-            .await
+        self.repositories.bots.create_bot(spec).await
     }
     async fn get_bot(&self, id: &str) -> phoenix_core::Result<Option<crate::BotRow>> {
         self.repositories.bots.get_bot(id).await

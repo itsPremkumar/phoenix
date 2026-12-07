@@ -1,7 +1,6 @@
-use crate::{AgentMessageRepository, AgentMessageRow};
+use crate::{AgentMessageDraft, AgentMessageRepository, AgentMessageRow};
 use async_trait::async_trait;
 use phoenix_core::{AgentMessageId, AgentMessageKind, PhoenixError, Result};
-use serde_json::Value as JsonValue;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
@@ -81,15 +80,18 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
     }
     async fn send_agent_message(
         &self,
-        swarm_id: Option<&str>,
-        topic: Option<&str>,
-        from_bot: &str,
-        to_bot: Option<&str>,
-        kind: Option<&str>,
-        content: &str,
-        payload: Option<&JsonValue>,
-        correlation_id: Option<&str>,
+        draft: AgentMessageDraft<'_>,
     ) -> Result<AgentMessageRow> {
+        let AgentMessageDraft {
+            swarm_id,
+            topic,
+            from_bot,
+            to_bot,
+            kind,
+            content,
+            payload,
+            correlation_id,
+        } = draft;
         if content.trim().is_empty() {
             return Err(PhoenixError::Invalid(
                 "message content must not be empty".into(),

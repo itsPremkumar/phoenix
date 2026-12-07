@@ -1,9 +1,9 @@
 use crate::{
-    BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals,
-    KillSwitchRow, WorkforceEventRow,
+    BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRepository, BotRow, BotSpec,
+    BotUsageTotals, KillSwitchRow, WorkforceEventRow,
 };
 use async_trait::async_trait;
-use phoenix_core::{normalize_bot_name, Budget, PhoenixError, Result, SpecialistRole};
+use phoenix_core::{normalize_bot_name, PhoenixError, Result, SpecialistRole};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
@@ -302,22 +302,22 @@ impl BotRepository for SurrealBotRepository {
         Arc::new(Self::new(self.core.clone(), owner_id))
     }
 
-    async fn create_bot(
-        &self,
-        name: &str,
-        display_name: Option<&str>,
-        role: &str,
-        soul: Option<&str>,
-        model: Option<&str>,
-        department: Option<&str>,
-        capabilities: &[String],
-        toolsets: &[String],
-        skills: &[String],
-        budget: Option<Budget>,
-        max_concurrency: u32,
-        metadata: Option<&serde_json::Value>,
-        actor: &str,
-    ) -> Result<BotRow> {
+    async fn create_bot(&self, spec: BotSpec<'_>) -> Result<BotRow> {
+        let BotSpec {
+            name,
+            display_name,
+            role,
+            soul,
+            model,
+            department,
+            capabilities,
+            toolsets,
+            skills,
+            budget,
+            max_concurrency,
+            metadata,
+            actor,
+        } = spec;
         let name = normalize_bot_name(name)?;
         let role = Self::validate_role(role)?;
         let department = Self::validate_department(department.unwrap_or("engineering"))?;
@@ -1266,21 +1266,21 @@ mod tests {
             .unwrap();
         let owner = SurrealBotRepository::new(repositories.core.clone(), "local");
         let bot = owner
-            .create_bot(
-                "coded",
-                None,
-                "coder",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                Some(&serde_json::json!({"behavior_mode": "advanced"})),
-                "operator",
-            )
+            .create_bot(BotSpec {
+                name: "coded",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: Some(&serde_json::json!({"behavior_mode": "advanced"})),
+                actor: "operator",
+            })
             .await
             .unwrap();
         let read = owner
@@ -1303,21 +1303,21 @@ mod tests {
         let owner = SurrealBotRepository::new(core.clone(), "bot-owner-a");
         let other = SurrealBotRepository::new(core, "bot-owner-b");
         let bot = owner
-            .create_bot(
-                "  coder-one ",
-                None,
-                "coder",
-                Some("first"),
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
+            .create_bot(BotSpec {
+                name: "  coder-one ",
+                display_name: None,
+                role: "coder",
+                soul: Some("first"),
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
             .await
             .unwrap();
 

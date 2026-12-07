@@ -119,18 +119,18 @@ async fn create_goal_assessment(
     };
     match repository
         .scoped_to(&phoenix_api_kernel::memory_owner_for_principal(&principal))
-        .create_goal_assessment(
+        .create_goal_assessment(phoenix_storage_surrealdb::contracts::GoalAssessmentSpec {
             goal_id,
-            &body.name,
-            &body.metric,
-            &body.direction,
-            body.baseline,
-            body.target,
-            body.tolerance,
-            body.min_improvement,
-            body.max_iterations,
-            body.patience,
-        )
+            name: &body.name,
+            metric: &body.metric,
+            direction: &body.direction,
+            baseline: body.baseline,
+            target: body.target,
+            tolerance: body.tolerance,
+            min_improvement: body.min_improvement,
+            max_iterations: body.max_iterations,
+            patience: body.patience,
+        })
         .await
     {
         Ok(row) => (

@@ -155,21 +155,21 @@ impl AssistantRepository for SurrealAssistantRepository {
         let bot_name = format!("assistant-{}", uuid::Uuid::new_v4().simple());
         let bot = self
             .bots
-            .create_bot(
-                &bot_name,
-                Some(display),
-                "general",
-                instructions.filter(|s| !s.trim().is_empty()),
+            .create_bot(crate::BotSpec {
+                name: &bot_name,
+                display_name: Some(display),
+                role: "general",
+                soul: instructions.filter(|s| !s.trim().is_empty()),
                 model,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                2,
-                None,
-                "openai-compat",
-            )
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 2,
+                metadata: None,
+                actor: "openai-compat",
+            })
             .await?;
         let id = format!("asst_{}", uuid::Uuid::new_v4().simple());
         let row = AssistantCompatRow {

@@ -96,6 +96,22 @@ impl McpTaskRow {
     }
 }
 
+/// Poll outcome snapshot applied to a claimed MCP task.
+#[derive(Debug, Clone)]
+pub struct SnapshotApplyRequest<'a> {
+    pub task_id: &'a str,
+    pub lease_owner: &'a str,
+    pub status: &'a str,
+    pub result_json: Option<&'a str>,
+    pub result_preview: Option<&'a str>,
+    pub result_truncated: bool,
+    pub result_artifact_json: Option<&'a str>,
+    pub input_required_json: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub next_poll_at: Option<&'a str>,
+    pub polled_at: &'a str,
+}
+
 #[async_trait::async_trait]
 pub trait McpTaskRepository: Send + Sync + 'static {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn McpTaskRepository>;
@@ -176,20 +192,8 @@ pub trait McpTaskRepository: Send + Sync + 'static {
         lease_expires_at: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<McpTaskRow>>;
-    async fn apply_snapshot(
-        &self,
-        task_id: &str,
-        lease_owner: &str,
-        status: &str,
-        result_json: Option<&str>,
-        result_preview: Option<&str>,
-        result_truncated: bool,
-        result_artifact_json: Option<&str>,
-        input_required_json: Option<&str>,
-        error: Option<&str>,
-        next_poll_at: Option<&str>,
-        polled_at: &str,
-    ) -> phoenix_core::Result<bool>;
+    async fn apply_snapshot(&self, request: SnapshotApplyRequest<'_>)
+        -> phoenix_core::Result<bool>;
     async fn release_claim(
         &self,
         task_id: &str,

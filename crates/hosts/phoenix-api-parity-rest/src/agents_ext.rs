@@ -406,21 +406,21 @@ async fn create_definition(
         requested_toolsets.push("__phoenix_deny_all__".into());
     }
     match bot_repository(&state, &principal)
-        .create_bot(
-            &normalized,
-            body.get("display_name").and_then(Value::as_str),
-            "general",
-            Some(&prompt),
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: &normalized,
+            display_name: body.get("display_name").and_then(Value::as_str),
+            role: "general",
+            soul: Some(&prompt),
             model,
-            Some("custom"),
-            &[],
-            &requested_toolsets,
-            &skills.unwrap_or_default(),
-            None,
-            1,
-            Some(&metadata),
-            &crate::memory_owner_for_principal(&principal),
-        )
+            department: Some("custom"),
+            capabilities: &[],
+            toolsets: &requested_toolsets,
+            skills: &skills.unwrap_or_default(),
+            budget: None,
+            max_concurrency: 1,
+            metadata: Some(&metadata),
+            actor: &crate::memory_owner_for_principal(&principal),
+        })
         .await
     {
         Ok(bot) => match bot_response(&bot) {

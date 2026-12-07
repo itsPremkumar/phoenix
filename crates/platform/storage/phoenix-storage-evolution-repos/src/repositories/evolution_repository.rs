@@ -3,7 +3,7 @@ use crate::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
         EvolutionExperimentRow, EvolutionVersionRow,
     },
-    EvolutionRepository,
+    EvolutionCandidateSpec, EvolutionEvaluationSpec, EvolutionRepository,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -343,20 +343,23 @@ impl EvolutionRepository for SurrealEvolutionRepository {
     }
     async fn insert_evolution_candidate(
         &self,
-        id: &str,
-        exp: &str,
-        iteration: i64,
-        kind: &str,
-        name: &str,
-        body: &str,
-        parent: Option<&str>,
-        state: &str,
-        score: Option<&str>,
-        composite: Option<f64>,
-        constraints: &str,
-        rejection: Option<&str>,
-        rationale: Option<&str>,
+        spec: EvolutionCandidateSpec<'_>,
     ) -> Result<EvolutionCandidateRow> {
+        let EvolutionCandidateSpec {
+            id,
+            experiment_id: exp,
+            iteration,
+            target_kind: kind,
+            target_name: name,
+            body,
+            parent_id: parent,
+            state,
+            score_json: score,
+            composite,
+            constraints_json: constraints,
+            rejection_reason: rejection,
+            rationale,
+        } = spec;
         self.require_owned_experiment(exp).await?;
         let r = Candidate {
             record_id: id.into(),
@@ -417,16 +420,19 @@ impl EvolutionRepository for SurrealEvolutionRepository {
     }
     async fn insert_evolution_evaluation(
         &self,
-        id: &str,
-        exp: &str,
-        candidate: Option<&str>,
-        dataset: &str,
-        split: &str,
-        examples: i64,
-        score: f64,
-        metrics: &str,
-        report: Option<&str>,
+        spec: EvolutionEvaluationSpec<'_>,
     ) -> Result<EvolutionEvaluationRow> {
+        let EvolutionEvaluationSpec {
+            id,
+            experiment_id: exp,
+            candidate_id: candidate,
+            dataset_name: dataset,
+            split,
+            examples,
+            score,
+            metrics_json: metrics,
+            report_json: report,
+        } = spec;
         self.require_owned_experiment(exp).await?;
         let r = Evaluation {
             record_id: id.into(),

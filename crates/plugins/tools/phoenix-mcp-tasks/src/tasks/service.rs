@@ -4,7 +4,7 @@ use super::{
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use parking_lot::RwLock;
-use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
+use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow, SnapshotApplyRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -760,19 +760,19 @@ impl McpTaskService {
                     };
                     let polled_at = timestamp(Utc::now());
                     let response = repository
-                        .apply_snapshot(
-                            &task.id,
-                            &self.lease_owner,
-                            status_name(snapshot.status),
-                            result_json.as_deref(),
-                            snapshot.result_preview.as_deref(),
-                            snapshot.result_truncated,
-                            result_artifact_json.as_deref(),
-                            input_required_json.as_deref(),
-                            snapshot.error.as_deref(),
-                            next.as_deref(),
-                            &polled_at,
-                        )
+                        .apply_snapshot(SnapshotApplyRequest {
+                            task_id: &task.id,
+                            lease_owner: &self.lease_owner,
+                            status: status_name(snapshot.status),
+                            result_json: result_json.as_deref(),
+                            result_preview: snapshot.result_preview.as_deref(),
+                            result_truncated: snapshot.result_truncated,
+                            result_artifact_json: result_artifact_json.as_deref(),
+                            input_required_json: input_required_json.as_deref(),
+                            error: snapshot.error.as_deref(),
+                            next_poll_at: next.as_deref(),
+                            polled_at: &polled_at,
+                        })
                         .await;
                     if let Err(error) = response {
                         tracing::warn!(task_id = %task.id, %error, "could not apply MCP task poll result");
@@ -795,19 +795,19 @@ impl McpTaskService {
     ) {
         let now = Utc::now();
         if let Err(storage_error) = repository
-            .apply_snapshot(
-                &task.id,
-                &self.lease_owner,
-                "failed",
-                None,
-                None,
-                false,
-                None,
-                None,
-                Some(&error),
-                None,
-                &timestamp(now),
-            )
+            .apply_snapshot(SnapshotApplyRequest {
+                task_id: &task.id,
+                lease_owner: &self.lease_owner,
+                status: "failed",
+                result_json: None,
+                result_preview: None,
+                result_truncated: false,
+                result_artifact_json: None,
+                input_required_json: None,
+                error: Some(&error),
+                next_poll_at: None,
+                polled_at: &timestamp(now),
+            })
             .await
         {
             tracing::error!(task_id = %task.id, %storage_error, "could not persist terminal MCP contract error");

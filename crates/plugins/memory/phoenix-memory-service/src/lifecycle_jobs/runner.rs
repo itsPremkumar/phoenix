@@ -97,16 +97,16 @@ pub async fn should_trigger_reactive_pass(
         .and_then(|wm| chrono::DateTime::parse_from_rfc3339(&wm.last_pass_at).ok())
         .map(|dt| dt.with_timezone(&chrono::Utc));
     let episodes = substrate
-        .list_records(
+        .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
             owner,
             workspace,
-            "",
-            None,
-            Some("episodic"),
-            Some("active"),
-            None,
-            128,
-        )
+            project: "",
+            pillar: None,
+            category: Some("episodic"),
+            state: Some("active"),
+            about: None,
+            limit: 128,
+        })
         .await
         .map_err(|error| error.to_string())?;
     let new_count = match last_pass_dt {
@@ -254,16 +254,16 @@ pub async fn run_owner_pass_with_synthesizer(
     }
 
     let open_uncertainties = substrate
-        .list_records(
+        .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
             owner,
             workspace,
-            "",
-            None,
-            Some("uncertainty"),
-            Some("uncertain"),
-            None,
-            200,
-        )
+            project: "",
+            pillar: None,
+            category: Some("uncertainty"),
+            state: Some("uncertain"),
+            about: None,
+            limit: 200,
+        })
         .await
         .map(|rows| rows.len())
         .unwrap_or(0);
@@ -310,16 +310,16 @@ pub async fn run_owner_pass_with_synthesizer(
             reflection_candidates += usize::from(!draft.inputs.is_empty());
             if draft.inputs.len() >= 2 && !draft.traced_queries.is_empty() {
                 let existing_reflections = substrate
-                    .list_records(
+                    .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
                         owner,
                         workspace,
-                        "",
-                        Some("reflection"),
-                        None,
-                        Some("active"),
-                        Some(topic),
-                        1,
-                    )
+                        project: "",
+                        pillar: Some("reflection"),
+                        category: None,
+                        state: Some("active"),
+                        about: Some(topic),
+                        limit: 1,
+                    })
                     .await
                     .unwrap_or_default();
                 if existing_reflections.is_empty() {

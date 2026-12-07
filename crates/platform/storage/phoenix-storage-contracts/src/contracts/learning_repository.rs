@@ -5,19 +5,22 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::Result;
 
+/// A feedback event to persist.
+#[derive(Debug, Clone)]
+pub struct FeedbackSubmission<'a> {
+    pub kind: FeedbackKind,
+    pub tool: Option<&'a str>,
+    pub success: Option<bool>,
+    pub error_kind: Option<&'a str>,
+    pub message: Option<&'a str>,
+    pub run_id: Option<&'a str>,
+    pub thread_id: Option<&'a str>,
+    pub digest: Option<&'a str>,
+}
+
 #[async_trait]
 pub trait LearningRepository: Send + Sync {
-    async fn record_feedback(
-        &self,
-        kind: FeedbackKind,
-        tool: Option<&str>,
-        success: Option<bool>,
-        error_kind: Option<&str>,
-        message: Option<&str>,
-        run_id: Option<&str>,
-        thread_id: Option<&str>,
-        digest: Option<&str>,
-    ) -> Result<FeedbackEvent>;
+    async fn record_feedback(&self, feedback: FeedbackSubmission<'_>) -> Result<FeedbackEvent>;
     async fn list_feedback(&self, kind: Option<&str>, limit: usize) -> Result<Vec<FeedbackEvent>>;
     async fn feedback_stats(&self, since_days: u64) -> Result<FeedbackStats>;
     async fn feedback_opportunities(&self, since_days: u64) -> Result<Vec<FeedbackOpportunity>>;

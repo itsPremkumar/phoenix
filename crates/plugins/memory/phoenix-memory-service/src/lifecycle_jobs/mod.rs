@@ -938,16 +938,16 @@ pub mod bridge {
             let owner = self.owner_of(&selector.owner);
             let rows = self
                 .inner
-                .list_records(
-                    &owner,
-                    &selector.workspace,
-                    "",
-                    None,
-                    Some(SubstrateCategory::Knowledge.as_str()),
-                    None,
-                    Some(&selector.about),
-                    selector.limit,
-                )
+                .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+                    owner: &owner,
+                    workspace: &selector.workspace,
+                    project: "",
+                    pillar: None,
+                    category: Some(SubstrateCategory::Knowledge.as_str()),
+                    state: None,
+                    about: Some(&selector.about),
+                    limit: selector.limit,
+                })
                 .await
                 .map_err(Self::error)?;
             Ok(rows
@@ -970,16 +970,16 @@ pub mod bridge {
         async fn active_records(&self, selector: &RecordSelector) -> JobResult<Vec<MemoryRecord>> {
             let owner = self.owner_of(&selector.owner);
             self.inner
-                .list_records(
-                    &owner,
-                    &selector.workspace,
-                    &selector.project,
-                    selector.pillar.as_deref(),
-                    selector.category.as_deref(),
-                    selector.state.as_deref(),
-                    selector.about.as_deref(),
-                    selector.limit,
-                )
+                .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+                    owner: &owner,
+                    workspace: &selector.workspace,
+                    project: &selector.project,
+                    pillar: selector.pillar.as_deref(),
+                    category: selector.category.as_deref(),
+                    state: selector.state.as_deref(),
+                    about: selector.about.as_deref(),
+                    limit: selector.limit,
+                })
                 .await
                 .map(|rows| rows.into_iter().map(Self::from_engine).collect())
                 .map_err(Self::error)

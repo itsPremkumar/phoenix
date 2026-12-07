@@ -227,16 +227,16 @@ impl ControlPlane {
             .provider_diagnostics
             .as_ref()
             .ok_or_else(|| Self::unavailable("provider_diagnostics"))?;
-        repo.record(
+        repo.record(phoenix_storage_surrealdb::ProviderDiagnosticEntry {
             provider,
             model,
-            Some(failure_class),
-            None,
+            failure_class: Some(failure_class),
+            status: None,
             latency_ms,
             attempt,
-            false,
+            recovered: false,
             detail,
-        )
+        })
         .await?;
         Ok(())
     }

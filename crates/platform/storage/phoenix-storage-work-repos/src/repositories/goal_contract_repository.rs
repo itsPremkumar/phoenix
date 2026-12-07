@@ -1,5 +1,6 @@
 use crate::{
-    GoalAssessment, GoalAssessmentIteration, GoalContract, GoalContractRepository, GoalIntegrity,
+    GoalAssessment, GoalAssessmentIteration, GoalAssessmentSpec, GoalContract,
+    GoalContractRepository, GoalIntegrity,
 };
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result};
@@ -272,17 +273,20 @@ impl GoalContractRepository for SurrealGoalContractRepository {
 
     async fn create_goal_assessment(
         &self,
-        goal_id: GoalId,
-        name: &str,
-        metric: &str,
-        direction: &str,
-        baseline: f64,
-        target: f64,
-        tolerance: f64,
-        min_improvement: f64,
-        max_iterations: u32,
-        patience: u32,
+        spec: GoalAssessmentSpec<'_>,
     ) -> Result<GoalAssessment> {
+        let GoalAssessmentSpec {
+            goal_id,
+            name,
+            metric,
+            direction,
+            baseline,
+            target,
+            tolerance,
+            min_improvement,
+            max_iterations,
+            patience,
+        } = spec;
         let name = name.trim();
         let metric = metric.trim();
         if name.is_empty()

@@ -274,16 +274,16 @@ impl MemoryService {
                 }
                 request.owner = owner.clone();
                 let candidates = substrate
-                    .list_records(
-                        &owner,
-                        request.workspace.as_deref().unwrap_or(""),
-                        "",
-                        None,
-                        None,
-                        Some("active"),
-                        Some(&about_key),
-                        32,
-                    )
+                    .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+                        owner: &owner,
+                        workspace: request.workspace.as_deref().unwrap_or(""),
+                        project: "",
+                        pillar: None,
+                        category: None,
+                        state: Some("active"),
+                        about: Some(&about_key),
+                        limit: 32,
+                    })
                     .await
                     .map_err(PhoenixError::from)?;
                 let head = candidates

@@ -849,21 +849,21 @@ async fn auto_forge_bot(
 
     match state
         .bots()
-        .create_bot(
-            &spec.name,
-            spec.display_name.as_deref(),
-            &role,
-            spec.soul.as_deref(),
-            model.as_deref(),
-            Some(&department),
-            &spec.capabilities,
-            &spec.toolsets,
-            &spec.skills,
-            None,
-            2,
-            Some(&json!({"forged_by": "phoenix.auto_forge", "prompt": input.prompt, "at": chrono::Utc::now()})),
-            ACTOR,
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: &spec.name,
+            display_name: spec.display_name.as_deref(),
+            role: &role,
+            soul: spec.soul.as_deref(),
+            model: model.as_deref(),
+            department: Some(&department),
+            capabilities: &spec.capabilities,
+            toolsets: &spec.toolsets,
+            skills: &spec.skills,
+            budget: None,
+            max_concurrency: 2,
+            metadata: Some(&json!({"forged_by": "phoenix.auto_forge", "prompt": input.prompt, "at": chrono::Utc::now()})),
+            actor: ACTOR,
+        })
         .await
     {
         Ok(bot) => {
@@ -1433,16 +1433,16 @@ async fn send_dm(
     };
     match state
         .agent_messages()
-        .send_agent_message(
-            input.swarm_id.as_deref(),
-            None,
-            &sender.id,
-            Some(&recipient),
-            input.kind.as_deref(),
-            &input.message,
-            input.payload.as_ref(),
-            input.correlation_id.as_deref(),
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: input.swarm_id.as_deref(),
+            topic: None,
+            from_bot: &sender.id,
+            to_bot: Some(&recipient),
+            kind: input.kind.as_deref(),
+            content: &input.message,
+            payload: input.payload.as_ref(),
+            correlation_id: input.correlation_id.as_deref(),
+        })
         .await
     {
         Ok(row) => (
@@ -1609,16 +1609,16 @@ async fn create_swarm(
         }
     }
     match swarm_repository(&state, &principal)
-        .create_swarm(
+        .create_swarm(phoenix_storage_surrealdb::SwarmSpec {
             goal_id,
-            input.strategy,
-            input.name.as_deref(),
-            input.max_concurrency.unwrap_or(1),
-            budget.clone(),
-            input.plan_summary.as_deref(),
-            &members,
-            ACTOR,
-        )
+            strategy: input.strategy,
+            name: input.name.as_deref(),
+            max_concurrency: input.max_concurrency.unwrap_or(1),
+            budget: budget.clone(),
+            plan_summary: input.plan_summary.as_deref(),
+            members: &members,
+            actor: ACTOR,
+        })
         .await
     {
         Ok(swarm) => {
@@ -2095,16 +2095,16 @@ async fn create_alpha_swarm(
     let swarm = match state
         .swarms()
         .scoped_to(&owner)
-        .create_swarm(
+        .create_swarm(phoenix_storage_surrealdb::SwarmSpec {
             goal_id,
             strategy,
-            Some("Coordinator swarm"),
-            effective_concurrency,
-            budget.clone(),
-            plan_summary.as_deref(),
-            &members,
-            ACTOR,
-        )
+            name: Some("Coordinator swarm"),
+            max_concurrency: effective_concurrency,
+            budget: budget.clone(),
+            plan_summary: plan_summary.as_deref(),
+            members: &members,
+            actor: ACTOR,
+        })
         .await
     {
         Ok(swarm) => swarm,
@@ -3004,16 +3004,16 @@ async fn post_swarm_message(
     };
     match state
         .agent_messages()
-        .send_agent_message(
-            Some(&swarm_id),
-            input.topic.as_deref(),
-            &sender,
-            recipient.as_deref(),
-            input.kind.as_deref(),
-            &input.message,
-            input.payload.as_ref(),
-            input.correlation_id.as_deref(),
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: Some(&swarm_id),
+            topic: input.topic.as_deref(),
+            from_bot: &sender,
+            to_bot: recipient.as_deref(),
+            kind: input.kind.as_deref(),
+            content: &input.message,
+            payload: input.payload.as_ref(),
+            correlation_id: input.correlation_id.as_deref(),
+        })
         .await
     {
         Ok(row) => (

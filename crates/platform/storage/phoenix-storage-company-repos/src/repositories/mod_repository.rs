@@ -3,7 +3,7 @@ use crate::{
         ModAuditEntry, ModHold, ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE, HOLD_APPROVED,
         HOLD_HELD, HOLD_RELEASED,
     },
-    ModRepository,
+    ModRepository, ModRuleSpec,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -106,17 +106,17 @@ impl SurrealModRepository {
 
 #[async_trait]
 impl ModRepository for SurrealModRepository {
-    async fn upsert_rule(
-        &self,
-        id: &str,
-        name: &str,
-        origin: &str,
-        position: i64,
-        command_pattern: &str,
-        argument_contains: Option<&str>,
-        action: &str,
-        reason: &str,
-    ) -> Result<ModRule> {
+    async fn upsert_rule(&self, spec: ModRuleSpec<'_>) -> Result<ModRule> {
+        let ModRuleSpec {
+            id,
+            name,
+            origin,
+            position,
+            command_pattern,
+            argument_contains,
+            action,
+            reason,
+        } = spec;
         let id = id.trim();
         let name = name.trim();
         let command_pattern = command_pattern.trim();

@@ -7,25 +7,28 @@ use async_trait::async_trait;
 use phoenix_core::{Budget, GoalId, Result, SwarmState};
 use std::sync::Arc;
 
+/// Declared profile of a bot to create.
+#[derive(Debug, Clone)]
+pub struct BotSpec<'a> {
+    pub name: &'a str,
+    pub display_name: Option<&'a str>,
+    pub role: &'a str,
+    pub soul: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub department: Option<&'a str>,
+    pub capabilities: &'a [String],
+    pub toolsets: &'a [String],
+    pub skills: &'a [String],
+    pub budget: Option<Budget>,
+    pub max_concurrency: u32,
+    pub metadata: Option<&'a serde_json::Value>,
+    pub actor: &'a str,
+}
+
 #[async_trait]
 pub trait BotRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotRepository>;
-    async fn create_bot(
-        &self,
-        name: &str,
-        display_name: Option<&str>,
-        role: &str,
-        soul: Option<&str>,
-        model: Option<&str>,
-        department: Option<&str>,
-        capabilities: &[String],
-        toolsets: &[String],
-        skills: &[String],
-        budget: Option<Budget>,
-        max_concurrency: u32,
-        metadata: Option<&serde_json::Value>,
-        actor: &str,
-    ) -> Result<BotRow>;
+    async fn create_bot(&self, spec: BotSpec<'_>) -> Result<BotRow>;
     async fn get_bot(&self, id: &str) -> Result<Option<BotRow>>;
     async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>>;
     async fn list_bots(
@@ -94,20 +97,23 @@ pub trait BotRepository: Send + Sync {
     ) -> Result<KillSwitchRow>;
 }
 
+/// Definition of a swarm to create.
+#[derive(Debug, Clone)]
+pub struct SwarmSpec<'a> {
+    pub goal_id: GoalId,
+    pub strategy: SwarmStrategy,
+    pub name: Option<&'a str>,
+    pub max_concurrency: u32,
+    pub budget: Option<SwarmBudget>,
+    pub plan_summary: Option<&'a str>,
+    pub members: &'a [(String, Option<String>)],
+    pub actor: &'a str,
+}
+
 #[async_trait]
 pub trait SwarmRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn SwarmRepository>;
-    async fn create_swarm(
-        &self,
-        goal_id: GoalId,
-        strategy: SwarmStrategy,
-        name: Option<&str>,
-        max_concurrency: u32,
-        budget: Option<SwarmBudget>,
-        plan_summary: Option<&str>,
-        members: &[(String, Option<String>)],
-        actor: &str,
-    ) -> Result<SwarmRow>;
+    async fn create_swarm(&self, spec: SwarmSpec<'_>) -> Result<SwarmRow>;
     async fn get_swarm(&self, id: &str) -> Result<Option<SwarmRow>>;
     async fn list_swarms(
         &self,

@@ -1,6 +1,6 @@
 use crate::{
     feedback::{FeedbackEvent, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision},
-    FeedbackKind, LearningRepository,
+    FeedbackSubmission, LearningRepository,
 };
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
@@ -109,15 +109,18 @@ impl SurrealLearningRepository {
 impl LearningRepository for SurrealLearningRepository {
     async fn record_feedback(
         &self,
-        kind: FeedbackKind,
-        tool: Option<&str>,
-        success: Option<bool>,
-        error_kind: Option<&str>,
-        message: Option<&str>,
-        run_id: Option<&str>,
-        thread_id: Option<&str>,
-        digest: Option<&str>,
+        feedback: FeedbackSubmission<'_>,
     ) -> Result<FeedbackEvent> {
+        let FeedbackSubmission {
+            kind,
+            tool,
+            success,
+            error_kind,
+            message,
+            run_id,
+            thread_id,
+            digest,
+        } = feedback;
         let id = phoenix_core::EventId::new().to_string();
         let now = Utc::now().to_rfc3339();
         let key = Self::key(&id);

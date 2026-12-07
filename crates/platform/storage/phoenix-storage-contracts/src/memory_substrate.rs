@@ -1115,6 +1115,19 @@ pub struct MemorySubstrate {
     engine: Arc<SurrealEngine>,
 }
 
+/// Filters for listing canonical memory records.
+#[derive(Debug, Clone, Default)]
+pub struct RecordQuery<'a> {
+    pub owner: &'a str,
+    pub workspace: &'a str,
+    pub project: &'a str,
+    pub pillar: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub state: Option<&'a str>,
+    pub about: Option<&'a str>,
+    pub limit: usize,
+}
+
 impl MemorySubstrate {
     pub fn new(engine: SurrealEngine) -> Self {
         Self {
@@ -2799,15 +2812,18 @@ impl MemorySubstrate {
 
     pub async fn list_records(
         &self,
-        owner: &str,
-        workspace: &str,
-        project: &str,
-        pillar: Option<&str>,
-        category: Option<&str>,
-        state: Option<&str>,
-        about: Option<&str>,
-        limit: usize,
+        query: RecordQuery<'_>,
     ) -> SurrealResult<Vec<MemoryRecord>> {
+        let RecordQuery {
+            owner,
+            workspace,
+            project,
+            pillar,
+            category,
+            state,
+            about,
+            limit,
+        } = query;
         if owner.trim().is_empty() {
             return Err(SurrealError::Record(
                 "memory read requires a non-blank owner".into(),

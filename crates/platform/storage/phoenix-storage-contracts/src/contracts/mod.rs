@@ -109,7 +109,7 @@ pub use crate::records::workforce;
 pub use crate::records::workforce_surface;
 pub mod worktree;
 
-pub use self::agent_message_repository::AgentMessageRepository;
+pub use self::agent_message_repository::{AgentMessageDraft, AgentMessageRepository};
 pub use self::approval_repository::ApprovalRepository;
 pub use self::artifact_repository::ArtifactRepository;
 pub use self::assistant_repository::AssistantRepository;
@@ -120,7 +120,7 @@ pub use self::automations::{
 };
 pub use self::board::BoardMessage;
 pub use self::bot_config_repository::BotConfigRepository;
-pub use self::bot_repository::{BotRepository, SwarmRepository};
+pub use self::bot_repository::{BotRepository, BotSpec, SwarmRepository, SwarmSpec};
 pub use self::brain::NewBrainProposal;
 pub use self::capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use self::capability_ledger::{
@@ -156,14 +156,16 @@ pub use self::delegation_repository::{
 };
 pub use self::epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use self::estop_repository::EstopRepository;
-pub use self::evolution_repository::EvolutionRepository;
+pub use self::evolution_repository::{
+    EvolutionCandidateSpec, EvolutionEvaluationSpec, EvolutionRepository,
+};
 pub use self::expert_repository::ExpertCatalogRow;
 pub use self::expert_repository::ExpertRepository;
 pub use self::feedback::{
     FeedbackEvent, FeedbackKind, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision,
 };
 pub use self::file_intent_repository::{FileIntentRepository, FileWriteIntentRow};
-pub use self::goal_contract_repository::GoalContractRepository;
+pub use self::goal_contract_repository::{GoalAssessmentSpec, GoalContractRepository};
 pub use self::goal_repository::GoalRepository;
 pub use self::goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use self::group_graph_repository::GroupGraphAdminRepository;
@@ -201,9 +203,9 @@ pub use self::health_repository::StorageHealthRepository;
 pub use self::identity::{
     IdentityRepository, PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow,
 };
-pub use self::learning_repository::LearningRepository;
+pub use self::learning_repository::{FeedbackSubmission, LearningRepository};
 pub use self::managed_subagent_repository::ManagedSubagentRepository;
-pub use self::mcp_task_repository::{McpTaskRepository, McpTaskRow};
+pub use self::mcp_task_repository::{McpTaskRepository, McpTaskRow, SnapshotApplyRequest};
 pub use self::memory_records::{
     ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
@@ -211,7 +213,7 @@ pub use self::memory_records::{
 };
 pub use self::memory_repository::MemoryRepository;
 pub use self::memory_types::{MemoryRow, PendingMemoryProposalRow};
-pub use self::mod_repository::ModRepository;
+pub use self::mod_repository::{ModRepository, ModRuleSpec};
 pub use self::notification_repository::NotificationRepository;
 pub use self::operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
@@ -275,7 +277,7 @@ pub use self::workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,
 };
-pub use self::workflow_repository::WorkflowRepository;
+pub use self::workflow_repository::{WorkflowRepository, WorkflowRunUpdate};
 pub use self::workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow,
@@ -296,7 +298,8 @@ pub use self::plan_evolution::{
     PlanChangeSet, PlanEdge, PlanEvolutionRepository, PlanNode, PlanRevision, PlanRevisionStatus,
 };
 pub use self::provider_diagnostics::{
-    FailureClass, ProviderDiagnostic, ProviderDiagnosticsRepository, ProviderRoute,
+    FailureClass, ProviderDiagnostic, ProviderDiagnosticEntry, ProviderDiagnosticsRepository,
+    ProviderRoute,
 };
 pub use self::run_recovery::{
     AmbiguousOutcome, RecoveryStatus, RunRecovery, RunRecoveryRepository,

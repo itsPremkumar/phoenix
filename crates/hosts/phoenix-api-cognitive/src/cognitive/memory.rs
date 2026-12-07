@@ -154,16 +154,16 @@ async fn substrate_records(
     let owner = memory_owner_for_principal(&principal);
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     match substrate
-        .list_records(
-            &owner,
-            "",
-            "",
-            query.pillar.as_deref(),
-            query.category.as_deref(),
-            query.state.as_deref(),
-            query.about.as_deref(),
+        .list_records(phoenix_storage_surrealdb::memory_substrate::RecordQuery {
+            owner: &owner,
+            workspace: "",
+            project: "",
+            pillar: query.pillar.as_deref(),
+            category: query.category.as_deref(),
+            state: query.state.as_deref(),
+            about: query.about.as_deref(),
             limit,
-        )
+        })
         .await
     {
         Ok(records) => Json(json!({

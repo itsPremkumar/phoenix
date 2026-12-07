@@ -1,6 +1,6 @@
 use crate::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
-    WorkflowRunRow, WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -275,18 +275,18 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         )
         .await
     }
-    async fn update_workflow_run(
-        &self,
-        id: &str,
-        state: Option<&str>,
-        node: Option<&str>,
-        results: Option<&str>,
-        signals: Option<&str>,
-        events: Option<&str>,
-        drift: Option<&str>,
-        error: Option<Option<&str>>,
-        ended_at: Option<Option<&str>>,
-    ) -> Result<bool> {
+    async fn update_workflow_run(&self, update: WorkflowRunUpdate<'_>) -> Result<bool> {
+        let WorkflowRunUpdate {
+            id,
+            state,
+            current_node: node,
+            results,
+            signals,
+            events,
+            drift,
+            error,
+            ended_at,
+        } = update;
         let Some(mut r) = self.get_workflow_run(id).await? else {
             return Ok(false);
         };

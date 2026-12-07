@@ -65,20 +65,23 @@ pub struct ProviderRoute {
     pub updated_at: String,
 }
 
+/// A provider call outcome to record.
+#[derive(Debug, Clone)]
+pub struct ProviderDiagnosticEntry<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub failure_class: Option<FailureClass>,
+    pub status: Option<i64>,
+    pub latency_ms: i64,
+    pub attempt: i64,
+    pub recovered: bool,
+    pub detail: Option<&'a str>,
+}
+
 #[async_trait]
 pub trait ProviderDiagnosticsRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn ProviderDiagnosticsRepository>;
-    async fn record(
-        &self,
-        provider: &str,
-        model: &str,
-        failure_class: Option<FailureClass>,
-        status: Option<i64>,
-        latency_ms: i64,
-        attempt: i64,
-        recovered: bool,
-        detail: Option<&str>,
-    ) -> Result<ProviderDiagnostic>;
+    async fn record(&self, entry: ProviderDiagnosticEntry<'_>) -> Result<ProviderDiagnostic>;
     async fn set_route(
         &self,
         capability: &str,

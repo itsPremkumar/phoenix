@@ -1,6 +1,6 @@
 use crate::{
-    SwarmBudget, SwarmMemberRow, SwarmPlanRevisionRow, SwarmRepository, SwarmRow, SwarmStrategy,
-    SwarmTaskRow, TaskRepository, WorkforceEventRow,
+    SwarmBudget, SwarmMemberRow, SwarmPlanRevisionRow, SwarmRepository, SwarmRow, SwarmSpec,
+    SwarmStrategy, SwarmTaskRow, TaskRepository, WorkforceEventRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
@@ -229,17 +229,17 @@ impl SwarmRepository for SurrealSwarmRepository {
         ))
     }
 
-    async fn create_swarm(
-        &self,
-        goal_id: GoalId,
-        strategy: SwarmStrategy,
-        name: Option<&str>,
-        max_concurrency: u32,
-        budget: Option<SwarmBudget>,
-        plan_summary: Option<&str>,
-        members: &[(String, Option<String>)],
-        actor: &str,
-    ) -> Result<SwarmRow> {
+    async fn create_swarm(&self, spec: SwarmSpec<'_>) -> Result<SwarmRow> {
+        let SwarmSpec {
+            goal_id,
+            strategy,
+            name,
+            max_concurrency,
+            budget,
+            plan_summary,
+            members,
+            actor,
+        } = spec;
         if !(1..=MAX_SWARM_CONCURRENCY).contains(&max_concurrency)
             || members.is_empty()
             || members.len() > MAX_SWARM_MEMBERS

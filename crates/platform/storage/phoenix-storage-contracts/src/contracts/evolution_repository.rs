@@ -6,6 +6,38 @@ use async_trait::async_trait;
 use phoenix_core::Result;
 use std::sync::Arc;
 
+/// A candidate produced by an evolution experiment.
+#[derive(Debug, Clone)]
+pub struct EvolutionCandidateSpec<'a> {
+    pub id: &'a str,
+    pub experiment_id: &'a str,
+    pub iteration: i64,
+    pub target_kind: &'a str,
+    pub target_name: &'a str,
+    pub body: &'a str,
+    pub parent_id: Option<&'a str>,
+    pub state: &'a str,
+    pub score_json: Option<&'a str>,
+    pub composite: Option<f64>,
+    pub constraints_json: &'a str,
+    pub rejection_reason: Option<&'a str>,
+    pub rationale: Option<&'a str>,
+}
+
+/// A scored evaluation of an evolution candidate.
+#[derive(Debug, Clone)]
+pub struct EvolutionEvaluationSpec<'a> {
+    pub id: &'a str,
+    pub experiment_id: &'a str,
+    pub candidate_id: Option<&'a str>,
+    pub dataset_name: &'a str,
+    pub split: &'a str,
+    pub examples: i64,
+    pub score: f64,
+    pub metrics_json: &'a str,
+    pub report_json: Option<&'a str>,
+}
+
 #[async_trait]
 pub trait EvolutionRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn EvolutionRepository>;
@@ -42,19 +74,7 @@ pub trait EvolutionRepository: Send + Sync {
     ) -> Result<Vec<EvolutionExperimentRow>>;
     async fn insert_evolution_candidate(
         &self,
-        id: &str,
-        experiment_id: &str,
-        iteration: i64,
-        target_kind: &str,
-        target_name: &str,
-        body: &str,
-        parent_id: Option<&str>,
-        state: &str,
-        score_json: Option<&str>,
-        composite: Option<f64>,
-        constraints_json: &str,
-        rejection_reason: Option<&str>,
-        rationale: Option<&str>,
+        spec: EvolutionCandidateSpec<'_>,
     ) -> Result<EvolutionCandidateRow>;
     async fn list_evolution_candidates(
         &self,
@@ -70,15 +90,7 @@ pub trait EvolutionRepository: Send + Sync {
     ) -> Result<()>;
     async fn insert_evolution_evaluation(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        dataset_name: &str,
-        split: &str,
-        examples: i64,
-        score: f64,
-        metrics_json: &str,
-        report_json: Option<&str>,
+        spec: EvolutionEvaluationSpec<'_>,
     ) -> Result<EvolutionEvaluationRow>;
     async fn list_evolution_evaluations(
         &self,

@@ -1957,28 +1957,9 @@ impl crate::ProviderDiagnosticsRepository for Store {
     forward_scoped_to!(provider_diagnostics, ProviderDiagnosticsRepository);
     async fn record(
         &self,
-        provider: &str,
-        model: &str,
-        failure_class: Option<crate::provider_diagnostics::FailureClass>,
-        status: Option<i64>,
-        latency_ms: i64,
-        attempt: i64,
-        recovered: bool,
-        detail: Option<&str>,
+        entry: crate::ProviderDiagnosticEntry<'_>,
     ) -> phoenix_core::Result<crate::provider_diagnostics::ProviderDiagnostic> {
-        self.repositories
-            .provider_diagnostics
-            .record(
-                provider,
-                model,
-                failure_class,
-                status,
-                latency_ms,
-                attempt,
-                recovered,
-                detail,
-            )
-            .await
+        self.repositories.provider_diagnostics.record(entry).await
     }
     async fn set_route(
         &self,

@@ -3,6 +3,21 @@ use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result};
 use std::sync::Arc;
 
+/// Measurable assessment definition attached to a goal contract.
+#[derive(Debug, Clone)]
+pub struct GoalAssessmentSpec<'a> {
+    pub goal_id: GoalId,
+    pub name: &'a str,
+    pub metric: &'a str,
+    pub direction: &'a str,
+    pub baseline: f64,
+    pub target: f64,
+    pub tolerance: f64,
+    pub min_improvement: f64,
+    pub max_iterations: u32,
+    pub patience: u32,
+}
+
 #[async_trait]
 pub trait GoalContractRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn GoalContractRepository>;
@@ -16,16 +31,7 @@ pub trait GoalContractRepository: Send + Sync {
     async fn check_goal_integrity(&self, goal_id: GoalId) -> Result<GoalIntegrity>;
     async fn create_goal_assessment(
         &self,
-        _goal_id: GoalId,
-        _name: &str,
-        _metric: &str,
-        _direction: &str,
-        _baseline: f64,
-        _target: f64,
-        _tolerance: f64,
-        _min_improvement: f64,
-        _max_iterations: u32,
-        _patience: u32,
+        _spec: GoalAssessmentSpec<'_>,
     ) -> Result<GoalAssessment> {
         Err(PhoenixError::Storage(
             "goal assessments require the SurrealDB repository".into(),

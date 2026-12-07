@@ -1,4 +1,4 @@
-use crate::{McpTaskRepository, McpTaskRow};
+use crate::{McpTaskRepository, McpTaskRow, SnapshotApplyRequest};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
@@ -559,18 +559,21 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
 
     async fn apply_snapshot(
         &self,
-        task_id: &str,
-        lease_owner: &str,
-        status: &str,
-        result_json: Option<&str>,
-        result_preview: Option<&str>,
-        result_truncated: bool,
-        result_artifact_json: Option<&str>,
-        input_required_json: Option<&str>,
-        error: Option<&str>,
-        next_poll_at: Option<&str>,
-        polled_at: &str,
+        request: SnapshotApplyRequest<'_>,
     ) -> Result<bool> {
+        let SnapshotApplyRequest {
+            task_id,
+            lease_owner,
+            status,
+            result_json,
+            result_preview,
+            result_truncated,
+            result_artifact_json,
+            input_required_json,
+            error,
+            next_poll_at,
+            polled_at,
+        } = request;
         if !matches!(
             status,
             "submitted" | "working" | "input_required" | "completed" | "failed" | "cancelled"
