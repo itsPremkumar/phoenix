@@ -13,9 +13,9 @@ use crate::storage_backend::memory_substrate::{
     RecallHit as EngineRecallHit, RecallOrder as SubstrateRecallOrder,
     RecallQuery as SubstrateRecallQuery, RecallWeights as SubstrateRecallWeights,
 };
-use crate::storage_backend::{HybridRecallHit, HybridRecallQuery, MemoryRepository};
+use crate::storage_backend::{HybridRecallHit, HybridRecallQuery};
 
-use crate::service::{Embedder, MemoryService, SearchHit};
+use crate::service::{MemoryService, SearchHit};
 use crate::types::MemoryType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -278,7 +278,6 @@ where
 {
     items.sort_by(|a, b| compare_by(order, &key(a), &key(b)));
 }
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pillar {

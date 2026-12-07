@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, unused_variables, dead_code)]
 
 pub mod curator;
 pub mod graph;

@@ -1,6 +1,6 @@
 use phoenix_core::{PhoenixError, Result};
 
-use crate::confidence::{self, ScoredConfidence};
+use crate::confidence::ScoredConfidence;
 use crate::{
     HybridHit, HybridRetriever, MemoryItem, MemoryService, MemoryType, MemoryWrite, Provenance,
     ProvenanceSource, RetrievalOptions,
@@ -200,7 +200,7 @@ mod tests {
     fn an_outcome_never_invents_a_measured_confidence() {
         let honest = ScoredConfidence::unmeasured();
         assert_eq!(honest.value, None);
-        assert_eq!(honest.basis, confidence::basis::UNMEASURED);
+        assert_eq!(honest.basis, crate::confidence::basis::UNMEASURED);
 
         for recovered in [true, false] {
             let content = outcome_content(
