@@ -104,6 +104,15 @@ pub(crate) struct RuntimeConfigBoot {
     watcher: Option<RuntimeWatchHandle>,
 }
 
+impl std::fmt::Debug for RuntimeConfigBoot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeConfigBoot")
+            .field("watcher_attached", &self.watcher.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl RuntimeConfigBoot {
     /// Build the boot snapshot, the coordinator and the watcher.
     ///
@@ -116,7 +125,8 @@ impl RuntimeConfigBoot {
         config: Config,
         base: &Path,
     ) -> Result<RuntimeConfigBoot, RuntimeConfigBootError> {
-        Self::start_with_targets(config, watch_targets(&config, base)).await
+        let targets = watch_targets(&config, base);
+        Self::start_with_targets(config, targets).await
     }
 
     /// [`Self::start`] with explicit targets.

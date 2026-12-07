@@ -3513,15 +3513,18 @@ mod startup_phase_tests {
             *metadata.level() <= tracing::Level::INFO
         }
 
-        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
-            Some(tracing::LevelFilter::INFO)
-        }
-
         fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             tracing::span::Id::from_u64(NEXT_CAPTURED_SPAN_ID.fetch_add(1, Ordering::Relaxed))
         }
 
         fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(
+            &self,
+            _span: &tracing::span::Id,
+            _follows_from: &tracing::span::Id,
+        ) {
+        }
 
         fn event(&self, event: &tracing::Event<'_>) {
             let mut fields = BTreeMap::new();
