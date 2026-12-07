@@ -248,10 +248,9 @@ pub mod test_support {
     }
 
     impl PathExt for Path {
-        #[expect(clippy::expect_used)]
         fn abs(&self) -> AbsolutePathBuf {
-            AbsolutePathBuf::from_absolute_path_checked(self)
-                .expect("path should already be absolute")
+            assert!(self.is_absolute(), "path should already be absolute");
+            AbsolutePathBuf::resolve_path_against_base(self, Path::new("/"))
         }
     }
 

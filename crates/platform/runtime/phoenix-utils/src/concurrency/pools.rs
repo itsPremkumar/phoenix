@@ -31,7 +31,6 @@ fn num_cpus() -> usize {
 
 #[derive(Clone)]
 pub struct WorkerPoolManager {
-    config: WorkerPoolConfig,
     cpu_semaphore: Arc<Semaphore>,
     io_semaphore: Arc<Semaphore>,
     openai_semaphore: Arc<Semaphore>,
@@ -47,7 +46,6 @@ impl WorkerPoolManager {
             openai_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_openai)),
             anthropic_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_anthropic)),
             local_model_semaphore: Arc::new(Semaphore::new(config.max_model_concurrency_local)),
-            config,
         }
     }
 

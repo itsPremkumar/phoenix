@@ -1,9 +1,7 @@
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-pub struct ConcurrencyPlugin {
-    enabled: bool,
-}
+pub struct ConcurrencyPlugin;
 
 impl Default for ConcurrencyPlugin {
     fn default() -> Self {
@@ -15,7 +13,7 @@ impl ConcurrencyPlugin {
     pub const ID: &'static str = "phoenix.concurrency.core";
 
     pub fn new() -> Self {
-        Self { enabled: true }
+        Self
     }
 
     fn routes(&self) -> axum::Router {

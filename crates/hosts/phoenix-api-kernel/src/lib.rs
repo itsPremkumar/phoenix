@@ -2248,7 +2248,6 @@ mod error_profile_tests {
     #[test]
     fn all_26_parity_helper_paths_resolve_from_kernel() {
         // Compile-time resolution check for every historical function path.
-        #[allow(unused_imports)]
         use crate::parity_helpers::{
             bad, browser_unavailable_body, conflict, created, error_body, event_json, journal,
             ledger_for, limit_from, load, map_error, map_error_with, mcp_ledger_for, mutate,
@@ -2256,6 +2255,42 @@ mod error_profile_tests {
             record_with_events_json, require_state, required_str, transition, unavailable,
             unavailable_with, unprocessable, validate_credential_reference, ErrorProfile,
         };
+
+        let _ = (
+            created,
+            event_json,
+            journal,
+            ledger_for,
+            limit_from,
+            load,
+            map_error,
+            map_error_with,
+            mcp_ledger_for,
+            new_id,
+            ok,
+            owner,
+            record_json,
+            record_with_events_json,
+            require_state,
+            required_str,
+            validate_credential_reference,
+        );
+
+        let _ = |message: String| bad(message);
+        let _ = |capability: &str, message: &str| browser_unavailable_body(capability, message);
+        let _ = |message: String| conflict(message);
+        let _ = |profile: ErrorProfile, message: &str| error_body(profile, message);
+        let _ = |what: &str| not_found(what);
+        let _ = |message: &str| unavailable(message);
+        let _ = |profile: ErrorProfile, message: &str| unavailable_with(profile, message);
+        let _ = |message: String| unprocessable(message);
+
+        let _ = mutate::<fn(&mut Value) -> Result<(), Response>>;
+        let _ = mutate_with_state::<fn(&mut Value) -> Result<(), Response>>;
+        let _ = transition::<fn(&mut Value) -> Result<(), Response>>;
+        let _ = mutate_and_journal::<fn(&mut Value) -> Result<(), Response>, fn(&Value) -> Value>;
+
+        let _ = std::any::type_name::<ErrorProfile>;
         let _: fn(&str) -> Response = |prefix| ok(json!({"prefix": prefix}));
     }
 }

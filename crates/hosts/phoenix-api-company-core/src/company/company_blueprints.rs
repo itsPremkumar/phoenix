@@ -1026,18 +1026,11 @@ fn default_objectives(archetype: &str) -> Vec<(String, Vec<(String, Option<f64>,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_blueprint(
     name: String,
-    mission: String,
     archetype: String,
     description: String,
-    vision: String,
-    values: Vec<String>,
-    autonomy_tier: String,
-    budget_total_usd: Option<f64>,
-    budget_daily_usd: Option<f64>,
-    currency: String,
+    charter: Charter,
     mut employees: Vec<Planned>,
     accountabilities: Vec<(String, String, Option<String>)>,
     objectives: Vec<(String, Vec<(String, Option<f64>, Option<f64>)>)>,
@@ -1093,16 +1086,7 @@ pub(crate) fn build_blueprint(
         name,
         archetype,
         description,
-        charter: Charter {
-            mission,
-            vision,
-            values,
-            constraints: Vec::new(),
-            autonomy_tier,
-            budget_total_usd,
-            budget_daily_usd,
-            currency,
-        },
+        charter,
         roles,
         units,
         employees,
@@ -1111,19 +1095,32 @@ pub(crate) fn build_blueprint(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn blueprint_for(
-    name: String,
-    mission: String,
-    archetype: Option<&str>,
-    description: String,
-    vision: String,
-    values: Vec<String>,
-    autonomy_tier: String,
-    budget_total_usd: Option<f64>,
-    budget_daily_usd: Option<f64>,
-    currency: String,
-) -> Blueprint {
+pub(crate) struct BlueprintSpec {
+    pub name: String,
+    pub mission: String,
+    pub archetype: Option<String>,
+    pub description: String,
+    pub vision: String,
+    pub values: Vec<String>,
+    pub autonomy_tier: String,
+    pub budget_total_usd: Option<f64>,
+    pub budget_daily_usd: Option<f64>,
+    pub currency: String,
+}
+
+pub(crate) fn blueprint_for(spec: BlueprintSpec) -> Blueprint {
+    let BlueprintSpec {
+        name,
+        mission,
+        archetype,
+        description,
+        vision,
+        values,
+        autonomy_tier,
+        budget_total_usd,
+        budget_daily_usd,
+        currency,
+    } = spec;
     let requested = archetype.unwrap_or_default().trim().to_lowercase();
     let mut resolved = if known_archetypes().iter().any(|value| value == &requested) {
         requested
@@ -1169,15 +1166,18 @@ pub(crate) fn blueprint_for(
 
     build_blueprint(
         name,
-        mission,
         resolved,
         description,
-        vision,
-        values,
-        autonomy_tier,
-        budget_total_usd,
-        budget_daily_usd,
-        currency,
+        Charter {
+            mission,
+            vision,
+            values,
+            constraints: Vec::new(),
+            autonomy_tier,
+            budget_total_usd,
+            budget_daily_usd,
+            currency,
+        },
         employees,
         duties,
         objectives_spec,

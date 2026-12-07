@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::company_blueprints::{
-    archetype_catalogue_rows, blueprint_for, display_from_handle, Blueprint, Planned,
+    archetype_catalogue_rows, blueprint_for, display_from_handle, Blueprint, BlueprintSpec, Planned,
 };
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
@@ -246,18 +246,18 @@ pub(crate) async fn create_company_doc(
     } else {
         request.name.trim().to_string()
     };
-    let blueprint = blueprint_for(
+    let blueprint = blueprint_for(BlueprintSpec {
         name,
-        request.prompt,
-        request.archetype.as_deref(),
-        request.description,
-        request.vision,
-        request.values,
-        request.autonomy_tier,
-        request.budget_total_usd,
-        request.budget_daily_usd,
-        request.currency,
-    );
+        mission: request.prompt,
+        archetype: request.archetype,
+        description: request.description,
+        vision: request.vision,
+        values: request.values,
+        autonomy_tier: request.autonomy_tier,
+        budget_total_usd: request.budget_total_usd,
+        budget_daily_usd: request.budget_daily_usd,
+        currency: request.currency,
+    });
     let mut doc = CompanyDoc::default_company();
     doc.company_id = new_id("co");
     doc.owner_id = owner.to_string();
@@ -3111,18 +3111,18 @@ async fn preview_blueprint(
     } else {
         body.name
     };
-    let blueprint = blueprint_for(
+    let blueprint = blueprint_for(BlueprintSpec {
         name,
-        body.prompt,
-        body.archetype.as_deref(),
-        String::new(),
-        String::new(),
-        Vec::new(),
-        body.autonomy_tier,
-        body.budget_total_usd,
-        body.budget_daily_usd,
-        default_currency(),
-    );
+        mission: body.prompt,
+        archetype: body.archetype,
+        description: String::new(),
+        vision: String::new(),
+        values: Vec::new(),
+        autonomy_tier: body.autonomy_tier,
+        budget_total_usd: body.budget_total_usd,
+        budget_daily_usd: body.budget_daily_usd,
+        currency: default_currency(),
+    });
     Json(preview_payload(&blueprint)).into_response()
 }
 
