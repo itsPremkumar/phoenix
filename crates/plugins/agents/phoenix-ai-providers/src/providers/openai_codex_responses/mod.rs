@@ -774,8 +774,8 @@ mod tests {
 
     #[test]
     fn codex_error_message_shapes() {
-        let usage_limit =
-            ProviderError::Http(crate::utils_inner::stream_failure::ProviderHttpError {
+        let usage_limit = ProviderError::Http(Box::new(
+            crate::utils_inner::stream_failure::ProviderHttpError {
                 message: "You have hit your ChatGPT usage limit (pro plan).".to_string(),
                 status: Some(429),
                 body: None,
@@ -784,7 +784,8 @@ mod tests {
                 sdk_name: Some("CodexApiError".to_string()),
                 retry_after_ms: Some(60_000),
                 provider_error_type: Some("usage_limit_reached".to_string()),
-            });
+            },
+        ));
         assert_eq!(
             usage_limit.to_string(),
             "You have hit your ChatGPT usage limit (pro plan)."

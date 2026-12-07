@@ -139,7 +139,7 @@ fn bedrock_http_error(
         .and_then(|parsed| parsed.get("message").or_else(|| parsed.get("Message")))
         .and_then(serde_json::Value::as_str)
         .map_or_else(|| "UnknownError".to_string(), str::to_string);
-    ProviderError::Http(ProviderHttpError {
+    ProviderError::Http(Box::new(ProviderHttpError {
         message: bedrock_exception_message(&exception_name, &message),
         status: None,
         body: None,
@@ -148,7 +148,7 @@ fn bedrock_http_error(
         sdk_name: Some(exception_name),
         retry_after_ms: None,
         provider_error_type: None,
-    })
+    }))
 }
 
 enum BedrockResponse {

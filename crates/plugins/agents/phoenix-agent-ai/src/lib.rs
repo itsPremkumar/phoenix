@@ -1,10 +1,4 @@
 #![forbid(unsafe_code)]
-// The facade returns `Result<_, ProviderError>` from its stream entry points;
-// `ProviderError` is owned by `phoenix-ai-utils`, and boxing it here would
-// change this crate's public API for every caller. The wire-shape enums that
-// originally motivated `large_enum_variant` now live in `phoenix-ai-types`, so
-// that lint no longer applies here.
-#![allow(clippy::result_large_err)]
 
 // Deprecation notes (W3, master plan §8.3): the legacy re-exports below remain
 // the default A-stack compatibility facade. Canonical homes are:

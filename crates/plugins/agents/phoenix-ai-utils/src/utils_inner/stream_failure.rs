@@ -307,7 +307,9 @@ impl std::error::Error for ProviderWsTransportError {}
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderError {
     StreamFailure(StreamFailureError),
-    Http(ProviderHttpError),
+    /// Boxed because [`ProviderHttpError`] is the largest payload by far and
+    /// would otherwise inflate every `Result<_, ProviderError>` in the workspace.
+    Http(Box<ProviderHttpError>),
     Connection(ProviderConnectionError),
     Transport(ProviderWsTransportError),
     ContextLengthExceeded(String),
@@ -355,12 +357,12 @@ impl ProviderError {
         };
         let parts = extract_parts_from_http(&http_error);
         if parts.info.kind == StreamFailureKind::Unknown {
-            ProviderError::Http(http_error)
+            ProviderError::Http(Box::new(http_error))
         } else {
-            ProviderError::Http(ProviderHttpError {
+            ProviderError::Http(Box::new(ProviderHttpError {
                 message: stream_failure_message(&parts.info, parts.detail.as_deref()),
                 ..http_error
-            })
+            }))
         }
     }
 }
@@ -373,7 +375,7 @@ impl From<StreamFailureError> for ProviderError {
 
 impl From<ProviderHttpError> for ProviderError {
     fn from(value: ProviderHttpError) -> Self {
-        ProviderError::Http(value)
+        ProviderError::Http(Box::new(value))
     }
 }
 

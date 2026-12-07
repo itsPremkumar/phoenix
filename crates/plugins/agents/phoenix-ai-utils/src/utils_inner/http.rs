@@ -137,7 +137,7 @@ impl HttpResponse {
                 cause: error.to_string(),
             });
         }
-        ProviderError::Http(ProviderHttpError {
+        ProviderError::Http(Box::new(ProviderHttpError {
             message: format!("Failed to read provider response body: {error}"),
             status: Some(self.status),
             body: None,
@@ -146,7 +146,7 @@ impl HttpResponse {
             sdk_name: None,
             retry_after_ms: None,
             provider_error_type: None,
-        })
+        }))
     }
 
     pub async fn read_all_text(&mut self) -> Result<String, ProviderError> {

@@ -31,16 +31,18 @@ impl CodexApiError {
     }
 
     pub fn into_provider_error(self) -> ProviderError {
-        ProviderError::Http(crate::utils_inner::stream_failure::ProviderHttpError {
-            message: self.message,
-            status: self.status,
-            body: None,
-            headers: HashMap::new(),
-            request_id: None,
-            sdk_name: Some("CodexApiError".to_string()),
-            retry_after_ms: self.retry_after_ms,
-            provider_error_type: self.code,
-        })
+        ProviderError::Http(Box::new(
+            crate::utils_inner::stream_failure::ProviderHttpError {
+                message: self.message,
+                status: self.status,
+                body: None,
+                headers: HashMap::new(),
+                request_id: None,
+                sdk_name: Some("CodexApiError".to_string()),
+                retry_after_ms: self.retry_after_ms,
+                provider_error_type: self.code,
+            },
+        ))
     }
 }
 
@@ -59,16 +61,18 @@ pub struct CodexProtocolError {
 
 impl CodexProtocolError {
     pub fn into_provider_error(self) -> ProviderError {
-        ProviderError::Http(crate::utils_inner::stream_failure::ProviderHttpError {
-            message: self.message,
-            status: None,
-            body: None,
-            headers: HashMap::new(),
-            request_id: None,
-            sdk_name: Some("CodexProtocolError".to_string()),
-            retry_after_ms: None,
-            provider_error_type: None,
-        })
+        ProviderError::Http(Box::new(
+            crate::utils_inner::stream_failure::ProviderHttpError {
+                message: self.message,
+                status: None,
+                body: None,
+                headers: HashMap::new(),
+                request_id: None,
+                sdk_name: Some("CodexProtocolError".to_string()),
+                retry_after_ms: None,
+                provider_error_type: None,
+            },
+        ))
     }
 }
 

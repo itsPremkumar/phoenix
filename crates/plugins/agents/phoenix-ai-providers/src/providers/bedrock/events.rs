@@ -103,7 +103,7 @@ pub(crate) fn handle_event(
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or("no detail");
-        return Err(ProviderError::Http(
+        return Err(ProviderError::Http(Box::new(
             crate::utils_inner::stream_failure::ProviderHttpError {
                 message: bedrock_exception_message(exception_type, detail),
                 status: None,
@@ -114,7 +114,7 @@ pub(crate) fn handle_event(
                 retry_after_ms: None,
                 provider_error_type: None,
             },
-        ));
+        )));
     }
 
     if let Some(message_start) = parsed.get("messageStart") {

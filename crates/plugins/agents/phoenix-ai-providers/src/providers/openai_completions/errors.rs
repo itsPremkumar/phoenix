@@ -31,7 +31,7 @@ pub fn openai_http_error(
     body: &str,
     headers: std::collections::HashMap<String, String>,
 ) -> ProviderError {
-    ProviderError::Http(ProviderHttpError {
+    ProviderError::Http(Box::new(ProviderHttpError {
         message: openai_sdk_error_message(status, body),
         status: Some(status),
         body: Some(body.to_string()),
@@ -40,7 +40,7 @@ pub fn openai_http_error(
         sdk_name: None,
         retry_after_ms: None,
         provider_error_type: None,
-    })
+    }))
 }
 
 pub fn openrouter_raw_metadata(error: &ProviderError) -> Option<String> {

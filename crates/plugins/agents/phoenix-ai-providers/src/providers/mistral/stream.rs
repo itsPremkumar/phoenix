@@ -199,7 +199,7 @@ fn mistral_http_error(status: u16, body: &str, headers: &HashMap<String, String>
             truncate_error_text(body_text, MAX_MISTRAL_ERROR_BODY_CHARS)
         )
     };
-    ProviderError::Http(ProviderHttpError {
+    ProviderError::Http(Box::new(ProviderHttpError {
         message,
         status: Some(status),
         body: Some(body.to_string()),
@@ -208,7 +208,7 @@ fn mistral_http_error(status: u16, body: &str, headers: &HashMap<String, String>
         sdk_name: Some(MISTRAL_SDK_ERROR_NAME.to_string()),
         retry_after_ms: None,
         provider_error_type: None,
-    })
+    }))
 }
 
 #[allow(clippy::too_many_lines)]

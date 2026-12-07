@@ -330,7 +330,7 @@ fn h2_mid_stream_protocol_hint() {
 
 #[test]
 fn http_error_name_fallback_and_retry_override() {
-    let error = ProviderError::Http(ProviderHttpError {
+    let error = ProviderError::Http(Box::new(ProviderHttpError {
         message: "429 {\"error\":{\"code\":429}}".to_string(),
         status: Some(429),
         body: Some("{\"error\":{\"code\":429}}".to_string()),
@@ -339,7 +339,7 @@ fn http_error_name_fallback_and_retry_override() {
         sdk_name: Some("ApiError".to_string()),
         retry_after_ms: None,
         provider_error_type: None,
-    });
+    }));
     let info = extract_stream_failure_info(&error);
     assert_eq!(info.provider_error_type.as_deref(), Some("ApiError"));
     assert_eq!(info.kind, StreamFailureKind::RateLimit);
@@ -354,7 +354,7 @@ fn http_error_name_fallback_and_retry_override() {
 
     let mut headers = std::collections::HashMap::new();
     headers.insert("retry-after".to_string(), "1".to_string());
-    let error = ProviderError::Http(ProviderHttpError {
+    let error = ProviderError::Http(Box::new(ProviderHttpError {
         message: "boom".to_string(),
         status: Some(429),
         body: None,
@@ -363,7 +363,7 @@ fn http_error_name_fallback_and_retry_override() {
         sdk_name: Some("CodexApiError".to_string()),
         retry_after_ms: Some(60_000),
         provider_error_type: Some("usage_limit_reached".to_string()),
-    });
+    }));
     let info = extract_stream_failure_info(&error);
     assert_eq!(
         info.provider_error_type.as_deref(),
@@ -465,4 +465,16 @@ fn context_length_overflow_remains_a_typed_invalid_request_error() {
         Some("ContextLengthExceededError")
     );
     assert_eq!(format_stream_failure_message(&error), message);
+}
+
+#[test]
+fn provider_error_stays_within_the_large_err_budget() {
+    // `clippy::result_large_err` fires above 128 bytes (its default
+    // `large-error-threshold`), and this error is the `Err` of nearly every
+    // provider `Result` in the workspace. Keep it at or below the threshold.
+    let size = std::mem::size_of::<ProviderError>();
+    assert!(
+        size <= 128,
+        "ProviderError grew to {size} bytes; the clippy result_large_err threshold is 128"
+    );
 }
