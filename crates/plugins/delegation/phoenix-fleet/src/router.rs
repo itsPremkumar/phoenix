@@ -1,9 +1,8 @@
 use axum::{
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
     Json, Router,
 };
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub fn create_router() -> Router {

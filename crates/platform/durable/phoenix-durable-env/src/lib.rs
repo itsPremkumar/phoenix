@@ -1,5 +1,3 @@
-#![allow(unused_imports, unused_variables, dead_code)]
-
 pub mod process;
 
 pub use process::ProcessEnv;

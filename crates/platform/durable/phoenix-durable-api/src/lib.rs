@@ -1,5 +1,3 @@
-#![allow(unused_imports, unused_mut, dead_code)]
-
 pub mod routes;
 
 use phoenix_durable_core::Harness;

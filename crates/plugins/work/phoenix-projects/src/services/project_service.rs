@@ -59,18 +59,10 @@ impl ProjectService {
         instructions: &str,
         presentation: Option<serde_json::Value>,
     ) -> Result<Project> {
-        self.create_project_in(
-            owner_id,
-            name,
-            instructions,
-            presentation,
-            None,
-            None,
-        )
-        .await
+        self.create_project_in(owner_id, name, instructions, presentation, None, None)
+            .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn create_project_in(
         &self,
         owner_id: &str,

@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
 use phoenix_durable_core::conversation::{SubmitInput, WhenBusy};
 use phoenix_durable_core::doc::{AgentConfig, DOC_AGENT};
-use phoenix_durable_core::{Ctx, Harness};
+use phoenix_durable_core::Ctx;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -221,7 +221,7 @@ async fn watch(
     State(state): State<Arc<DurableState>>,
     Path(id): Path<String>,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
-    let (entries, docs, mut rx) = state.harness.watch(&id);
+    let (entries, docs, rx) = state.harness.watch(&id);
     let snapshot = Event::default()
         .event("snapshot")
         .data(json!({ "entries": entries, "documents": docs }).to_string());

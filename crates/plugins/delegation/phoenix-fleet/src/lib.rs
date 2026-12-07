@@ -1,5 +1,3 @@
-#![allow(unused_imports, dead_code)]
-
 pub mod batches;
 pub mod router;
 pub mod supervision;

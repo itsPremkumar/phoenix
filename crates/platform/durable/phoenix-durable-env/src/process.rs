@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -215,8 +214,7 @@ impl ExecutionEnv for ProcessEnv {
         Ok(FileListing { entries, truncated })
     }
 
-    async fn cleanup(&self, _ctx: &Ctx) {
-    }
+    async fn cleanup(&self, _ctx: &Ctx) {}
 }
 
 struct GitIgnore {
