@@ -499,3 +499,42 @@ enum ProxyEntryDecision {
     UnsupportedScheme,
     Unavailable,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bracket_ipv6_host;
+    use super::cf_url;
+    use super::pac_decision;
+    use super::ProxyEntryDecision;
+    use super::RequestOrigin;
+    use super::RouteFailureClass;
+
+    #[test]
+    fn ipv6_hosts_are_bracketed_exactly_once() {
+        assert_eq!(bracket_ipv6_host("2001:db8::1"), "[2001:db8::1]");
+        assert_eq!(bracket_ipv6_host("[2001:db8::1]"), "[2001:db8::1]");
+        assert_eq!(bracket_ipv6_host("proxy.corp"), "proxy.corp");
+    }
+
+    #[test]
+    fn pac_failures_map_to_entry_decisions() {
+        let target = cf_url("https://example.com/").expect("a valid CFURL");
+        let origin = RequestOrigin {
+            scheme: "https".to_string(),
+            host: "example.com".to_string(),
+            port: 443,
+        };
+        assert!(matches!(
+            pac_decision(
+                Err(RouteFailureClass::UnsupportedProxyScheme),
+                &target,
+                &origin
+            ),
+            ProxyEntryDecision::UnsupportedScheme
+        ));
+        assert!(matches!(
+            pac_decision(Err(RouteFailureClass::ConnectTimeout), &target, &origin),
+            ProxyEntryDecision::Unavailable
+        ));
+    }
+}

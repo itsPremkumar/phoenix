@@ -469,6 +469,11 @@ mod windows_tests {
         assert!(!is_process_alive(0).unwrap_or(true));
         assert!(!is_process_alive(u32::MAX).unwrap_or(true));
     }
+
+    #[test]
+    fn the_idle_process_pid_cannot_be_opened() {
+        assert!(winapi::open_process(winapi::PROCESS_QUERY_LIMITED_INFORMATION, 0).is_none());
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -483,6 +488,16 @@ mod liveness_tests {
     #[test]
     fn a_pid_beyond_the_pidt_range_is_dead() {
         assert!(!is_process_alive(u32::MAX).expect("liveness probe"));
+    }
+
+    #[test]
+    fn zero_and_unrepresentable_pids_are_rejected_before_any_signal() {
+        assert_eq!(process_start_id(0), None);
+        assert!(!is_process_alive(0).expect("liveness probe"));
+        // A pid wider than `pid_t` fails the conversion in `pid_exists` and reads
+        // dead without a `kill` probe.
+        assert!(!pid_exists(u32::MAX).expect("the pid conversion must not error"));
+        assert_eq!(process_start_id(u32::MAX), None);
     }
 
     #[test]
@@ -680,6 +695,11 @@ mod executable_path_tests {
             "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"
         );
         assert_eq!(process_executable_path(0), None);
+    }
+
+    #[test]
+    fn a_pid_with_no_process_has_no_executable_path() {
+        assert_eq!(process_executable_path(100_000_000), None);
     }
 }
 

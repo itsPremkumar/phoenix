@@ -17,7 +17,9 @@ Baseline and triage trail:
 - Elimination groups since: `5c874ba5` (A, 5 sites), `8b66deef` (B, 11 sites),
   `6d720394` (C, 6 sites) = **22 eliminated**.
 - Test coverage: `7a9b0d78` added safe-contract tests (no site or wrapper
-  changed).
+  changed). A second round (working tree, uncommitted) adds pure-helper tests in
+  `phoenix-outbound-proxy` and argument-validation tests in
+  `phoenix-agent-types-platform`; no site or wrapper changed.
 
 **Current total: 100 sites in 11 crates** (122 - 22 = 100, reconciled below).
 
@@ -140,13 +142,19 @@ watchdog.
 | windows.rs:194 | CFNetwork/WinHTTP | `WinHttpGetIEProxyConfigForCurrentUser` | yes | yes | no |
 | windows.rs:255 | CFNetwork/WinHTTP | `wide_ptr_to_string` reads a WinHTTP-owned wide string | yes | yes | no |
 | windows.rs:269 | CFNetwork/WinHTTP | `GlobalFree` frees the WinHTTP-allocated string | yes | yes | no |
-| windows.rs:283 | CFNetwork/WinHTTP | `WinHttpOpen` | yes | yes | no |
-| windows.rs:305 | CFNetwork/WinHTTP | `WinHttpCloseHandle` in `Drop` | yes | yes | no |
+| windows.rs:283 | CFNetwork/WinHTTP | `WinHttpOpen` | yes | yes | yes |
+| windows.rs:305 | CFNetwork/WinHTTP | `WinHttpCloseHandle` in `Drop` | yes | yes | yes |
 | windows.rs:337 | C-ABI | `unsafe fn wide_ptr_to_string` declaration | yes | yes | no |
 | windows.rs:341 | C-ABI | UTF-16 terminator scan and `slice::from_raw_parts` in one block | yes | yes | no |
 
-`windows_tests.rs` covers bypass matching, a null `GlobalWideString` and a null
-`ProxyInfo`; no test exercises the WinHTTP or CFNetwork wrappers.
+`windows_tests.rs` covers bypass matching (separators, `<local>`, port rules), a
+null `GlobalWideString`, a null `ProxyInfo`, the WinHTTP error classification,
+the UTF-16 encoding and the proxy-list decision mapping; the Windows-only
+`a_winhttp_session_opens_and_closes` test exercises `WinHttpOpen` and
+`WinHttpCloseHandle` through the safe session wrapper. `macos.rs` has macOS-only
+tests for `bracket_ipv6_host` and the `pac_decision` error mapping. The actual
+WinHTTP proxy query and the CFNetwork proxy/PAC calls are not tested (see
+"Untestable in CI").
 
 ### phoenix-agent-types-platform - 27 sites
 
@@ -183,10 +191,12 @@ watchdog.
 | dirs.rs:148 | POSIX env | `env::set_var`/`remove_var` under the test env lock | yes | n/a | n/a |
 
 `process.rs` has platform-gated tests for identity, liveness, the signal
-helper, the SIGINT shield, Darwin process records and the Win32 wrappers;
-`windows_console.rs` has a Windows console test. `terminal.rs` exercises
-`read_attrs`/`write_attrs` on a non-tty pipe; the success path still needs a live
-controlling terminal. `dirs.rs` is test-only.
+helper, the SIGINT shield, Darwin process records, the Win32 wrappers and the
+argument-validation paths (zero and unrepresentable pids, the unopenable
+idle-process pid, a no-such-process executable lookup); `windows_console.rs`
+has a Windows console test. `terminal.rs` exercises `read_attrs`/`write_attrs`
+on a non-tty pipe; the success path still needs a live controlling terminal.
+`dirs.rs` is test-only.
 
 ### phoenix-sandbox - 9 sites
 
@@ -329,7 +339,7 @@ The crate's tests cover delegation, not the watchdog reap path.
 | phoenix-supervisor | 2 | yes | yes | **no** |
 | phoenix-tui-palette | 1 | yes | yes | yes |
 | phoenix-superagent | 1 | yes | yes | **no** |
-| **Total** | **100** | **100/100 (100%)** | **94/95 non-test (98.9%)** | **46/95 non-test (48.4%)** |
+| **Total** | **100** | **100/100 (100%)** | **94/95 non-test (98.9%)** | **48/95 non-test (50.5%)** |
 
 Five sites are test-only (3 in `process.rs`, 1 in `dirs.rs`, 1 in
 `unified-exec/process.rs`); they are exercised by construction and excluded
@@ -424,11 +434,13 @@ root).
 
 ## 7. Ranked gap list (next work items)
 
-1. **phoenix-outbound-proxy - 37 sites, zero FFI tests.** The largest untested
-   FFI surface: WinHTTP proxy discovery/PAC on Windows and CFNetwork proxy/PAC
-   on macOS. Add platform-gated contract tests around the safe
-   `resolve`/`configuration` entry points, starting with `GlobalWideString`
-   ownership and `ProxyInfo::from_raw`.
+1. **phoenix-outbound-proxy - 37 sites, no OS-path FFI tests.** The largest
+   untested FFI surface: WinHTTP proxy discovery/PAC on Windows and CFNetwork
+   proxy/PAC on macOS. Pure helpers now have tests (UTF-16 encoding, WinHTTP
+   error classification, bypass matching, proxy-list mapping, PAC error
+   mapping); the OS-bound `resolve`/`configuration` entry points still need a
+   live proxy/PAC environment, and non-null `GlobalWideString` ownership is
+   untestable without `unsafe` in the test.
 2. **phoenix-computer - 8 sites, zero tests.** Desktop capture and synthetic
    input are hard to assert deterministically; at minimum test the pure
    `bmp_bytes`/`truncate_chars` helpers and the "window gone" error paths.
@@ -460,3 +472,16 @@ root).
 - `phoenix-agent-types-platform` `terminal.rs` success path (73, 76, 85):
   needs a live controlling terminal; a pty test would require unsafe `libc`
   calls.
+- `phoenix-outbound-proxy` WinHTTP/CFNetwork OS paths (`windows.rs` 141, 194,
+  255, 269; `macos.rs` 46-146, 213, 224, 298, 342, 375, 388, 407, 473, 480,
+  492): need a live system proxy or PAC endpoint plus network access; the
+  WinHTTP-owned strings and the macOS CFNetwork globals/functions only exist on
+  their real host, and the macOS PAC run loop needs a macOS host with configured
+  proxies. `wide_ptr_to_string` (`windows.rs` 337, 341) is an `unsafe fn`: a
+  test would need `unsafe` to fabricate a `GlobalAlloc`-owned wide string, and
+  `GlobalFree` must only ever see `GlobalAlloc` memory.
+- `phoenix-computer` desktop capture/input (`computer_windows.rs` 15, 105, 210,
+  276, 319): needs an interactive desktop session; `SendInput`/`SetCursorPos`
+  move the real pointer and inject keystrokes, and the GDI capture depends on
+  the visible desktop. The `on_window` callback (27, 30) is only reachable
+  through `EnumWindows`.
