@@ -289,7 +289,12 @@ mod tests {
         )));
         let wrapper = WithRuntimeConfig::new(7u32, state.clone());
 
-        assert!(std::ptr::eq(wrapper.runtime_config(), &state));
+        // A clone cannot share the local's address; what must be shared is the
+        // coordinator the handle reads from.
+        assert!(Arc::ptr_eq(
+            wrapper.runtime_config().handle().coordinator(),
+            state.handle().coordinator()
+        ));
         assert!(std::ptr::eq(
             wrapper.config_view().snapshot().expect("snapshot"),
             state.view().snapshot().expect("snapshot")
@@ -311,7 +316,12 @@ mod tests {
         );
 
         let wrapper = WithRuntimeConfig::new((), state.clone());
-        assert!(std::ptr::eq(wrapper.runtime_config(), &state));
+        // A clone cannot share the local's address; what must be shared is the
+        // coordinator the handle reads from.
+        assert!(Arc::ptr_eq(
+            wrapper.runtime_config().handle().coordinator(),
+            state.handle().coordinator()
+        ));
         assert!(std::ptr::eq(
             wrapper.config_view().snapshot().expect("boot snapshot"),
             &*state.handle().current()
