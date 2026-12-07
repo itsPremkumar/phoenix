@@ -228,21 +228,15 @@ fn query_terminal_inner(
     timeout: std::time::Duration,
     stop_at_csi_final: bool,
 ) -> Option<Vec<u8>> {
+    use std::io::IsTerminal;
     use std::io::Write;
     use std::os::fd::AsRawFd;
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let in_fd = stdin.as_raw_fd();
-    let out_fd = stdout.as_raw_fd();
 
-    // SAFETY: `in_fd` is the process's own stdin descriptor, which stays open for the
-    // process lifetime; `isatty` only inspects a descriptor.
-    let stdin_tty = unsafe { libc::isatty(in_fd) == 1 };
-    // SAFETY: `out_fd` is the process's own stdout descriptor, which stays open for the
-    // process lifetime; `isatty` only inspects a descriptor.
-    let stdout_tty = unsafe { libc::isatty(out_fd) == 1 };
-    let both_tty = stdin_tty && stdout_tty;
+    let both_tty = stdin.is_terminal() && stdout.is_terminal();
     if !both_tty {
         return None;
     }

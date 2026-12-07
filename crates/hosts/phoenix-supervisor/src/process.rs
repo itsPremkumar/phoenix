@@ -151,15 +151,29 @@ pub fn exit_signal_of(_status: &std::process::ExitStatus) -> Option<i32> {
     None
 }
 
+#[cfg(unix)]
+fn signal_pid(pid: u32, signal: libc::c_int) -> std::io::Result<()> {
+    let pid = libc::pid_t::try_from(pid).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{pid} is not a valid process id"),
+        )
+    })?;
+    // SAFETY: `pid` is a positive `pid_t` converted from a `u32` process id (the
+    // conversion above rejects values that would wrap into a process-group id), and
+    // `kill` has no memory-safety preconditions; the result is checked below.
+    let result = unsafe { libc::kill(pid, signal) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
+        signal_pid(pid, libc::SIGTERM)
     }
     #[cfg(windows)]
     {
@@ -190,12 +204,7 @@ pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
 pub fn force_kill_pid(pid: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
+        signal_pid(pid, libc::SIGKILL)
     }
     #[cfg(windows)]
     {
@@ -213,17 +222,15 @@ pub fn force_kill_pid(pid: u32) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn request_stop(pid: u32) -> std::io::Result<()> {
-    let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    terminate_pid(pid)
 }
 
 #[cfg(windows)]
 fn request_stop(pid: u32) -> std::io::Result<()> {
     use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+    // SAFETY: `pid` is the process group created for the child by
+    // `configure_process_group` (CREATE_NEW_PROCESS_GROUP); the call takes no pointers
+    // and has no memory-safety preconditions, and its result is checked below.
     let result = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) };
     if result == 0 {
         Err(std::io::Error::last_os_error())
@@ -246,3 +253,45 @@ fn configure_process_group(command: &mut Command) {
 
 #[cfg(not(any(unix, windows)))]
 fn configure_process_group(_command: &mut Command) {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn spawn_sleeper() -> std::process::Child {
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn a sleeper")
+    }
+
+    #[test]
+    fn terminate_pid_sends_the_graceful_signal() {
+        let mut child = spawn_sleeper();
+        terminate_pid(child.id()).expect("send SIGTERM");
+        let status = child.wait().expect("wait for the child");
+        assert_eq!(exit_signal_of(&status), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn force_kill_pid_sends_the_kill_signal() {
+        let mut child = spawn_sleeper();
+        force_kill_pid(child.id()).expect("send SIGKILL");
+        let status = child.wait().expect("wait for the child");
+        assert_eq!(exit_signal_of(&status), Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn request_stop_routes_through_the_graceful_signal() {
+        let mut child = spawn_sleeper();
+        request_stop(child.id()).expect("request stop");
+        let status = child.wait().expect("wait for the child");
+        assert_eq!(exit_signal_of(&status), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn an_out_of_range_pid_is_rejected_before_signalling() {
+        let error = terminate_pid(u32::MAX).expect_err("u32::MAX is not a pid_t");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}
