@@ -132,6 +132,8 @@ Scheduler state: a **15-min no-bypass loop** keeps checking that no new
 suppression or bypass lands, and an **hourly cargo gate** runs the strict Cargo
 gates once an hour.
 
+Bypass ratchet: `node scripts/qa/rust-bypass-check.mjs` fails on growth over `scripts/qa/rust-bypass-baseline.json` (unit tests: `node --test scripts/qa/rust-bypass-check.test.mjs`); refresh the baseline only from a clean HEAD extraction and review the diff.
+
 ## Known environment causes (not product bugs)
 - Host memory pressure (~248 MB free of 5.9 GB) during long Rust builds slows or fails
   sections; the isolated test store and `-j 1` rules mitigate.
