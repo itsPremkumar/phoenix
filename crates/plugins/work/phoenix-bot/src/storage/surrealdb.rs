@@ -347,21 +347,21 @@ impl BotProfileRepository for SurrealBotStore {
             .or_else(|| Some(preset.default_soul.to_string()));
         let row = self
             .core_repo
-            .create_bot(
-                &request.name,
-                request.display_name.as_deref(),
-                &request.role,
-                soul.as_deref(),
-                request.model.as_deref(),
-                request.department.as_deref(),
-                &request.capabilities,
-                &request.toolsets,
-                &request.skills,
-                request.budget,
-                request.max_concurrency,
-                request.metadata.as_ref(),
-                &request.actor,
-            )
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name: &request.name,
+                display_name: request.display_name.as_deref(),
+                role: &request.role,
+                soul: soul.as_deref(),
+                model: request.model.as_deref(),
+                department: request.department.as_deref(),
+                capabilities: &request.capabilities,
+                toolsets: &request.toolsets,
+                skills: &request.skills,
+                budget: request.budget,
+                max_concurrency: request.max_concurrency,
+                metadata: request.metadata.as_ref(),
+                actor: &request.actor,
+            })
             .await
             .map_err(|e| e.to_string())?;
         Ok(Self::to_domain_bot(row))
