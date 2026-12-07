@@ -11,8 +11,6 @@ import {
   Check,
   X,
   AtSign,
-  Users,
-  ArrowLeftRight,
   Loader2,
   AlertTriangle,
 } from "lucide-react";
@@ -73,6 +71,7 @@ import {
   type MentionAgent,
   type MentionRow,
 } from "@/lib/agent-mentions";
+import { mentionSections } from "@/lib/mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import {
   buildSlashCommandPalette,
@@ -755,19 +754,7 @@ export function Composer({
   const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
 
   /** Rows grouped under their section heading, for the palette body. */
-  const mentionSections = useMemo(() => {
-    if (mentionRows.length === 0) return [];
-    const groups: Array<{ id: string; label: string; icon: React.ReactNode; rows: Array<{ row: MentionRow; index: number }> }> = [
-      { id: "tag", label: "Tag an agent", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
-      { id: "mode", label: "Bot mode — switch this chat's agent", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
-      { id: "broad", label: "Broad tags", icon: <Users className="size-3.5 text-primary" />, rows: [] },
-    ];
-    mentionRows.forEach((row, index) => {
-      const bucket = row.mode === "switch" ? 1 : row.mode === "mention" ? 0 : 2;
-      groups[bucket].rows.push({ row, index });
-    });
-    return groups.filter((g) => g.rows.length > 0);
-  }, [mentionRows]);
+  const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
 
   /**
    * The persistent strip under the input, and why it is not optional.
@@ -1062,7 +1049,7 @@ export function Composer({
           )}
 
           <div className="max-h-64 overflow-y-auto p-1">
-            {mentionSections.map((section) => (
+            {sections.map((section) => (
               <div key={section.id} className="mb-1 last:mb-0">
                 <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
                   {section.icon}

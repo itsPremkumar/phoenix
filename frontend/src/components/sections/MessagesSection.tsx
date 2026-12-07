@@ -113,6 +113,7 @@ import {
   applyMention,
   buildMentionRows,
 } from "@/lib/agent-mentions";
+import { mentionSections } from "@/lib/mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { runCouncil, CouncilStrategy } from "@/lib/deliberation";
@@ -1613,19 +1614,7 @@ export function MessagesSection(props: {
   const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
 
   /** Rows grouped under their section heading, for the palette body. */
-  const mentionSections = useMemo(() => {
-    if (mentionRows.length === 0) return [];
-    const groups: Array<{ id: string; label: string; icon: React.ReactNode; rows: Array<{ row: MentionRow; index: number }> }> = [
-      { id: "tag", label: "Tag an agent", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
-      { id: "mode", label: "Bot mode — switch this chat's agent", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
-      { id: "broad", label: "Broad tags", icon: <Users className="size-3.5 text-primary" />, rows: [] },
-    ];
-    mentionRows.forEach((row, index) => {
-      const bucket = row.mode === "switch" ? 1 : row.mode === "mention" ? 0 : 2;
-      groups[bucket].rows.push({ row, index });
-    });
-    return groups.filter((g) => g.rows.length > 0);
-  }, [mentionRows]);
+  const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
 
   /**
    * The persistent strip under the input, and why it is not optional.
@@ -3963,7 +3952,7 @@ export function MessagesSection(props: {
                           )}
                         </div>
                         <div className="max-h-72 overflow-y-auto py-1">
-                          {mentionSections.map((section) => (
+                          {sections.map((section) => (
                             <div key={section.id}>
                               <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground/80">
                                 {section.icon}

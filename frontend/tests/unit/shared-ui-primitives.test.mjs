@@ -8,9 +8,10 @@
 // normalization, so the local copies are deleted rather than re-exported.
 //
 // Later duplicate batches moved the error-body capture to `lib/api-client.ts`,
-// uptime/tone-class to `lib/vitals-format.ts`, and the browser timezone to
-// `lib/time.ts`. Each test below pins the canonical owner plus the import at
-// every former copy site, so a local re-definition fails here.
+// uptime/tone-class to `lib/vitals-format.ts`, the browser timezone to
+// `lib/time.ts`, and the mention-palette grouping to `lib/mention-palette.tsx`.
+// Each test below pins the canonical owner plus the import at every former copy
+// site, so a local re-definition fails here.
 //
 // Divergent same-name locals are deliberately NOT pinned away: see the last
 // test and the register entry for why each keeps its own contract.
@@ -135,4 +136,29 @@ test("lib/time.ts owns the browser timezone for schedules and routines", () => {
     false,
     "ScheduledSection no longer defines a local tz",
   );
+});
+
+test("lib/mention-palette.tsx owns the mention section grouping for both palettes", () => {
+  const palette = source("lib/mention-palette.tsx");
+  assert.match(palette, /export function mentionSections\(/);
+  assert.match(
+    palette,
+    /row\.mode === "switch" \? 1 : row\.mode === "mention" \? 0 : 2/,
+    "the canonical grouping keeps the switch/tag/broad bucket order",
+  );
+  for (const file of [
+    "components/Composer.tsx",
+    "components/sections/MessagesSection.tsx",
+  ]) {
+    const src = source(file);
+    const importLine = src.match(/import\s*\{([^}]*)\}\s*from\s*"@\/lib\/mention-palette"/);
+    assert.ok(importLine, `${file} imports from @/lib/mention-palette`);
+    assert.match(importLine[1], /\bmentionSections\b/, `${file} imports the shared grouping`);
+    assert.equal(
+      /\bconst\s+mentionSections\s*=/.test(src),
+      false,
+      `${file} no longer defines mentionSections`,
+    );
+    assert.match(src, /\{sections\.map\(/, `${file} renders the shared grouping`);
+  }
 });
