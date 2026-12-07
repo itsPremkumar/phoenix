@@ -336,9 +336,9 @@ mod tests {
 
     #[test]
     fn transitions_are_symmetric_with_the_table() {
-        assert!(RunState::Completed.can_transition_to(RunState::Created) == false);
-        assert!(TaskState::Completed.can_transition_to(TaskState::Running) == false);
-        assert!(GoalState::Draft.can_transition_to(GoalState::Completed) == false);
+        assert!(!RunState::Completed.can_transition_to(RunState::Created));
+        assert!(!TaskState::Completed.can_transition_to(TaskState::Running));
+        assert!(!GoalState::Draft.can_transition_to(GoalState::Completed));
     }
 
     #[test]

@@ -323,7 +323,6 @@ mod tests {
                 input_per_million: 1.0,
                 output_per_million: 1.0,
                 cached_input_per_million: Some(f64::NAN),
-                ..Default::default()
             },
         ];
         for pricing in invalid {
