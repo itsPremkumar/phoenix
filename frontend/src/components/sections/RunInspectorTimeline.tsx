@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, Flag, Waypoints } from "lucide-react";
-import { Badge, ErrorBox } from "@/components/ui";
+import { Badge, ErrorBox, Panel } from "@/components/ui";
 import { absoluteStamp, clockTime } from "@/lib/time";
 import type { Timeline, TimelineEvent } from "@/lib/runs-inspector";
 import {
@@ -68,28 +68,6 @@ function stamp(value: string | null): string {
  */
 function shortTime(value: string | null): string {
   return clockTime(value) ?? "time not reported";
-}
-
-/**
- * The inspector's panel chrome.
- *
- * The inspector's own `Panel` is private to `RunInspectorSection.tsx`, so the
- * same markup is reproduced here rather than imported: this component has to
- * read as one more panel in that stack, not as a differently shaped card.
- */
-function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; aside?: React.ReactNode }) {
-  return (
-    <section className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h3 className="text-sm font-semibold flex items-center gap-1.5">
-          {props.icon}
-          {props.title}
-        </h3>
-        {props.aside}
-      </div>
-      {props.children}
-    </section>
-  );
 }
 
 /** A bounded preview of a persisted payload. */

@@ -44,7 +44,7 @@ import type {
 } from "@/lib/protocols";
 import { getMoaStatus, runMoaRound } from "@/lib/moa";
 import type { MoaRunResult, MoaStatus } from "@/lib/moa";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Send, Radio, Wand2, Network, Hammer, ScrollText } from "lucide-react";
 
@@ -77,23 +77,6 @@ function parseJsonOrThrow(text: string, what: string): Record<string, unknown> {
   } catch (e) {
     throw new Error(`${what} must be valid JSON — ${e instanceof Error ? e.message : String(e)}`);
   }
-}
-
-function SubTabs(props: { value: string; onChange: (v: string) => void; tabs: Array<{ id: string; label: string }> }) {
-  return (
-    <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
-      {props.tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          onClick={() => props.onChange(t.id)}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 type PanelId = "a2a" | "messages" | "deliveries" | "polish" | "moa";

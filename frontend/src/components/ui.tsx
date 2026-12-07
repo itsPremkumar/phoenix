@@ -641,3 +641,50 @@ export function DetailRow(props: {
     </div>
   );
 }
+
+/**
+ * The small tab strip for a section's sub-views.
+ *
+ * One owner for the identical copies `ForgeSection` and `ProtocolsSection`
+ * carried. `WorkflowsSection`'s local variant adds `min-h-6` for the
+ * comfortable-click floor; it stays local until that difference is reconciled.
+ */
+export function SubTabs(props: { value: string; onChange: (v: string) => void; tabs: Array<{ id: string; label: string }> }) {
+  return (
+    <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
+      {props.tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          onClick={() => props.onChange(t.id)}
+          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A titled card inside a section, with optional trailing chrome.
+ *
+ * One owner for the identical copies `RunInspectorSection` and
+ * `RunInspectorTimeline` carried. The local `Panel`s in
+ * `ProjectInspectorSection` and `WorkforceSection` have different props and
+ * are not this component.
+ */
+export function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h3 className="text-sm font-semibold flex items-center gap-1.5">
+          {props.icon}
+          {props.title}
+        </h3>
+        {props.aside}
+      </div>
+      {props.children}
+    </section>
+  );
+}

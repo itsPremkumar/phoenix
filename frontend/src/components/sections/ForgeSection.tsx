@@ -20,7 +20,7 @@ import {
 import type { PolicyRule, PolicyDecision, ApprovalRequest } from "@/lib/policy";
 import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/lib/benchmarks";
 import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, FlaskConical, ShieldCheck, GitBranch, Hammer } from "lucide-react";
 
@@ -90,23 +90,6 @@ function BasisChips(props: { record?: unknown }) {
       {basis && <Badge tone="amber">basis: {basis}</Badge>}
       {evidenceKind && <Badge tone={kindTone}>evidence_kind: {evidenceKind}</Badge>}
     </span>
-  );
-}
-
-function SubTabs(props: { value: string; onChange: (v: string) => void; tabs: Array<{ id: string; label: string }> }) {
-  return (
-    <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
-      {props.tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          onClick={() => props.onChange(t.id)}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
   );
 }
 

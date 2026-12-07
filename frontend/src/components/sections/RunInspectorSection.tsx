@@ -16,7 +16,7 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { Section, EmptyState, ErrorBox, Badge, Btn, SkeletonList, inputCls } from "@/components/ui";
+import { Section, EmptyState, ErrorBox, Badge, Btn, SkeletonList, Panel, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { applyRunFilter, parseRunInspectorHash, runInspectorHash, runPermalink } from "@/lib/runs-inspector-picker";
 import { absoluteStamp, clockTime } from "@/lib/time";
@@ -119,21 +119,6 @@ function shortTime(value: string | null): string {
  */
 function measured(value: number | null): string | null {
   return value === null ? null : String(value);
-}
-
-function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; aside?: React.ReactNode }) {
-  return (
-    <section className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h3 className="text-sm font-semibold flex items-center gap-1.5">
-          {props.icon}
-          {props.title}
-        </h3>
-        {props.aside}
-      </div>
-      {props.children}
-    </section>
-  );
 }
 
 /**
