@@ -2,8 +2,8 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-07T02:22:18.176Z
-Commit: 961783fe6541d0bb9303a9a0b13ad33700b32b46
+Generated: 2026-12-07T05:16:28.856Z
+Commit: ba9c999690c6e1611821f106f82ccf6addafbd38
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
@@ -37,7 +37,7 @@ Commit: 961783fe6541d0bb9303a9a0b13ad33700b32b46
 | plugin_format | yes | cf678eb27adf84917bf5fc90d4e06073060c52d04412e04d60402926e2fd26bc | {"plugin_definitions":86,"snapshot_items":162,"baseline_items":162,"removed_items":0,"failures":0} |
 | mirror_manifest | yes | 8ad0b6fe52c22c626d2e9fe72c609271089a56b93c29416cdd06531699737ca3 | {"mirror_files":93,"owned_mirrors":8,"at_risk_mirrors":10,"triaged_items":93,"triage_counts":{"M1":0,"M2":0,"M3":11,"M4":68,"M5":14}} |
 | delete_gate | yes | 6ebb1cf37ed587663aa1d34b406a469ed0d203a637b8b86a0cb5e2e39bc397ae | {"candidates":0,"failed_candidates":0,"results":0} |
-| endpoint_manifest | yes | 62a5251967f28efacae73d489b46c2620c69af2b3bff5d57c5aefa90d5e11877 | {"endpoint_count":1578} |
+| endpoint_manifest | yes | 387a2462d1b31f50ba40b8b33b1458252fa5d282819e25be17099c60cd4add74 | {"endpoint_count":1578} |
 | baseline_get | yes | aff364cc0c14e98b88fcac48202ca492c08489ac1e8b8251122048557bacfdae | {"result_count":322} |
 
 ## Unverified release gates
