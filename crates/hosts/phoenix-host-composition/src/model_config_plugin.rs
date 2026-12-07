@@ -35,8 +35,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use phoenix_config::model_config::{
-    HealthStatus, LoadStatus, ModelConfig, ModelConfigHandle, MODEL_CONFIG_SERVICE,
-    MODEL_CONFIG_SERVICE_NAME,
+    HealthStatus, LoadStatus, ModelConfigHandle, MODEL_CONFIG_SERVICE, MODEL_CONFIG_SERVICE_NAME,
 };
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
@@ -82,30 +81,18 @@ impl Default for ModelConfigRoutes {
     }
 }
 
-/// Empty, non-authoritative snapshot used only as the initial placeholder
-/// before `reload()` reconciles the status. No model facts are encoded in
-/// Rust.
-fn empty_snapshot() -> ModelConfig {
-    ModelConfig {
-        version: 0,
-        catalog: Arc::new(Default::default()),
-        operator: Arc::new(Default::default()),
-        provenance: Default::default(),
-        generation: 0,
-    }
-}
-
 /// Build the one runtime handle from the loader in `phoenix-config`.
 ///
+/// The loader is memoized, so this reuses the snapshot `Config::load` already
+/// built earlier in the same process instead of parsing the authority again.
 /// A missing or invalid configuration is **never** fatal: the empty snapshot
 /// stays installed and `LoadStatus` records `NoConfig`/`Rejected`, so legacy
 /// configuration keeps serving requests while the operator fixes the files.
 pub fn load_handle() -> Arc<ModelConfigHandle> {
-    let handle = ModelConfigHandle::new(empty_snapshot());
-    let report = handle.reload();
-    if !report.status.is_applied() {
+    let handle = ModelConfigHandle::from_env_cached();
+    if !handle.status().is_applied() {
         tracing::warn!(
-            status = report.status.as_str(),
+            status = handle.status().as_str(),
             "runtime model config is not applied; continuing with legacy configuration"
         );
     }
@@ -281,6 +268,7 @@ pub fn service_name() -> &'static str {
 mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
+    use phoenix_config::model_config::ModelConfig;
     use phoenix_plugins::{
         ApiRouteContribution, ContextBackend, ErasedService, PluginActivation, PluginError,
     };
@@ -291,7 +279,7 @@ mod tests {
     use tower::ServiceExt;
 
     fn plugin() -> ModelConfigPlugin {
-        let handle = Arc::new(ModelConfigHandle::new(empty_snapshot()));
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
         ModelConfigPlugin::with_handle(handle)
     }
 
@@ -314,10 +302,9 @@ mod tests {
                 .services
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            if services
-                .iter()
-                .any(|(registered, registered_type, _)| registered == &name && *registered_type == type_id)
-            {
+            if services.iter().any(|(registered, registered_type, _)| {
+                registered == &name && *registered_type == type_id
+            }) {
                 return Err(PluginError::DuplicateService {
                     service: name,
                     owner: ID.into(),
@@ -344,7 +331,9 @@ mod tests {
                 .unwrap_or_else(|error| error.into_inner());
             services
                 .iter()
-                .find(|(registered, registered_type, _)| registered == name && *registered_type == type_id)
+                .find(|(registered, registered_type, _)| {
+                    registered == name && *registered_type == type_id
+                })
                 .map(|(_, _, value)| value.clone())
                 .ok_or_else(|| PluginError::MissingService {
                     service: name.into(),
@@ -359,10 +348,7 @@ mod tests {
             CancellationToken::new()
         }
 
-        fn register_route(
-            &self,
-            contribution: ApiRouteContribution,
-        ) -> Result<(), PluginError> {
+        fn register_route(&self, contribution: ApiRouteContribution) -> Result<(), PluginError> {
             self.routes
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -394,10 +380,7 @@ mod tests {
     fn routes_service_and_health_contract_do_not_drift() {
         assert_eq!(MODELS_ROUTE, "/api/config/models");
         assert_eq!(RELOAD_ROUTE, "/api/config/models/reload");
-        assert_eq!(
-            ROUTE_NAMESPACE,
-            "/api/plugins/phoenix.config.models/v1"
-        );
+        assert_eq!(ROUTE_NAMESPACE, "/api/plugins/phoenix.config.models/v1");
         assert_eq!(MODEL_CONFIG_SERVICE.name(), "phoenix.model-config");
         assert_eq!(service_name(), "phoenix.model-config");
         let routes = ModelConfigRoutes::new();
@@ -440,7 +423,10 @@ mod tests {
                 .iter()
                 .map(|(name, type_id, _)| (name.as_str(), *type_id))
                 .collect::<Vec<_>>(),
-            vec![(MODEL_CONFIG_SERVICE.name(), TypeId::of::<ModelConfigHandle>())],
+            vec![(
+                MODEL_CONFIG_SERVICE.name(),
+                TypeId::of::<ModelConfigHandle>()
+            )],
             "the typed service key must be registered exactly once"
         );
         drop(services);
@@ -466,7 +452,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_router_serves_health_models_and_reload() {
-        let handle = Arc::new(ModelConfigHandle::new(empty_snapshot()));
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
         let app = router(handle);
 
         let health = app
@@ -527,7 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn canonical_router_aliases_the_operator_paths() {
-        let handle = Arc::new(ModelConfigHandle::new(empty_snapshot()));
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
         let app = canonical_router(handle);
 
         let models = app
@@ -550,5 +536,20 @@ mod tests {
             .await
             .expect("canonical reload response");
         assert_eq!(reload.status(), StatusCode::OK);
+    }
+
+    /// BUG-08: `Config::load` already parses the authority before serve starts,
+    /// so the plugin handle must reuse that memoized snapshot instead of
+    /// paying for a second full parse during boot. A fresh `reload()` on an
+    /// empty handle builds a distinct catalog; the cached load shares it.
+    #[test]
+    fn load_handle_reuses_the_snapshot_loaded_at_boot() {
+        let boot =
+            phoenix_config::model_config::load().expect("the tracked model authority must load");
+        let handle = load_handle();
+        assert!(
+            Arc::ptr_eq(&boot.catalog, &handle.snapshot().catalog),
+            "load_handle must reuse the boot snapshot, not rebuild the authority"
+        );
     }
 }

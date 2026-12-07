@@ -65,6 +65,30 @@ impl ModelConfigHandle {
         Ok(Self::new(load()?))
     }
 
+    /// Build from the process-wide loader, reusing the memoized snapshot an
+    /// earlier `Config::load` already built (the loader caches by source
+    /// metadata). Boot therefore parses the authority once, not twice: a
+    /// direct `reload()` on a fresh handle bypasses that cache.
+    ///
+    /// A load failure keeps the empty snapshot and records `NoConfig`, the
+    /// same honest status `reload()` reports when there is no last-good
+    /// snapshot to keep.
+    pub fn from_env_cached() -> Self {
+        match load() {
+            Ok(snapshot) => Self::new(snapshot),
+            Err(error) => {
+                let handle = Self::new(ModelConfig::empty());
+                *handle
+                    .status
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = LoadStatus::NoConfig {
+                    reason: error.to_string(),
+                };
+                handle
+            }
+        }
+    }
+
     /// Read-side access. The read lock is held only for the duration of `f`.
     pub fn with<R>(&self, f: impl FnOnce(&ModelConfig) -> R) -> R {
         let guard = self

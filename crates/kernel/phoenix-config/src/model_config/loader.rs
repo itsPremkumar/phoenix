@@ -125,6 +125,20 @@ pub struct ModelConfig {
     pub generation: u64,
 }
 
+impl ModelConfig {
+    /// Empty placeholder snapshot: installed before the authority loads and
+    /// kept when it cannot be loaded. No model facts are encoded here.
+    pub fn empty() -> Self {
+        Self {
+            version: 0,
+            catalog: Arc::new(ResolvedCatalog::new()),
+            operator: Arc::new(OperatorConfig::default()),
+            provenance: SourceSet::default(),
+            generation: 0,
+        }
+    }
+}
+
 /// Outcome of a load or reload attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadStatus {
@@ -436,7 +450,9 @@ mod tests {
             .unwrap_or_else(|error| panic!("typed parser rejected {}: {error}", path.display()));
 
         assert_eq!(models.schema_version, 1);
-        assert_eq!(models.models.len(), 8_874);
+        // The tracked authority is the source of truth for this count; it
+        // grows when the catalog does (8,875 as of 2026-12-07).
+        assert_eq!(models.models.len(), 8_875);
         let first = models
             .models
             .first()
