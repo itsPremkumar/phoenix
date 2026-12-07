@@ -37,11 +37,6 @@ struct CapabilityEventRow {
     at: Datetime,
 }
 
-#[derive(Debug, Clone, SurrealValue)]
-struct MaxSeqRow {
-    max_seq: Option<i64>,
-}
-
 #[derive(Clone)]
 pub struct SurrealCapabilityLedger {
     engine: SurrealEngine,

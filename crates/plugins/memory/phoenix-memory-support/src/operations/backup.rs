@@ -5,7 +5,6 @@ use sha2::{Digest, Sha256};
 use crate::policy::MemoryState;
 use crate::preferences::{MemoryPreference, PreferenceService};
 use crate::service::{MemoryItem, MemoryRelation, MemoryService, MemorySummary};
-use crate::types::MemoryType;
 
 pub const BACKUP_VERSION: u32 = 1;
 

@@ -5,7 +5,7 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{normalize_bot_name, Budget, PhoenixError, Result, SpecialistRole};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
 use crate::{engine::value, BotRecord, SurrealCoreStore, SurrealError};
 
@@ -725,10 +725,13 @@ impl BotRepository for SurrealBotRepository {
             )
             .await
             .map_err(Self::storage_error)?;
-        let updated = updated.into_iter().next().ok_or_else(|| PhoenixError::NotFound {
-            entity: "bot",
-            id: id.to_string(),
-        })?;
+        let updated = updated
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
         debug_assert_eq!(current.name, updated.name);
         Ok(Self::row(updated))
     }
@@ -1102,16 +1105,14 @@ impl BotRepository for SurrealBotRepository {
             .engine()
             .query_with(
                 "CREATE $id CONTENT $record RETURN AFTER;",
-                vec![
-                    ("id", value(record.id.clone())),
-                    ("record", value(record)),
-                ],
+                vec![("id", value(record.id.clone())), ("record", value(record))],
             )
             .await
             .map_err(Self::storage_error)?;
-        let row = rows.into_iter().next().ok_or_else(|| {
-            PhoenixError::Storage("proposal create returned no record".into())
-        })?;
+        let row = rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage("proposal create returned no record".into()))?;
         Ok(Self::proposal_row(row))
     }
 
@@ -1121,14 +1122,6 @@ impl BotRepository for SurrealBotRepository {
         state: Option<&str>,
         limit: usize,
     ) -> Result<Vec<BotProfileProposalRow>> {
-        let sql = match state {
-            Some(state_filter) => {
-                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot AND state = $state ORDER BY created_at DESC LIMIT $limit;"
-            }
-            None => {
-                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot ORDER BY created_at DESC LIMIT $limit;"
-            }
-        };
         let (sql, params) = match state {
             Some(state_filter) => (
                 "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot AND state = $state ORDER BY created_at DESC LIMIT $limit;",
@@ -1166,9 +1159,7 @@ impl BotRepository for SurrealBotRepository {
         review_note: Option<&str>,
     ) -> Result<BotProfileProposalRow> {
         Self::validate_text(Some(reviewer), "reviewer", 128)?;
-        let proposals = self
-            .list_bot_profile_proposals(bot_id, None, 500)
-            .await?;
+        let proposals = self.list_bot_profile_proposals(bot_id, None, 500).await?;
         let proposal = proposals
             .into_iter()
             .find(|proposal| proposal.id == proposal_id)
@@ -1217,7 +1208,11 @@ impl BotRepository for SurrealBotRepository {
 
         let reviewed_at = now.to_string();
         Ok(BotProfileProposalRow {
-            state: if approve { "approved".into() } else { "rejected".into() },
+            state: if approve {
+                "approved".into()
+            } else {
+                "rejected".into()
+            },
             reviewer: Some(reviewer.to_string()),
             review_note: review_note.map(str::to_string),
             reviewed_at: Some(reviewed_at),

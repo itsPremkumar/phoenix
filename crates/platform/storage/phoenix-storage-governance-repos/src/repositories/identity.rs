@@ -675,11 +675,7 @@ mod ownership_check_tests {
         phoenix_core::ThreadId::from_uuid(uuid::Uuid::from_bytes(raw)).to_string()
     }
 
-    async fn thread_with_owner(
-        repos: &crate::SurrealRepositories,
-        label: &str,
-        owner: &str,
-    ) {
+    async fn thread_with_owner(repos: &crate::SurrealRepositories, label: &str, owner: &str) {
         let id = thread_record_id(label).parse().expect("derived thread id");
         repos
             .conversations
