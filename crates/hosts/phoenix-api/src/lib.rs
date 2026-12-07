@@ -60,6 +60,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::Instrument as _;
 
 use crate::auth::AuthService;
+use crate::runtime_config_state::RuntimeConfigState;
 
 /// Peer-discovery runtime lives in `routes::parity::peer_discovery` — re-exported
 /// here so AppState, bootstrap and every route family share one type.
@@ -672,6 +673,7 @@ pub fn router_with_extras(
         council_cases: std::sync::Arc::default(),
         capability_ledger: extras.capability_ledger.clone(),
         config: config.clone(),
+        runtime_config: RuntimeConfigState::from_boot(&config),
         autopilot: extras.autopilot,
         agent: runner,
         tools,
@@ -6123,10 +6125,6 @@ mod tests {
             *metadata.level() <= tracing::Level::INFO
         }
 
-        fn max_level_hint(&self) -> Option<tracing::LevelFilter> {
-            Some(tracing::LevelFilter::INFO)
-        }
-
         fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             let raw = NEXT_CAPTURED_SPAN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut fields = BTreeMap::new();
@@ -6145,6 +6143,13 @@ mod tests {
             if let Some(captured) = self.inner.active.lock().unwrap().get_mut(&span.into_u64()) {
                 values.record(&mut FieldCapture(&mut captured.fields));
             }
+        }
+
+        fn record_follows_from(
+            &self,
+            _span: &tracing::span::Id,
+            _follows_from: &tracing::span::Id,
+        ) {
         }
 
         fn event(&self, _event: &tracing::Event<'_>) {}
