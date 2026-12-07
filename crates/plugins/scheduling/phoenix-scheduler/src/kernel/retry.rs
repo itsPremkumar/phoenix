@@ -75,8 +75,7 @@ impl BackoffPolicy {
     /// capped at 3600 seconds). This is the B1 curve observed in the automations
     /// facade's `failure_backoff`; it is the same value as
     /// [`BackoffPolicy::AutomationFailure`] and delegates to its arithmetic.
-    #[allow(non_upper_case_globals)]
-    pub const Exponential30: Self = Self::AutomationFailure;
+    pub const EXPONENTIAL_30: Self = Self::AutomationFailure;
 
     /// The curve used by the canonical scheduler today.
     pub const fn canonical() -> Self {
@@ -130,7 +129,7 @@ mod tests {
     #[test]
     fn equiv_backoff_b1_exact_numbers() {
         // B1: the exponential-30 automation failure curve (facade `failure_backoff`).
-        let policy = BackoffPolicy::Exponential30;
+        let policy = BackoffPolicy::EXPONENTIAL_30;
         assert_eq!(policy, BackoffPolicy::automation_failure());
         assert_eq!(policy.delay_ms(0, 0), 30_000);
         assert_eq!(policy.delay_ms(1, 0), 60_000);

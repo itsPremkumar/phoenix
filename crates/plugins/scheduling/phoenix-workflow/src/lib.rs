@@ -34,7 +34,8 @@ pub use fleet_preflight::{
     CredentialReadiness, EndpointIdentity, PreflightError, PreflightedRoute, RoutePreflight,
 };
 pub use fleet_reasoning::{
-    EffectiveReasoning, EffectiveReasoningSource, FAITHFUL_WIRE_TIERS, FleetTaskReceipt,
+    EffectiveReasoning, EffectiveReasoningSource, FAITHFUL_WIRE_TIERS, ReceiptRouting,
+    FleetTaskReceipt,
     ProviderEffectiveReasoning, ProviderReasoningControl, ROUTER_CALL_REASONING,
     ROUTER_MAX_OUTPUT_TOKENS, ROUTER_REASONING_FIELD, ROUTER_SUMMARY_MAX_CHARS, ROUTING_SCOPE,
     ReasoningCapability, ReasoningResolveError, ResolvedReasoning, RouterAvailability,

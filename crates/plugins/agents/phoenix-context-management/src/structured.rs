@@ -174,21 +174,19 @@ impl StructuredSummary {
     }
 }
 
-#[allow(clippy::string_slice)]
 fn json_candidates(text: &str) -> Vec<&str> {
     const TERMINATOR: &str = "</analysis>";
 
-    let mut cuts: Vec<usize> = text
-        .match_indices(TERMINATOR)
-        .map(|(idx, _)| idx + TERMINATOR.len())
-        .collect();
-    if cuts.is_empty() {
-        cuts.push(0);
+    // Every suffix that starts right after an `</analysis>` terminator, or the
+    // whole text when there is none. Splitting keeps the boundaries on char
+    // boundaries instead of re-deriving byte offsets.
+    let mut tails: Vec<&str> = text.split(TERMINATOR).skip(1).collect();
+    if tails.is_empty() {
+        tails.push(text);
     }
 
     let mut candidates: Vec<&str> = Vec::new();
-    for &cut in cuts.iter().rev() {
-        let tail = &text[cut..];
+    for tail in tails.into_iter().rev() {
         let later_terminators = tail.matches(TERMINATOR).count();
         candidates.extend(
             fenced_json_blocks(tail)
@@ -201,16 +199,17 @@ fn json_candidates(text: &str) -> Vec<&str> {
     candidates
 }
 
-#[allow(clippy::string_slice)]
 fn fenced_json_blocks(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("```json")
+    // Tails after each ```json marker, newest first; `split` yields them on
+    // char boundaries without manual byte offsets.
+    text.split("```json")
+        .skip(1)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .filter_map(|(idx, marker)| leading_object(&text[idx + marker.len()..]))
+        .filter_map(leading_object)
 }
 
-#[allow(clippy::string_slice)]
 fn leading_object(text: &str) -> Option<&str> {
     let text = text.trim_start();
     if !text.starts_with('{') {
@@ -238,7 +237,9 @@ fn leading_object(text: &str) -> Option<&str> {
             '}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(&text[..=idx]);
+                    // `idx` is the byte offset of the closing brace reported
+                    // by `char_indices`, so `..=idx` is a char boundary.
+                    return text.get(..=idx);
                 }
             }
             _ => {}

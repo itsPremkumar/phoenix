@@ -9,7 +9,7 @@
 //!
 //! Phase 2 wires policy *values* into the existing facades without moving
 //! behaviour: the automations `failure_backoff` facade now evaluates the kernel
-//! B1 curve (`BackoffPolicy::Exponential30`), and `SchedulerConfig` /
+//! B1 curve (`BackoffPolicy::EXPONENTIAL_30`), and `SchedulerConfig` /
 //! `SchedulerSettings` convert into a `ClaimPolicy`. The cron `next_after`
 //! implementations stay exactly where they are — `phoenix_scheduler_cron` for
 //! the five-field IANA grammar and `automations::cron` for six-field seconds,
@@ -38,19 +38,19 @@
 //!    its conversion is provided through the host-independent mirror in the
 //!    crate root — marked PARTIAL for the cross-crate impl itself.
 
-/// Serializable trigger surface (`at`, `every`, `cron`).
-pub mod schedule;
-/// Evaluation data for deciding which occurrences are due.
-pub mod evaluate;
 /// Dispatch request and receipt data.
 pub mod dispatch;
-/// Pure retry/backoff data types and constructors.
-pub mod retry;
-/// Pure terminal/dead-letter data types and constructors.
-pub mod terminal;
-/// Supervisor state types.
-pub mod supervisor;
-/// Job descriptor types.
-pub mod job;
+/// Evaluation data for deciding which occurrences are due.
+pub mod evaluate;
 /// Canonical feature surface and its policy/context types.
 pub mod features;
+/// Job descriptor types.
+pub mod job;
+/// Pure retry/backoff data types and constructors.
+pub mod retry;
+/// Serializable trigger surface (`at`, `every`, `cron`).
+pub mod schedule;
+/// Supervisor state types.
+pub mod supervisor;
+/// Pure terminal/dead-letter data types and constructors.
+pub mod terminal;

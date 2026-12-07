@@ -41,15 +41,6 @@ impl FieldSet {
     fn is_empty(&self) -> bool {
         self.bits == 0
     }
-
-    #[allow(dead_code)]
-    fn lowest(&self) -> Option<u32> {
-        if self.bits == 0 {
-            None
-        } else {
-            Some(self.bits.trailing_zeros())
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

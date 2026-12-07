@@ -160,10 +160,7 @@ impl Preflight {
     /// Probe only the endpoint that owns the job's configured model. With no
     /// configured model there is no provider to attribute the job to, so no
     /// unrelated local provider is probed and no job is skipped for it.
-    pub async fn check_for_model(
-        &self,
-        model: Option<&str>,
-    ) -> std::result::Result<(), String> {
+    pub async fn check_for_model(&self, model: Option<&str>) -> std::result::Result<(), String> {
         let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
             return Ok(());
         };
@@ -616,8 +613,7 @@ impl AutomationService {
                     >= Duration::seconds(PROVIDER_UNAVAILABLE_DISABLE_SECONDS)
             });
 
-        let errors_exhausted =
-            updated.state.consecutive_errors >= MAX_CONSECUTIVE_RUN_FAILURES;
+        let errors_exhausted = updated.state.consecutive_errors >= MAX_CONSECUTIVE_RUN_FAILURES;
         let skips_exhausted = if provider_skip {
             provider_down_long_enough
         } else {
@@ -647,7 +643,11 @@ impl AutomationService {
                     } else {
                         updated.state.consecutive_skipped
                     },
-                    if errors_exhausted { "failures" } else { "skips" },
+                    if errors_exhausted {
+                        "failures"
+                    } else {
+                        "skips"
+                    },
                     reason.as_str(),
                     run.error.as_deref().unwrap_or("no reason recorded")
                 ))
@@ -695,7 +695,7 @@ impl AutomationService {
         // Phase-2 wiring: the B1 curve lives in the kernel now. `delay_ms`
         // applies the identical 30 * 2^n saturation and 3600-second cap, so the
         // facade's observable numbers (60/120/3600) are unchanged.
-        Duration::milliseconds(BackoffPolicy::Exponential30.delay_ms(consecutive_errors, 0) as i64)
+        Duration::milliseconds(BackoffPolicy::EXPONENTIAL_30.delay_ms(consecutive_errors, 0) as i64)
     }
 }
 
@@ -749,7 +749,11 @@ pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
         };
         let port = url.port().unwrap_or(80);
         let mut model_ids = Vec::new();
-        for model in config.models.iter().filter(|model| model.provider == provider.id) {
+        for model in config
+            .models
+            .iter()
+            .filter(|model| model.provider == provider.id)
+        {
             model_ids.push(model.id.clone());
             model_ids.extend(model.aliases.iter().cloned());
         }
@@ -1537,7 +1541,10 @@ mod tests {
         let job = service.update(&job).await.unwrap();
         let run = service.run_now(&job.id).await.unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Skipped);
-        assert!(run.error.unwrap().contains("local provider for model 'local-model'"));
+        assert!(run
+            .error
+            .unwrap()
+            .contains("local provider for model 'local-model'"));
     }
 
     #[tokio::test]
@@ -1563,7 +1570,10 @@ mod tests {
         // No configured model: nothing to attribute, so nothing is probed.
         assert!(preflight.check_for_model(None).await.is_ok());
         // An unrecognised model is not blamed on unrelated providers.
-        assert!(preflight.check_for_model(Some("unmapped-model")).await.is_ok());
+        assert!(preflight
+            .check_for_model(Some("unmapped-model"))
+            .await
+            .is_ok());
         // Only the owning provider's failure is reported.
         let error = preflight
             .check_for_model(Some("job-model"))
@@ -1594,7 +1604,10 @@ mod tests {
         };
         let preflight = Preflight::new(vec![dead, alive]);
         assert!(
-            preflight.check_for_model(Some("shared-model")).await.is_ok(),
+            preflight
+                .check_for_model(Some("shared-model"))
+                .await
+                .is_ok(),
             "a dead alias must not skip a job whose model is served elsewhere"
         );
     }
@@ -1614,7 +1627,10 @@ mod tests {
         let preflight = Preflight::new(vec![endpoint]);
         preflight.cache.lock().unwrap().insert(
             address.clone(),
-            (false, Utc::now() - Duration::seconds(PREFLIGHT_FAILURE_CACHE_SECONDS + 1)),
+            (
+                false,
+                Utc::now() - Duration::seconds(PREFLIGHT_FAILURE_CACHE_SECONDS + 1),
+            ),
         );
         assert!(preflight
             .check_for_model(Some("recovered-model"))
@@ -1634,10 +1650,7 @@ mod tests {
                 model_ids: vec!["local-model".into()],
             },
         ]);
-        let mut request = request(
-            "skipped",
-            Schedule::every(Duration::minutes(5), Utc::now()),
-        );
+        let mut request = request("skipped", Schedule::every(Duration::minutes(5), Utc::now()));
         request.payload = Payload::AgentMessage {
             message: "say hello".into(),
             model: Some("local-model".into()),
@@ -1683,10 +1696,7 @@ mod tests {
                 model_ids: vec!["local-model".into()],
             },
         ]);
-        let mut request = request(
-            "fast",
-            Schedule::every(Duration::seconds(30), Utc::now()),
-        );
+        let mut request = request("fast", Schedule::every(Duration::seconds(30), Utc::now()));
         request.payload = Payload::AgentMessage {
             message: "say hello".into(),
             model: Some("local-model".into()),
@@ -1785,7 +1795,7 @@ mod tests {
             );
             assert_eq!(
                 service.failure_backoff(attempt),
-                Duration::milliseconds(BackoffPolicy::Exponential30.delay_ms(attempt, 0) as i64),
+                Duration::milliseconds(BackoffPolicy::EXPONENTIAL_30.delay_ms(attempt, 0) as i64),
                 "attempt {attempt}"
             );
         }

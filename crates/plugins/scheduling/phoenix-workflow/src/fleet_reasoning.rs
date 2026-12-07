@@ -4,7 +4,7 @@ use thiserror::Error;
 use crate::fleet_exact::{FrozenRoute, ReasoningTier, RequestedReasoning};
 use crate::fleet_preflight::{EndpointIdentity, PreflightedRoute};
 use crate::reasoning_router::{
-    CapturedReasoningRouter, REASONING_ROUTER_SERVICE_KIND, RouterCallReasoning,
+    CapturedReasoningRouter, RouterCallReasoning, REASONING_ROUTER_SERVICE_KIND,
 };
 use crate::redaction::redact_for_disclosure;
 
@@ -936,9 +936,17 @@ pub fn transport_disclosure(
     line
 }
 
+/// Routing inputs that describe where a fleet task's reasoning was resolved.
+#[derive(Debug)]
+pub struct ReceiptRouting<'a> {
+    pub route: &'a PreflightedRoute,
+    pub resolved: &'a ResolvedReasoning,
+    pub routing_summary: Option<RoutingDisclosure>,
+    pub member_network_tool: bool,
+}
+
 impl FleetTaskReceipt {
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         fleet: impl Into<String>,
         schema_kind: impl Into<String>,
@@ -946,11 +954,14 @@ impl FleetTaskReceipt {
         content_hash: impl Into<String>,
         member_id: impl Into<String>,
         member_role: impl Into<String>,
-        route: &PreflightedRoute,
-        resolved: &ResolvedReasoning,
-        routing_summary: Option<RoutingDisclosure>,
-        member_network_tool: bool,
+        routing: ReceiptRouting<'_>,
     ) -> Self {
+        let ReceiptRouting {
+            route,
+            resolved,
+            routing_summary,
+            member_network_tool,
+        } = routing;
         let router = resolved.router().cloned();
         let router_called = router.is_some();
         let cross_provider = routing_summary
@@ -1581,10 +1592,12 @@ mod tests {
             "sha256:abc",
             "implementer",
             "builder",
-            &preflighted(),
-            &resolved,
-            Some(summary),
-            false,
+            ReceiptRouting {
+                route: &preflighted(),
+                resolved: &resolved,
+                routing_summary: Some(summary),
+                member_network_tool: false,
+            },
         );
 
         assert_eq!(receipt.member_id, "implementer");
@@ -1697,10 +1710,12 @@ mod tests {
             "sha256:abc",
             "implementer",
             "builder",
-            &preflighted(),
-            &resolved,
-            None,
-            true,
+            ReceiptRouting {
+                route: &preflighted(),
+                resolved: &resolved,
+                routing_summary: None,
+                member_network_tool: true,
+            },
         );
 
         assert!(receipt.member_network_tool);
@@ -1735,10 +1750,12 @@ mod tests {
             "sha256:abc",
             "auditor",
             "auditor",
-            &preflighted(),
-            &resolved,
-            None,
-            false,
+            ReceiptRouting {
+                route: &preflighted(),
+                resolved: &resolved,
+                routing_summary: None,
+                member_network_tool: false,
+            },
         )
         .with_posture_role("scout");
 
@@ -1759,19 +1776,19 @@ mod tests {
             "sha256:abc",
             "implementer",
             "builder",
-            &preflighted(),
-            &resolved,
-            None,
-            false,
+            ReceiptRouting {
+                route: &preflighted(),
+                resolved: &resolved,
+                routing_summary: None,
+                member_network_tool: false,
+            },
         )
         .with_posture_role("builder");
         assert_eq!(same.posture_role, None);
         assert!(!same.line().contains("posture="), "{}", same.line());
-        assert!(
-            !serde_json::to_string(&same)
-                .expect("serialize")
-                .contains("posture_role")
-        );
+        assert!(!serde_json::to_string(&same)
+            .expect("serialize")
+            .contains("posture_role"));
     }
 
     #[test]
@@ -1797,10 +1814,12 @@ mod tests {
             "sha256:abc",
             "implementer",
             "builder",
-            &route,
-            &resolved,
-            None,
-            false,
+            ReceiptRouting {
+                route: &route,
+                resolved: &resolved,
+                routing_summary: None,
+                member_network_tool: false,
+            },
         );
 
         assert_eq!(receipt.model, "glm-5-20260101");

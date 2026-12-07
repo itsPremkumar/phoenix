@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    IsolationMode, LeafSpec, PermissionSpec, TaskMode, WorkflowNode, WorkflowSpec,
-    leaf_is_write_capable, leaf_wants_worktree,
+    leaf_is_write_capable, leaf_wants_worktree, IsolationMode, LeafSpec, PermissionSpec, TaskMode,
+    WorkflowNode, WorkflowSpec,
 };
 
 pub const DEFAULT_HIGH_BUDGET_THRESHOLD: u64 = 120_000;
@@ -82,35 +82,29 @@ pub fn assess_workflow_elevation(
     spec: &WorkflowSpec,
     options: ElevationOptions,
 ) -> WorkflowPlanElevation {
-    let mut child_ids = Vec::new();
-    let mut writes = false;
-    let mut shell = false;
-    let mut network = false;
-    let mut secrets = false;
-    let mut worktree = false;
+    let mut accumulator = WalkAccumulator::default();
 
-    walk_nodes(
-        &spec.nodes,
-         false,
-        &mut child_ids,
-        &mut writes,
-        &mut shell,
-        &mut network,
-        &mut secrets,
-        &mut worktree,
-    );
+    walk_nodes(&spec.nodes, false, &mut accumulator);
 
-    merge_permissions(
-        &spec.permissions,
-        &mut writes,
-        &mut shell,
-        &mut network,
-        &mut secrets,
-    );
+    merge_permissions(&spec.permissions, &mut accumulator);
 
     if let Some(risk) = embedded_plan_risk_hint(spec.description.as_deref()) {
-        apply_plan_risk_hint(Some(risk), &mut writes, &mut shell, &mut network);
+        apply_plan_risk_hint(
+            Some(risk),
+            &mut accumulator.writes,
+            &mut accumulator.shell,
+            &mut accumulator.network,
+        );
     }
+
+    let WalkAccumulator {
+        child_ids,
+        writes,
+        shell,
+        network,
+        secrets,
+        worktree,
+    } = accumulator;
 
     let effective_tokens = options
         .token_budget
@@ -290,121 +284,51 @@ fn format_budget_label(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk_nodes(
-    nodes: &[WorkflowNode],
-    parallel: bool,
-    child_ids: &mut Vec<String>,
-    writes: &mut bool,
-    shell: &mut bool,
-    network: &mut bool,
-    secrets: &mut bool,
-    worktree: &mut bool,
-) {
+/// Permission flags and child ids accumulated while walking the workflow tree.
+#[derive(Default)]
+struct WalkAccumulator {
+    child_ids: Vec<String>,
+    writes: bool,
+    shell: bool,
+    network: bool,
+    secrets: bool,
+    worktree: bool,
+}
+
+fn walk_nodes(nodes: &[WorkflowNode], parallel: bool, accumulator: &mut WalkAccumulator) {
     for node in nodes {
         match node {
-            WorkflowNode::Leaf(leaf) => {
-                inspect_leaf(
-                    leaf, parallel, child_ids, writes, shell, network, secrets, worktree,
-                );
-            }
+            WorkflowNode::Leaf(leaf) => inspect_leaf(leaf, parallel, accumulator),
             WorkflowNode::BranchSet(branch) => {
-                merge_permissions(&branch.permissions, writes, shell, network, secrets);
-                walk_nodes(
-                    &branch.children,
-                    branch.parallel || parallel,
-                    child_ids,
-                    writes,
-                    shell,
-                    network,
-                    secrets,
-                    worktree,
-                );
+                merge_permissions(&branch.permissions, accumulator);
+                walk_nodes(&branch.children, branch.parallel || parallel, accumulator);
             }
-            WorkflowNode::Sequence(seq) => {
-                walk_nodes(
-                    &seq.children,
-                    parallel,
-                    child_ids,
-                    writes,
-                    shell,
-                    network,
-                    secrets,
-                    worktree,
-                );
-            }
+            WorkflowNode::Sequence(seq) => walk_nodes(&seq.children, parallel, accumulator),
             WorkflowNode::LoopUntil(loop_spec) => {
-                walk_nodes(
-                    &loop_spec.children,
-                    parallel,
-                    child_ids,
-                    writes,
-                    shell,
-                    network,
-                    secrets,
-                    worktree,
-                );
+                walk_nodes(&loop_spec.children, parallel, accumulator);
             }
             WorkflowNode::Cond(cond) => {
-                walk_nodes(
-                    &cond.then_nodes,
-                    parallel,
-                    child_ids,
-                    writes,
-                    shell,
-                    network,
-                    secrets,
-                    worktree,
-                );
-                walk_nodes(
-                    &cond.else_nodes,
-                    parallel,
-                    child_ids,
-                    writes,
-                    shell,
-                    network,
-                    secrets,
-                    worktree,
-                );
+                walk_nodes(&cond.then_nodes, parallel, accumulator);
+                walk_nodes(&cond.else_nodes, parallel, accumulator);
             }
             WorkflowNode::Expand(expand) => {
                 if let Some(template) = expand.template.as_deref() {
-                    walk_nodes(
-                        std::slice::from_ref(template),
-                        parallel,
-                        child_ids,
-                        writes,
-                        shell,
-                        network,
-                        secrets,
-                        worktree,
-                    );
+                    walk_nodes(std::slice::from_ref(template), parallel, accumulator);
                 }
             }
-            WorkflowNode::Reduce(_) | WorkflowNode::TeacherReview(_) => {
-            }
+            WorkflowNode::Reduce(_) | WorkflowNode::TeacherReview(_) => {}
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn inspect_leaf(
-    leaf: &LeafSpec,
-    parallel: bool,
-    child_ids: &mut Vec<String>,
-    writes: &mut bool,
-    shell: &mut bool,
-    network: &mut bool,
-    secrets: &mut bool,
-    worktree: &mut bool,
-) {
-    child_ids.push(leaf.id.clone());
+fn inspect_leaf(leaf: &LeafSpec, parallel: bool, accumulator: &mut WalkAccumulator) {
+    accumulator.child_ids.push(leaf.id.clone());
     if leaf_is_write_capable(leaf) {
-        *writes = true;
+        accumulator.writes = true;
     }
-    merge_permissions(&leaf.permissions, writes, shell, network, secrets);
+    merge_permissions(&leaf.permissions, accumulator);
     if leaf_wants_worktree(leaf, parallel) || matches!(leaf.isolation, IsolationMode::Worktree) {
-        *worktree = true;
+        accumulator.worktree = true;
     }
     if leaf.mode == TaskMode::ReadWrite
         && leaf.permissions.allowed_tools.is_empty()
@@ -413,36 +337,30 @@ fn inspect_leaf(
             crate::AgentType::Implementer | crate::AgentType::General
         )
     {
-        *shell = true;
+        accumulator.shell = true;
     }
 }
 
-fn merge_permissions(
-    permissions: &PermissionSpec,
-    writes: &mut bool,
-    shell: &mut bool,
-    network: &mut bool,
-    secrets: &mut bool,
-) {
+fn merge_permissions(permissions: &PermissionSpec, accumulator: &mut WalkAccumulator) {
     if permissions.allow_write {
-        *writes = true;
+        accumulator.writes = true;
     }
     if permissions.allow_network {
-        *network = true;
+        accumulator.network = true;
     }
     for tool in &permissions.allowed_tools {
         let name = tool.trim();
         if is_write_tool(name) {
-            *writes = true;
+            accumulator.writes = true;
         }
         if is_shell_tool(name) {
-            *shell = true;
+            accumulator.shell = true;
         }
         if is_network_tool(name) {
-            *network = true;
+            accumulator.network = true;
         }
         if is_secret_tool(name) {
-            *secrets = true;
+            accumulator.secrets = true;
         }
     }
 }
@@ -585,11 +503,9 @@ mod tests {
         assert!(!elevation.network);
         let fields = elevation.card_fields();
         assert_eq!(fields.len(), 6);
-        assert!(
-            fields
-                .iter()
-                .any(|(k, v)| *k == "Goal" && v == "ship feature")
-        );
+        assert!(fields
+            .iter()
+            .any(|(k, v)| *k == "Goal" && v == "ship feature"));
         assert!(fields.iter().any(|(k, v)| *k == "Writes" && v == "no"));
     }
 
