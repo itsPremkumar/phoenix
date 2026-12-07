@@ -415,6 +415,21 @@ mod winapi {
         close_handle(handle);
         ok != 0 && exit_code == STILL_ACTIVE
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::FileTime;
+
+        #[test]
+        fn file_time_ticks_combine_the_high_and_low_words() {
+            let time = FileTime {
+                dwLowDateTime: u32::MAX,
+                dwHighDateTime: 1,
+            };
+            assert_eq!(time.ticks(), 0x1_FFFF_FFFF);
+            assert_eq!(FileTime::default().ticks(), 0);
+        }
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -647,5 +662,50 @@ mod executable_path_tests {
             "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"
         );
         assert_eq!(process_executable_path(0), None);
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod posix_only_api_tests {
+    use super::*;
+
+    #[test]
+    fn suspend_helpers_report_the_missing_posix_process_group() {
+        for result in [
+            stop_own_process_group(),
+            ignore_sigint_for_suspend(),
+            restore_default_sigint(),
+        ] {
+            let error = result.expect_err("POSIX-only suspend helpers must fail here");
+            assert!(
+                error.to_string().contains("POSIX process group"),
+                "unexpected error: {error}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_child_tests {
+    use super::*;
+
+    #[test]
+    fn a_live_child_has_a_stable_identity_and_is_not_alive_after_reaping() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 5 127.0.0.1 >nul"])
+            .spawn()
+            .expect("spawn a short-lived child");
+        let pid = child.id();
+        let identity = process_start_id(pid).expect("a live child exposes its creation identity");
+        assert!(identity.starts_with("win:"));
+        assert_eq!(process_start_id(pid), Some(identity));
+        assert!(is_process_alive(pid).expect("liveness probe"));
+        child.kill().expect("kill the child");
+        child.wait().expect("reap the child");
+        drop(child);
+        assert!(
+            !is_process_alive(pid).expect("liveness probe after reaping"),
+            "a reaped child must not read as alive"
+        );
     }
 }

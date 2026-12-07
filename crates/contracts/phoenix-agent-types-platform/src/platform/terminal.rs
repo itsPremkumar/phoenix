@@ -187,3 +187,14 @@ mod tests {
         assert_eq!(attrs.c_lflag & libc::ECHOCTL, 0);
     }
 }
+
+#[cfg(all(test, not(unix)))]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn a_platform_without_a_tty_is_unavailable_and_restart_is_a_noop() {
+        assert_eq!(ensure_cooked_tty(), TtyCooked::Unavailable);
+        restart_output();
+    }
+}

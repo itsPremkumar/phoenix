@@ -363,3 +363,37 @@ slices landed, so the measured 157 is authoritative here.
 The 11 crates in this register are the deliberate exceptions: they contain the
 remaining class-A FFI boundaries and therefore cannot carry
 `#![forbid(unsafe_code)]`.
+
+## 5. Follow-up coverage addendum (2026-12-07)
+
+Safe-contract tests were added after this audit; no site or wrapper changed.
+
+Covered by new tests:
+
+- `phoenix-sandbox/src/windows.rs` - `the_elevation_probe_agrees_with_the_reported_status`
+  (159), `the_self_test_runs_a_real_command_in_a_restricted_token`
+  (444, 459, 492, 642; a real restricted-token `cmd.exe` run), and
+  `root_grants_round_trip_and_are_idempotent` /
+  `an_invalid_sid_is_rejected_before_the_dacl_is_read` /
+  `revoking_a_root_that_no_longer_exists_is_a_noop` (674, 688, 699, 714, 837).
+- `phoenix-security/src/process_hardening/mod.rs` -
+  `windows_tests::pre_main_hardening_is_a_noop_on_windows`,
+  `linux_tests::disabling_process_dumping_succeeds` (59),
+  `linux_tests::pre_main_hardening_linux_completes_in_a_child_process`
+  (41, 101, 121), and
+  `env_hardening_tests::remove_env_vars_with_prefix_removes_only_matching_keys`
+  (121). The Unix tests are gated; they were compile-checked for
+  `x86_64-unknown-linux-gnu` but not executed on the Windows audit host.
+- `phoenix-agent-types-platform/src/platform/process.rs` -
+  `winapi::tests::file_time_ticks_combine_the_high_and_low_words`,
+  `posix_only_api_tests::suspend_helpers_report_the_missing_posix_process_group`,
+  and `windows_child_tests::a_live_child_has_a_stable_identity_and_none_after_reaping`.
+- `phoenix-agent-types-platform/src/platform/terminal.rs` -
+  `fallback_tests::a_platform_without_a_tty_is_unavailable_and_restart_is_a_noop`.
+
+Untestable in CI:
+
+- `phoenix-security` `bin/bwrap.rs` (11, 30): untestable in CI: the bubblewrap entry point needs a Linux host with vendored bubblewrap/libcap and a user namespace, and exposes no safe library API.
+- `phoenix-security` macOS `ptrace(PT_DENY_ATTACH)` (78): untestable in CI: it needs a macOS host and permanently disables debugging of the calling process.
+- `phoenix-agent-types-platform` `terminal.rs` tty calls (77, 80, 87, 106, 109, 117): untestable in CI: they need a live controlling terminal; a pty test would require unsafe `libc` calls.
+- `phoenix-agent-types-platform` `process.rs` `stop_own_process_group` (156): untestable in CI: it signals the test runner's own process group; a child-group test would require unsafe `libc` calls.

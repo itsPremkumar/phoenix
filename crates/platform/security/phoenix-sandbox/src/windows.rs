@@ -1058,4 +1058,107 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn the_elevation_probe_agrees_with_the_reported_status() {
+        let elevated = is_elevated();
+        let status = elevated_status();
+        assert_eq!(status.available, elevated);
+        assert_eq!(status.reason.is_none(), elevated);
+        assert!(!status.capabilities.is_empty());
+    }
+
+    #[test]
+    fn root_grants_round_trip_and_are_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let sid = random_sid_string();
+        ensure_root_writable(&sid, dir.path()).expect("grant the capability ACE");
+        ensure_root_writable(&sid, dir.path()).expect("granting an existing ACE is a no-op");
+        revoke_root_writable(&sid, dir.path()).expect("revoke the capability ACE");
+        revoke_root_writable(&sid, dir.path()).expect("revoking an absent ACE is a no-op");
+    }
+
+    #[test]
+    fn an_invalid_sid_is_rejected_before_the_dacl_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = ensure_root_writable("not-a-sid", dir.path()).expect_err("invalid SID");
+        assert!(
+            error
+                .to_string()
+                .contains("cannot turn `not-a-sid` into a SID"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn revoking_a_root_that_no_longer_exists_is_a_noop() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("removed");
+        revoke_root_writable("not-a-sid", &missing).expect("a missing root is a no-op");
+    }
+
+    #[test]
+    fn sandboxed_runs_refuse_policies_that_cannot_be_enforced() {
+        let full = SandboxPolicy::unrestricted();
+        let error = run_sandboxed_with_policy(&full, &["cmd.exe".to_string()], false)
+            .err()
+            .expect("full access is not a sandbox");
+        assert!(matches!(error, SandboxError::Unenforceable(_)));
+
+        let mut deny = SandboxPolicy::read_only();
+        deny.deny_read.push(std::path::PathBuf::from("C:\\Windows"));
+        let error = run_sandboxed_with_policy(&deny, &["cmd.exe".to_string()], false)
+            .err()
+            .expect("deny-read needs the elevated backend");
+        assert!(matches!(error, SandboxError::Unenforceable(_)));
+        assert!(
+            error.to_string().contains("deny-read"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn the_helper_rejects_an_empty_command_before_reading_the_policy() {
+        let error = run_sandboxed(&[]).expect_err("empty command");
+        assert!(
+            error.to_string().contains("needs a command"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn resolution_reports_a_missing_path_and_a_missing_program() {
+        let error = resolve_executable_with_path("phoenix-missing-tool", None)
+            .expect_err("PATH is required");
+        assert!(
+            error.to_string().contains("PATH is not set"),
+            "unexpected error: {error}"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let error =
+            resolve_executable_with_path("phoenix-missing-tool", Some(dir.path().as_os_str()))
+                .expect_err("the program does not exist");
+        assert!(
+            error.to_string().contains("cannot resolve"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn the_self_test_runs_a_real_command_in_a_restricted_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("PHOENIX_HOME");
+        std::env::set_var("PHOENIX_HOME", dir.path());
+        let result = selftest();
+        match previous {
+            Some(value) => std::env::set_var("PHOENIX_HOME", value),
+            None => std::env::remove_var("PHOENIX_HOME"),
+        }
+        let message = result.expect("the restricted-token self-test must run cmd.exe");
+        assert!(
+            message.contains("self-test passed"),
+            "unexpected message: {message}"
+        );
+    }
 }

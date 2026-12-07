@@ -142,7 +142,6 @@ where
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use pretty_assertions::assert_eq;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::ffi::OsStringExt;
@@ -182,5 +181,89 @@ mod tests {
         let keys = env_keys_with_prefix(vars, b"LD_");
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].as_os_str(), ld_test_var);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn pre_main_hardening_is_a_noop_on_windows() {
+        pre_main_hardening();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn disabling_process_dumping_succeeds() {
+        disable_process_dumping().expect("prctl(PR_SET_DUMPABLE, 0) must succeed");
+    }
+
+    #[test]
+    fn pre_main_hardening_linux_completes_in_a_child_process() {
+        const CHILD: &str = "PHOENIX_SECURITY_PREMAIN_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "process_hardening::linux_tests::pre_main_hardening_linux_completes_in_a_child_process",
+                ])
+                .env(CHILD, "1")
+                .env("LD_PHOENIX_TEST", "remove-me")
+                .output()
+                .expect("re-run the test in a child process");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        pre_main_hardening_linux();
+        assert!(
+            std::env::var_os("LD_PHOENIX_TEST").is_none(),
+            "the child hardening removed LD_ variables"
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod env_hardening_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn remove_env_vars_with_prefix_removes_only_matching_keys() {
+        const CHILD: &str = "PHOENIX_SECURITY_ENV_HARDENING_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "process_hardening::env_hardening_tests::remove_env_vars_with_prefix_removes_only_matching_keys",
+                ])
+                .env(CHILD, "1")
+                .env("LD_PHOENIX_TEST", "remove-me")
+                .env("PHOENIX_TEST_KEEP", "keep-me")
+                .output()
+                .expect("re-run the test in a child process");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        remove_env_vars_with_prefix(b"LD_");
+        assert!(std::env::var_os("LD_PHOENIX_TEST").is_none());
+        assert_eq!(
+            std::env::var_os("PHOENIX_TEST_KEEP").as_deref(),
+            Some(OsStr::new("keep-me"))
+        );
     }
 }
