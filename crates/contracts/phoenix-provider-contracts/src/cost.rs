@@ -425,10 +425,10 @@ mod tests {
             },
             None,
         );
-        let kept = scale_to_reported_cost(breakdown.clone(), &TokenCounts::default(), f64::MAX);
+        let kept = scale_to_reported_cost(breakdown, &TokenCounts::default(), f64::MAX);
         assert_eq!(kept, breakdown, "a non-finite scale keeps the estimate");
 
-        let kept = scale_to_reported_cost(breakdown.clone(), &TokenCounts::default(), f64::NAN);
+        let kept = scale_to_reported_cost(breakdown, &TokenCounts::default(), f64::NAN);
         assert_eq!(kept, breakdown, "a NaN report keeps the estimate");
     }
 

@@ -174,7 +174,7 @@ impl Usage {
 
     /// Converts to the legacy u64 + `usageReported` wire shape.
     #[must_use]
-    pub fn to_legacy_usage(&self) -> LegacyUsage {
+    pub fn to_legacy_usage(self) -> LegacyUsage {
         let mut legacy = LegacyUsage {
             input: clamp_to_u64(self.input_tokens),
             output: clamp_to_u64(self.output_tokens),
