@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
 use std::{
     collections::{HashMap, HashSet},
-    str::FromStr,
     sync::Arc,
 };
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
@@ -216,38 +215,6 @@ impl SurrealSwarmRepository {
                     "unknown specialist role `{role}`; query /api/agents for available roles"
                 ))
             })
-    }
-
-    async fn next_event_seq(&self, entity_id: &str) -> Result<i64> {
-        let rows: Vec<EventRecord> = self.core.engine().query_with(
-            "SELECT * FROM workforce_event WHERE owner_id = $owner AND entity_kind = 'swarm' AND entity_id = $id ORDER BY seq DESC LIMIT 1;",
-            vec![("owner", value(self.owner_id.clone())), ("id", value(entity_id.to_owned()))],
-        ).await.map_err(Self::error)?;
-        Ok(rows.first().map_or(1, |event| event.seq.saturating_add(1)))
-    }
-
-    async fn write_event(
-        &self,
-        entity_id: &str,
-        seq: i64,
-        kind: &str,
-        from_state: Option<&str>,
-        to_state: Option<&str>,
-        actor: Option<&str>,
-        message: Option<&str>,
-        payload: serde_json::Value,
-    ) -> Result<()> {
-        let event_id = uuid::Uuid::new_v4().to_string();
-        self.core.engine().execute_with(
-            "CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'swarm', entity_id: $entity_id, seq: $seq, kind: $kind, from_state: $from_state, to_state: $to_state, actor: $actor, message: $message, payload: $payload, created_at: time::now() };",
-            vec![
-                ("event_id", value(event_id)), ("owner", value(self.owner_id.clone())),
-                ("entity_id", value(entity_id.to_owned())), ("seq", value(seq)),
-                ("kind", value(kind.to_owned())), ("from_state", value(from_state.map(str::to_owned))),
-                ("to_state", value(to_state.map(str::to_owned))), ("actor", value(actor.map(str::to_owned))),
-                ("message", value(message.map(str::to_owned))), ("payload", value(payload.to_string())),
-            ],
-        ).await.map_err(Self::error)
     }
 }
 

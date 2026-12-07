@@ -1,7 +1,7 @@
 use crate::{
-    GoalRow, SwarmBudget, SwarmBudgetState, TaskCancellationStatus, TaskClaim,
-    TaskDependencyResult, TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision,
-    TaskRoute, TaskRouteCondition, TaskRouteRow, TaskRow,
+    GoalRow, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
+    TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute, TaskRouteCondition,
+    TaskRouteRow, TaskRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, TaskId};
@@ -10,28 +10,6 @@ use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::{engine::value, SurrealCoreStore, TaskEventRecord, TaskRecord};
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct TaskRunReference {
-    run_id: RecordId,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct ToolMessageCount {
-    total: i64,
-}
-
-#[derive(SurrealValue)]
-struct TaskSwarmBudgetRecord {
-    swarm_id: String,
-    budget: Option<String>,
-    started_at: Option<Datetime>,
-}
-
-#[derive(SurrealValue)]
-struct TaskSwarmAssignmentKey {
-    task_id: String,
-}
 
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct DependencyTaskMeta {
@@ -49,48 +27,6 @@ struct DependencyEdge {
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct RouteCount {
     total: u64,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct DispatchBot {
-    record_id: String,
-    name: String,
-    state: String,
-    max_concurrency: i64,
-    paused_at: Option<Datetime>,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct DispatchSwarm {
-    swarm_id: String,
-    state: String,
-    max_concurrency: i64,
-    budget: Option<String>,
-    started_at: Option<Datetime>,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct DispatchCount {
-    total: i64,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct DispatchKillSwitch {
-    active: bool,
-}
-
-#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-struct DispatchRoute {
-    resolved: bool,
-    taken: Option<bool>,
-}
-
-#[derive(Default, serde::Deserialize, surrealdb::types::SurrealValue)]
-struct RunBudgetTotals {
-    tokens_in: i64,
-    tokens_out: i64,
-    cost_micros: i64,
-    steps: i64,
 }
 
 #[derive(Clone)]

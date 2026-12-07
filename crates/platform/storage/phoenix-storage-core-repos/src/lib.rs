@@ -2,8 +2,6 @@
 //! Shared core repositories extracted from phoenix-storage-surrealdb.
 //! Other repository crates depend on this for SurrealCoreStore and record types.
 
-#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
-
 pub use phoenix_storage_contracts::*;
 
 pub mod repositories {

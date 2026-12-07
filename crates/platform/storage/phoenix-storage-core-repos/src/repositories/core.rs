@@ -1,14 +1,10 @@
 use serde::{Deserialize, Serialize};
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
-use crate::{
-    BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, SwarmBudget,
-    SwarmMemberRow, SwarmRow, SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
-};
-use phoenix_core::{Budget, BudgetSnapshot};
+use phoenix_core::Budget;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ThreadRecord {
@@ -217,31 +213,8 @@ pub struct TaskRecord {
 }
 
 #[derive(Debug, Clone, SurrealValue)]
-struct TaskSwarmDispatchRecord {
-    swarm_id: String,
-    state: String,
-    max_concurrency: i64,
-    budget: Option<String>,
-    started_at: Option<Datetime>,
-}
-
-#[derive(Debug, Clone, SurrealValue)]
 struct KillSwitchFlag {
     active: bool,
-}
-
-#[derive(Debug, Clone, SurrealValue)]
-struct TaskRouteDispatchRecord {
-    resolved: bool,
-    taken: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, SurrealValue)]
-struct SwarmBudgetUsage {
-    tokens_in: i64,
-    tokens_out: i64,
-    cost_micros: i64,
-    steps: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]

@@ -95,8 +95,8 @@ impl fmt::Debug for OutboundProxyRoute {
     }
 }
 
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(super) struct RequestOrigin {
     pub(super) scheme: String,
     pub(super) host: String,
