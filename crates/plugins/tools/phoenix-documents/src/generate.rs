@@ -354,7 +354,6 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     );
 
     for (index, page) in pages.iter().enumerate() {
-        let page_object = first_page_object + index * 2;
         let content_object = first_content_object + index;
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_object} 0 R >> >> /Contents {content_object} 0 R >>"

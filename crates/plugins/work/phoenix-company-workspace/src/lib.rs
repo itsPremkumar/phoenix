@@ -23,7 +23,7 @@ use phoenix_company::{
     ReleaseTracker,
 };
 use phoenix_kanban::{
-    services::{CardPatch, KanbanService},
+    services::{CardDraft, CardPatch, CardScope, KanbanService},
     BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
 };
 use phoenix_messages::{ChatMessage, GroupRoom, RoomMode};
@@ -1483,13 +1483,18 @@ impl CompanyWorkspace {
                 .create_card_scoped(
                     &phoenix_kanban::storage::surrealdb::company_board(company_id),
                     &title,
-                    request.description.clone(),
-                    Some(status),
-                    request.assignee.clone(),
-                    Some(priority),
-                    request.project_id.clone(),
-                    project_name,
-                    Some(company_id.to_string()),
+                    CardDraft {
+                        description: request.description.clone(),
+                        // `status` is still used by the no-store fallback below.
+                        status: Some(status.clone()),
+                        assignee: request.assignee.clone(),
+                        priority: Some(priority),
+                    },
+                    CardScope {
+                        project_id: request.project_id.clone(),
+                        project_name,
+                        company_id: Some(company_id.to_string()),
+                    },
                     SYSTEM,
                 )
                 .await
@@ -3052,13 +3057,17 @@ async fn run_automation_card_job(pending: PendingAutomationCard) {
             .create_card_scoped(
                 &board_id,
                 &title,
-                Some("Created by an automation rule.".to_string()),
-                Some(CardStatus::parse(&status)),
-                None,
-                None,
-                None,
-                None,
-                Some(company_id.clone()),
+                CardDraft {
+                    description: Some("Created by an automation rule.".to_string()),
+                    status: Some(CardStatus::parse(&status)),
+                    assignee: None,
+                    priority: None,
+                },
+                CardScope {
+                    project_id: None,
+                    project_name: None,
+                    company_id: Some(company_id.clone()),
+                },
                 SYSTEM,
             )
             .await

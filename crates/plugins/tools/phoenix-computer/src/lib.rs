@@ -1,5 +1,3 @@
-#![allow(non_snake_case, unused_assignments, unused_variables, dead_code)]
-
 pub mod computer;
 pub mod computer_windows;
 pub use computer::*;

@@ -13,8 +13,6 @@ pub fn capture(
     // out-buffers. `State` lives on this stack frame for the whole synchronous
     // `EnumWindows` call, and the callback only accesses that same `State`.
     unsafe {
-        let mut handles: Vec<isize> = Vec::new();
-        let mut elements: Vec<ObservedElement> = Vec::new();
         struct State {
             handles: Vec<isize>,
             elements: Vec<ObservedElement>,
@@ -69,8 +67,8 @@ pub fn capture(
             1
         }
         EnumWindows(Some(on_window), LPARAM(&mut state as *mut State as isize));
-        handles = state.handles;
-        elements = state.elements;
+        let handles = state.handles;
+        let elements = state.elements;
 
         let sentinel = uuid::Uuid::new_v4().simple().to_string();
         let at = std::time::SystemTime::now()
@@ -131,24 +129,24 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
         let mut pixels: Vec<u8> = Vec::new();
         if copied != 0 {
             let mut info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: screen_width,
-                    biHeight: -screen_height,
-                    biPlanes: 1,
-                    biBitCount: 24,
-                    biCompression: 0,
-                    biSizeImage: 0,
-                    biXPelsPerMeter: 0,
-                    biYPelsPerMeter: 0,
-                    biClrUsed: 0,
-                    biClrImportant: 0,
+                bmi_header: BITMAPINFOHEADER {
+                    bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    bi_width: screen_width,
+                    bi_height: -screen_height,
+                    bi_planes: 1,
+                    bi_bit_count: 24,
+                    bi_compression: 0,
+                    bi_size_image: 0,
+                    bi_x_pels_per_meter: 0,
+                    bi_y_pels_per_meter: 0,
+                    bi_clr_used: 0,
+                    bi_clr_important: 0,
                 },
-                bmiColors: [RGBQUAD {
-                    rgbBlue: 0,
-                    rgbGreen: 0,
-                    rgbRed: 0,
-                    rgbReserved: 0,
+                bmi_colors: [RGBQUAD {
+                    rgb_blue: 0,
+                    rgb_green: 0,
+                    rgb_red: 0,
+                    rgb_reserved: 0,
                 }],
             };
             let row = ((screen_width as usize * 3 + 3) / 4) * 4;
@@ -177,6 +175,7 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
     }
 }
 
+#[cfg(windows)]
 fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     let row = ((width as usize * 3 + 3) / 4) * 4;
     let image_size = (row * height as usize) as u32;
@@ -228,8 +227,7 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
                 }
             }
             ElementAction::Click { .. } | ElementAction::Focus { .. } => {
-                if SetForegroundWindow(window) == 0 {
-                }
+                if SetForegroundWindow(window) == 0 {}
                 send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
             }
             ElementAction::RightClick { .. } => {
@@ -241,14 +239,14 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
                 }
                 let input = INPUT {
                     type_: INPUT_MOUSE,
-                    Anonymous: INPUT_0 {
+                    anonymous: INPUT_0 {
                         mi: MOUSEINPUT {
                             dx: 0,
                             dy: 0,
-                            mouseData: (-*notches) * WHEEL_DELTA,
-                            dwFlags: MOUSEEVENTF_WHEEL,
+                            mouse_data: (-*notches) * WHEEL_DELTA,
+                            dw_flags: MOUSEEVENTF_WHEEL,
                             time: 0,
-                            dwExtraInfo: 0,
+                            dw_extra_info: 0,
                         },
                     },
                 };
@@ -281,27 +279,27 @@ fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
         }
         let press = INPUT {
             type_: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
+            anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dx: 0,
                     dy: 0,
-                    mouseData: 0,
-                    dwFlags: down | MOUSEEVENTF_ABSOLUTE,
+                    mouse_data: 0,
+                    dw_flags: down | MOUSEEVENTF_ABSOLUTE,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dw_extra_info: 0,
                 },
             },
         };
         let release = INPUT {
             type_: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
+            anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dx: 0,
                     dy: 0,
-                    mouseData: 0,
-                    dwFlags: up,
+                    mouse_data: 0,
+                    dw_flags: up,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dw_extra_info: 0,
                 },
             },
         };
@@ -321,13 +319,13 @@ fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
     unsafe {
         let input = INPUT {
             type_: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
+            anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: virtual_key,
-                    wScan: 0,
-                    dwFlags: if down { 0 } else { KEYEVENTF_KEYUP },
+                    w_vk: virtual_key,
+                    w_scan: 0,
+                    dw_flags: if down { 0 } else { KEYEVENTF_KEYUP },
                     time: 0,
-                    dwExtraInfo: 0,
+                    dw_extra_info: 0,
                 },
             },
         };
@@ -338,6 +336,7 @@ fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -369,48 +368,48 @@ mod ffi {
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct RGBQUAD {
-        pub rgbBlue: u8,
-        pub rgbGreen: u8,
-        pub rgbRed: u8,
-        pub rgbReserved: u8,
+        pub rgb_blue: u8,
+        pub rgb_green: u8,
+        pub rgb_red: u8,
+        pub rgb_reserved: u8,
     }
     #[repr(C)]
     pub struct BITMAPINFOHEADER {
-        pub biSize: u32,
-        pub biWidth: i32,
-        pub biHeight: i32,
-        pub biPlanes: u16,
-        pub biBitCount: u16,
-        pub biCompression: u32,
-        pub biSizeImage: u32,
-        pub biXPelsPerMeter: i32,
-        pub biYPelsPerMeter: i32,
-        pub biClrUsed: u32,
-        pub biClrImportant: u32,
+        pub bi_size: u32,
+        pub bi_width: i32,
+        pub bi_height: i32,
+        pub bi_planes: u16,
+        pub bi_bit_count: u16,
+        pub bi_compression: u32,
+        pub bi_size_image: u32,
+        pub bi_x_pels_per_meter: i32,
+        pub bi_y_pels_per_meter: i32,
+        pub bi_clr_used: u32,
+        pub bi_clr_important: u32,
     }
     #[repr(C)]
     pub struct BITMAPINFO {
-        pub bmiHeader: BITMAPINFOHEADER,
-        pub bmiColors: [RGBQUAD; 1],
+        pub bmi_header: BITMAPINFOHEADER,
+        pub bmi_colors: [RGBQUAD; 1],
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct MOUSEINPUT {
         pub dx: i32,
         pub dy: i32,
-        pub mouseData: i32,
-        pub dwFlags: u32,
+        pub mouse_data: i32,
+        pub dw_flags: u32,
         pub time: u32,
-        pub dwExtraInfo: usize,
+        pub dw_extra_info: usize,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct KEYBDINPUT {
-        pub wVk: u16,
-        pub wScan: u16,
-        pub dwFlags: u32,
+        pub w_vk: u16,
+        pub w_scan: u16,
+        pub dw_flags: u32,
         pub time: u32,
-        pub dwExtraInfo: usize,
+        pub dw_extra_info: usize,
     }
     #[repr(C)]
     pub union INPUT_0 {
@@ -420,7 +419,7 @@ mod ffi {
     #[repr(C)]
     pub struct INPUT {
         pub type_: u32,
-        pub Anonymous: INPUT_0,
+        pub anonymous: INPUT_0,
     }
 
     pub const SM_CXSCREEN: i32 = 0;

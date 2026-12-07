@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::domain::{default_columns, CardPriority, CardStatus, KanbanCard};
-use crate::services::{CardPatch, KanbanService};
+use crate::services::{CardDraft, CardPatch, CardScope, KanbanService};
 
 #[derive(Clone)]
 pub struct KanbanApiState {
@@ -232,13 +232,17 @@ pub async fn create_card(
         .create_card_scoped(
             board_id,
             &payload.title,
-            payload.description,
-            status,
-            payload.assignee,
-            priority,
-            payload.project_id,
-            payload.project_name,
-            payload.company_id,
+            CardDraft {
+                description: payload.description,
+                status,
+                assignee: payload.assignee,
+                priority,
+            },
+            CardScope {
+                project_id: payload.project_id,
+                project_name: payload.project_name,
+                company_id: payload.company_id,
+            },
             "operator",
         )
         .await

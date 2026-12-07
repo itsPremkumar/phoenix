@@ -1,3 +1,3 @@
 pub mod kanban_service;
 
-pub use kanban_service::{CardPatch, KanbanService, ProjectCompanyResolver};
+pub use kanban_service::{CardDraft, CardPatch, CardScope, KanbanService, ProjectCompanyResolver};

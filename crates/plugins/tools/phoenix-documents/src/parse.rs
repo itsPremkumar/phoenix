@@ -234,7 +234,7 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
 
 #[cfg(feature = "xlsx-read")]
 fn parse_spreadsheet(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
-    use calamine::{Reader, Sheets};
+    use calamine::Reader;
 
     let mut workbook = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
         .map_err(|error| ParseError::Malformed(error.to_string()))?;

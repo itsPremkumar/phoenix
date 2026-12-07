@@ -55,6 +55,26 @@ pub struct CardPatch {
     pub estimate_hours: Option<f64>,
 }
 
+/// The content fields of a new Kanban card.
+#[derive(Debug, Clone, Default)]
+pub struct CardDraft {
+    pub description: Option<String>,
+    pub status: Option<CardStatus>,
+    pub assignee: Option<String>,
+    pub priority: Option<CardPriority>,
+}
+
+/// Optional project/company scope for a new Kanban card.
+///
+/// The company is derived from the project when a project is supplied, so the
+/// two cannot disagree on the stored card.
+#[derive(Debug, Clone, Default)]
+pub struct CardScope {
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    pub company_id: Option<String>,
+}
+
 pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 /// Resolves a project id to its owning company.
@@ -259,13 +279,13 @@ impl KanbanService {
         self.create_card_scoped(
             board_id,
             title,
-            description,
-            status,
-            assignee,
-            priority,
-            None,
-            None,
-            None,
+            CardDraft {
+                description,
+                status,
+                assignee,
+                priority,
+            },
+            CardScope::default(),
             actor,
         )
         .await
@@ -274,32 +294,26 @@ impl KanbanService {
     /// Create a card with an explicit scope. The company is derived from the
     /// project when one is supplied, so an API client cannot store a card whose
     /// project and company disagree.
-    #[allow(clippy::too_many_arguments)]
     pub async fn create_card_scoped(
         &self,
         board_id: &str,
         title: &str,
-        description: Option<String>,
-        status: Option<CardStatus>,
-        assignee: Option<String>,
-        priority: Option<CardPriority>,
-        project_id: Option<String>,
-        project_name: Option<String>,
-        company_id: Option<String>,
+        draft: CardDraft,
+        scope: CardScope,
         actor: &str,
     ) -> Result<KanbanCard> {
         let card_id = format!("card-{}", uuid::Uuid::new_v4());
-        let st = status.unwrap_or(CardStatus::Backlog);
+        let st = draft.status.unwrap_or(CardStatus::Backlog);
         let mut card = KanbanCard::new(&card_id, title, st.clone());
-        card.description = description;
-        card.assignee = assignee;
-        if let Some(p) = priority {
+        card.description = draft.description;
+        card.assignee = draft.assignee;
+        if let Some(p) = draft.priority {
             card.priority = p;
         }
-        card.project_id = project_id.clone().filter(|id| !id.trim().is_empty());
-        card.project_name = project_name;
+        card.project_id = scope.project_id.clone().filter(|id| !id.trim().is_empty());
+        card.project_name = scope.project_name;
         card.company_id = self
-            .derived_company(card.project_id.as_deref(), company_id)
+            .derived_company(card.project_id.as_deref(), scope.company_id)
             .await;
 
         if self.policy_hooks.check_wip_create
@@ -956,13 +970,12 @@ mod scope_tests {
             .create_card_scoped(
                 "default",
                 "Task",
-                None,
-                None,
-                None,
-                None,
-                Some("p1".into()),
-                Some("Project 1".into()),
-                None,
+                CardDraft::default(),
+                CardScope {
+                    project_id: Some("p1".into()),
+                    project_name: Some("Project 1".into()),
+                    company_id: None,
+                },
                 "operator",
             )
             .await
@@ -978,13 +991,12 @@ mod scope_tests {
             .create_card_scoped(
                 "default",
                 "Task",
-                None,
-                None,
-                None,
-                None,
-                Some("p2".into()),
-                None,
-                None,
+                CardDraft::default(),
+                CardScope {
+                    project_id: Some("p2".into()),
+                    project_name: None,
+                    company_id: None,
+                },
                 "operator",
             )
             .await
@@ -1024,13 +1036,12 @@ mod scope_tests {
             .create_card_scoped(
                 "default",
                 "Task",
-                None,
-                None,
-                None,
-                None,
-                Some("p1".into()),
-                Some("Project 1".into()),
-                None,
+                CardDraft::default(),
+                CardScope {
+                    project_id: Some("p1".into()),
+                    project_name: Some("Project 1".into()),
+                    company_id: None,
+                },
                 "operator",
             )
             .await
@@ -1059,13 +1070,12 @@ mod scope_tests {
             .create_card_scoped(
                 "default",
                 "Task",
-                None,
-                None,
-                None,
-                None,
-                Some("p1".into()),
-                None,
-                None,
+                CardDraft::default(),
+                CardScope {
+                    project_id: Some("p1".into()),
+                    project_name: None,
+                    company_id: None,
+                },
                 "operator",
             )
             .await
@@ -1093,13 +1103,12 @@ mod scope_tests {
             .create_card_scoped(
                 "default",
                 "Task",
-                None,
-                None,
-                None,
-                None,
-                Some("p2".into()),
-                None,
-                None,
+                CardDraft::default(),
+                CardScope {
+                    project_id: Some("p2".into()),
+                    project_name: None,
+                    company_id: None,
+                },
                 "operator",
             )
             .await
