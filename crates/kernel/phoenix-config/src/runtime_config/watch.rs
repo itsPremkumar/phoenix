@@ -661,9 +661,18 @@ enabled = true
             DebounceAction::Wait,
             "a new signature restarts the window"
         );
+        // The window restarted at t0+80ms, so t0+150ms is only 70ms of
+        // stability: the documented contract is that a change fires only
+        // after the signature has been stable for the whole window.
         assert_eq!(
-            debouncer.observe(second, now + Duration::from_millis(150), debounce),
-            DebounceAction::Fire
+            debouncer.observe(second.clone(), now + Duration::from_millis(150), debounce),
+            DebounceAction::Wait,
+            "the restarted window has not elapsed yet"
+        );
+        assert_eq!(
+            debouncer.observe(second, now + Duration::from_millis(190), debounce),
+            DebounceAction::Fire,
+            "fires once the restarted window elapses"
         );
     }
 
