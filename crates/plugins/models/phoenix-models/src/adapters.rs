@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use phoenix_core::{
     FinishReason, Message, ProviderKind, Result as PResult, Role, ToolCall, ToolSpec, Usage,
 };
+use phoenix_model_providers::providers::api_client::DEFAULT_CONNECT_TIMEOUT_SECS;
 use phoenix_security::Secret as SecretType;
 use serde_json::{json, Value};
 
@@ -65,6 +66,16 @@ impl AdapterConfig {
     }
 }
 
+/// Connect attempts are capped independently of the overall model budget.
+///
+/// The request timeout covers the whole run (connect, TLS, send, and the
+/// streamed response), so a blackholed connect would otherwise consume all of
+/// it before failing. The cap reuses the provider stack's established connect
+/// timeout, and a shorter request budget still wins.
+fn bounded_connect_timeout(request_timeout: Duration) -> Duration {
+    request_timeout.min(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
+}
+
 struct AdapterInner {
     id: String,
     kind: ProviderKind,
@@ -109,8 +120,10 @@ impl ProviderAdapter {
         cfg: AdapterConfig,
         pinned_addresses: Option<(String, Vec<SocketAddr>)>,
     ) -> PResult<Self> {
-        let mut builder =
-            reqwest::Client::builder().timeout(Duration::from_millis(cfg.timeout_ms.max(1)));
+        let request_timeout = Duration::from_millis(cfg.timeout_ms.max(1));
+        let mut builder = reqwest::Client::builder()
+            .timeout(request_timeout)
+            .connect_timeout(bounded_connect_timeout(request_timeout));
         if let Some((hostname, addresses)) = pinned_addresses {
             builder = builder
                 .redirect(reqwest::redirect::Policy::none())
@@ -162,6 +175,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|error| {
+                let detail = transport_detail(&error);
                 self.record_capture(
                     "provider-transport-completion",
                     path,
@@ -169,9 +183,9 @@ impl ProviderAdapter {
                     None,
                     None,
                     started,
-                    Some(error.to_string()),
+                    Some(detail.clone()),
                 );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
             })?;
         let status = response.status();
         let text = response.text().await.map_err(|error| {
@@ -463,7 +477,10 @@ impl ChatProvider for ProviderAdapter {
                 // endpoint() strips a base that already ends in "/v1", so a
                 // base like "https://api.openai.com/v1" is not doubled.
                 let resp = self.get_builder("/v1/models").send().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    phoenix_core::PhoenixError::provider(
+                        self.inner.id.clone(),
+                        transport_detail(&e),
+                    )
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -487,7 +504,10 @@ impl ChatProvider for ProviderAdapter {
             }
             ProviderKind::Ollama => {
                 let resp = self.get_builder("/api/tags").send().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    phoenix_core::PhoenixError::provider(
+                        self.inner.id.clone(),
+                        transport_detail(&e),
+                    )
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -517,7 +537,10 @@ impl ChatProvider for ProviderAdapter {
                     .send()
                     .await
                     .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                        phoenix_core::PhoenixError::provider(
+                            self.inner.id.clone(),
+                            transport_detail(&e),
+                        )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -557,7 +580,10 @@ impl ChatProvider for ProviderAdapter {
                     .send()
                     .await
                     .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                        phoenix_core::PhoenixError::provider(
+                            self.inner.id.clone(),
+                            transport_detail(&e),
+                        )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -588,7 +614,10 @@ impl ChatProvider for ProviderAdapter {
                     .send()
                     .await
                     .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                        phoenix_core::PhoenixError::provider(
+                            self.inner.id.clone(),
+                            transport_detail(&e),
+                        )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -628,7 +657,10 @@ impl ChatProvider for ProviderAdapter {
                     .send()
                     .await
                     .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                        phoenix_core::PhoenixError::provider(
+                            self.inner.id.clone(),
+                            transport_detail(&e),
+                        )
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
@@ -674,7 +706,7 @@ impl ChatProvider for ProviderAdapter {
                         .map_err(|e| {
                             phoenix_core::PhoenixError::provider(
                                 self.inner.id.clone(),
-                                e.to_string(),
+                                transport_detail(&e),
                             )
                         })?
                 } else {
@@ -686,7 +718,7 @@ impl ChatProvider for ProviderAdapter {
                         .map_err(|e| {
                             phoenix_core::PhoenixError::provider(
                                 self.inner.id.clone(),
-                                e.to_string(),
+                                transport_detail(&e),
                             )
                         })?
                 };
@@ -1286,7 +1318,10 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|error| {
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+                phoenix_core::PhoenixError::provider(
+                    self.inner.id.clone(),
+                    transport_detail(&error),
+                )
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1439,6 +1474,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
+                let detail = transport_detail(&e);
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1446,9 +1482,9 @@ impl ProviderAdapter {
                     None,
                     None,
                     started,
-                    Some(e.to_string()),
+                    Some(detail.clone()),
                 );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1542,6 +1578,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
+                let detail = transport_detail(&e);
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1549,9 +1586,9 @@ impl ProviderAdapter {
                     None,
                     None,
                     started,
-                    Some(e.to_string()),
+                    Some(detail.clone()),
                 );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -1662,6 +1699,7 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|e| {
+                let detail = transport_detail(&e);
                 self.record_capture(
                     "provider-transport-stream",
                     self.completion_path(),
@@ -1669,9 +1707,9 @@ impl ProviderAdapter {
                     None,
                     None,
                     started,
-                    Some(e.to_string()),
+                    Some(detail.clone()),
                 );
-                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
             })?;
         let status = resp.status();
         self.record_capture(
@@ -2039,9 +2077,9 @@ fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     (system, out)
 }
 
-fn transport_detail(error: &reqwest::Error) -> String {
+fn transport_detail(error: &(dyn std::error::Error + 'static)) -> String {
     let mut text = error.to_string();
-    let mut source = std::error::Error::source(error);
+    let mut source = error.source();
     while let Some(cause) = source {
         text.push_str(&format!(": {cause}"));
         source = cause.source();
@@ -2507,5 +2545,114 @@ mod tests {
         for chunks in chunk_variants(input) {
             assert_eq!(new(&chunks), old(&chunks), "chunks: {chunks:?}");
         }
+    }
+
+    /// A stand-in for a reqwest transport error: `reqwest::Error` has no public
+    /// constructor, but the detail formatter only walks the standard
+    /// `Error::source` chain, so a synthetic chain covers the same contract.
+    #[derive(Debug)]
+    struct SyntheticTransportError {
+        message: &'static str,
+        source: Option<Box<dyn std::error::Error + 'static>>,
+    }
+
+    impl SyntheticTransportError {
+        fn root(message: &'static str) -> Self {
+            Self {
+                message,
+                source: None,
+            }
+        }
+
+        fn caused_by(message: &'static str, source: Box<dyn std::error::Error + 'static>) -> Self {
+            Self {
+                message,
+                source: Some(source),
+            }
+        }
+    }
+
+    impl std::fmt::Display for SyntheticTransportError {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str(self.message)
+        }
+    }
+
+    impl std::error::Error for SyntheticTransportError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source.as_deref()
+        }
+    }
+
+    #[test]
+    fn transport_detail_appends_the_whole_cause_chain() {
+        let error = SyntheticTransportError::caused_by(
+            "error sending request for url (https://provider.example/v1/chat/completions)",
+            Box::new(SyntheticTransportError::caused_by(
+                "client error (Connect)",
+                Box::new(SyntheticTransportError::root(
+                    "tcp connect error: timed out",
+                )),
+            )),
+        );
+        assert_eq!(
+            transport_detail(&error),
+            "error sending request for url (https://provider.example/v1/chat/completions): \
+             client error (Connect): tcp connect error: timed out"
+        );
+        assert_eq!(
+            transport_detail(&SyntheticTransportError::root("connection refused")),
+            "connection refused"
+        );
+    }
+
+    #[test]
+    fn the_connect_timeout_is_capped_by_the_request_timeout() {
+        let long_budget = Duration::from_secs(120);
+        assert_eq!(
+            bounded_connect_timeout(long_budget),
+            Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
+            "a blackholed connect must not consume the whole model budget"
+        );
+        let short_budget = Duration::from_millis(1_500);
+        assert_eq!(bounded_connect_timeout(short_budget), short_budget);
+        assert_eq!(
+            bounded_connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)),
+            Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)
+        );
+    }
+
+    /// `reqwest::Error` cannot be built in a unit test, so the call sites are
+    /// pinned by source: every `.send()` error mapping must keep the cause
+    /// chain instead of falling back to the top-level message.
+    #[test]
+    fn every_send_error_mapping_carries_the_transport_detail() {
+        let production = include_str!("adapters.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the production module precedes the tests");
+        let mut rest = production;
+        let mut pinned = 0;
+        while let Some(index) = rest.find(".send()") {
+            rest = &rest[index..];
+            let mapping_start = rest
+                .find(".map_err(")
+                .expect("every .send() maps its error");
+            let mapping_len = rest[mapping_start..]
+                .find("})?")
+                .expect("every .send() mapping is a closure followed by `?`");
+            let mapping = &rest[mapping_start..mapping_start + mapping_len];
+            assert!(
+                !mapping.contains(".send()"),
+                "the pin skipped a .send() without an error mapping: {mapping}"
+            );
+            assert!(
+                mapping.contains("transport_detail"),
+                "a .send() error mapping drops the cause chain: {mapping}"
+            );
+            pinned += 1;
+            rest = &rest[mapping_start + mapping_len..];
+        }
+        assert!(pinned > 0, "the pin found no .send() call sites");
     }
 }
