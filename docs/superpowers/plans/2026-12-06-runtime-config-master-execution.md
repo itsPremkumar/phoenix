@@ -2,6 +2,7 @@
 
 Status: **PROPOSED EXECUTION PLAN - docs only.** No `cargo` command was run for
 this document and it claims no gate has passed.
+Status refreshed 2026-12-07.
 
 Owner: runtime/config · Created: 2026-12-06
 
@@ -38,9 +39,10 @@ Verification vocabulary used below (exactly three states, plus docs):
 - **docs** - documentation; no gate applies.
 
 The progress ledger
-(`.superpowers/sdd/2026-12-05-model-config-consolidation/progress.md`) ends at
-`e7f44c41` (the specification). Every commit after that point is classified
-from its git subject only; the ledger has no entries for them.
+(`.superpowers/sdd/2026-12-05-model-config-consolidation/progress.md`) now runs
+past `e7f44c41` (the specification). Commits after it are still classified from
+git subjects and the tree, not from recorded gate output; §1.4 tracks the
+`RC-*` tasks.
 
 ### 1.1 Program components already committed
 
@@ -61,12 +63,12 @@ from its git subject only; the ledger has no entries for them.
 | Packaging staging + locator install tier | `ca1606b2` | unverified | Rust test unrun; JS packaging test was 9/9 at `c1575ea0`. |
 | Theme catalogs from disk with embedded fallback | `69808a14` | rustc-harness green | 8 tests; the pattern for Wave 6. |
 | Frontend runtime-config settings surface | `914aad88` | unverified | `runtime-config.ts`, `RuntimeConfigSection.tsx`, unit test; no suite recorded in the commit. |
-| Runtime config handle + section views (inert) | `e533a906` | unverified | Not declared; cannot enter the build. |
-| Plugin registry handle + credential layer (inert) | `102dc334` | unverified | Not declared. |
-| Admin config routes (inert) | `0952557a` | unverified | Not declared. |
-| AppState runtime-config adapter (inert) | `44a04a57` | unverified | Not declared. |
-| Serve runtime-config boot helper (inert) | `8e18d1ae` | unverified | Not declared. |
-| Serve boot helper: operator watch target via locator | `43824712` | unverified | Inert-file refinement. |
+| Runtime config handle + section views | `e533a906` | unverified | Declared in `cd46e561`; `VersionReceiver` Debug fixed in `10efd9f9`. |
+| Plugin registry handle + credential layer | `102dc334` | unverified | Declared in `78a36a77`. |
+| Admin config routes | `0952557a` | unverified | Declared in `735718c6` and mounted in `router_with_extras`. |
+| AppState runtime-config adapter | `44a04a57` | unverified | Module and trait declared in `735718c6`; not yet carried on `AppState`. |
+| Serve runtime-config boot helper | `8e18d1ae` | unverified | Declared and started in `78e0b5bc`; ownership fixed in `a7c68b13`. |
+| Serve boot helper: operator watch target via locator | `43824712` | unverified | Wired into the boot watch targets; gate G6. |
 | Isolated SurrealDB test harness | `1e8802c8` | unverified | `powershell/tests/Run-IsolatedDbTests.ps1`; second store on `127.0.0.1:18000`. |
 | Per-bot settings migration 0102 + repository | `4b6d921e` | unverified | Append-only migration; relevant to the 0102 verification task. |
 | Per-bot settings routes (redaction, 409) | `f4240b08` | unverified | Also the frozen `phoenix-api/src/lib.rs` commit. |
@@ -97,6 +99,63 @@ At the time of writing `git status --short` shows three uncommitted files:
 not be committed with it. Every gate record must include the exact
 `git status --short` output so a future reader can see what the command ran
 against.
+
+### 1.4 Task status (RC-*)
+
+Refreshed 2026-12-07 from `git log`, the SDD ledger tail, the live feature
+matrix and the UI bug-hunt tracker. Two cargo states are used:
+
+- **code landed (cargo gate queued)** - the task's code is committed; its gate
+  command has no recorded result yet.
+- **gated - G#** - the task's code is not in the tree; the named gate command
+  is what it must run first.
+
+The only cargo-verified runtime_config suite in the evidence is
+`cargo test -p phoenix-config runtime_config` at `ebb77156` (G1); no gates
+evidence file exists yet (RC-0-01). `RC-5-08` and `RC-7-02` are `[PS]` tasks
+with no cargo gate, so their recorded frontend/JS results are quoted instead.
+
+| Task | Status | Commit / gate |
+|---|---|---|
+| RC-0-01 | gated - G1..G11 | No gates evidence file yet; run the §2.1 commands one at a time. |
+| RC-1-01 | code landed (cargo gate queued) | `cd46e561`, `10efd9f9` - G1 `cargo test -p phoenix-config runtime_config` |
+| RC-1-02 | code landed (cargo gate queued) | `78a36a77` - G3 `cargo test -p phoenix-plugins plugin_reload` |
+| RC-1-03 | code landed (cargo gate queued) | `78a36a77` - G2/G8 `cargo test -p phoenix-models credential_layer` |
+| RC-1-04 | code landed (cargo gate queued) | `735718c6` - G5 `cargo check -p phoenix-api` |
+| RC-1-05 | code landed (cargo gate queued) | `78e0b5bc` - G6 `cargo test -p phoenix-cli runtime_config_boot` |
+| RC-2-01 | gated - G1 | `cargo test -p phoenix-api-kernel runtime_config_slot` (slot module absent) |
+| RC-2-02 | gated - G5 | `cargo test -p phoenix-api runtime_config_state` - adapter module `735718c6`; `AppState` field/impl absent |
+| RC-2-03 | code landed (cargo gate queued) | `78e0b5bc`, `a7c68b13` - G6 `cargo test -p phoenix-cli runtime_config_boot` |
+| RC-2-04 | code landed (cargo gate queued) | `735718c6`, `861e6ef9` - G4/G5 `cargo test -p phoenix-api admin_config`; reload-hook extension and `/api/admin/config/status` still open |
+| RC-2-05 | gated - G4/G6 | `cargo test -p phoenix-cli runtime_config_boot` |
+| RC-3-01 | gated - G1/G8 | `cargo test -p phoenix-config runtime_preset` (the four OnceLocks are still one-shot) |
+| RC-3-02 | gated - G5/G6/G8 | `cargo test -p phoenix-api runtime_config_integration` |
+| RC-3-03 | gated - G1/G5/G6 | `cargo test -p phoenix-config operator_selections` - operator watch target landed `43824712` |
+| RC-3-04 | gated - G8 | `cargo test -p phoenix-models runtime_catalog` (`runtime_catalog.rs` absent) |
+| RC-3-05 | gated - G2/G8 | `cargo test -p phoenix-models credential_layer` - module declared `78a36a77`; router hook absent |
+| RC-3-06 | gated - G2/G4/G5 | `cargo test -p phoenix-api admin_config` |
+| RC-4-01 | gated - G3/G9 | `cargo test -p phoenix-plugins plugin_registry_handle` - handle declared `78a36a77`; host adoption absent |
+| RC-4-02 | gated - G3/G6 | `cargo test -p phoenix-cli plugin_dispatch` |
+| RC-4-03 | gated - G7 | `cargo test -p phoenix-supervisor` |
+| RC-4-04 | gated - G6/G7 | `cargo test -p phoenix-cli restart_coordinator` |
+| RC-5-01 | gated - G10/G1 | `cargo test -p phoenix-surreal-engine query_timeout` |
+| RC-5-02 | gated - G1 | `cargo test -p phoenix-config feature_flags` |
+| RC-5-03 | gated - G6/G1 | `cargo test -p phoenix-cli log_level` |
+| RC-5-04 | gated - G1/G5 | `cargo test -p phoenix-api security_settings` |
+| RC-5-05 | gated - G1/G6 | `cargo test -p phoenix-scheduler scheduler_intervals` |
+| RC-5-06 | gated - G1/G4/G6 | `cargo test -p phoenix-mcp mcp_servers` |
+| RC-5-07 | gated - G1 | `cargo test -p phoenix-memory-service provider_selection` |
+| RC-5-08 | code landed (frontend gate recorded: 31/31 + typecheck 0) | `01d53dd6` |
+| RC-5-09 | gated - G5 | `cargo test -p phoenix-api ui_settings` |
+| RC-6-01 | gated - G1 | `cargo test -p phoenix-context-management` |
+| RC-6-02 | gated - G6 | `cargo test -p phoenix-cli tray` |
+| RC-6-03 | gated - G4 | `cargo test -p phoenix-mcp autovisualiser` |
+| RC-7-01 | gated - G4 | `powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo test -p phoenix-storage-surrealdb runtime_config -j 1"` - 0103 registered (`73f58008`, `a44fa8d9`), verification not run |
+| RC-7-02 | code landed (JS gate recorded: 11/11) | `70be6944` |
+| RC-7-03 | gated - all preceding | `cargo build -p phoenix-cli` then the V-01..V-20 matrix |
+| RC-7-04 | gated - G6/G4 | Backup and restore commands from the runbook |
+| RC-7-05 | gated - G2/G5 | `cargo test -p phoenix-api admin_auth` - role guard landed `735718c6`; token rotation absent |
+| RC-7-06 | gated - G5/G6 | `cargo check -p phoenix-api -p phoenix-cli` |
 
 ---
 
