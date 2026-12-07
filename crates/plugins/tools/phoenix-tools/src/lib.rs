@@ -6837,7 +6837,7 @@ async fn run_allowlisted_command(
                 "could not run `{program}`: {error}. The allowlisted executables are: {}",
                 allowlist.join(", ")
             ))
-            .as_result()
+            .into_result()
         }
     };
     let stdout = String::from_utf8_lossy(&captured.stdout).into_owned();

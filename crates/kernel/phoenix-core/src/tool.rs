@@ -160,7 +160,7 @@ impl ToolOutput {
         }
     }
 
-    pub fn as_result(mut self) -> Self {
+    pub fn into_result(mut self) -> Self {
         self.tool_failed = false;
         self
     }
