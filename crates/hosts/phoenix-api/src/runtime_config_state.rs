@@ -1,12 +1,12 @@
-//! AppState compatibility adapter for runtime configuration.
+//! `AppState` access to runtime configuration.
 //!
 //! This module is the `(a) AppState - adapter before deletion` step of the
 //! runtime-configuration integration architecture
 //! (`docs/superpowers/specs/2026-12-06-runtime-config-integration-architecture.md`,
-//! §2.1 and §4). It wraps `RuntimeConfigHandle` in the shape `AppState` will
-//! expose. It is declared from `phoenix-api/src/lib.rs`; implementing
-//! `RuntimeConfigAccess` for `AppState` additionally needs the
-//! `runtime_config` field on `AppStateFields` (phoenix-api-kernel).
+//! §2.1 and §4). The adapter type itself lives in `phoenix-api-kernel`
+//! (`runtime_config_state`), next to `AppStateFields`, which carries it; this
+//! module re-exports it under its historical path and owns
+//! [`RuntimeConfigAccess`] plus its `AppState` implementation.
 //!
 //! ## Adapter phases (§4.2) and the deletion gate
 //!
@@ -47,126 +47,22 @@
 //!
 //! ## Registration
 //!
-//! Declared from `phoenix-api/src/lib.rs`; `phoenix-model-config` is a direct
-//! dependency because the adapter exposes `ResolvedCatalog`. Implementing
-//! `RuntimeConfigAccess for AppState` is the remaining wiring step and needs
-//! the compatibility field on `AppStateFields`. Verification:
+//! Declared from `phoenix-api/src/lib.rs`. `AppStateFields` carries the
+//! adapter, and the single `AppStateFields` literal in
+//! `router_with_extras` builds it from the boot configuration through
+//! `RuntimeConfigState::from_boot`. Verification:
 //! `cargo test -p phoenix-api -j 1 runtime_config_state`.
 
-use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
-
-use phoenix_config::runtime_config::handle::{RuntimeConfigHandle, VersionReceiver};
 use phoenix_config::runtime_config::view::ConfigView;
-use phoenix_config::Config;
-use phoenix_model_config::resolve::ResolvedCatalog;
 
-/// The handle was built without a boot `Config` attached.
-///
-/// This is not an error condition of the running server - `serve.rs` always
-/// attaches the boot configuration - but tests and embedded consumers build a
-/// handle from the coordinator alone. The adapter reports that explicitly
-/// instead of panicking or inventing a boot value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegacyConfigUnavailable;
+pub use phoenix_api_kernel::runtime_config_state::{LegacyConfigUnavailable, RuntimeConfigState};
 
-impl std::fmt::Display for LegacyConfigUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the runtime config handle has no boot Config attached")
-    }
-}
-
-impl std::error::Error for LegacyConfigUnavailable {}
-
-/// Adapter around [`RuntimeConfigHandle`] with the accessors routes will use
-/// while sections migrate one at a time.
-///
-/// Reads are snapshot-first: the handle serves one immutable
-/// `Arc<RuntimeConfig>`, and the boot `Config` is consulted only by the
-/// `ConfigView` fallback arms that have not been deleted yet.
-#[derive(Clone, Debug)]
-pub struct RuntimeConfigState {
-    handle: RuntimeConfigHandle,
-}
-
-impl RuntimeConfigState {
-    pub fn new(handle: RuntimeConfigHandle) -> Self {
-        Self { handle }
-    }
-
-    /// The wrapped handle, for callers that need the coordinator or version.
-    pub fn handle(&self) -> &RuntimeConfigHandle {
-        &self.handle
-    }
-
-    /// Snapshot-first section view with the boot fallback (§2.1, §4.1).
-    pub fn view(&self) -> ConfigView<'_> {
-        ConfigView::new(Some(self.handle.current()), self.boot_config())
-    }
-
-    /// The boot `Config` for sections that have not migrated yet.
-    ///
-    /// Returns a typed error instead of panicking when the handle was built
-    /// without a boot view: the snapshot is then the only source, and every
-    /// fallback arm must be able to see that explicitly.
-    pub fn legacy_config(&self) -> Result<&Config, LegacyConfigUnavailable> {
-        self.handle.legacy_config().ok_or(LegacyConfigUnavailable)
-    }
-
-    /// Resolved model catalog from the snapshot, when one is installed.
-    pub fn model_catalog(&self) -> Option<Arc<ResolvedCatalog>> {
-        self.view().catalog()
-    }
-
-    /// Effective default model: workspace, then operator, then boot.
-    ///
-    /// The value is owned because the handle serves the snapshot as a
-    /// temporary `Arc` clone; a borrowed `&str` could not outlive this call.
-    pub fn default_model(&self) -> Option<String> {
-        self.view().default_model().map(Cow::into_owned)
-    }
-
-    /// Plugin enabled flag: the snapshot entry wins per id, then boot.
-    ///
-    /// `None` means neither layer knows the id; it is not the same as a known
-    /// id that is disabled (`Some(false)`).
-    pub fn plugin_enabled(&self, id: &str) -> Option<bool> {
-        self.view()
-            .plugins()
-            .activation(id)
-            .map(|activation| activation.enabled)
-    }
-
-    /// Change notification for one subscriber (version-polling receiver).
-    pub fn subscribe(&self) -> VersionReceiver {
-        self.handle.subscribe()
-    }
-
-    /// Boot config for the view, or an empty stand-in when none is attached.
-    fn boot_config(&self) -> &Config {
-        match self.handle.legacy_config() {
-            Some(config) => config,
-            None => empty_boot(),
-        }
-    }
-}
-
-/// Empty boot config for handles that carry no legacy view.
-///
-/// Only `RuntimeConfigState::view` reaches this: with a snapshot installed the
-/// boot fallback is consulted solely for ids the snapshot does not set, and an
-/// empty table truthfully means "unset" when no boot config exists.
-fn empty_boot() -> &'static Config {
-    static EMPTY: OnceLock<Config> = OnceLock::new();
-    EMPTY.get_or_init(Config::default)
-}
+use crate::AppState;
 
 /// Anything that can hand a handler the runtime configuration adapter.
 ///
-/// This file implements it for [`WithRuntimeConfig`] only. Implementing it for
-/// `AppState` is the gated wiring step (§2.1 step 6): it needs the
-/// compatibility field on `AppStateFields` and the unfrozen
-/// `phoenix-api/src/lib.rs`.
+/// Implemented for [`AppState`] (the kernel carries the adapter field) and for
+/// [`WithRuntimeConfig`] (route surfaces that adopt the adapter incrementally).
 pub trait RuntimeConfigAccess {
     fn runtime_config(&self) -> &RuntimeConfigState;
 
@@ -176,12 +72,17 @@ pub trait RuntimeConfigAccess {
     }
 }
 
+impl RuntimeConfigAccess for AppState {
+    fn runtime_config(&self) -> &RuntimeConfigState {
+        &self.runtime_config
+    }
+}
+
 /// A route surface plus the runtime configuration it reads.
 ///
-/// Routes adopt the adapter incrementally: wrap the existing state type in
-/// this generic instead of changing `AppState` (which is frozen, §2.1), and
-/// migrated handlers call `runtime_config()` while the rest keep reading the
-/// boot config.
+/// Routes that cannot reach `AppState`'s adapter directly wrap their state in
+/// this generic, and migrated handlers call `runtime_config()` while the rest
+/// keep reading the boot config.
 #[derive(Clone, Debug)]
 pub struct WithRuntimeConfig<S> {
     inner: S,
@@ -216,11 +117,13 @@ impl<S> RuntimeConfigAccess for WithRuntimeConfig<S> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
     use std::time::Duration;
 
     use phoenix_config::runtime_config::coordinator::{ConfigCoordinator, ReloadSource};
+    use phoenix_config::runtime_config::handle::RuntimeConfigHandle;
     use phoenix_config::runtime_config::snapshot::RuntimeConfig;
-    use phoenix_config::{ModelConfig, ProviderConfig};
+    use phoenix_config::{Config, ModelConfig, ProviderConfig};
     use phoenix_core::ProviderKind;
     use phoenix_plugin_sdk::PluginActivation;
 
@@ -393,5 +296,25 @@ mod tests {
         ));
         assert_eq!(*wrapper.inner(), 7);
         assert_eq!(wrapper.into_inner(), 7);
+    }
+
+    #[test]
+    fn boot_adapter_keeps_legacy_reads_and_the_accessor_returns_the_same_snapshot() {
+        let mut boot = Config::default();
+        boot.server.port = 19444;
+        let state = RuntimeConfigState::from_boot(&boot);
+
+        assert_eq!(
+            state.legacy_config().expect("boot view").server.port,
+            19444,
+            "unmigrated reads still see the boot configuration"
+        );
+
+        let wrapper = WithRuntimeConfig::new((), state.clone());
+        assert!(std::ptr::eq(wrapper.runtime_config(), &state));
+        assert!(std::ptr::eq(
+            wrapper.config_view().snapshot().expect("boot snapshot"),
+            &*state.handle().current()
+        ));
     }
 }

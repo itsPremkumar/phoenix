@@ -25,7 +25,10 @@ pub mod background_jobs;
 pub mod http_security;
 pub mod model_support;
 pub mod ownership;
+pub mod runtime_config_state;
 pub mod workflow_executor;
+
+pub use runtime_config_state::{LegacyConfigUnavailable, RuntimeConfigState};
 
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::header;
@@ -136,6 +139,10 @@ pub struct AppStateFields {
         std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
     >,
     pub config: Config,
+    /// Snapshot-first runtime configuration with the boot `Config` as the
+    /// compatibility fallback. Constructed from the boot adapter until the
+    /// serve startup installs the watched handle.
+    pub runtime_config: RuntimeConfigState,
     pub agent: AgentRunner,
     pub tools: ToolRegistry,
     pub voice_tickets: phoenix_voice::VoiceTickets,
