@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
 use std::{
     collections::{HashMap, HashSet},
+    str::FromStr,
     sync::Arc,
 };
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
