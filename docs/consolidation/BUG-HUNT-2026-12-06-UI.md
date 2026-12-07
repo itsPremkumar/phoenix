@@ -2,7 +2,7 @@
 
 Status: in progress · Owner: engineering · Updated continuously as lanes report.
 
-Updated 2026-12-07: 26 landings recorded, 8 open ladder items.
+Updated 2026-12-07: 37 landings recorded, 8 open ladder items.
 
 ## Scope
 Every UI surface and data path: views that fail to render, details missing from the
@@ -191,4 +191,25 @@ progress ledger and is not upgraded here.
   state. `282dd9e9`
 - 2026-12-07 Master execution plan - Statuses refreshed from verified landings
   (9 landed / 30 gated per the ledger). `72667950`
+- 2026-12-07 Scheduler R3.1-R3.4 - `d3ada14c`, `ff1abb46`, `262ffa2c`,
+  `eb774675`, `d24d6233`
+- 2026-12-07 Model-config R1.5/R1.7 - `7132cd92`
+- 2026-12-07 Parity R2.1/R2.2 - `32280eb5`, `2514bb60`, `97f02eee`
+- 2026-12-07 Store supervision - `51f7edcc`, `98d3001f`
+- 2026-12-07 Serve Task 2.1 - `893bb2f6`, `a7c68b13`, `9201fd66`
+- 2026-12-07 Supervisor - `f647cf91`
+- 2026-12-07 Storage-live watcher - `24ecfdd7`
+- 2026-12-07 DB migration - `c9b25a8d`
+- 2026-12-07 Observability capture - `5a452fba`
+- 2026-12-07 Waivers - `ce13a1a7`
+- 2026-12-07 Fix-forward compile breaks - `661e8e6c`, `861e6ef9`,
+  `97f02eee`, `af581455`, `10efd9f9`, `a7c68b13`
+
+Blocked evidence (2026-12-07): phoenix-api suite 39 pass/52 fail, where 45 are
+pre-existing memory-scheme DB opens and 7 non-DB failures are under active fix;
+phoenix-config 152/32, with the controller gate now 17/17 green for
+model_config; scheduler 82/39, all embedded-surrealdb opens.
+
+Controller gate: `cargo test -p phoenix-config -j 1 model_config` -> 17 passed,
+0 failed, EXIT=0.
 
