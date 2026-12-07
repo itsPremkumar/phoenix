@@ -41,7 +41,6 @@ const {
   normalizeRoutineTask,
   routineScheduleLine,
   deletionNote,
-  browserTimezone,
 } = load({
   "./http": { get: async () => ({}), send: async () => ({}) },
   "./api-envelope": stubModuleExports("./api-envelope"),
@@ -192,10 +191,4 @@ test("deletionNote says so when the Gateway reported no disposal at all", () => 
     deletionNote({ routine: "standup", removed: true, task_deletion: null }),
     /did not report the task's disposal/,
   );
-});
-
-test("browserTimezone always returns a non-empty zone string", () => {
-  const zone = browserTimezone();
-  assert.equal(typeof zone, "string");
-  assert.ok(zone.length > 0);
 });

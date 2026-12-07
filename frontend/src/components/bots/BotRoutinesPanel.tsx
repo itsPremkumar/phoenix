@@ -5,13 +5,13 @@ import { Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
-  browserTimezone,
   createBotRoutine,
   deleteBotRoutine,
   deletionNote,
   routineScheduleLine,
   type BotRoutines,
 } from "@/lib/bot-routines";
+import { browserTimezone } from "@/lib/time";
 import { errMsg } from "@/lib/http";
 import { apiFetch } from "@/lib/api-client";
 import { pauseTask, resumeTask } from "@/lib/scheduled";

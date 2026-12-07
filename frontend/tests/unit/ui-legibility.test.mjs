@@ -1365,13 +1365,12 @@ test("a formatter dash is always paired with a worded label", () => {
   }
   // Concretely: the System monitor's remaining dash is the non-finite/negative
   // branch (now in the shared formatter), and its uptime equivalent is worded.
-  // The GiB formatter moved to `lib/vitals-format.ts` when the strip and the
-  // monitor started sharing it; the premise that it lives in the monitor is
-  // stale, the rule it enforces is not.
+  // The GiB and uptime formatters moved to `lib/vitals-format.ts` when the
+  // strip and the monitor started sharing them; the premise that they live in
+  // the monitor is stale, the rule they enforce is not.
   const shared = stripComments(read("../../src/lib/vitals-format.ts"));
   assert.match(shared, /if \(mb === null \|\| !Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
-  const sys = stripComments(read(DASH_SURFACES.systemMonitor));
-  assert.match(sys, /totalSeconds < 0\) return "unknown"/);
+  assert.match(shared, /totalSeconds < 0\) return "unknown"/);
 });
 
 test("Supervisor's duration column distinguishes never-run from unmeasured", () => {
@@ -1390,17 +1389,16 @@ test("Supervisor's duration column distinguishes never-run from unmeasured", () 
 });
 
 test("System monitor distinguishes a measured zero from an absent reading", () => {
-  // The formatter is shared with the header strip now, so the rule is pinned
-  // where it lives; the monitor still owns the uptime wording.
+  // The formatters are shared with the header strip now, so the rules are
+  // pinned where they live.
   const shared = stripComments(read("../../src/lib/vitals-format.ts"));
   // The old guard was `mb <= 0`, which rendered a measured 0 MB as unknown.
   assert.match(shared, /if \(mb === null \|\| !Number\.isFinite\(mb\) \|\| mb < 0\) return "—"/);
   assert.match(shared, /if \(mb === 0\) return "0 GiB"/);
-  const code = stripComments(read(DASH_SURFACES.systemMonitor));
   // Uptime is labelled "up …", so a dash there claimed a duration that does not
   // exist. An absent measurement is now worded.
   assert.match(
-    code,
+    shared,
     /if \(!Number\.isFinite\(totalSeconds\) \|\| totalSeconds < 0\) return "unknown"/,
   );
 });

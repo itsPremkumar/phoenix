@@ -258,6 +258,51 @@ export function createApiClient(options: ClientOptions = {}) {
   };
 }
 
+/**
+ * Wrap a fetch so the last error body per `METHOD url` survives the client.
+ *
+ * `createApiClient` reads a failure body for `ApiClientError.detail` and then
+ * throws, so a structured payload (`{message, issues}`, `{message, violations}`)
+ * is gone by the time the caller catches the error. A caller that needs it wraps
+ * its fetch with this and `take`s the body for the request that just failed.
+ *
+ * Each instance owns its map, so two panels cannot read each other's 422s.
+ */
+export function createErrorBodyCapture(fetchImpl?: typeof fetch): {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  take: (method: string, url: string) => unknown;
+} {
+  const netFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    fetchImpl ? fetchImpl(input, init) : globalThis.fetch(input, init);
+  const errorBodies = new Map<string, unknown>();
+  const keyOf = (method: string, url: string) => `${(method || "GET").toUpperCase()} ${url}`;
+
+  const capturingFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await netFetch(input, init);
+    const key = keyOf(init?.method || "GET", String(input));
+    if (response.ok) {
+      errorBodies.delete(key);
+      return response;
+    }
+    try {
+      errorBodies.set(key, await response.clone().json());
+    } catch {
+      errorBodies.set(key, null);
+    }
+    return response;
+  };
+
+  return {
+    fetch: capturingFetch,
+    take: (method, url) => {
+      const key = keyOf(method, url);
+      const body = errorBodies.get(key);
+      errorBodies.delete(key);
+      return body;
+    },
+  };
+}
+
 export interface ConfiguredFetchTimeoutOptions {
   /** Primary ceiling — mirrors `api.ts`'s 30s page request. */
   timeoutMs?: number;

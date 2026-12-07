@@ -1,11 +1,16 @@
-// shared-ui-primitives.test.mjs — the exact-duplicate section primitives now
-// have one owner, `components/ui.tsx`.
+// shared-ui-primitives.test.mjs — the exact-duplicate section primitives and
+// mirrored helpers now have one owner each.
 //
 // `SubTabs` was byte-identical in `ForgeSection` and `ProtocolsSection`, and
 // `Panel` was byte-identical in `RunInspectorSection` and `RunInspectorTimeline`
 // (the latter even documented that it was reproducing the former's private
 // copy). Both were re-measured as exact duplicates after comment/whitespace
 // normalization, so the local copies are deleted rather than re-exported.
+//
+// Later duplicate batches moved the error-body capture to `lib/api-client.ts`,
+// uptime/tone-class to `lib/vitals-format.ts`, and the browser timezone to
+// `lib/time.ts`. Each test below pins the canonical owner plus the import at
+// every former copy site, so a local re-definition fails here.
 //
 // Divergent same-name locals are deliberately NOT pinned away: see the last
 // test and the register entry for why each keeps its own contract.
@@ -56,4 +61,78 @@ test("divergent same-name locals stay local until their contracts are reconciled
   // `hint?`/`actions?` and renders no icon.
   assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Panel\(/);
   assert.match(source("components/sections/WorkforceSection.tsx"), /function Panel\(/);
+  // `Failed` has one body but two nominal section contracts
+  // (`InspectorSection<unknown>` vs `DetailSection<unknown>`), and the two
+  // `section` readers return those different nominal types. Structurally they
+  // match today; merging them is a type-contract decision, not a body copy.
+  assert.match(source("components/sections/ProjectInspectorSection.tsx"), /function Failed\(/);
+  assert.match(source("components/sections/ProjectOverviewPanel.tsx"), /function Failed\(/);
+  assert.match(source("lib/project-detail.ts"), /async function section</);
+  assert.match(source("lib/project-inspector.ts"), /async function section</);
+  // VitalsSection's `loadTone` dropped the finite guard the canonical
+  // `lib/vitals-format.ts` copy has, so the two are not exact duplicates.
+  assert.match(source("components/sections/VitalsSection.tsx"), /function loadTone\(/);
+});
+
+test("lib/api-client.ts owns the error-body capture both bot clients use", () => {
+  assert.match(source("lib/api-client.ts"), /export function createErrorBodyCapture\(/);
+  for (const file of ["lib/bot-capabilities.ts", "lib/bot-model-config.ts"]) {
+    const src = source(file);
+    const apiImport = src.match(/import\s*\{([^}]*)\}\s*from\s*"\.\/api-client"/);
+    assert.ok(apiImport, `${file} imports from ./api-client`);
+    assert.match(apiImport[1], /\bcreateErrorBodyCapture\b/, `${file} imports the shared capture`);
+    assert.equal(
+      /(function|const)\s+(capturingFetch|netFetch)\b/.test(src),
+      false,
+      `${file} no longer defines its own capture wrapper`,
+    );
+    assert.equal(/\berrorBodies\b/.test(src), false, `${file} no longer owns an error-body map`);
+  }
+});
+
+test("lib/vitals-format.ts owns uptime and tone class for both vitals screens", () => {
+  const vitals = source("lib/vitals-format.ts");
+  assert.match(vitals, /export function formatUptime\(/);
+  assert.match(vitals, /export function loadToneClass\(/);
+  const expectations = [
+    ["components/sections/SystemMonitorSection.tsx", ["formatUptime"]],
+    ["components/sections/VitalsSection.tsx", ["formatUptime", "loadToneClass"]],
+  ];
+  for (const [file, names] of expectations) {
+    const src = source(file);
+    const importLine = src.match(/import\s*\{([^}]*)\}\s*from\s*"@\/lib\/vitals-format"/);
+    assert.ok(importLine, `${file} imports from @/lib/vitals-format`);
+    for (const name of names) {
+      assert.match(importLine[1], new RegExp(`\\b${name}\\b`), `${file} imports shared ${name}`);
+      assert.equal(
+        new RegExp(`function\\s+${name}\\s*\\(`).test(src),
+        false,
+        `${file} no longer defines ${name}`,
+      );
+    }
+  }
+});
+
+test("lib/time.ts owns the browser timezone for schedules and routines", () => {
+  assert.match(source("lib/time.ts"), /export function browserTimezone\(/);
+  for (const file of [
+    "components/sections/ScheduledSection.tsx",
+    "components/bots/BotRoutinesPanel.tsx",
+  ]) {
+    assert.match(
+      source(file),
+      /import\s*\{[^}]*browserTimezone[^}]*\}\s*from\s*"@\/lib\/time"/,
+      `${file} imports the shared timezone helper`,
+    );
+  }
+  assert.equal(
+    /function\s+browserTimezone\s*\(/.test(source("lib/bot-routines.ts")),
+    false,
+    "bot-routines no longer defines browserTimezone",
+  );
+  assert.equal(
+    /const\s+tz\s*=/.test(source("components/sections/ScheduledSection.tsx")),
+    false,
+    "ScheduledSection no longer defines a local tz",
+  );
 });

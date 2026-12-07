@@ -152,15 +152,14 @@ test loaders left; 13 mixed-usage loaders newly recorded).
 |---|---|---|---|---|---|---|
 | DUP-32 | Raw `fetch` surfaces outside the central relay wrapper | `phoenixFetch` is central; multimodal/quota/bot helpers have direct-fetch fallbacks (noted by the API-logging subagent) | surface | M | `phoenixFetch` for logging/transport consistency | active — instrument only where behavior is preserved |
 | DUP-33 | Two deployed copies of the web build | Re-checked 2026-12-06: repo `frontend/dist` and `%APPDATA%\phoenix\frontend\dist` were byte-identical (71 files each, same SHA-256 per file). The live `phoenix.exe serve` (PID 2432) has working directory = repo root, no `PHOENIX_FRONTEND_DIR`, `APPDATA` = service-account profile and `PHOENIX_HOME` = `C:\ProgramData\phoenix`, so resolution can only pick the repo copy; HTTP probes of `/` and `/assets/index-BhSHrOO3.js` matched the repo files byte-for-byte. | copy | M | Repository `frontend/dist`, served via the service working directory (set `PHOENIX_FRONTEND_DIR` to one location if that ever changes) | resolved 2026-12-06 — AppData copy moved to `%APPDATA%\phoenix\backups\frontend-dist-20261206-125122`; `powershell/build/deploy-production.ps1` no longer copies a second tree. Post-move probe: `/`, JS and CSS assets 200 with matching hashes |
-| DUP-34 | Further component/view duplication | Re-audit 2026-12-06: 91 duplicate exported names, 8 exact function clusters (6 remain after `6ceeed56`; top `capturingFetch` 14, `formatUptime` 9); `formatUptime`/`ramTone` still ×2 between `SystemMonitorSection` and `VitalsSection`; project DTO nullability drift remains | surface | M | Shared components in `frontend/src/lib` / `components` | active — see `docs/consolidation/audits/duplication-reaudit-2026-12-06.md` |
+| DUP-34 | Further component/view duplication | Re-audit 2026-12-07 (batch 4): 1 exact function cluster remains (`mentionSections` 13); `Failed`/`section` share one body but different nominal section types; `VitalsSection` keeps `formatGiB`/`loadTone` (`loadTone` has drifted); project DTO nullability drift remains | surface | M | Shared components in `frontend/src/lib` / `components` | active — see `docs/consolidation/audits/duplication-reaudit-2026-12-06.md` |
 
-Re-measured exact frontend function clusters (2026-12-06, own scan: comments and
-whitespace normalized, ≥6-line bodies, SHA-1, grouped across files): 8 before this
-pass. `SubTabs` (`ForgeSection`/`ProtocolsSection`) and `Panel`
-(`RunInspectorSection`/`RunInspectorTimeline`) were consolidated into
-`components/ui.tsx` (`6ceeed56`); 6 exact clusters remain (`capturingFetch` 14,
-`formatUptime` 9, `tz`/`browserTimezone` 7, `section` 7, `Failed` 9, `toneClass` 6).
-`capturingFetch` and `formatUptime` are queued next.
+Re-measured exact frontend function clusters (2026-12-07, own scan: comments and
+whitespace normalized, ≥6-line bodies, SHA-1, grouped across files): after batch 4,
+1 exact cluster remains (`mentionSections` 13, `Composer.tsx`/`MessagesSection.tsx`).
+Batch 4 (`refactor(ui): consolidate remaining mirrored helpers`) merged
+`capturingFetch` → `lib/api-client.ts::createErrorBodyCapture`, `formatUptime` and
+`toneClass` → `lib/vitals-format.ts`, and `tz`/`browserTimezone` → `lib/time.ts`.
 Divergent same-name pairs stay separate, not merged:
 - `Failed` (`ProjectInspectorSection.tsx:201` / `ProjectOverviewPanel.tsx:82`):
   identical body, but the props are `InspectorSection<unknown>` vs `DetailSection<unknown>`.
@@ -170,7 +169,7 @@ Divergent same-name pairs stay separate, not merged:
   `components/ui.tsx` copy; adopt the variant before deleting it.
 - `Panel` (`ProjectInspectorSection.tsx:211`, `WorkforceSection.tsx:52`) are different
   components (`note?` vs `hint?`/`actions?`), not the inspector chrome.
-- `VitalsSection.tsx` keeps local `formatGiB`/`loadTone`/`toneClass` beside
+- `VitalsSection.tsx` keeps local `formatGiB`/`loadTone` beside
   `lib/vitals-format.ts`; `loadTone` has already drifted (no finite guard).
 
 - **Cross-cutting Rust strictness ratchet (2026-12-06, checkpoint counts):**

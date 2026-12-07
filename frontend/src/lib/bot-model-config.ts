@@ -30,7 +30,7 @@
  *    *something* the operator can fix instead of throwing on mount.
  */
 
-import { ApiClientError, apiUrl, createApiClient, GATEWAY_BASE } from "./api-client";
+import { ApiClientError, apiUrl, createApiClient, createErrorBodyCapture, GATEWAY_BASE } from "./api-client";
 
 // ── Server shapes ──────────────────────────────────────────────────────────
 
@@ -424,31 +424,13 @@ function toPreview(body: unknown): ModelConfigPreview {
  * cannot read each other's 422 payloads.
  */
 export function createModelConfigClient(options: ModelConfigClientOptions = {}): ModelConfigClient {
-  const netFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    options.fetch ? options.fetch(input, init) : globalThis.fetch(input, init);
-
-  // Error bodies keyed by `METHOD url`; the shared client consumes its own
-  // copy of the body before throwing, so this is the only place the raw
-  // `{message, issues}` payload survives.
-  const errorBodies = new Map<string, unknown>();
-
-  const capturingFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await netFetch(input, init);
-    const key = `${(init?.method || "GET").toUpperCase()} ${String(input)}`;
-    if (response.ok) {
-      errorBodies.delete(key);
-      return response;
-    }
-    try {
-      errorBodies.set(key, await response.clone().json());
-    } catch {
-      errorBodies.set(key, null);
-    }
-    return response;
-  };
+  // The shared client consumes its own copy of an error body before throwing,
+  // so the capture is the only place the raw `{message, issues}` payload
+  // survives.
+  const capture = createErrorBodyCapture(options.fetch);
 
   const request = createApiClient({
-    fetch: capturingFetch,
+    fetch: capture.fetch,
     getCookie: options.getCookie,
     baseUrl: options.baseUrl,
   });
@@ -458,13 +440,12 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
 
   /** Run one call, converting a captured 422 into a typed validation error. */
   async function call<T>(method: string, relative: string, parse: (body: unknown) => T, init: RequestInit = {}): Promise<T> {
-    const key = `${method} ${apiUrl(relative, base)}`;
+    const url = apiUrl(relative, base);
     try {
       const response = await request(relative, { ...init, method });
       return parse(await response.json());
     } catch (err) {
-      const body = errorBodies.get(key);
-      errorBodies.delete(key);
+      const body = capture.take(method, url);
       const issues = issuesFromBody(body);
       if (issues.length) {
         throw new ModelConfigValidationError(messageFromBody(body) || "", issues, err instanceof ApiClientError ? err.status : 422);

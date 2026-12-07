@@ -4,6 +4,7 @@ import { useNoticeTimer } from "@/lib/use-notice";
 import React, { useEffect, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, ScheduledTask } from "@/lib/scheduled";
+import { browserTimezone } from "@/lib/time";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
@@ -60,17 +61,9 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
-  const tz = () => {
-    try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    } catch {
-      return "UTC";
-    }
-  };
-
   const onPreview = async () => {
     try {
-      setPreview(await previewCron(draft.cron || "0 9 * * *", draft.timezone || tz()));
+      setPreview(await previewCron(draft.cron || "0 9 * * *", draft.timezone || browserTimezone()));
     } catch (e) {
       setError(errMsg(e));
     }
@@ -93,7 +86,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
         schedule_type: draft.schedule_type,
         cron: draft.cron,
         interval_seconds: draft.interval_seconds,
-        timezone: draft.timezone || tz(),
+        timezone: draft.timezone || browserTimezone(),
         assistant_id: draft.assistant_id || undefined,
       });
       setDraft(EMPTY_DRAFT);
@@ -150,7 +143,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
           <Btn variant="ghost" onClick={load}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
-          <Btn onClick={() => { setShowForm((v) => !v); setDraft((d) => ({ ...d, timezone: d.timezone || tz() })); }}>
+          <Btn onClick={() => { setShowForm((v) => !v); setDraft((d) => ({ ...d, timezone: d.timezone || browserTimezone() })); }}>
             <Plus className="size-3.5" /> New schedule
           </Btn>
         </>

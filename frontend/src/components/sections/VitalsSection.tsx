@@ -46,6 +46,7 @@ import {
   fetchSystemVitals,
   SystemHistoryPoint,
 } from "@/lib/systemMonitor";
+import { formatUptime, loadToneClass } from "@/lib/vitals-format";
 import { ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
 
 /* -------------------------------------------------------------------------- *
@@ -82,16 +83,6 @@ function formatMbps(n: number): string {
   return `${n.toFixed(1)} Mbps`;
 }
 
-function formatUptime(totalSeconds: number): string {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "unknown";
-  const d = Math.floor(totalSeconds / 86400);
-  const h = Math.floor((totalSeconds % 86400) / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
 function formatAge(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "not reported";
   if (seconds < 60) return `${Math.round(seconds)}s ago`;
@@ -117,13 +108,6 @@ function loadTone(percent: number | null): "green" | "amber" | "red" | "gray" {
   return "green";
 }
 
-function toneClass(tone: "green" | "amber" | "red" | "gray"): string {
-  if (tone === "red") return "bg-red-500";
-  if (tone === "amber") return "bg-amber-500";
-  if (tone === "green") return "bg-emerald-500";
-  return "bg-muted-foreground/40";
-}
-
 /** A labelled load bar. `null` renders as an unmeasured bar, never as 0%. */
 function LoadBar({ percent, label }: { percent: number | null; label: string }) {
   return (
@@ -137,7 +121,7 @@ function LoadBar({ percent, label }: { percent: number | null; label: string }) 
         aria-valuetext={percent === null ? `${label}: not reported` : `${label}: ${percent.toFixed(1)}%`}
       >
         <div
-          className={`h-full rounded-full ${toneClass(loadTone(percent))}`}
+          className={`h-full rounded-full ${loadToneClass(loadTone(percent))}`}
           style={{ width: percent === null ? "0%" : `${Math.min(100, Math.max(0, percent))}%` }}
         />
       </div>

@@ -1,4 +1,4 @@
-import { ApiClientError, apiUrl, createApiClient, GATEWAY_BASE } from "./api-client";
+import { ApiClientError, apiUrl, createApiClient, createErrorBodyCapture, GATEWAY_BASE } from "./api-client";
 import { asRecord, optNum } from "./api-envelope";
 
 /**
@@ -239,31 +239,13 @@ export interface CapabilityClient {
  * cannot read each other's 422 payloads.
  */
 export function createCapabilityClient(options: CapabilityClientOptions = {}): CapabilityClient {
-  const netFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    options.fetch ? options.fetch(input, init) : globalThis.fetch(input, init);
-
-  // Error bodies keyed by `METHOD url`; the shared client consumes its own
-  // copy of the body before throwing, so this is the only place the raw
-  // `{message, violations}` payload survives.
-  const errorBodies = new Map<string, unknown>();
-
-  const capturingFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await netFetch(input, init);
-    const key = `${(init?.method || "GET").toUpperCase()} ${String(input)}`;
-    if (response.ok) {
-      errorBodies.delete(key);
-      return response;
-    }
-    try {
-      errorBodies.set(key, await response.clone().json());
-    } catch {
-      errorBodies.set(key, null);
-    }
-    return response;
-  };
+  // The shared client consumes its own copy of an error body before throwing,
+  // so the capture is the only place the raw `{message, violations}` payload
+  // survives.
+  const capture = createErrorBodyCapture(options.fetch);
 
   const request = createApiClient({
-    fetch: capturingFetch,
+    fetch: capture.fetch,
     getCookie: options.getCookie,
     baseUrl: options.baseUrl,
   });
@@ -273,13 +255,12 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
 
   /** Run one call, converting a captured refusal into a typed error. */
   async function call(method: string, relative: string, init: RequestInit = {}): Promise<CapabilityScope> {
-    const key = `${method} ${apiUrl(relative, base)}`;
+    const url = apiUrl(relative, base);
     try {
       const response = await request(relative, { ...init, method });
       return normalizeCapabilityScope(await response.json());
     } catch (err) {
-      const body = errorBodies.get(key);
-      errorBodies.delete(key);
+      const body = capture.take(method, url);
       const violations = violationsFromBody(body);
       if (violations.length) {
         throw new CapabilityRefusalError(

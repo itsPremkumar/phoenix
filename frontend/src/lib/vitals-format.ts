@@ -29,6 +29,25 @@ export function loadToneClass(tone: LoadTone): string {
 }
 
 /**
+ * Human uptime.
+ *
+ * `totalSeconds <= 0` used to render a bare `—` after the word "up", so
+ * `up —` claimed nothing about the duration while looking like a value. The
+ * caller labels this with "up", so a zero has to be spelled: a host that has
+ * been up for no measurable time is "0m", and only an absent measurement is a
+ * dash — which is now worded rather than bare.
+ */
+export function formatUptime(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "unknown";
+  const d = Math.floor(totalSeconds / 86400);
+  const h = Math.floor((totalSeconds % 86400) / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+/**
  * GiB from a megabyte reading.
  *
  * The old guard was `mb <= 0`, which collapsed three different answers into

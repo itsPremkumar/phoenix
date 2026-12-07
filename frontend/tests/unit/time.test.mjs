@@ -13,7 +13,7 @@ import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const clock = await import(moduleUrl("time"));
-const { parseTime, hasTime, relTime, clockTime, dayLabel, absoluteStamp, isRecent } = clock;
+const { parseTime, hasTime, relTime, clockTime, dayLabel, absoluteStamp, isRecent, browserTimezone } = clock;
 
 const ISO = "2026-09-27T14:32:05.000Z";
 const EPOCH_MS = Date.parse(ISO);
@@ -92,4 +92,10 @@ test("clockTime and absoluteStamp agree with the locale they claim", () => {
   assert.equal(clockTime(ISO), new Date(EPOCH_MS).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   assert.equal(absoluteStamp(ISO), new Date(EPOCH_MS).toLocaleString());
   assert.equal(clockTime("0"), null, "a zero stamp is not a time");
+});
+
+test("browserTimezone always returns a non-empty zone string", () => {
+  const zone = browserTimezone();
+  assert.equal(typeof zone, "string");
+  assert.ok(zone.length > 0);
 });

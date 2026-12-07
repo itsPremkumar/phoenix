@@ -227,12 +227,3 @@ export function deletionNote(result: BotRoutineDeleted): string {
         : `Removed ${name} (task: ${result.task_deletion}).`;
   }
 }
-
-/** The browser's IANA zone, else "UTC" — the same default the schedules UI uses. */
-export function browserTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}

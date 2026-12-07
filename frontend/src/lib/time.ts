@@ -152,3 +152,12 @@ export function stampOr(value: unknown, fallback: null | "" | "raw" = null): str
   if (value === null || value === undefined) return "";
   return typeof value === "string" ? value : String(value);
 }
+
+/** The browser's IANA zone, else "UTC" — the same default the schedules UI uses. */
+export function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
