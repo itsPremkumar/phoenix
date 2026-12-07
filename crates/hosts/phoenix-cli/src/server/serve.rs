@@ -85,6 +85,31 @@ fn resolve_evolution_models(
         .map_err(|error| error.to_string())
 }
 
+/// Run `future` bounded by `timeout`; on elapsed, warn and return
+/// `fallback` (fail-closed callers pass the safe value).
+async fn run_bounded<T>(
+    timeout: Duration,
+    future: impl std::future::Future<Output = T>,
+    fallback: T,
+) -> T {
+    match tokio::time::timeout(timeout, future).await {
+        Ok(value) => value,
+        Err(_) => {
+            tracing::warn!(
+                timeout_s = timeout.as_secs_f64(),
+                "bounded operation timed out; using the fail-closed fallback"
+            );
+            fallback
+        }
+    }
+}
+
+/// Restart reason for a terminated collaboration watcher, if any. Kept pure
+/// so the watchdog decision is testable without a live store.
+fn collab_restart_reason(is_terminated: bool, terminal_error: Option<&str>) -> Option<String> {
+    is_terminated.then(|| terminal_error.unwrap_or_default().to_string())
+}
+
 async fn health_signal_layer(
     State(engine): State<Option<Arc<phoenix_orchestrator::goal_engine::GoalEngine>>>,
     request: axum::extract::Request,
@@ -96,7 +121,17 @@ async fn health_signal_layer(
         return response;
     }
     let suppressed = match &engine {
-        Some(engine) => engine.status().await.autopilot_suppressed,
+        // `status()` awaits the store under a mutex with no internal
+        // timeout; bound it so a wedged store cannot hang /api/ready.
+        // Elapsed means fail closed: report suppressed rather than block.
+        Some(engine) => {
+            run_bounded(
+                Duration::from_secs(1),
+                async { engine.status().await.autopilot_suppressed },
+                true,
+            )
+            .await
+        }
         None => false,
     };
     augment_health_response(response, suppressed).await
@@ -1691,19 +1726,34 @@ async fn run_startup(
                 )
                 .await
                 {
-                    Ok(mut watcher) => loop {
-                        tokio::select! {
-                            _ = cancel.cancelled() => break,
-                            maybe_event = watcher.events.recv() => {
-                                let Some(event) = maybe_event else { break };
-                                tracing::debug!(
-                                    table = %event.table,
-                                    action = ?event.action,
-                                    "observed live multi-bot collaboration event"
-                                );
+                    Ok(mut watcher) => {
+                        let mut termination_watch = tokio::time::interval(Duration::from_secs(30));
+                        loop {
+                            tokio::select! {
+                                _ = cancel.cancelled() => break,
+                                maybe_event = watcher.events.recv() => {
+                                    let Some(event) = maybe_event else { break };
+                                    tracing::debug!(
+                                        table = %event.table,
+                                        action = ?event.action,
+                                        "observed live multi-bot collaboration event"
+                                    );
+                                }
+                                _ = termination_watch.tick() => {
+                                    if let Some(reason) = collab_restart_reason(
+                                        watcher.is_terminated(),
+                                        watcher.terminal_error().as_deref(),
+                                    ) {
+                                        tracing::error!(
+                                            reason = %reason,
+                                            "live collaboration watcher terminated; restarting under supervision"
+                                        );
+                                        break;
+                                    }
+                                }
                             }
                         }
-                    },
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "could not start SurrealDB live collaboration watcher");
                     }
@@ -3371,6 +3421,32 @@ mod health_signal_tests {
             serde_json::from_slice(&bytes).expect("health payload stays JSON");
         assert_eq!(value["status"], "ok");
         assert_eq!(value["autopilot_suppressed"], serde_json::Value::Bool(true));
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_health_status_fails_closed() {
+        // A status future that never resolves must yield the fail-closed
+        // fallback instead of hanging the health route.
+        let suppressed = run_bounded(
+            Duration::from_millis(10),
+            std::future::pending::<bool>(),
+            true,
+        )
+        .await;
+        assert!(suppressed, "a timed-out status reports suppressed");
+        // A ready future returns its real value untouched.
+        let ready = run_bounded(Duration::from_secs(5), async { false }, true).await;
+        assert!(!ready, "a timely status is honoured");
+    }
+
+    #[test]
+    fn a_terminated_watcher_requests_a_supervised_restart() {
+        assert_eq!(collab_restart_reason(false, Some("killed")), None);
+        assert_eq!(
+            collab_restart_reason(true, Some("stream killed")),
+            Some("stream killed".to_string())
+        );
+        assert_eq!(collab_restart_reason(true, None), Some(String::new()));
     }
 
     #[tokio::test]
