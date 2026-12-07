@@ -7005,8 +7005,15 @@ mod tests {
         same_item(generate_goal_plan, phoenix_api_kernel::generate_goal_plan);
         same_item(apply_goal_plan, phoenix_api_kernel::apply_goal_plan);
         let source = include_str!("lib.rs");
-        assert!(!source.contains("async fn generate_goal_plan"));
-        assert!(!source.contains("async fn apply_goal_plan"));
+        // Assemble the needles so this pin's own source text cannot match
+        // itself while a real local definition still would.
+        for handler in ["generate", "apply"] {
+            let needle = format!("async fn {handler}_goal_plan");
+            assert!(
+                !source.contains(&needle),
+                "local `{needle}` definition reintroduced"
+            );
+        }
     }
 
     #[tokio::test]
