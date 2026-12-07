@@ -34,6 +34,11 @@ const STARTUP_PROGRESS_MAX: Duration = Duration::from_secs(600);
 /// throttle a chatty slow boot would emit the event on every tick.
 const STARTUP_WAITING_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
+/// The reason prefix every supervisor-engaged fleet kill switch carries
+/// (`engage_kill_switch` writes it). A foreign switch with any other reason
+/// may be an operator pin and must never be adopted for automatic release.
+const SUPERVISOR_KILL_SWITCH_REASON_PREFIX: &str = "crash loop:";
+
 /// Whether a boot should still be treated as starting rather than hung.
 ///
 /// The configured startup grace alone is too short on slow hosts: a real boot
@@ -334,6 +339,9 @@ impl Supervisor {
         crate::state::clear_stop_request(&self.paths);
         self.beat();
         self.recover_orphan_server();
+        // AUTO-03: a switch engaged by a previous generation must not stay
+        // orphaned just because this journal has no record of it.
+        self.reconcile_kill_switch().await;
         if let Some(note) = &self.journal_note {
             tracing::warn!(%note, "the supervisor journal needed attention");
         }
@@ -770,6 +778,11 @@ impl Supervisor {
         kill_switch_ttl(&self.config.service)
     }
 
+    fn kill_switch_ttl_chrono(&self) -> chrono::Duration {
+        chrono::Duration::from_std(self.kill_switch_ttl())
+            .unwrap_or_else(|_| chrono::Duration::seconds(600))
+    }
+
     fn kill_switch_healthy_streak_target(&self) -> u32 {
         self.config.service.health_check_failure_threshold.max(2)
     }
@@ -790,12 +803,25 @@ impl Supervisor {
             .is_some_and(|engagement| !engagement.operator_pinned);
         let mut operator_pinned = false;
         if let Some(store) = &self.store {
-            match store.kill_switch_active().await {
-                Ok(true) if already_ours => {
+            match store.get_kill_switch().await {
+                Ok(state) if state.active && already_ours => {
                     tracing::warn!(summary, "the crash-loop kill switch is already engaged");
                 }
-                Ok(true) => operator_pinned = true,
-                Ok(false) => {
+                // A switch a supervisor engaged is not an operator pin:
+                // adopt it so the TTL and healthy-streak release can retire
+                // it instead of latching it forever.
+                Ok(state)
+                    if state.active
+                        && is_supervisor_kill_switch_reason(state.reason.as_deref()) =>
+                {
+                    tracing::warn!(
+                        summary,
+                        reason = state.reason.as_deref().unwrap_or("no reason recorded"),
+                        "adopting the crash-loop kill switch engaged by another supervisor generation"
+                    );
+                }
+                Ok(state) if state.active => operator_pinned = true,
+                Ok(_) => {
                     let reason = format!("crash loop: {summary}");
                     if let Err(error) = store
                         .set_kill_switch(true, Some(reason.as_str()), "supervisor")
@@ -819,8 +845,7 @@ impl Supervisor {
             return;
         }
         let now = Utc::now();
-        let ttl = chrono::Duration::from_std(self.kill_switch_ttl())
-            .unwrap_or_else(|_| chrono::Duration::seconds(600));
+        let ttl = self.kill_switch_ttl_chrono();
         self.journal.engage_kill_switch(
             now,
             format!("crash loop: {summary}"),
@@ -866,6 +891,110 @@ impl Supervisor {
             }
             Err(error) => {
                 tracing::warn!(%error, "the fleet kill switch could not be released yet");
+            }
+        }
+    }
+
+    /// Whether this generation still has recent failures: an unexpired
+    /// persisted crash-loop marker or more exits in the restart window than
+    /// the restart budget allows. Persisted exits from the previous
+    /// generation count too, which errs on the safe side: a foreign switch is
+    /// not adopted on top of an unresolved crash loop.
+    fn has_recent_failures(&self, now: DateTime<Utc>) -> bool {
+        let crash_loop_active = self.journal.crash_loop.as_ref().is_some_and(|crash_loop| {
+            now < crash_loop.cooldown_deadline(self.crash_loop_cooldown().as_secs())
+        });
+        crash_loop_active
+            || self
+                .journal
+                .exits_in_window(now, self.config.service.restart_window_seconds)
+                > self.config.service.max_restarts
+    }
+
+    /// AUTO-03: reconcile the shared fleet kill switch with this journal.
+    ///
+    /// The datastore switch outlives a supervisor generation's journal. When
+    /// it is still engaged but this journal has no engagement (a previous
+    /// generation engaged it and its journal is gone), adopt it so the usual
+    /// TTL plus healthy-streak release can retire it. Adoption starts a fresh
+    /// TTL: a switch orphaned for weeks still gets a full stable observation
+    /// period instead of being released immediately. While the server is
+    /// still failing, the switch is left engaged and reported as foreign
+    /// with its age; a switch that a supervisor cannot prove it engaged
+    /// (any reason not written by `engage_kill_switch`) may be an operator
+    /// pin and is never adopted.
+    async fn reconcile_kill_switch(&mut self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let state = match store.get_kill_switch().await {
+            Ok(state) => state,
+            Err(error) => {
+                tracing::warn!(%error, "the fleet kill switch could not be inspected");
+                return;
+            }
+        };
+        let now = Utc::now();
+        let journal_owned = self.journal.kill_switch.is_some();
+        let recent_failures = self.has_recent_failures(now);
+        let age = kill_switch_age(state.changed_at.as_deref(), now);
+        let age_seconds = age.map(|age| age.num_seconds());
+        let supervisor_engaged = is_supervisor_kill_switch_reason(state.reason.as_deref());
+        let decision = match kill_switch_decision(state.active, journal_owned, recent_failures) {
+            // An operator pin must never be adopted for automatic release.
+            KillSwitchDecision::Adopt if !supervisor_engaged => KillSwitchDecision::KeepForeign,
+            decision => decision,
+        };
+        match decision {
+            KillSwitchDecision::Adopt => {
+                let foreign_reason = state.reason.as_deref().unwrap_or("no reason recorded");
+                let reason = match age {
+                    Some(age) => format!(
+                        "adopted a foreign kill switch (engaged {}s ago): {foreign_reason}",
+                        age.num_seconds()
+                    ),
+                    None => format!(
+                        "adopted a foreign kill switch (engagement age unknown): {foreign_reason}"
+                    ),
+                };
+                tracing::warn!(
+                    age_seconds,
+                    reason = foreign_reason,
+                    "adopting a fleet kill switch engaged by another supervisor generation; it will be released after the TTL and a healthy streak"
+                );
+                let ttl = self.kill_switch_ttl_chrono();
+                self.journal.engage_kill_switch(now, reason, ttl, false);
+                self.autopilot_suppressed = true;
+                self.save_journal();
+            }
+            KillSwitchDecision::KeepForeign if supervisor_engaged => {
+                tracing::warn!(
+                    age_seconds,
+                    reason = state.reason.as_deref().unwrap_or("no reason recorded"),
+                    "a fleet kill switch engaged by another supervisor generation is active while the server is still failing; it was left engaged"
+                );
+                self.autopilot_suppressed = true;
+            }
+            KillSwitchDecision::KeepForeign => {
+                tracing::warn!(
+                    age_seconds,
+                    reason = state.reason.as_deref().unwrap_or("no reason recorded"),
+                    "a fleet kill switch engaged outside the supervisor is active; it may be an operator pin and was not adopted"
+                );
+                self.autopilot_suppressed = true;
+            }
+            KillSwitchDecision::Release => {
+                self.journal.clear_kill_switch(now);
+                self.autopilot_suppressed = false;
+                self.save_journal();
+                tracing::info!(
+                    "the fleet kill switch is no longer active in the datastore; the stale journal engagement was dropped"
+                );
+            }
+            KillSwitchDecision::None => {
+                // Keep the health mirror honest when the datastore switch
+                // was changed by an operator or another generation.
+                self.autopilot_suppressed = self.journal.kill_switch.is_some();
             }
         }
     }
@@ -940,6 +1069,9 @@ impl Supervisor {
                 }
             }
         }
+        // Re-evaluate the shared kill switch on every recovery cycle so a
+        // foreign engagement is adopted once the server is stable again.
+        self.reconcile_kill_switch().await;
     }
 
     fn command_spec(&self) -> CommandSpec {
@@ -1060,6 +1192,59 @@ fn backoff_attempt_after_healthy(attempt: u32, healthy_streak: u32, target: u32)
     } else {
         attempt
     }
+}
+
+/// What to do about the shared fleet kill switch after inspecting the
+/// datastore (AUTO-03 adoption).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillSwitchDecision {
+    /// The datastore switch is engaged while this journal has no record of
+    /// it: adopt it so the normal TTL and healthy-streak release can retire
+    /// it.
+    Adopt,
+    /// The datastore switch is engaged by something else while this
+    /// generation is still failing: leave it latched and report it.
+    KeepForeign,
+    /// The journal still carries an engagement the datastore no longer has:
+    /// drop the stale local record.
+    Release,
+    /// Nothing to do.
+    None,
+}
+
+fn kill_switch_decision(
+    db_active: bool,
+    journal_owned: bool,
+    recent_failures: bool,
+) -> KillSwitchDecision {
+    match (db_active, journal_owned) {
+        // The datastore is authoritative for the fleet switch: a journal
+        // engagement it no longer shows is stale.
+        (false, true) => KillSwitchDecision::Release,
+        // Never adopt a foreign switch while this generation is still
+        // failing: the stable-period release must not fire during a crash.
+        (true, false) if recent_failures => KillSwitchDecision::KeepForeign,
+        (true, false) => KillSwitchDecision::Adopt,
+        // An owned engagement is handled by `maybe_release_kill_switch`,
+        // which applies the TTL and healthy-streak gates.
+        (true, true) | (false, false) => KillSwitchDecision::None,
+    }
+}
+
+/// Only a switch a supervisor engaged carries this reason prefix. Anything
+/// else may be an operator pin, which is never auto-released.
+fn is_supervisor_kill_switch_reason(reason: Option<&str>) -> bool {
+    reason.is_some_and(|reason| reason.starts_with(SUPERVISOR_KILL_SWITCH_REASON_PREFIX))
+}
+
+/// The age of a foreign kill-switch engagement, when the datastore's
+/// `changed_at` timestamp can be parsed.
+fn kill_switch_age(changed_at: Option<&str>, now: DateTime<Utc>) -> Option<chrono::Duration> {
+    let changed_at = changed_at?;
+    let changed_at = DateTime::parse_from_rfc3339(changed_at)
+        .ok()?
+        .with_timezone(&Utc);
+    Some((now - changed_at).max(chrono::Duration::zero()))
 }
 
 fn kill_switch_release_ready(
@@ -1380,6 +1565,51 @@ mod tests {
         let switch = engagement(true);
         let after = switch.release_after + chrono::Duration::seconds(60);
         assert!(!kill_switch_release_ready(&switch, after, 100, 2));
+    }
+
+    #[test]
+    fn a_foreign_kill_switch_is_adopted_only_when_the_server_is_stable() {
+        use KillSwitchDecision as K;
+        // Active elsewhere, no local engagement, no recent failures: adopt.
+        assert_eq!(kill_switch_decision(true, false, false), K::Adopt);
+        // The same foreign switch while the server is still failing: keep it.
+        assert_eq!(kill_switch_decision(true, false, true), K::KeepForeign);
+        // An owned engagement is left to the TTL + healthy-streak release.
+        assert_eq!(kill_switch_decision(true, true, false), K::None);
+        assert_eq!(kill_switch_decision(true, true, true), K::None);
+        // The datastore is authoritative: a journal-only engagement is stale.
+        assert_eq!(kill_switch_decision(false, true, false), K::Release);
+        assert_eq!(kill_switch_decision(false, true, true), K::Release);
+        // Nothing engaged anywhere.
+        assert_eq!(kill_switch_decision(false, false, false), K::None);
+        assert_eq!(kill_switch_decision(false, false, true), K::None);
+    }
+
+    #[test]
+    fn only_a_supervisor_engaged_foreign_kill_switch_may_be_adopted() {
+        assert!(is_supervisor_kill_switch_reason(Some(
+            "crash loop: the server failed 4 times in 300s"
+        )));
+        assert!(!is_supervisor_kill_switch_reason(Some("maintenance drill")));
+        assert!(!is_supervisor_kill_switch_reason(None));
+    }
+
+    #[test]
+    fn a_foreign_kill_switch_age_is_derived_from_its_changed_at() {
+        let now = Utc::now();
+        let changed_at = (now - chrono::Duration::seconds(90)).to_rfc3339();
+        assert_eq!(
+            kill_switch_age(Some(&changed_at), now),
+            Some(chrono::Duration::seconds(90))
+        );
+        assert_eq!(kill_switch_age(None, now), None);
+        assert_eq!(kill_switch_age(Some("not a timestamp"), now), None);
+        // A clock-skewed future timestamp never reports a negative age.
+        let future = (now + chrono::Duration::seconds(60)).to_rfc3339();
+        assert_eq!(
+            kill_switch_age(Some(&future), now),
+            Some(chrono::Duration::zero())
+        );
     }
 
     #[test]
