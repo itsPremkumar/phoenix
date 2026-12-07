@@ -396,6 +396,17 @@ The `allow`/`expect` count uses
 `cfg_attr`-wrapped occurrences would give 1,128. The `unsafe` count uses the
 four-category rule in "Counting rule and justification classes".
 
+Independent recount 2026-12-07: **verified** at `4335884f` against a clean
+`git archive` extraction - 90 three-alternative + 10 `unsafe extern` = **100**
+sites (per-crate table matches), **1,117** direct `allow`/`expect` (+11
+`cfg_attr`-wrapped = 1,128), and **157** `forbid(unsafe_code)` roots in 155
+crates. The working tree was excluded because it was dirty with in-flight
+edits; at recount time its counts differed only in uncommitted files -
+`phoenix-sandbox/src/windows.rs`, `phoenix-computer/src/computer_windows.rs`,
+`phoenix-outbound-proxy/src/outbound_proxy/windows.rs`,
+`phoenix-agent-types-platform/src/platform/dirs.rs`, and `allow`/`expect`
+removals in 11 other modified files.
+
 ## 6. `#![forbid(unsafe_code)]` coverage by area
 
 Measured on 2026-12-07: **157 crate roots in 155 crates** (157 files; two
