@@ -610,7 +610,7 @@ mod tests {
         let response = put_section_with(
             &repository,
             &principal,
-            "providers",
+            "model_catalog",
             PutSectionBody {
                 value: json!({"api_key": "sk-live-123", "enabled": true}),
                 expected_version: None,
@@ -620,7 +620,7 @@ mod tests {
         let (status, body) = body_json(response).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["section"], "providers");
+        assert_eq!(body["section"], "model_catalog");
         assert_eq!(body["version"], 1);
         assert_eq!(body["source"], ADMIN_SOURCE);
         assert_eq!(body["applied"], false);
@@ -629,7 +629,10 @@ mod tests {
         assert!(!body.to_string().contains("sk-live-123"));
 
         let stored = repository
-            .stored(&crate::memory_owner_for_principal(&principal), "providers")
+            .stored(
+                &crate::memory_owner_for_principal(&principal),
+                "model_catalog",
+            )
             .expect("row was stored");
         assert_eq!(stored.value["api_key"], REDACTED_SECRET);
         assert!(!stored.value.to_string().contains("sk-live-123"));
@@ -642,7 +645,7 @@ mod tests {
         let first = put_section_with(
             &repository,
             &principal,
-            "models",
+            "model_catalog",
             PutSectionBody {
                 value: json!({"default": "m1"}),
                 expected_version: None,
@@ -655,7 +658,7 @@ mod tests {
         let stale = put_section_with(
             &repository,
             &principal,
-            "models",
+            "model_catalog",
             PutSectionBody {
                 value: json!({"default": "m2"}),
                 expected_version: Some(99),
@@ -665,11 +668,14 @@ mod tests {
         let (status, body) = body_json(stale).await;
 
         assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["section"], "models");
+        assert_eq!(body["section"], "model_catalog");
         assert_eq!(body["current_version"], 1);
         assert_eq!(repository.write_count(), 1);
         let stored = repository
-            .stored(&crate::memory_owner_for_principal(&principal), "models")
+            .stored(
+                &crate::memory_owner_for_principal(&principal),
+                "model_catalog",
+            )
             .expect("row was stored");
         assert_eq!(stored.value["default"], "m1");
     }
@@ -696,7 +702,7 @@ mod tests {
         let scalar = put_section_with(
             &repository,
             &principal,
-            "models",
+            "model_catalog",
             PutSectionBody {
                 value: json!("sk-live-123"),
                 expected_version: None,
@@ -705,6 +711,13 @@ mod tests {
         .await;
         let (status, body) = body_json(scalar).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            body["detail"]
+                .as_str()
+                .unwrap()
+                .contains("must be a JSON object"),
+            "the scalar case must reach the shape check, not the section check: {body}"
+        );
         assert!(!body.to_string().contains("sk-live-123"));
 
         assert_eq!(repository.write_count(), 0);
