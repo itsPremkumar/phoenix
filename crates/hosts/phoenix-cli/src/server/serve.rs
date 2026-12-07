@@ -16,6 +16,12 @@ use phoenix_config::{Config, DatabaseEngine};
 /// switch can never look like a healthy, fully autonomous agent.
 const HEALTH_ROUTES: [&str; 4] = ["/api/health", "/api/ready", "/health", "/health/ready"];
 
+/// Upper bound on collecting a health payload before it is augmented. The
+/// health handlers answer with a small, complete JSON body, so this only
+/// guards the probe against a body stream that never finishes: the supervisor
+/// must get an answer even when the payload cannot be read.
+const HEALTH_BODY_TIMEOUT: Duration = Duration::from_secs(1);
+
 fn is_health_route(path: &str) -> bool {
     HEALTH_ROUTES.contains(&path)
 }
@@ -104,6 +110,23 @@ async fn run_bounded<T>(
     }
 }
 
+/// Concurrent autonomous mention replies allowed at once. One room message
+/// can mention several bots and each mention used to spawn an unbounded model
+/// call; cap the fan-out so a busy room cannot exhaust provider connections.
+const MAX_CONCURRENT_MENTION_REPLIES: usize = 4;
+
+/// Run `work` only after admission (at most the semaphore's permits at once)
+/// and bound it by `timeout`. `None` means the call was not admitted or timed
+/// out; callers fall back to their non-model reply.
+async fn run_admitted<T>(
+    admission: Arc<tokio::sync::Semaphore>,
+    timeout: Duration,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let _permit = admission.acquire_owned().await.ok()?;
+    tokio::time::timeout(timeout, work).await.ok()
+}
+
 /// Restart reason for a terminated collaboration watcher, if any. Kept pure
 /// so the watchdog decision is testable without a live store.
 fn collab_restart_reason(is_terminated: bool, terminal_error: Option<&str>) -> Option<String> {
@@ -138,10 +161,26 @@ async fn health_signal_layer(
 }
 
 async fn augment_health_response(response: Response, suppressed: bool) -> Response {
+    augment_health_response_bounded(response, suppressed, HEALTH_BODY_TIMEOUT).await
+}
+
+/// [`augment_health_response`] with an explicit body-read bound so the
+/// timeout path is testable without waiting the production second.
+async fn augment_health_response_bounded(
+    response: Response,
+    suppressed: bool,
+    timeout: Duration,
+) -> Response {
     let (mut parts, body) = response.into_parts();
-    let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
-        Ok(bytes) => bytes,
-        Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
+    let bytes = match tokio::time::timeout(timeout, axum::body::to_bytes(body, 64 * 1024)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) | Err(_) => {
+            // The body is gone; a stale Content-Length would leave the probe
+            // waiting for bytes that never arrive.
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            parts.headers.remove(axum::http::header::TRANSFER_ENCODING);
+            return Response::from_parts(parts, axum::body::Body::empty());
+        }
     };
     let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
@@ -534,11 +573,14 @@ async fn run_startup(
     let msg_repo_for_mentions = messages_repo.clone();
     let bot_service_for_mentions = bot_service.clone();
     let models_for_mentions = models.clone();
+    let mention_admission = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_MENTION_REPLIES));
+    let mention_timeout = Duration::from_secs(config.agent.request_timeout_seconds.max(1));
     let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> = Arc::new(
         move |room, sender, bot, content| {
             let repo = msg_repo_for_mentions.clone();
             let bots = bot_service_for_mentions.clone();
             let router = models_for_mentions.clone();
+            let admission = mention_admission.clone();
             let r = room.to_string();
             let s = sender.to_string();
             let b = bot.to_string();
@@ -561,9 +603,12 @@ async fn run_startup(
                         vec![phoenix_core::Message::user(prompt)],
                     )
                     .with_max_tokens(512);
-                    if let Ok(resp) = router
-                        .complete_auxiliary(&req, Some(model_id.as_str()))
-                        .await
+                    if let Some(Ok(resp)) = run_admitted(
+                        admission,
+                        mention_timeout,
+                        router.complete_auxiliary(&req, Some(model_id.as_str())),
+                    )
+                    .await
                     {
                         reply_text = resp.content.trim().to_string();
                     }
@@ -1849,49 +1894,51 @@ async fn run_startup(
         Duration::from_secs(30),
     )
     .await;
-    runtime_config_boot.shutdown().await;
+    // Workers observe the cancellation, but one wedged in an unbounded store
+    // call must not keep the process alive past the supervisor's grace; the
+    // same configured grace bounds every remaining shutdown await.
+    let shutdown_deadline = tokio::time::Instant::now()
+        + Duration::from_secs(config.service.shutdown_grace_seconds.max(1));
+    if tokio::time::timeout_at(shutdown_deadline, runtime_config_boot.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!("runtime config boot did not stop before the shutdown deadline");
+    }
     model_config_cancel.cancel();
     cancellation.cancel();
-    if let Err(error) = surreal_changefeed_worker.await {
-        tracing::error!(%error, "memory changefeed worker panicked");
-    }
-    if let Err(error) = surreal_collab_watcher.await {
-        tracing::error!(%error, "live collaboration watcher panicked");
-    }
+    join_worker_before(
+        shutdown_deadline,
+        "memory-graph-changefeed",
+        surreal_changefeed_worker,
+    )
+    .await;
+    join_worker_before(
+        shutdown_deadline,
+        "surreal-collab-watcher",
+        surreal_collab_watcher,
+    )
+    .await;
     if let Some(worker) = proactive_ticket_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "proactive ticket worker panicked");
-        }
+        join_worker_before(shutdown_deadline, "proactive-ticket-worker", worker).await;
     }
     if let Some(worker) = automation_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "automation scheduler task panicked");
-        }
+        join_worker_before(shutdown_deadline, "automation-scheduler", worker).await;
     }
     if let Some(worker) = scheduled_jobs_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "scheduled-jobs worker task panicked");
-        }
+        join_worker_before(shutdown_deadline, "scheduled-jobs-worker", worker).await;
     }
     if let Some(worker) = cron_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "cron-scheduler worker task panicked");
-        }
+        join_worker_before(shutdown_deadline, "cron-scheduler", worker).await;
     }
     if let Some(worker) = task_lease_recovery_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "task lease recovery worker panicked");
-        }
+        join_worker_before(shutdown_deadline, "task-lease-recovery", worker).await;
     }
     if let Some(worker) = mcp_task_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "MCP task worker panicked");
-        }
+        join_worker_before(shutdown_deadline, "mcp-task-worker", worker).await;
     }
     if let Some(worker) = subagent_worker {
-        if let Err(error) = worker.await {
-            tracing::error!(%error, "subagent worker task panicked");
-        }
+        join_worker_before(shutdown_deadline, "local-subagent-worker", worker).await;
     }
     let plugin_shutdown = plugin_host.shutdown().await;
     let storage_shutdown = repos.shutdown().await;
@@ -2055,6 +2102,24 @@ where
             }
         }
     })
+}
+
+/// Await a supervised worker's join handle at shutdown, but never past
+/// `deadline`. A worker wedged in an unbounded store call must not keep the
+/// process alive after the server stopped; the runtime drops what remains.
+async fn join_worker_before(
+    deadline: tokio::time::Instant,
+    name: &'static str,
+    worker: tokio::task::JoinHandle<()>,
+) {
+    match tokio::time::timeout_at(deadline, worker).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::error!(%error, worker = name, "a background worker panicked"),
+        Err(_) => tracing::warn!(
+            worker = name,
+            "a background worker did not stop before the shutdown deadline"
+        ),
+    }
 }
 
 fn spawn_automation_scheduler(
@@ -3450,6 +3515,36 @@ mod health_signal_tests {
     }
 
     #[tokio::test]
+    async fn a_health_body_that_never_finishes_does_not_hold_the_probe() {
+        // A streaming body that never yields must not keep /api/ready open:
+        // the augmentation gives up at the bound and preserves the status.
+        let stream = futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        let response = axum::response::Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .body(axum::body::Body::from_stream(stream))
+            .expect("response");
+        let started = std::time::Instant::now();
+        let augmented =
+            augment_health_response_bounded(response, true, Duration::from_millis(10)).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the health body read is bounded"
+        );
+        assert_eq!(augmented.status(), axum::http::StatusCode::OK);
+        assert!(
+            augmented
+                .headers()
+                .get(axum::http::header::CONTENT_LENGTH)
+                .is_none(),
+            "a stale content length must not outlive the dropped body"
+        );
+        let bytes = axum::body::to_bytes(augmented.into_body(), 64 * 1024)
+            .await
+            .expect("the timed-out body is empty");
+        assert!(bytes.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_non_json_health_body_is_left_untouched() {
         let response = axum::response::Response::builder()
             .body(axum::body::Body::from("not json"))
@@ -3459,6 +3554,68 @@ mod health_signal_tests {
             .await
             .expect("body");
         assert_eq!(&bytes[..], b"not json");
+    }
+}
+
+#[cfg(test)]
+mod bounded_work_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stalled_mention_call_is_bounded() {
+        let admission = Arc::new(tokio::sync::Semaphore::new(1));
+        let started = std::time::Instant::now();
+        let result = run_admitted(
+            admission,
+            Duration::from_millis(10),
+            std::future::pending::<u8>(),
+        )
+        .await;
+        assert_eq!(result, None);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the mention call is bounded"
+        );
+    }
+
+    #[tokio::test]
+    async fn mention_fan_out_waits_for_admission() {
+        let admission = Arc::new(tokio::sync::Semaphore::new(1));
+        let held = admission
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("the first permit");
+        let waiting = tokio::spawn({
+            let admission = admission.clone();
+            async move { run_admitted(admission, Duration::from_secs(30), async { 7u8 }).await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the second call must wait for admission"
+        );
+        drop(held);
+        assert_eq!(waiting.await.expect("task"), Some(7));
+    }
+
+    #[tokio::test]
+    async fn a_wedged_worker_does_not_outlive_the_shutdown_deadline() {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let wedged = tokio::spawn(std::future::pending::<()>());
+        let started = std::time::Instant::now();
+        join_worker_before(deadline, "wedged-worker", wedged).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the worker join is bounded"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_worker_is_joined_without_waiting() {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let finished = tokio::spawn(async {});
+        join_worker_before(deadline, "finished-worker", finished).await;
     }
 }
 
