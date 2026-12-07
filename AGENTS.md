@@ -227,6 +227,21 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1
 plus `cargo check -p phoenix-cli --no-default-features -j 1` so the strict gate
 covers every feature configuration, not just the default.
 
+## Phoenix Guard
+
+| Category | Prohibited |
+|---|---|
+| Compiler bypasses | `--cap-lints allow`/`warn` on workspace code, `--force-warn`, `-A` lint suppression, unapproved `-Z` flags, `RUSTC_BOOTSTRAP=1`, unapproved custom rustc or compiler wrappers (sccache is the one approved wrapper, via `Enable-Sccache.ps1`), disabling warnings, injecting flags to weaken checks |
+| Lint suppression | `#[allow]`, `#![allow]`, `allow(warnings)`, `#[expect]`, weakening `#[deny]`, removing `#[forbid]`, lowering Clippy levels, `cfg_attr`-conditional suppression |
+| Unsafe code | New `unsafe {}` / `unsafe fn` / `unsafe impl` / `unsafe trait` / `unsafe extern` / `unsafe static`, never to bypass borrow, lifetime, or type errors; every retained FFI site needs its SAFETY invariant, one operation per block, a safe wrapper, and a test |
+| Dangerous memory operations | Outside a reviewed FFI boundary crate: `transmute`, `transmute_copy`, `zeroed`, `ptr::read`, `ptr::write`, `ptr::copy`, `ptr::copy_nonoverlapping`, `slice::from_raw_parts(_mut)`, `str::from_utf8_unchecked`, `Box::from_raw`, `Arc::from_raw`, `Rc::from_raw`, `Pin::into_inner_unchecked` |
+| Build manipulation | Unauthorized `.cargo/config.toml` edits, weakening `Cargo.toml` lint policy, removing workspace lint enforcement, weakening `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS`, compiler-wrapper changes, `build.rs` check disabling, profile weakening that hides errors (documented speed tuning stays allowed) |
+| Test / verification manipulation | Deleting, disabling, or weakening tests, `#[ignore]` to avoid a fix, removing integration tests or doctests, skipping clippy/check/test/format gates, ignoring verification failures, `\|\| true`, CI verification set to `continue-on-error` |
+| Guard and independence | Modifying the guard policy without authorization, disabling the guard or replacing its executable, weakening protected CI workflows, self-approving exceptions; any exception requires independent verification by another agent or a human |
+| Final rule | Block by default; a legitimate exception requires explicit human approval |
+
+Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current audited baseline recorded in the unsafe register (100 crate-source sites, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
+
 ## Agent development skills
 
 Project-scoped agent skills live under `.agents/skills/`. Consult the skill
