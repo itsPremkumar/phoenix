@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 #![recursion_limit = "256"]
-#![allow(unused_imports, dead_code)]
 
 use std::sync::Arc;
 
@@ -8,33 +7,33 @@ pub use phoenix_storage_surrealdb as storage_backend;
 use phoenix_storage_surrealdb::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
-pub use phoenix_memory_support::backup;
-pub use phoenix_memory_retrieval::benchmark;
 pub use phoenix_memory_cognition::consensus;
 pub use phoenix_memory_cognition::consequence;
+pub use phoenix_memory_cognition::epistemic;
+pub use phoenix_memory_cognition::failure;
+pub use phoenix_memory_cognition::preferences;
+pub use phoenix_memory_cognition::sentinel;
+pub use phoenix_memory_cognition::summarize;
+pub use phoenix_memory_retrieval::benchmark;
+pub use phoenix_memory_retrieval::memory_tools;
+pub use phoenix_memory_retrieval::retrieval;
+pub use phoenix_memory_retrieval::strategies;
+pub use phoenix_memory_service::agentic_router;
 pub use phoenix_memory_service::consolidation;
 pub use phoenix_memory_service::context;
 pub use phoenix_memory_service::decay;
-pub use phoenix_memory_cognition::epistemic;
-pub use phoenix_memory_cognition::failure;
 pub use phoenix_memory_service::grounding;
-pub use phoenix_memory_support::health;
-pub use phoenix_memory_retrieval::memory_tools;
-pub use phoenix_memory_support::plugin;
-pub use phoenix_memory_types::policy;
-pub use phoenix_memory_cognition::preferences;
-pub use phoenix_memory_retrieval::retrieval;
-pub use phoenix_memory_service::agentic_router;
-pub use phoenix_memory_support::router;
-pub use phoenix_memory_cognition::sentinel;
 pub use phoenix_memory_service::service;
-pub use phoenix_memory_retrieval::strategies;
-pub use phoenix_memory_cognition::summarize;
+pub use phoenix_memory_support::backup;
+pub use phoenix_memory_support::health;
+pub use phoenix_memory_support::plugin;
+pub use phoenix_memory_support::router;
+pub use phoenix_memory_types::policy;
 pub use phoenix_memory_types::types;
 
 pub use phoenix_memory_brain::brain;
-pub use phoenix_memory_cognition_engine::cognition_engine;
 pub use phoenix_memory_brain::epistemics;
+pub use phoenix_memory_cognition_engine::cognition_engine;
 pub use phoenix_memory_letta::letta;
 pub use phoenix_memory_service::lifecycle_jobs;
 pub use phoenix_memory_support::structures;
@@ -67,9 +66,9 @@ pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
 pub use plugin::{
     MemoryBackupService, MemoryBenchmarkService, MemoryDecayAssessment, MemoryDecayService,
     MemoryHealthService, MemoryPlugin, MemoryRerankerPlugin, MemoryRerankerRegistry,
-    MemoryRerankerRegistryPlugin, MemoryRetrievalPlugin,
-    FAILURE_RECOVERY_PLUGIN, FAILURE_RECOVERY_SERVICE, MEMORY_RERANKER_REGISTRY_PLUGIN,
-    MEMORY_RERANKER_REGISTRY_SERVICE, TRUST_RERANKER_PLUGIN,
+    MemoryRerankerRegistryPlugin, MemoryRetrievalPlugin, FAILURE_RECOVERY_PLUGIN,
+    FAILURE_RECOVERY_SERVICE, MEMORY_RERANKER_REGISTRY_PLUGIN, MEMORY_RERANKER_REGISTRY_SERVICE,
+    TRUST_RERANKER_PLUGIN,
 };
 pub use policy::{
     Affect, Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
@@ -81,18 +80,15 @@ pub use retrieval::{
     NullEmbedder, Reranker, RetrievalOptions, TrustReranker,
 };
 pub use sentinel::{RepairReport, Sentinel};
-#[allow(deprecated)]
 pub use service::{
-    cosine, render_tree, row_to_item, truncate_utf8, try_row_to_item, Embedder, MemoryContext,
-    MemoryItem, MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite,
-    MemoryTreeNode, MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH,
-    MAX_TREE_ITEMS,
+    cosine, render_tree, truncate_utf8, try_row_to_item, Embedder, MemoryContext, MemoryItem,
+    MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryTreeNode,
+    MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
 };
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
-pub use phoenix_memory_service::{MemoryError, content_hash, MemoryServiceBinding};
-
+pub use phoenix_memory_service::{content_hash, MemoryError, MemoryServiceBinding};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MemoryConfig {
@@ -335,16 +331,3 @@ mod agent_memory_tests {
         assert!(hits.is_empty());
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -1,15 +1,14 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, unused_variables, dead_code)]
 
 pub mod advanced;
 pub mod budget;
 pub mod config;
+pub mod control;
 pub mod error;
 pub mod events;
 pub mod executor;
 pub mod lineage;
 pub mod planner;
-pub mod control;
 pub mod plugin;
 pub mod preset;
 pub mod recovery;

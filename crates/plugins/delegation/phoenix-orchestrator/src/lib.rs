@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, unused_variables, dead_code)]
 
 use std::time::Duration;
 
@@ -46,8 +45,8 @@ pub use claim_service::{ClaimLease, ClaimRequest, ClaimResolution, ClaimService}
 pub use collaboration::{CollaborationError, CollaborationMode};
 pub use control_plane::{ControlPlane, ReconciliationSummary};
 pub use execution_hooks::{
-    cancel_wait_deadline, heartbeat_interval, outcome_for_lease_loss, CancelWait,
-    ExecutionHooks, ExecutorStrategy,
+    cancel_wait_deadline, heartbeat_interval, outcome_for_lease_loss, CancelWait, ExecutionHooks,
+    ExecutorStrategy,
 };
 pub use guardian::{GuardianDecision, GuardianReviewer};
 pub use phoenix_core::SpecialistRole;
@@ -639,12 +638,10 @@ fn cached_budget_meter(
 fn bounded_claim_backoff(failures: u64, poll_interval: Duration) -> Duration {
     let shift = failures.saturating_sub(1).min(9);
     let base = CLAIM_BACKOFF_FLOOR_MS.saturating_mul(1_u64 << shift);
-    let ceiling = poll_interval
-        .as_millis()
-        .clamp(
-            u128::from(CLAIM_BACKOFF_FLOOR_MS),
-            u128::from(CLAIM_BACKOFF_CEILING_MS),
-        ) as u64;
+    let ceiling = poll_interval.as_millis().clamp(
+        u128::from(CLAIM_BACKOFF_FLOOR_MS),
+        u128::from(CLAIM_BACKOFF_CEILING_MS),
+    ) as u64;
     Duration::from_millis(base.min(ceiling))
 }
 
@@ -729,17 +726,14 @@ fn auto_review_attempts(events: &[phoenix_storage_surrealdb::TaskEventRow]) -> u
     events
         .iter()
         .filter(|event| {
-            if event.kind != "task.review_resolved"
-                && event.kind != "task.auto_review_attempt"
-            {
+            if event.kind != "task.review_resolved" && event.kind != "task.auto_review_attempt" {
                 return false;
             }
             // An unparsable detail is counted conservatively so a corrupt
             // journal can never reset the retry budget.
             match serde_json::from_str::<Value>(&event.detail) {
                 Ok(detail) => {
-                    detail.get("reviewer").and_then(Value::as_str)
-                        == Some(AUTO_REVIEW_REVIEWER)
+                    detail.get("reviewer").and_then(Value::as_str) == Some(AUTO_REVIEW_REVIEWER)
                 }
                 Err(_) => true,
             }
@@ -920,10 +914,7 @@ impl TaskScheduler {
         self.auto_review.validate()?;
         let tasks = self
             .tasks
-            .list_tasks_by_state(
-                phoenix_core::TaskState::Verifying,
-                AUTO_REVIEW_BATCH_LIMIT,
-            )
+            .list_tasks_by_state(phoenix_core::TaskState::Verifying, AUTO_REVIEW_BATCH_LIMIT)
             .await?;
         let mut reviewed = 0u64;
         let now = chrono::Utc::now();
@@ -2760,10 +2751,8 @@ mod tests {
             })
             .await
             .unwrap();
-        let mut scheduler =
-            TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
-        scheduler.claim_failures =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let mut scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
+        scheduler.claim_failures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
         let shutdown = CancellationToken::new();
         let stop = shutdown.clone();
         let worker = tokio::spawn(async move {
@@ -2786,7 +2775,10 @@ mod tests {
         })
         .await
         .expect("the worker must claim and finish the task after one transient error");
-        assert!(!stop.is_cancelled(), "a transient claim error must not stop the server");
+        assert!(
+            !stop.is_cancelled(),
+            "a transient claim error must not stop the server"
+        );
         stop.cancel();
         let summary = worker.await.unwrap().unwrap();
         assert_eq!(summary.claim_errors, 1);
@@ -2906,7 +2898,10 @@ mod tests {
         .await;
 
         assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 1);
-        assert_eq!(store.get_task(task_id).await.unwrap().unwrap().state, "completed");
+        assert_eq!(
+            store.get_task(task_id).await.unwrap().unwrap().state,
+            "completed"
+        );
         let events = store.list_task_events(task_id, 20).await.unwrap();
         assert!(events.iter().any(|event| {
             event.kind == "task.review_resolved"
@@ -2939,7 +2934,10 @@ mod tests {
         .await;
 
         assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 0);
-        assert_eq!(store.get_task(task_id).await.unwrap().unwrap().state, "verifying");
+        assert_eq!(
+            store.get_task(task_id).await.unwrap().unwrap().state,
+            "verifying"
+        );
     }
 
     #[tokio::test]
@@ -2947,12 +2945,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::new(&directory.path().join("auto-review-bounds.db")).unwrap();
         let eligible = serde_json::json!({"auto_review": {"eligible": true, "risk": "low"}});
-        let recent = parked_verifying_task(
-            &store,
-            eligible.clone(),
-            &chrono::Utc::now().to_rfc3339(),
-        )
-        .await;
+        let recent =
+            parked_verifying_task(&store, eligible.clone(), &chrono::Utc::now().to_rfc3339()).await;
         let exhausted = parked_verifying_task(&store, eligible, "2020-01-01T00:00:00Z").await;
         store
             .append_task_event(&TaskEventRow {
@@ -2983,8 +2977,14 @@ mod tests {
         .await;
 
         assert_eq!(scheduler.auto_review_stuck_tasks().await.unwrap(), 0);
-        assert_eq!(store.get_task(recent).await.unwrap().unwrap().state, "verifying");
-        assert_eq!(store.get_task(exhausted).await.unwrap().unwrap().state, "verifying");
+        assert_eq!(
+            store.get_task(recent).await.unwrap().unwrap().state,
+            "verifying"
+        );
+        assert_eq!(
+            store.get_task(exhausted).await.unwrap().unwrap().state,
+            "verifying"
+        );
     }
 
     #[tokio::test]

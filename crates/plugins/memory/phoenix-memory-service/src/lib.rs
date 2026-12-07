@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 //! Shared service layer extracted from phoenix-memory.
-#![allow(unused_imports, dead_code)]
 
-pub use phoenix_storage_surrealdb as storage_backend;
-pub use phoenix_memory_types::types;
 pub use phoenix_memory_types::policy;
-pub use service::{MemoryService, MemoryItem, MemoryWrite, cosine, truncate_utf8, try_row_to_item, Embedder, SearchHit};
+pub use phoenix_memory_types::types;
+pub use phoenix_storage_surrealdb as storage_backend;
+pub use service::{
+    cosine, truncate_utf8, try_row_to_item, Embedder, MemoryItem, MemoryService, MemoryWrite,
+    SearchHit,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
@@ -27,11 +29,15 @@ pub fn content_hash(content: &str) -> String {
     hasher.update(content.as_bytes());
     format!("{:x}", hasher.finalize())
 }
-pub mod service; pub mod agentic_router; pub mod lifecycle_jobs; #[path = "context/context.rs"]
-pub mod context; pub mod grounding;
+pub mod agentic_router;
 pub mod consolidation;
-pub mod retrieval;
+#[path = "context/context.rs"]
+pub mod context;
 pub mod decay;
+pub mod grounding;
+pub mod lifecycle_jobs;
+pub mod retrieval;
+pub mod service;
 
 pub trait MemoryServiceBinding: Clone + Send + Sync + 'static {
     fn bind_memory(&self, service: MemoryService) -> Self;
@@ -42,4 +48,3 @@ impl MemoryServiceBinding for MemoryService {
         service
     }
 }
-

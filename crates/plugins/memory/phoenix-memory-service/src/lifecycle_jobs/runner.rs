@@ -5,7 +5,6 @@ use crate::grounding::{ClaimGrounder, Evidence, Grounding};
 use crate::storage_backend::MemoryRepository;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 pub const LIFECYCLE_WATERMARK_SECTION: &str = "_lifecycle_watermark";
 
