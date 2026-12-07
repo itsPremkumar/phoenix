@@ -71,8 +71,18 @@ catch {
 
 # ------------------------------------------------------------------ version pin
 Write-Host "SurrealDB version pin (config/versions.json: $($script:SurrealVersion))"
-$surrealExe = Resolve-SurrealExe
-if (-not $surrealExe) {
+$surrealExe = $null
+$resolveError = $null
+try {
+    $surrealExe = Resolve-SurrealExe
+}
+catch {
+    $resolveError = $_.Exception.Message
+}
+if ($resolveError) {
+    Add-Failure "cannot resolve the SurrealDB CLI: $resolveError"
+}
+elseif (-not $surrealExe) {
     Add-Failure "SurrealDB CLI not found; install the pinned $($script:SurrealVersion) component (powershell/entrypoints/install-surrealdb.ps1)"
 }
 else {

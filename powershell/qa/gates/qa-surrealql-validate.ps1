@@ -66,13 +66,33 @@ else {
     Write-Host "  NOTE  migrations directory not found: $(Get-RelativePath $Migrations)"
 }
 
+# Every other checked-in *.surql file. rg is preferred because it honours
+# .gitignore; when it is absent, git's tracked+untracked (not ignored) list is
+# the same file set. Having neither tool is a hard failure, never an empty scan
+# that would read as a pass.
 $rgLines = @()
-& rg --files -g '*.surql' $Root 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
-$rgExit = $LASTEXITCODE
-if ($rgExit -gt 1) {
-    Write-Host '  FAIL  rg --files -g ''*.surql'' failed'
-    $rgLines | ForEach-Object { Write-Host $_ }
-    exit 1
+$rg = Get-Command rg -ErrorAction SilentlyContinue
+if ($rg) {
+    & rg --files -g '*.surql' $Root 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
+    $rgExit = $LASTEXITCODE
+    if ($rgExit -gt 1) {
+        Write-Host '  FAIL  rg --files -g ''*.surql'' failed'
+        $rgLines | ForEach-Object { Write-Host $_ }
+        exit 1
+    }
+}
+else {
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) {
+        Write-Host '  FAIL  neither ripgrep (rg) nor git is available to enumerate *.surql files'
+        exit 1
+    }
+    & git -C $Root ls-files -co --exclude-standard -- '*.surql' 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  FAIL  git ls-files -- ''*.surql'' failed'
+        $rgLines | ForEach-Object { Write-Host $_ }
+        exit 1
+    }
 }
 foreach ($line in $rgLines) {
     $rel = Get-RelativePath $line.Trim()

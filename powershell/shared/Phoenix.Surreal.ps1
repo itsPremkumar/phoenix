@@ -48,13 +48,24 @@ function Test-PortListening {
 # SurrealDB
 # ---------------------------------------------------------------------------
 function Resolve-SurrealExe {
-    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db\$($script:SurrealVersion)"
-    $candidates = @(
-        (Join-Path $dbRoot 'surreal-db.exe'),
-        (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe'),
-        (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe'),
-        (Join-Path $dbRoot 'surreal.exe')
-    )
+    # Environment roots are unset on pwsh/Linux; Join-Path throws on an empty
+    # path under ErrorActionPreference=Stop, so only build candidates that can
+    # exist on this platform.
+    $candidates = @()
+    $dbRoot = $null
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db\$($script:SurrealVersion)"
+        $candidates += (Join-Path $dbRoot 'surreal-db.exe')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $candidates += (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe')
+    }
+    if ($dbRoot) {
+        $candidates += (Join-Path $dbRoot 'surreal.exe')
+    }
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
     }
