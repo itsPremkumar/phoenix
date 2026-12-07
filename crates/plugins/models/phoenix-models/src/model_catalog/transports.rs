@@ -52,8 +52,8 @@ fn v2_enabled_from(value: Option<&str>) -> bool {
 /// disabled or the generated file has not been produced yet.
 #[must_use]
 pub fn runtime_catalog_path() -> Option<PathBuf> {
-    if let Some(override_path) = std::env::var_os(RUNTIME_MODEL_CATALOG_FILE_ENV)
-        .filter(|value| !value.is_empty())
+    if let Some(override_path) =
+        std::env::var_os(RUNTIME_MODEL_CATALOG_FILE_ENV).filter(|value| !value.is_empty())
     {
         return Some(PathBuf::from(override_path));
     }
@@ -235,9 +235,9 @@ pub fn runtime_models_from_path(path: &Path, v2_enabled: bool) -> Option<Vec<Mod
 #[must_use]
 pub fn compiled_models() -> &'static [Model] {
     static COMPILED: LazyLock<Vec<Model>> = LazyLock::new(|| {
-        let mut models: Vec<Model> = phoenix_agent_ai::models_generated::get_providers()
+        let mut models: Vec<Model> = phoenix_ai_types::models_generated::get_providers()
             .into_iter()
-            .flat_map(phoenix_agent_ai::models_generated::get_models)
+            .flat_map(phoenix_ai_types::models_generated::get_models)
             .cloned()
             .collect();
         models.shrink_to_fit();

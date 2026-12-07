@@ -547,22 +547,6 @@ dependencies = [
 
 [[package]]
 name = "async-tungstenite"
-version = "0.28.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c348fb0b6d132c596eca3dcd941df48fb597aafcb07a738ec41c004b087dc99"
-dependencies = [
- "atomic-waker",
- "futures-core",
- "futures-io",
- "futures-task",
- "futures-util",
- "log",
- "pin-project-lite",
- "tungstenite 0.24.0",
-]
-
-[[package]]
-name = "async-tungstenite"
 version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8acc405d38be14342132609f06f02acaf825ddccfe76c4824a69281e0458ebd4"
@@ -691,7 +675,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
 dependencies = [
  "aws-lc-sys",
- "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -2561,7 +2544,7 @@ source = "git+https://github.com/bokuweb/docx-rs.git?rev=3b959fa73e6ea78a3c96ab5
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
- "image 0.25.10",
+ "image",
  "quick-xml 0.41.0",
  "serde",
  "serde_json",
@@ -4047,20 +4030,6 @@ dependencies = [
 
 [[package]]
 name = "image"
-version = "0.24.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5690139d2f55868e080017335e4b94cb7414274c74f1669c84fb5feba2c9f69d"
-dependencies = [
- "bytemuck",
- "byteorder",
- "color_quant",
- "jpeg-decoder",
- "num-traits",
- "png 0.17.16",
-]
-
-[[package]]
-name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
@@ -4071,7 +4040,7 @@ dependencies = [
  "gif",
  "moxcms",
  "num-traits",
- "png 0.18.1",
+ "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -4582,12 +4551,6 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
-
-[[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
@@ -5457,7 +5420,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c01a35be3ed37558c8db69554419f24eff8a63599b54f711bbe3863ec727c47d"
 dependencies = [
  "aes-gcm",
- "aws-lc-rs",
  "bytes",
  "derive_more",
  "enum-assoc",
@@ -6655,7 +6617,6 @@ dependencies = [
  "phoenix-link",
  "phoenix-mcp",
  "phoenix-memory",
- "phoenix-model-config",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
@@ -7018,6 +6979,7 @@ dependencies = [
  "phoenix-durable-api",
  "phoenix-graph-engine",
  "phoenix-memory",
+ "phoenix-model-config",
  "phoenix-models",
  "phoenix-orchestrator",
  "phoenix-plugins",
@@ -7306,11 +7268,11 @@ dependencies = [
  "console-subscriber",
  "crossterm",
  "futures-util",
- "libc",
  "parking_lot",
  "phoenix-a2a",
  "phoenix-acp",
  "phoenix-agent",
+ "phoenix-agent-types",
  "phoenix-api",
  "phoenix-apply-patch",
  "phoenix-bot",
@@ -7883,12 +7845,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
  "uuid",
  "walkdir",
 ]
@@ -8090,7 +8046,7 @@ dependencies = [
  "chrono",
  "docx-rs",
  "etcetera",
- "image 0.24.9",
+ "image",
  "include_dir",
  "indoc",
  "lopdf 0.45.0",
@@ -8438,7 +8394,7 @@ dependencies = [
  "phoenix-utils",
  "regex",
  "reqwest 0.13.5",
- "reqwest-websocket 0.4.4",
+ "reqwest-websocket",
  "rmcp",
  "serde",
  "serde_json",
@@ -8475,6 +8431,7 @@ dependencies = [
  "parking_lot",
  "phoenix-agent-ai",
  "phoenix-agent-types",
+ "phoenix-ai-types",
  "phoenix-config",
  "phoenix-core",
  "phoenix-model-providers",
@@ -8489,7 +8446,7 @@ dependencies = [
  "rcgen",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
- "reqwest-websocket 0.6.0",
+ "reqwest-websocket",
  "rmcp",
  "serde",
  "serde_json",
@@ -8600,7 +8557,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9885,7 +9842,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tokio",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10018,19 +9975,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "time",
-]
-
-[[package]]
-name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -10755,8 +10699,8 @@ version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
 dependencies = [
- "aws-lc-rs",
  "pem",
+ "ring",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -10935,28 +10879,11 @@ dependencies = [
 
 [[package]]
 name = "reqwest-websocket"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f477f800f86d8f5c320e19d8b2b1ef0b1e773ea7c75eec6c7f442e7ec3f06d7e"
-dependencies = [
- "async-tungstenite 0.28.2",
- "futures-util",
- "reqwest 0.12.28",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tungstenite 0.24.0",
- "web-sys",
-]
-
-[[package]]
-name = "reqwest-websocket"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7705b649c3b66b85c4e9c304a6898b1ae3eecb880c474720ebf925e4a932ae02"
 dependencies = [
- "async-tungstenite 0.32.1",
+ "async-tungstenite",
  "bytes",
  "futures-util",
  "reqwest 0.13.5",
@@ -11013,7 +10940,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted 0.9.0",
+ "untrusted",
  "windows-sys 0.52.0",
 ]
 
@@ -11293,7 +11220,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted 0.9.0",
+ "untrusted",
 ]
 
 [[package]]
@@ -12966,7 +12893,6 @@ version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d52efb639344a7c6adb8e62c6f3d2c19c001ff1b79a5041ba1c6ed42e19c6aa5"
 dependencies = [
- "aws-lc-rs",
  "base64 0.22.1",
  "bytes",
  "futures-core",
@@ -13405,24 +13331,6 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tungstenite"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18e5b8366ee7a95b16d32197d0b2604b43a0be89dc5fac9f8e96ccafbaedda8a"
-dependencies = [
- "byteorder",
- "bytes",
- "data-encoding",
- "http",
- "httparse",
- "log",
- "rand 0.8.8",
- "sha1 0.10.7",
- "thiserror 1.0.69",
- "utf-8",
-]
-
-[[package]]
-name = "tungstenite"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
@@ -13649,12 +13557,6 @@ name = "unsafe-libyaml"
 version = "0.2.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
-
-[[package]]
-name = "untrusted"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"
@@ -14689,12 +14591,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs",
- "aws-lc-rs",
  "data-encoding",
  "der-parser",
  "lazy_static",
  "nom 7.1.3",
  "oid-registry",
+ "ring",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
