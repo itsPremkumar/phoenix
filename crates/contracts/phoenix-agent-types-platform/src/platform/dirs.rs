@@ -142,14 +142,15 @@ mod tests {
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn set_env(name: &str, value: Option<&std::ffi::OsStr>) {
-        // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
-        // tests; `name`/`value` are plain borrowed data and no other thread in this test
-        // binary reads or writes the same variables concurrently.
-        unsafe {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
+        match value {
+            // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
+            // tests (the caller holds it); `name`/`value` are plain borrowed data and no
+            // other thread in this test binary touches the same variables concurrently.
+            Some(value) => unsafe { std::env::set_var(name, value) },
+            // SAFETY: Process-wide env mutation is serialized by `ENV_LOCK` among these
+            // tests (the caller holds it); `name` is plain borrowed data and no other
+            // thread in this test binary touches the same variable concurrently.
+            None => unsafe { std::env::remove_var(name) },
         }
     }
 

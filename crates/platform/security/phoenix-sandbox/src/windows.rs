@@ -152,31 +152,39 @@ pub fn is_elevated() -> bool {
     use windows_sys::Win32::Security::TokenElevation;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for this process; the
-    // token handle is closed exactly once below and both out-parameters are live stack
-    // locals with the size passed to `GetTokenInformation`.
-    unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(
-            GetCurrentProcess(),
+    // SAFETY: `GetCurrentProcess` takes no arguments and returns a pseudo-handle that
+    // is valid for this process.
+    let process = unsafe { GetCurrentProcess() };
+    let mut token = std::ptr::null_mut();
+    // SAFETY: `process` is the live process pseudo-handle; `token` is a writable
+    // out-parameter that receives an owned token handle closed exactly once below.
+    if unsafe {
+        OpenProcessToken(
+            process,
             windows_sys::Win32::Security::TOKEN_QUERY,
             &mut token,
-        ) == 0
-        {
-            return false;
-        }
-        let mut elevation = 0u32;
-        let mut size = std::mem::size_of::<u32>() as u32;
-        let ok = GetTokenInformation(
+        )
+    } == 0
+    {
+        return false;
+    }
+    let mut elevation = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: `token` is a live process token; `elevation` and `size` are live stack
+    // locals, and `size` is the exact byte length of the out-buffer passed with them.
+    let ok = unsafe {
+        GetTokenInformation(
             token,
             TokenElevation,
             (&mut elevation as *mut u32).cast(),
             size,
             &mut size,
-        ) != 0;
-        windows_sys::Win32::Foundation::CloseHandle(token);
-        ok && elevation != 0
-    }
+        )
+    } != 0;
+    // SAFETY: `token` was returned by `OpenProcessToken` above and is closed exactly
+    // once here.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
+    ok && elevation != 0
 }
 
 #[cfg(not(windows))]
@@ -469,17 +477,25 @@ unsafe fn spawn_restricted(
     for value in restricting_sids {
         let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
         let mut sid: *mut c_void = std::ptr::null_mut();
-        if ConvertStringSidToSidW(wide.as_ptr(), &mut sid) == 0 {
+        // SAFETY: `wide` is a null-terminated wide SID string alive for the call, and
+        // `sid` is a writable out-parameter that receives an owned SID.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 {
             return Err(SandboxError::Backend(format!(
                 "cannot turn `{value}` into a SID (error {})",
-                GetLastError()
+                // SAFETY: `GetLastError` has no preconditions and reads the error set
+                // by the failed call immediately above.
+                unsafe { GetLastError() }
             )));
         }
         sid_pointers.push(sid);
     }
-    let result = spawn_restricted_inner(command, &sid_pointers, capture_stdout);
+    // SAFETY: every pointer in `sid_pointers` is a valid SID returned by
+    // `ConvertStringSidToSidW` and stays alive until the call returns.
+    let result = unsafe { spawn_restricted_inner(command, &sid_pointers, capture_stdout) };
     for sid in sid_pointers {
-        LocalFree(sid as *mut c_void);
+        // SAFETY: `sid` was allocated by `ConvertStringSidToSidW`, is owned by this
+        // frame, and is freed exactly once here.
+        unsafe { LocalFree(sid as *mut c_void) };
     }
     result
 }
@@ -494,15 +510,25 @@ unsafe fn spawn_restricted_inner(
     capture_stdout: bool,
 ) -> Result<RunOutcome, SandboxError> {
     let mut current_token: HANDLE = std::ptr::null_mut();
-    if OpenProcessToken(
-        GetCurrentProcess(),
-        TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
-        &mut current_token,
-    ) == 0
+    // SAFETY: `GetCurrentProcess` takes no arguments and returns a pseudo-handle that
+    // is valid for this process.
+    let process = unsafe { GetCurrentProcess() };
+    // SAFETY: `process` is the live process pseudo-handle; `current_token` is a
+    // writable out-parameter that receives an owned token handle closed exactly once
+    // below.
+    if unsafe {
+        OpenProcessToken(
+            process,
+            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
+            &mut current_token,
+        )
+    } == 0
     {
         return Err(SandboxError::Backend(format!(
             "OpenProcessToken failed with error {}",
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
     let mut entries: Vec<SID_AND_ATTRIBUTES> = sid_pointers
@@ -513,26 +539,36 @@ unsafe fn spawn_restricted_inner(
         })
         .collect();
     let mut restricted_token: HANDLE = std::ptr::null_mut();
-    let created = CreateRestrictedToken(
-        current_token,
-        DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED,
-        0,
-        std::ptr::null(),
-        0,
-        std::ptr::null(),
-        entries.len() as u32,
-        entries.as_mut_ptr(),
-        &mut restricted_token,
-    );
-    CloseHandle(current_token);
+    // SAFETY: `current_token` is a live token, every SID in `entries` is valid for the
+    // call per the caller contract, and `restricted_token` is a writable out-parameter.
+    let created = unsafe {
+        CreateRestrictedToken(
+            current_token,
+            DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            entries.len() as u32,
+            entries.as_mut_ptr(),
+            &mut restricted_token,
+        )
+    };
+    // SAFETY: `current_token` was returned by `OpenProcessToken` above and is closed
+    // exactly once here; `restricted_token` is a separate owned handle.
+    unsafe { CloseHandle(current_token) };
     if created == 0 {
         return Err(SandboxError::Backend(format!(
             "CreateRestrictedToken failed with error {}",
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
 
-    let mut startup: STARTUPINFOW = std::mem::zeroed();
+    // SAFETY: `STARTUPINFOW` is a C struct of integers and pointers for which the
+    // all-zero bit pattern is valid; `cb` is then set to its size.
+    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut pipe_reader: Option<std::io::PipeReader> = None;
     let mut pipe_writer: Option<std::io::PipeWriter> = None;
@@ -542,32 +578,50 @@ unsafe fn spawn_restricted_inner(
         let (reader, writer) = match std::io::pipe() {
             Ok(pipe) => pipe,
             Err(error) => {
-                CloseHandle(restricted_token);
+                // SAFETY: `restricted_token` was returned by `CreateRestrictedToken`
+                // and is closed exactly once on this error path.
+                unsafe { CloseHandle(restricted_token) };
                 return Err(SandboxError::Backend(format!(
                     "cannot create the stdout pipe: {error}"
                 )));
             }
         };
-        SetHandleInformation(reader.as_raw_handle(), HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(
-            writer.as_raw_handle(),
-            HANDLE_FLAG_INHERIT,
-            HANDLE_FLAG_INHERIT,
-        );
+        // SAFETY: both handles are live pipe handles for this call and the flags are
+        // plain values; the return value is intentionally ignored as before.
+        unsafe { SetHandleInformation(reader.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };
+        // SAFETY: both handles are live pipe handles for this call and the flags are
+        // plain values; the return value is intentionally ignored as before.
+        unsafe {
+            SetHandleInformation(
+                writer.as_raw_handle(),
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
         startup.dwFlags |= STARTF_USESTDHANDLES;
-        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        // SAFETY: `GetStdHandle` has no pointer preconditions and returns the process's
+        // standard handle or an invalid/null pseudo-handle.
+        startup.hStdInput = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
         startup.hStdOutput = writer.as_raw_handle();
         startup.hStdError = writer.as_raw_handle();
         pipe_reader = Some(reader);
         pipe_writer = Some(writer);
     } else {
-        let input = GetStdHandle(STD_INPUT_HANDLE);
-        let output = GetStdHandle(STD_OUTPUT_HANDLE);
-        let error = GetStdHandle(STD_ERROR_HANDLE);
+        // SAFETY: `GetStdHandle` has no pointer preconditions and returns the process's
+        // standard handle or an invalid/null pseudo-handle.
+        let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        // SAFETY: `GetStdHandle` has no pointer preconditions and returns the process's
+        // standard handle or an invalid/null pseudo-handle.
+        let output = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+        // SAFETY: `GetStdHandle` has no pointer preconditions and returns the process's
+        // standard handle or an invalid/null pseudo-handle.
+        let error = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
         let valid = |handle: HANDLE| !handle.is_null() && handle != INVALID_HANDLE_VALUE;
         if valid(input) && valid(output) && valid(error) {
             for handle in [input, output, error] {
-                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                // SAFETY: `handle` was just checked to be a valid standard handle and
+                // the flags are plain values; the return value is intentionally ignored.
+                unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
             }
             startup.dwFlags |= STARTF_USESTDHANDLES;
             startup.hStdInput = input;
@@ -580,55 +634,81 @@ unsafe fn spawn_restricted_inner(
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
-    let spawned = CreateProcessAsUserW(
-        restricted_token,
-        std::ptr::null(),
-        command_line.as_mut_ptr(),
-        std::ptr::null(),
-        std::ptr::null(),
-        1,
-        CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
-        std::ptr::null(),
-        std::ptr::null(),
-        &startup,
-        &mut process_info,
-    );
-    CloseHandle(restricted_token);
+    // SAFETY: `PROCESS_INFORMATION` is a C struct of handles and ids for which the
+    // all-zero bit pattern is valid; `CreateProcessAsUserW` fills it below.
+    let mut process_info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `restricted_token` is a live token, `command_line` is a mutable
+    // null-terminated wide buffer, `startup` is fully initialized, and
+    // `process_info` is a writable out-parameter; a null environment inherits ours.
+    let spawned = unsafe {
+        CreateProcessAsUserW(
+            restricted_token,
+            std::ptr::null(),
+            command_line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut process_info,
+        )
+    };
+    // SAFETY: `restricted_token` is owned by this frame and is closed exactly once here.
+    unsafe { CloseHandle(restricted_token) };
     if spawned == 0 {
         drop(pipe_writer);
         drop(pipe_reader);
         return Err(SandboxError::Backend(format!(
             "CreateProcessAsUserW failed with error {}",
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
 
-    let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+    // SAFETY: `CreateJobObjectW` has no pointer preconditions; null name and
+    // attributes request an unnamed job owned by this frame.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     let mut in_job = false;
     if !job.is_null() {
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        // SAFETY: `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` is a C struct of integers for
+        // which the all-zero bit pattern is valid; the limit flag is then set.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &limits as *const _ as *const c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        ) != 0
+        // SAFETY: `job` is a live job handle, `limits` is a valid initialized struct,
+        // and the size matches the information class.
+        if unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        } != 0
         {
-            if AssignProcessToJobObject(job, process_info.hProcess) != 0 {
+            // SAFETY: `job` is live and `process_info.hProcess` is the live process
+            // handle returned by `CreateProcessAsUserW`.
+            if unsafe { AssignProcessToJobObject(job, process_info.hProcess) } != 0 {
                 in_job = true;
             } else {
                 tracing::warn!(
                     "could not assign the sandboxed process to its job object (error {}); \
                      descendants are not guaranteed to be killed with the helper",
-                    GetLastError()
+                    // SAFETY: `GetLastError` has no preconditions and reads the error
+                    // set by the failed call immediately above.
+                    unsafe { GetLastError() }
                 );
             }
         }
     }
-    ResumeThread(process_info.hThread);
-    CloseHandle(process_info.hThread);
+    // SAFETY: `process_info.hThread` is the live primary-thread handle returned by
+    // `CreateProcessAsUserW` and is owned by this frame.
+    unsafe { ResumeThread(process_info.hThread) };
+    // SAFETY: `process_info.hThread` is owned by this frame and is closed exactly once
+    // here, after the thread has been resumed.
+    unsafe { CloseHandle(process_info.hThread) };
 
     // The child owns its inherited copy of the write end; closing ours lets the
     // reader observe end-of-file when the child exits.
@@ -644,12 +724,20 @@ unsafe fn spawn_restricted_inner(
         })
     });
 
-    WaitForSingleObject(process_info.hProcess, INFINITE);
+    // SAFETY: `process_info.hProcess` is the live process handle returned by
+    // `CreateProcessAsUserW`; `INFINITE` is a plain timeout value.
+    unsafe { WaitForSingleObject(process_info.hProcess, INFINITE) };
     let mut exit_code: u32 = 0;
-    GetExitCodeProcess(process_info.hProcess, &mut exit_code);
-    CloseHandle(process_info.hProcess);
+    // SAFETY: `process_info.hProcess` is live and `exit_code` is a writable
+    // out-parameter.
+    unsafe { GetExitCodeProcess(process_info.hProcess, &mut exit_code) };
+    // SAFETY: `process_info.hProcess` is owned by this frame and is closed exactly once
+    // here, after it has been waited on.
+    unsafe { CloseHandle(process_info.hProcess) };
     if in_job {
-        CloseHandle(job);
+        // SAFETY: `job` is the live job handle created above and is closed exactly once
+        // here; `in_job` is only set after it was assigned successfully.
+        unsafe { CloseHandle(job) };
     }
     let stdout = match reader {
         Some(handle) => match handle.join() {
@@ -665,28 +753,32 @@ unsafe fn spawn_restricted_inner(
 }
 
 pub fn ensure_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
-    // SAFETY: `sid_to_pointer` returns a SID owned by this frame which is freed exactly
-    // once below; `ensure_ace` only reads that SID while modifying the root's DACL.
-    unsafe {
-        let sid_pointer = sid_to_pointer(sid)?;
-        let result = ensure_ace(sid_pointer, root);
-        LocalFree(sid_pointer as *mut c_void);
-        result
-    }
+    // SAFETY: `sid` is a valid SID string; the returned pointer is an owned SID that
+    // this frame frees exactly once below.
+    let sid_pointer = unsafe { sid_to_pointer(sid)? };
+    // SAFETY: `sid_pointer` is a valid SID that stays alive until after the call, and
+    // `ensure_ace` only reads it while modifying the root's DACL.
+    let result = unsafe { ensure_ace(sid_pointer, root) };
+    // SAFETY: `sid_pointer` was allocated by `ConvertStringSidToSidW`, is owned by this
+    // frame, and is freed exactly once here.
+    unsafe { LocalFree(sid_pointer as *mut c_void) };
+    result
 }
 
 pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
     if !root.exists() {
         return Ok(());
     }
-    // SAFETY: `sid_to_pointer` returns a SID owned by this frame which is freed exactly
-    // once below; `remove_aces` only reads that SID while rewriting the root's DACL.
-    unsafe {
-        let sid_pointer = sid_to_pointer(sid)?;
-        let result = remove_aces(sid_pointer, root);
-        LocalFree(sid_pointer as *mut c_void);
-        result
-    }
+    // SAFETY: `sid` is a valid SID string; the returned pointer is an owned SID that
+    // this frame frees exactly once below.
+    let sid_pointer = unsafe { sid_to_pointer(sid)? };
+    // SAFETY: `sid_pointer` is a valid SID that stays alive until after the call, and
+    // `remove_aces` only reads it while rewriting the root's DACL.
+    let result = unsafe { remove_aces(sid_pointer, root) };
+    // SAFETY: `sid_pointer` was allocated by `ConvertStringSidToSidW`, is owned by this
+    // frame, and is freed exactly once here.
+    unsafe { LocalFree(sid_pointer as *mut c_void) };
+    result
 }
 
 /// # Safety
@@ -695,10 +787,14 @@ pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> 
 unsafe fn sid_to_pointer(sid: &str) -> Result<*mut c_void, SandboxError> {
     let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
     let mut pointer: *mut c_void = std::ptr::null_mut();
-    if ConvertStringSidToSidW(wide.as_ptr(), &mut pointer) == 0 {
+    // SAFETY: `wide` is a null-terminated wide SID string alive for the call, and
+    // `pointer` is a writable out-parameter that receives an owned SID.
+    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut pointer) } == 0 {
         return Err(SandboxError::Backend(format!(
             "cannot turn `{sid}` into a SID (error {})",
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
     Ok(pointer)
@@ -715,16 +811,21 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
         .collect();
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let status = GetNamedSecurityInfoW(
-        wide.as_ptr(),
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-        &mut dacl,
-        std::ptr::null_mut(),
-        &mut descriptor,
-    );
+    // SAFETY: `wide` is a null-terminated wide path alive for the call; `dacl` and
+    // `descriptor` are writable out-parameters that receive an allocated DACL and its
+    // owning security descriptor.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
     if status != 0 {
         return Err(SandboxError::Backend(format!(
             "GetNamedSecurityInfoW failed for `{}` with error {status}",
@@ -732,92 +833,141 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
         )));
     }
 
-    let mut size_info: ACL_SIZE_INFORMATION = std::mem::zeroed();
-    if GetAclInformation(
-        dacl,
-        &mut size_info as *mut _ as *mut c_void,
-        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-        AclSizeInformation,
-    ) == 0
+    // SAFETY: `ACL_SIZE_INFORMATION` is a C struct of integers for which the all-zero
+    // bit pattern is valid; `GetAclInformation` fills it below.
+    let mut size_info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `dacl` is the live ACL returned above; `size_info` is a writable
+    // out-parameter of exactly the size passed; `AclSizeInformation` selects its layout.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            &mut size_info as *mut _ as *mut c_void,
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
     {
-        LocalFree(descriptor);
+        // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and is freed
+        // exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend(format!(
             "GetAclInformation failed for `{}` with error {}",
             root.display(),
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
 
     for index in 0..size_info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
-        if GetAce(dacl, index as u32, &mut ace) == 0 {
+        // SAFETY: `dacl` is live and `ace` is a writable out-parameter; `index` is
+        // bounded by the ACL's own `AceCount`.
+        if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 {
             continue;
         }
         let header = ace as *const u8;
-        let ace_type = *header;
-        if ace_type == 0
-        {
-            let ace_sid = header.add(8) as *const c_void;
-            if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
-                != 0
+        // SAFETY: `GetAce` returned a valid ACE pointer whose header starts with the
+        // ACE type byte.
+        let ace_type = unsafe { *header };
+        if ace_type == 0 {
+            // SAFETY: the ACE header is valid and the SID of an access-allowed ACE
+            // starts at byte offset 8, still inside the ACE.
+            let ace_sid = unsafe { header.add(8) } as *const c_void;
+            // SAFETY: `ace_sid` points into the valid ACE and `sid` is the caller's
+            // valid SID; `EqualSid` only compares them.
+            if unsafe {
+                windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
+            } != 0
             {
-                LocalFree(descriptor);
+                // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+                unsafe { LocalFree(descriptor) };
                 return Ok(());
             }
         }
     }
 
-    let sid_length = GetLengthSid(sid as *mut c_void) as usize;
+    // SAFETY: `sid` is a valid SID per the caller contract; `GetLengthSid` only reads it.
+    let sid_length = unsafe { GetLengthSid(sid as *mut c_void) } as usize;
     let ace_size = 8 + sid_length;
     let new_size = size_info.AclBytesInUse as usize + ace_size + 4;
-    let new_dacl = LocalAlloc(LPTR, new_size) as *mut ACL;
+    // SAFETY: `LocalAlloc` has no pointer preconditions; `LPTR` zeroes the allocation
+    // and the result is checked for null below.
+    let new_dacl = unsafe { LocalAlloc(LPTR, new_size) } as *mut ACL;
     if new_dacl.is_null() {
-        LocalFree(descriptor);
+        // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend(
             "LocalAlloc failed for a new DACL".into(),
         ));
     }
-    std::ptr::copy_nonoverlapping(
-        dacl as *const u8,
-        new_dacl as *mut u8,
-        size_info.AclBytesInUse as usize,
-    );
-    (*new_dacl).AclSize = new_size as u16;
+    // SAFETY: the source DACL has `AclBytesInUse` initialized bytes, the destination was
+    // allocated with at least that many bytes, and the two allocations do not overlap.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            dacl as *const u8,
+            new_dacl as *mut u8,
+            size_info.AclBytesInUse as usize,
+        )
+    };
+    // SAFETY: `new_dacl` is a live allocation large enough for the ACL header fields.
+    unsafe { (*new_dacl).AclSize = new_size as u16 };
 
     let mut ace_bytes = vec![0u8; ace_size];
     ace_bytes[0] = 0;
     ace_bytes[1] = INHERIT_BOTH;
     ace_bytes[2..4].copy_from_slice(&(ace_size as u16).to_le_bytes());
     ace_bytes[4..8].copy_from_slice(&CAPABILITY_WRITE_MASK.to_le_bytes());
-    std::ptr::copy_nonoverlapping(sid as *const u8, ace_bytes.as_mut_ptr().add(8), sid_length);
-    if AddAce(
-        new_dacl,
-        ACL_REVISION as u32,
-        u32::MAX,
-        ace_bytes.as_ptr() as *const c_void,
-        ace_size as u32,
-    ) == 0
+    // SAFETY: `ace_bytes` has `ace_size == 8 + sid_length` bytes, so offset 8 still
+    // leaves `sid_length` writable bytes.
+    let ace_sid_destination = unsafe { ace_bytes.as_mut_ptr().add(8) };
+    // SAFETY: `sid` is valid for `sid_length` read-only bytes and
+    // `ace_sid_destination` points to `sid_length` writable bytes in `ace_bytes`; the
+    // two allocations do not overlap.
+    unsafe { std::ptr::copy_nonoverlapping(sid as *const u8, ace_sid_destination, sid_length) };
+    // SAFETY: `new_dacl` is a live ACL with room for the new ACE, `ace_bytes` holds
+    // `ace_size` initialized bytes describing it, and `u32::MAX` appends it.
+    if unsafe {
+        AddAce(
+            new_dacl,
+            ACL_REVISION as u32,
+            u32::MAX,
+            ace_bytes.as_ptr() as *const c_void,
+            ace_size as u32,
+        )
+    } == 0
     {
-        LocalFree(new_dacl as *mut c_void);
-        LocalFree(descriptor);
+        // SAFETY: `new_dacl` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(new_dacl as *mut c_void) };
+        // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend(format!(
             "AddAce failed for `{}` with error {}",
             root.display(),
-            GetLastError()
+            // SAFETY: `GetLastError` has no preconditions and reads the error set by
+            // the failed call immediately above.
+            unsafe { GetLastError() }
         )));
     }
 
-    let applied = SetNamedSecurityInfoW(
-        wide.as_ptr() as *mut u16,
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-        new_dacl,
-        std::ptr::null_mut(),
-    );
-    LocalFree(new_dacl as *mut c_void);
-    LocalFree(descriptor);
+    // SAFETY: `wide` is a null-terminated wide path, `new_dacl` is a valid ACL owned by
+    // this frame, and the remaining arguments are documented null values; both
+    // allocations are freed exactly once below.
+    let applied = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_ptr() as *mut u16,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            new_dacl,
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: `new_dacl` was allocated above and is freed exactly once here.
+    unsafe { LocalFree(new_dacl as *mut c_void) };
+    // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+    unsafe { LocalFree(descriptor) };
     if applied != 0 {
         return Err(SandboxError::Backend(format!(
             "SetNamedSecurityInfoW failed for `{}` with error {applied}",
@@ -838,92 +988,137 @@ unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxErro
         .collect();
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let status = GetNamedSecurityInfoW(
-        wide.as_ptr(),
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-        &mut dacl,
-        std::ptr::null_mut(),
-        &mut descriptor,
-    );
+    // SAFETY: `wide` is a null-terminated wide path alive for the call; `dacl` and
+    // `descriptor` are writable out-parameters that receive an allocated DACL and its
+    // owning security descriptor.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
     if status != 0 {
         return Err(SandboxError::Backend(format!(
             "GetNamedSecurityInfoW failed for `{}` with error {status}",
             root.display()
         )));
     }
-    let mut size_info: ACL_SIZE_INFORMATION = std::mem::zeroed();
-    if GetAclInformation(
-        dacl,
-        &mut size_info as *mut _ as *mut c_void,
-        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-        AclSizeInformation,
-    ) == 0
+    // SAFETY: `ACL_SIZE_INFORMATION` is a C struct of integers for which the all-zero
+    // bit pattern is valid; `GetAclInformation` fills it below.
+    let mut size_info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `dacl` is the live ACL returned above; `size_info` is a writable
+    // out-parameter of exactly the size passed; `AclSizeInformation` selects its layout.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            &mut size_info as *mut _ as *mut c_void,
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
     {
-        LocalFree(descriptor);
+        // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and is freed
+        // exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend(
             "GetAclInformation failed while revoking".into(),
         ));
     }
 
     let buffer_size = (size_info.AclBytesInUse + 8) as u32;
-    let new_dacl = LocalAlloc(LPTR, buffer_size as usize) as *mut ACL;
+    // SAFETY: `LocalAlloc` has no pointer preconditions; `LPTR` zeroes the allocation
+    // and the result is checked for null below.
+    let new_dacl = unsafe { LocalAlloc(LPTR, buffer_size as usize) } as *mut ACL;
     if new_dacl.is_null() {
-        LocalFree(descriptor);
+        // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend(
             "LocalAlloc failed while revoking".into(),
         ));
     }
-    if windows_sys::Win32::Security::InitializeAcl(new_dacl, buffer_size, ACL_REVISION as u32) == 0
+    // SAFETY: `new_dacl` is a live allocation of `buffer_size` bytes; `InitializeAcl`
+    // initializes it as an ACL of that size and revision.
+    if unsafe {
+        windows_sys::Win32::Security::InitializeAcl(new_dacl, buffer_size, ACL_REVISION as u32)
+    } == 0
     {
-        LocalFree(new_dacl as *mut c_void);
-        LocalFree(descriptor);
+        // SAFETY: `new_dacl` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(new_dacl as *mut c_void) };
+        // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+        unsafe { LocalFree(descriptor) };
         return Err(SandboxError::Backend("InitializeAcl failed".into()));
     }
     for index in 0..size_info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
-        if GetAce(dacl, index as u32, &mut ace) == 0 {
+        // SAFETY: `dacl` is live and `ace` is a writable out-parameter; `index` is
+        // bounded by the ACL's own `AceCount`.
+        if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 {
             continue;
         }
         let header = ace as *const u8;
-        let ace_type = *header;
-        let ace_size = u16::from_le_bytes([*header.add(2), *header.add(3)]) as u32;
+        // SAFETY: `GetAce` returned a valid ACE pointer whose 4-byte header is
+        // initialized; reading it as a slice keeps the later byte indexing safe.
+        let header_bytes = unsafe { std::slice::from_raw_parts(header, 4) };
+        let ace_type = header_bytes[0];
+        let ace_size = u32::from(u16::from_le_bytes([header_bytes[2], header_bytes[3]]));
         let mut keep = true;
-        if matches!(ace_type, 0 | 1 ) {
-            let ace_sid = header.add(8) as *const c_void;
-            if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
-                != 0
+        if matches!(ace_type, 0 | 1) {
+            // SAFETY: the ACE header is valid and the SID of an access-allowed or
+            // access-denied ACE starts at byte offset 8, still inside the ACE.
+            let ace_sid = unsafe { header.add(8) } as *const c_void;
+            // SAFETY: `ace_sid` points into the valid ACE and `sid` is the caller's
+            // valid SID; `EqualSid` only compares them.
+            if unsafe {
+                windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
+            } != 0
             {
                 keep = false;
             }
         }
+        // SAFETY: `new_dacl` is the live ACL initialized above, `ace` is a valid ACE
+        // from `dacl`, and `ace_size` is that ACE's own size; `u32::MAX` appends it.
         if keep
-            && AddAce(
-                new_dacl as *mut ACL,
-                ACL_REVISION as u32,
-                u32::MAX,
-                ace,
-                ace_size,
-            ) == 0
+            && unsafe {
+                AddAce(
+                    new_dacl as *mut ACL,
+                    ACL_REVISION as u32,
+                    u32::MAX,
+                    ace,
+                    ace_size,
+                )
+            } == 0
         {
-            LocalFree(new_dacl as *mut c_void);
-            LocalFree(descriptor);
+            // SAFETY: `new_dacl` was allocated above and is freed exactly once here.
+            unsafe { LocalFree(new_dacl as *mut c_void) };
+            // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+            unsafe { LocalFree(descriptor) };
             return Err(SandboxError::Backend("AddAce failed while revoking".into()));
         }
     }
-    let applied = SetNamedSecurityInfoW(
-        wide.as_ptr() as *mut u16,
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        std::ptr::null_mut(),
-        std::ptr::null_mut(),
-        new_dacl as *mut ACL,
-        std::ptr::null_mut(),
-    );
-    LocalFree(new_dacl as *mut c_void);
-    LocalFree(descriptor);
+    // SAFETY: `wide` is a null-terminated wide path, `new_dacl` is a valid ACL owned by
+    // this frame, and the remaining arguments are documented null values; both
+    // allocations are freed exactly once below.
+    let applied = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_ptr() as *mut u16,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            new_dacl as *mut ACL,
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: `new_dacl` was allocated above and is freed exactly once here.
+    unsafe { LocalFree(new_dacl as *mut c_void) };
+    // SAFETY: `descriptor` was allocated above and is freed exactly once here.
+    unsafe { LocalFree(descriptor) };
     if applied != 0 {
         return Err(SandboxError::Backend(format!(
             "SetNamedSecurityInfoW failed while revoking `{}` with error {applied}",

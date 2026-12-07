@@ -9,113 +9,124 @@ pub struct CaptureHandles {
 pub fn capture(
     include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
-    // SAFETY: This block only calls Win32 window-enumeration and query APIs with valid
-    // out-buffers. `State` lives on this stack frame for the whole synchronous
-    // `EnumWindows` call, and the callback only accesses that same `State`.
-    unsafe {
-        struct State {
-            handles: Vec<isize>,
-            elements: Vec<ObservedElement>,
+    struct State {
+        handles: Vec<isize>,
+        elements: Vec<ObservedElement>,
+    }
+    // SAFETY: C callback ABI: `EnumWindows` invokes this synchronously with the
+    // `LPARAM` supplied below and a valid window handle; returning 1 continues
+    // enumeration.
+    unsafe extern "system" fn on_window(window: HWND, state: LPARAM) -> BOOL {
+        // SAFETY: `EnumWindows` hands back exactly the `LPARAM` supplied by
+        // `capture`, which points to a live `State` for the synchronous call.
+        let state = unsafe { &mut *(state.0 as *mut State) };
+        // SAFETY: `window` is a valid window handle supplied by `EnumWindows`.
+        if unsafe { IsWindowVisible(window) } == 0 {
+            return 1;
         }
-        let mut state = State {
-            handles: Vec::new(),
-            elements: Vec::new(),
+        let mut title = [0u16; 512];
+        // SAFETY: `title` is a writable 512-element buffer and `window` is valid.
+        let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+        if length <= 0 {
+            return 1;
+        }
+        let text = String::from_utf16_lossy(&title[..length as usize]);
+        if text.trim().is_empty() {
+            return 1;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
         };
-        // SAFETY: C callback ABI: `EnumWindows` invokes this synchronously with the
-        // `LPARAM` supplied below and a valid window handle; returning 1 continues
-        // enumeration.
-        unsafe extern "system" fn on_window(window: HWND, state: LPARAM) -> BOOL {
-            // SAFETY: `EnumWindows` hands back exactly the `LPARAM` supplied by
-            // `capture`, which points to a live `State` for the synchronous call.
-            let state = unsafe { &mut *(state.0 as *mut State) };
-            if IsWindowVisible(window) == 0 {
-                return 1;
-            }
-            let mut title = [0u16; 512];
-            let length = GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
-            if length <= 0 {
-                return 1;
-            }
-            let text = String::from_utf16_lossy(&title[..length as usize]);
-            if text.trim().is_empty() {
-                return 1;
-            }
-            let mut rect = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            if GetWindowRect(window, &mut rect) == 0 {
-                return 1;
-            }
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            if width <= 0 || height <= 0 {
-                return 1;
-            }
-            if rect.left <= -20000 && rect.top <= -20000 {
-                return 1;
-            }
-            state.handles.push(window as isize);
-            state.elements.push(ObservedElement {
-                index: state.elements.len(),
-                role: "window".into(),
-                label: truncate_chars(&text, 120),
-                actionable: true,
-            });
-            1
+        // SAFETY: `rect` is a writable `RECT` and `window` is valid.
+        if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+            return 1;
         }
-        EnumWindows(Some(on_window), LPARAM(&mut state as *mut State as isize));
-        let handles = state.handles;
-        let elements = state.elements;
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return 1;
+        }
+        if rect.left <= -20000 && rect.top <= -20000 {
+            return 1;
+        }
+        state.handles.push(window as isize);
+        state.elements.push(ObservedElement {
+            index: state.elements.len(),
+            role: "window".into(),
+            label: truncate_chars(&text, 120),
+            actionable: true,
+        });
+        1
+    }
+    let mut state = State {
+        handles: Vec::new(),
+        elements: Vec::new(),
+    };
+    // SAFETY: `on_window` matches the callback ABI and `state` lives on this stack
+    // frame for the whole synchronous enumeration.
+    unsafe { EnumWindows(Some(on_window), LPARAM(&mut state as *mut State as isize)) };
+    let handles = state.handles;
+    let elements = state.elements;
 
-        let sentinel = uuid::Uuid::new_v4().simple().to_string();
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis() as i64)
-            .unwrap_or(0);
-        let foreground = GetForegroundWindow();
-        let window = if !foreground.is_null() {
-            let mut title = [0u16; 256];
-            let length = GetWindowTextW(foreground, title.as_mut_ptr(), 256);
-            if length > 0 {
-                String::from_utf16_lossy(&title[..length as usize])
-            } else {
-                "desktop".into()
-            }
+    let sentinel = uuid::Uuid::new_v4().simple().to_string();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    // SAFETY: `GetForegroundWindow` has no preconditions.
+    let foreground = unsafe { GetForegroundWindow() };
+    let window = if !foreground.is_null() {
+        let mut title = [0u16; 256];
+        // SAFETY: `title` is a writable 256-element buffer and `foreground` is a
+        // valid window handle.
+        let length = unsafe { GetWindowTextW(foreground, title.as_mut_ptr(), 256) };
+        if length > 0 {
+            String::from_utf16_lossy(&title[..length as usize])
         } else {
             "desktop".into()
-        };
-        let observation = Observation::capture(&sentinel, at, &window, elements);
-        let screenshot = if include_screenshot {
-            capture_desktop_bmp().map(Some).unwrap_or(None)
-        } else {
-            None
-        };
-        Ok((observation, CaptureHandles { handles }, screenshot))
-    }
+        }
+    } else {
+        "desktop".into()
+    };
+    let observation = Observation::capture(&sentinel, at, &window, elements);
+    let screenshot = if include_screenshot {
+        capture_desktop_bmp().map(Some).unwrap_or(None)
+    } else {
+        None
+    };
+    Ok((observation, CaptureHandles { handles }, screenshot))
 }
 
 #[cfg(windows)]
 fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
-    // SAFETY: Every GDI/USER handle is obtained from the matching API on this thread and
-    // released before returning; the BITMAPINFO and pixel buffer are initialized to the
-    // sizes passed to `GetDIBits`, which only writes within that buffer.
-    unsafe {
-        let screen_width = GetSystemMetrics(SM_CXSCREEN);
-        let screen_height = GetSystemMetrics(SM_CYSCREEN);
-        if screen_width <= 0 || screen_height <= 0 {
-            return Err("the desktop has no measurable size".into());
-        }
-        let desktop = GetDC(HWND::default());
-        if desktop.is_null() {
-            return Err("could not access the desktop device context".into());
-        }
-        let memory = CreateCompatibleDC(desktop);
-        let bitmap = CreateCompatibleBitmap(desktop, screen_width, screen_height);
-        let previous = SelectObject(memory, bitmap);
-        let copied = BitBlt(
+    // SAFETY: `GetSystemMetrics` has no pointer preconditions.
+    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    // SAFETY: `GetSystemMetrics` has no pointer preconditions.
+    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    if screen_width <= 0 || screen_height <= 0 {
+        return Err("the desktop has no measurable size".into());
+    }
+    // SAFETY: `GetDC` has no pointer preconditions; a null window requests the
+    // desktop context and the result is checked for null next.
+    let desktop = unsafe { GetDC(HWND::default()) };
+    if desktop.is_null() {
+        return Err("could not access the desktop device context".into());
+    }
+    // SAFETY: `desktop` is a live device context; the memory DC is compatible with it.
+    let memory = unsafe { CreateCompatibleDC(desktop) };
+    // SAFETY: `desktop` is live; the bitmap is created compatible with it at the
+    // measured screen size.
+    let bitmap = unsafe { CreateCompatibleBitmap(desktop, screen_width, screen_height) };
+    // SAFETY: `memory` is a live DC and `bitmap` is a valid bitmap; the previous object
+    // is restored below.
+    let previous = unsafe { SelectObject(memory, bitmap) };
+    // SAFETY: `memory` holds the selected bitmap and `desktop` is the source DC; both
+    // are live and the requested rectangle is the bitmap's size.
+    let copied = unsafe {
+        BitBlt(
             memory,
             0,
             0,
@@ -125,33 +136,37 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
             0,
             0,
             SRCCOPY | CAPTUREBLT,
-        );
-        let mut pixels: Vec<u8> = Vec::new();
-        if copied != 0 {
-            let mut info = BITMAPINFO {
-                bmi_header: BITMAPINFOHEADER {
-                    bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    bi_width: screen_width,
-                    bi_height: -screen_height,
-                    bi_planes: 1,
-                    bi_bit_count: 24,
-                    bi_compression: 0,
-                    bi_size_image: 0,
-                    bi_x_pels_per_meter: 0,
-                    bi_y_pels_per_meter: 0,
-                    bi_clr_used: 0,
-                    bi_clr_important: 0,
-                },
-                bmi_colors: [RGBQUAD {
-                    rgb_blue: 0,
-                    rgb_green: 0,
-                    rgb_red: 0,
-                    rgb_reserved: 0,
-                }],
-            };
-            let row = ((screen_width as usize * 3 + 3) / 4) * 4;
-            let mut buffer = vec![0u8; row * screen_height as usize];
-            if GetDIBits(
+        )
+    };
+    let mut pixels: Vec<u8> = Vec::new();
+    if copied != 0 {
+        let mut info = BITMAPINFO {
+            bmi_header: BITMAPINFOHEADER {
+                bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                bi_width: screen_width,
+                bi_height: -screen_height,
+                bi_planes: 1,
+                bi_bit_count: 24,
+                bi_compression: 0,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            bmi_colors: [RGBQUAD {
+                rgb_blue: 0,
+                rgb_green: 0,
+                rgb_red: 0,
+                rgb_reserved: 0,
+            }],
+        };
+        let row = ((screen_width as usize * 3 + 3) / 4) * 4;
+        let mut buffer = vec![0u8; row * screen_height as usize];
+        // SAFETY: `memory`/`bitmap` are live, `info` describes the 24-bit layout, and
+        // `buffer` is exactly the destination size for the requested scan lines.
+        if unsafe {
+            GetDIBits(
                 memory,
                 bitmap,
                 0,
@@ -159,20 +174,25 @@ fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
                 buffer.as_mut_ptr().cast(),
                 &mut info,
                 DIB_RGB_COLORS,
-            ) != 0
-            {
-                pixels = buffer;
-            }
+            )
+        } != 0
+        {
+            pixels = buffer;
         }
-        SelectObject(memory, previous);
-        DeleteObject(bitmap);
-        DeleteDC(memory);
-        ReleaseDC(HWND::default(), desktop);
-        if pixels.is_empty() {
-            return Err("the desktop capture returned no pixels".into());
-        }
-        Ok(bmp_bytes(pixels, screen_width as u32, screen_height as u32))
     }
+    // SAFETY: `bitmap` is the object selected above; restoring `previous` releases it
+    // from the DC.
+    unsafe { SelectObject(memory, previous) };
+    // SAFETY: `bitmap` is no longer selected and is deleted exactly once here.
+    unsafe { DeleteObject(bitmap) };
+    // SAFETY: `memory` is the DC created above and is deleted exactly once here.
+    unsafe { DeleteDC(memory) };
+    // SAFETY: `desktop` is the DC obtained above and is released exactly once here.
+    unsafe { ReleaseDC(HWND::default(), desktop) };
+    if pixels.is_empty() {
+        return Err("the desktop capture returned no pixels".into());
+    }
+    Ok(bmp_bytes(pixels, screen_width as u32, screen_height as u32))
 }
 
 #[cfg(windows)]
@@ -205,111 +225,114 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
     if matches!(action, ElementAction::PasteClipboard { .. }) && !allow_paste {
         return Err("paste through the model is not enabled".into());
     }
-    // SAFETY: `handle` is an HWND produced by `capture` from a live top-level window;
-    // each call passes valid out-parameters (`rect`, `INPUT`) on this stack frame.
-    unsafe {
-        let window: HWND = handle as *mut core::ffi::c_void;
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        if GetWindowRect(window, &mut rect) == 0 {
-            return Err("the window is gone".into());
-        }
-        let x = (rect.left + rect.right) / 2;
-        let y = (rect.top + rect.bottom) / 2;
-        match action {
-            ElementAction::Hover { .. } => {
-                if SetCursorPos(x, y) == 0 {
-                    return Err("could not move the pointer".into());
-                }
-            }
-            ElementAction::Click { .. } | ElementAction::Focus { .. } => {
-                if SetForegroundWindow(window) == 0 {}
-                send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
-            }
-            ElementAction::RightClick { .. } => {
-                send_mouse(x, y, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)?;
-            }
-            ElementAction::Scroll { notches, .. } => {
-                if SetCursorPos(x, y) == 0 {
-                    return Err("could not move the pointer".into());
-                }
-                let input = INPUT {
-                    type_: INPUT_MOUSE,
-                    anonymous: INPUT_0 {
-                        mi: MOUSEINPUT {
-                            dx: 0,
-                            dy: 0,
-                            mouse_data: (-*notches) * WHEEL_DELTA,
-                            dw_flags: MOUSEEVENTF_WHEEL,
-                            time: 0,
-                            dw_extra_info: 0,
-                        },
-                    },
-                };
-                if SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) != 1 {
-                    return Err("the scroll was not delivered".into());
-                }
-            }
-            ElementAction::PasteClipboard { .. } => {
-                if SetForegroundWindow(window) == 0 {
-                    return Err("could not focus the window for the paste".into());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(80));
-                send_key(0x11, true)?;
-                send_key(0x56, true)?;
-                send_key(0x56, false)?;
-                send_key(0x11, false)?;
-            }
-        }
-        Ok(())
+    let window: HWND = handle as *mut core::ffi::c_void;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `handle` is an HWND produced by `capture` from a live top-level window
+    // and `rect` is a valid out-parameter.
+    if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+        return Err("the window is gone".into());
     }
+    let x = (rect.left + rect.right) / 2;
+    let y = (rect.top + rect.bottom) / 2;
+    match action {
+        ElementAction::Hover { .. } => {
+            // SAFETY: `SetCursorPos` has no pointer preconditions.
+            if unsafe { SetCursorPos(x, y) } == 0 {
+                return Err("could not move the pointer".into());
+            }
+        }
+        ElementAction::Click { .. } | ElementAction::Focus { .. } => {
+            // SAFETY: `window` is the live HWND supplied by the caller.
+            if unsafe { SetForegroundWindow(window) } == 0 {}
+            send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
+        }
+        ElementAction::RightClick { .. } => {
+            send_mouse(x, y, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)?;
+        }
+        ElementAction::Scroll { notches, .. } => {
+            // SAFETY: `SetCursorPos` has no pointer preconditions.
+            if unsafe { SetCursorPos(x, y) } == 0 {
+                return Err("could not move the pointer".into());
+            }
+            let input = INPUT {
+                type_: INPUT_MOUSE,
+                anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouse_data: (-*notches) * WHEEL_DELTA,
+                        dw_flags: MOUSEEVENTF_WHEEL,
+                        time: 0,
+                        dw_extra_info: 0,
+                    },
+                },
+            };
+            // SAFETY: `input` is fully initialized on this stack frame and the
+            // pointer/length pair passed to `SendInput` describes exactly it.
+            if unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) } != 1 {
+                return Err("the scroll was not delivered".into());
+            }
+        }
+        ElementAction::PasteClipboard { .. } => {
+            // SAFETY: `window` is the live HWND supplied by the caller.
+            if unsafe { SetForegroundWindow(window) } == 0 {
+                return Err("could not focus the window for the paste".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            send_key(0x11, true)?;
+            send_key(0x56, true)?;
+            send_key(0x56, false)?;
+            send_key(0x11, false)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
 fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
+    // SAFETY: `SetCursorPos` has no pointer preconditions.
+    if unsafe { SetCursorPos(x, y) } == 0 {
+        return Err("could not move the pointer".into());
+    }
+    let press = INPUT {
+        type_: INPUT_MOUSE,
+        anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouse_data: 0,
+                dw_flags: down | MOUSEEVENTF_ABSOLUTE,
+                time: 0,
+                dw_extra_info: 0,
+            },
+        },
+    };
+    let release = INPUT {
+        type_: INPUT_MOUSE,
+        anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouse_data: 0,
+                dw_flags: up,
+                time: 0,
+                dw_extra_info: 0,
+            },
+        },
+    };
+    let inputs = [press, release];
     // SAFETY: Both `INPUT` values are fully initialized on this stack frame and the
     // pointer/length pair passed to `SendInput` describes exactly those two elements.
-    unsafe {
-        if SetCursorPos(x, y) == 0 {
-            return Err("could not move the pointer".into());
-        }
-        let press = INPUT {
-            type_: INPUT_MOUSE,
-            anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: 0,
-                    dy: 0,
-                    mouse_data: 0,
-                    dw_flags: down | MOUSEEVENTF_ABSOLUTE,
-                    time: 0,
-                    dw_extra_info: 0,
-                },
-            },
-        };
-        let release = INPUT {
-            type_: INPUT_MOUSE,
-            anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: 0,
-                    dy: 0,
-                    mouse_data: 0,
-                    dw_flags: up,
-                    time: 0,
-                    dw_extra_info: 0,
-                },
-            },
-        };
-        let inputs = [press, release];
-        let delivered = SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
-        if delivered != 2 {
-            return Err("the click was not delivered".into());
-        }
-        Ok(())
+    let delivered = unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+    if delivered != 2 {
+        return Err("the click was not delivered".into());
     }
+    Ok(())
 }
 
 #[cfg(windows)]
