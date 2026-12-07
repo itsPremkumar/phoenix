@@ -64,7 +64,7 @@ test("counts unsafe sites and allow attributes per file", (t) => {
     },
   });
 
-  const update = runCheck(root, "--update-baseline");
+  const update = runCheck(root, "--force-baseline");
   assert.equal(update.status, 0, update.stderr);
 
   const metrics = readBaseline(root).files["src/lib.rs"];
@@ -127,4 +127,206 @@ test("allows a baseline entry to shrink", (t) => {
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /1 inventoried unsafe sites/);
   assert.match(check.stdout, /0 inventoried lint-suppression attributes/);
+});
+
+function baselineSource(root) {
+  return fs.readFileSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json"), "utf8");
+}
+
+test("refuses an update that would add an unsafe site", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "pub fn a() { unsafe { one() }; }",
+        "pub fn b() { unsafe { two() }; }",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": {
+          unsafeSites: ["pub fn a() { unsafe { one() }; }"],
+          suppressions: [],
+        },
+      },
+    },
+  });
+  const before = baselineSource(root);
+
+  const update = runCheck(root, "--update-baseline");
+  assert.notEqual(update.status, 0);
+  assert.match(update.stderr, /Refusing to update Rust bypass inventory/);
+  assert.match(update.stderr, /new unsafe site/);
+  assert.match(update.stderr, /--force-baseline/);
+  assert.equal(baselineSource(root), before);
+});
+
+test("refuses an update that would add a lint suppression", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "#[allow(dead_code)]",
+        "#[allow(unused_variables)]",
+        "pub fn a() {}",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": { unsafeSites: [], suppressions: ["dead_code"] },
+      },
+    },
+  });
+  const before = baselineSource(root);
+
+  const update = runCheck(root, "--update-baseline");
+  assert.notEqual(update.status, 0);
+  assert.match(update.stderr, /new lint suppression/);
+  assert.equal(baselineSource(root), before);
+});
+
+test("refuses an update that would add a new Rust file entry", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": "pub fn a() {}\n",
+      "src/new.rs": "pub fn b() {}\n",
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": { unsafeSites: [], suppressions: [] },
+      },
+    },
+  });
+  const before = baselineSource(root);
+
+  const update = runCheck(root, "--update-baseline");
+  assert.notEqual(update.status, 0);
+  assert.match(update.stderr, /new Rust file/);
+  assert.equal(baselineSource(root), before);
+});
+
+test("refuses an update when a file swaps one suppression for another", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "#[allow(unused_variables)]",
+        "pub fn a() {}",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": { unsafeSites: [], suppressions: ["dead_code"] },
+      },
+    },
+  });
+  const before = baselineSource(root);
+
+  const update = runCheck(root, "--update-baseline");
+  assert.notEqual(update.status, 0);
+  assert.match(update.stderr, /new lint suppression/);
+  assert.equal(baselineSource(root), before);
+});
+
+test("writes an update when every count is equal or smaller", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "pub fn a() { unsafe { one() }; }",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": {
+          unsafeSites: ["pub fn a() { unsafe { one() }; }", "pub fn a() { unsafe { one() }; }"],
+          suppressions: ["clippy::too_many_lines"],
+        },
+      },
+    },
+  });
+
+  const update = runCheck(root, "--update-baseline");
+  assert.equal(update.status, 0, update.stderr);
+  assert.match(update.stdout, /Updated Rust bypass inventory/);
+  const metrics = readBaseline(root).files["src/lib.rs"];
+  assert.equal(metrics.unsafeSites.length, 1);
+  assert.equal(metrics.suppressions.length, 0);
+});
+
+test("refuses --update-baseline without an existing baseline", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": "pub fn a() {}\n",
+    },
+  });
+
+  const update = runCheck(root, "--update-baseline");
+  assert.equal(update.status, 2);
+  assert.match(update.stderr, /--force-baseline/);
+  assert.equal(fs.existsSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json")), false);
+});
+
+test("--force-baseline resets the inventory and prints the absorbed deltas", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": [
+        "pub fn a() { unsafe { one() }; }",
+        "pub fn b() { unsafe { two() }; }",
+        "#[allow(unused_variables)]",
+        "pub fn c() {}",
+        "",
+      ].join("\n"),
+    },
+    baseline: {
+      schema_version: 1,
+      files: {
+        "src/lib.rs": {
+          unsafeSites: ["pub fn a() { unsafe { one() }; }"],
+          suppressions: ["dead_code"],
+        },
+      },
+    },
+  });
+
+  const force = runCheck(root, "--force-baseline");
+  assert.equal(force.status, 0, force.stderr);
+  assert.match(force.stdout, /Forced Rust bypass inventory update/);
+  assert.match(force.stdout, /unsafe sites 1 -> 2 \(\+1\)/);
+  assert.match(force.stdout, /lint suppressions replaced \(1\)/);
+  assert.match(force.stdout, /\+ suppression: unused_variables/);
+  assert.match(force.stdout, /- suppression: dead_code/);
+  const metrics = readBaseline(root).files["src/lib.rs"];
+  assert.equal(metrics.unsafeSites.length, 2);
+  assert.deepEqual(metrics.suppressions, ["unused_variables"]);
+});
+
+test("--force-baseline still refuses broad diagnostic suppressions", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": "#[allow(warnings)]\npub fn a() {}\n",
+    },
+  });
+
+  const force = runCheck(root, "--force-baseline");
+  assert.notEqual(force.status, 0);
+  assert.match(force.stderr, /broad diagnostic suppression is forbidden/);
+  assert.equal(fs.existsSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json")), false);
+});
+
+test("rejects using --update-baseline and --force-baseline together", (t) => {
+  const root = createFixture(t, {
+    rustFiles: {
+      "src/lib.rs": "pub fn a() {}\n",
+    },
+  });
+
+  const update = runCheck(root, "--update-baseline", "--force-baseline");
+  assert.equal(update.status, 2);
+  assert.match(update.stderr, /not both/);
 });
