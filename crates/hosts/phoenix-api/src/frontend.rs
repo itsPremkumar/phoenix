@@ -77,16 +77,19 @@ pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
             let mut response = response
                 .unwrap_or_else(|error| match error {})
                 .map(Body::new);
-            if spa || (response.status().is_success() && !assets && !is_hashed_asset(&path)) {
-                // HTML shell and every non-hashed asset are revalidated.
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
-            } else if assets && response.status().is_success() && is_hashed_asset(&path) {
-                response.headers_mut().insert(
-                    header::CACHE_CONTROL,
-                    "public, max-age=31536000, immutable".parse().unwrap(),
-                );
+            if spa || response.status().is_success() {
+                if assets && is_hashed_asset(&path) {
+                    response.headers_mut().insert(
+                        header::CACHE_CONTROL,
+                        "public, max-age=31536000, immutable".parse().unwrap(),
+                    );
+                } else {
+                    // HTML shell and every non-hashed file are revalidated,
+                    // including plain-named files served from `/assets/`.
+                    response
+                        .headers_mut()
+                        .insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                }
             }
             Ok(response)
         }
