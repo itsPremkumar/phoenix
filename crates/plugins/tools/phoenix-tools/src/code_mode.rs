@@ -138,7 +138,6 @@ pub async fn execute(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_program(
     registry: &ToolRegistry,
     catalog: Vec<CallableTool>,

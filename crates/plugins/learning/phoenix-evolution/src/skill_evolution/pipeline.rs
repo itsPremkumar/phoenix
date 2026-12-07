@@ -335,12 +335,14 @@ pub async fn run_skill_evolution_with_executor(
                 let proposal = generate(
                     router,
                     &config.model,
-                    skill_name,
-                    parent_text,
-                    parent_score,
-                    evidence,
-                    iteration,
                     config,
+                    &GenerateInput {
+                        name: skill_name,
+                        parent: parent_text,
+                        parent_score,
+                        evidence,
+                        iteration,
+                    },
                     &cancel,
                     &mut budget,
                 )
@@ -637,19 +639,32 @@ struct JudgeScore {
     feedback: String,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Content for one skill-generation attempt: the parent skill, its score and
+/// the evaluation evidence, plus the iteration the proposal belongs to.
+#[derive(Clone, Copy)]
+struct GenerateInput<'a> {
+    name: &'a str,
+    parent: &'a str,
+    parent_score: &'a MetricScore,
+    evidence: &'a str,
+    iteration: usize,
+}
+
 async fn generate(
     router: &ModelRouter,
     model: &str,
-    name: &str,
-    parent: &str,
-    parent_score: &MetricScore,
-    evidence: &str,
-    iteration: usize,
     config: &EvolutionConfig,
+    input: &GenerateInput<'_>,
     cancel: &CancellationToken,
     budget: &mut BudgetUse,
 ) -> Result<String, EvolutionError> {
+    let GenerateInput {
+        name,
+        parent,
+        parent_score,
+        evidence,
+        iteration,
+    } = *input;
     if cancel.is_cancelled() {
         return Err(EvolutionError::Cancelled);
     }

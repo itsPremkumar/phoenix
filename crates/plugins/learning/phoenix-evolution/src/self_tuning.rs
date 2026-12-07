@@ -95,7 +95,7 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         inputs.candidate_steps as f64 / baseline_steps as f64
     };
 
-    let mut decision = |action: TuningAction, reason: String| TuningDecision {
+    let decision = |action: TuningAction, reason: String| TuningDecision {
         action,
         reason,
         baseline_steps,

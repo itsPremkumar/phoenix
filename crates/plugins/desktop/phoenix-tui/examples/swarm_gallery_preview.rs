@@ -1,6 +1,6 @@
 use phoenix_tui::render::swarm_gallery::{
     render_swarm_compact, render_swarm_dock, render_swarm_panel, render_swarm_strip,
-    render_swarm_strip_vertical, GalleryMember, SwarmStripHint,
+    render_swarm_strip_vertical, GalleryMember, SwarmStripHint, SwarmStripRows,
 };
 use phoenix_tui::render::swarm_tiles::{render_swarm_gallery, SwarmGalleryConfig, SwarmTile};
 use ratatui::prelude::*;
@@ -239,13 +239,27 @@ fn main() {
             Some("alt+n controls"),
             0,
             90,
-            4,
-            12,
+            SwarmStripRows {
+                max_rows: 4,
+                max_height: 12,
+            },
         ),
     );
     print_lines(
         "VERTICAL: focused (accordion), selected #1 @ width 90",
-        &render_swarm_strip_vertical(&vert_members, 1, true, &hints, None, 3, 90, 4, 12),
+        &render_swarm_strip_vertical(
+            &vert_members,
+            1,
+            true,
+            &hints,
+            None,
+            3,
+            90,
+            SwarmStripRows {
+                max_rows: 4,
+                max_height: 12,
+            },
+        ),
     );
     print_lines(
         "VERTICAL: 7 agents overflow @ width 80",
@@ -265,8 +279,10 @@ fn main() {
             Some("alt+n controls"),
             0,
             80,
-            4,
-            12,
+            SwarmStripRows {
+                max_rows: 4,
+                max_height: 12,
+            },
         ),
     );
 

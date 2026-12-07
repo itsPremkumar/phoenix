@@ -779,7 +779,6 @@ pub fn builtin_names() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_plugins::PhoenixTool;
     use std::collections::BTreeSet;
 
     #[test]

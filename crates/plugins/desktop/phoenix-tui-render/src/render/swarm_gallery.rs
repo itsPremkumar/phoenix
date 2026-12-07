@@ -478,7 +478,14 @@ pub struct SwarmStripHint {
     pub label: String,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Row budgets for [`render_swarm_strip_vertical`]: `max_rows` caps the member
+/// list, while `max_height` caps the whole panel including hints and detail.
+#[derive(Clone, Copy, Debug)]
+pub struct SwarmStripRows {
+    pub max_rows: usize,
+    pub max_height: usize,
+}
+
 pub fn render_swarm_strip(
     members: &[GalleryMember],
     selected: usize,
@@ -759,7 +766,6 @@ pub fn render_swarm_strip(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_swarm_strip_vertical(
     members: &[GalleryMember],
     selected: usize,
@@ -768,9 +774,12 @@ pub fn render_swarm_strip_vertical(
     enter_hint: Option<&str>,
     spinner_frame: usize,
     width: usize,
-    max_rows: usize,
-    max_height: usize,
+    rows: SwarmStripRows,
 ) -> Vec<Line<'static>> {
+    let SwarmStripRows {
+        max_rows,
+        max_height,
+    } = rows;
     if members.is_empty() || width < 8 || max_rows == 0 {
         return Vec::new();
     }

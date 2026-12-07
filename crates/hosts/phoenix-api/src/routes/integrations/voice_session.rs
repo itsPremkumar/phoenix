@@ -5,7 +5,6 @@ use axum::{Json, Router};
 use phoenix_security::identity::{Action, Principal, Resource};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::Digest;
 
 use crate::AppState;
 

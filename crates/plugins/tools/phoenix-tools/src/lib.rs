@@ -1,5 +1,3 @@
-#![allow(unused_imports, unused_variables, dead_code)]
-
 pub use phoenix_agent_eye as agent_eye;
 pub use phoenix_storage_surrealdb::artifact as artifact_verify;
 pub use phoenix_scheduler::automations::automations;

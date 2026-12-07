@@ -238,7 +238,20 @@ fn strip_empty_renders_nothing() {
 
 #[test]
 fn vertical_strip_empty_renders_nothing() {
-    assert!(render_swarm_strip_vertical(&[], 0, true, &hints(), None, 0, 80, 4, 12).is_empty());
+    assert!(render_swarm_strip_vertical(
+        &[],
+        0,
+        true,
+        &hints(),
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        }
+    )
+    .is_empty());
 }
 
 #[test]
@@ -258,8 +271,10 @@ fn vertical_strip_lists_one_agent_per_row_with_icon_and_task() {
         Some("alt+n controls"),
         0,
         90,
-        4,
-        12,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
     );
     assert_eq!(lines.len(), 2, "one row per agent");
     let row0 = plain_line(&lines[0]);
@@ -296,7 +311,19 @@ fn vertical_strip_lists_one_agent_per_row_with_icon_and_task() {
 #[test]
 fn vertical_strip_falls_back_to_name_without_icon() {
     let members = vec![member("zeta", "running", None, &[])];
-    let lines = render_swarm_strip_vertical(&members, 0, false, &hints(), None, 0, 80, 4, 12);
+    let lines = render_swarm_strip_vertical(
+        &members,
+        0,
+        false,
+        &hints(),
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
+    );
     assert!(plain_line(&lines[0]).contains("zeta"));
 }
 
@@ -318,18 +345,54 @@ fn vertical_strip_prefers_active_todo_over_spawn_prompt() {
         todo("wire the renderer", "in_progress"),
         todo("write tests", "pending"),
     ];
-    let lines = render_swarm_strip_vertical(&[working.clone()], 0, false, &[], None, 0, 80, 4, 12);
+    let lines = render_swarm_strip_vertical(
+        &[working.clone()],
+        0,
+        false,
+        &[],
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
+    );
     let row = plain_line(&lines[0]);
     assert!(row.contains("wire the renderer"), "active todo: {row:?}");
     assert!(!row.contains("spawn prompt"), "prompt hidden: {row:?}");
 
     working.status = "completed".to_string();
-    let lines = render_swarm_strip_vertical(&[working.clone()], 0, false, &[], None, 0, 80, 4, 12);
+    let lines = render_swarm_strip_vertical(
+        &[working.clone()],
+        0,
+        false,
+        &[],
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
+    );
     assert!(plain_line(&lines[0]).contains("the original spawn prompt"));
 
     working.status = "running".to_string();
     working.todo_items.clear();
-    let lines = render_swarm_strip_vertical(&[working], 0, false, &[], None, 0, 80, 4, 12);
+    let lines = render_swarm_strip_vertical(
+        &[working],
+        0,
+        false,
+        &[],
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
+    );
     assert!(plain_line(&lines[0]).contains("the original spawn prompt"));
 }
 
@@ -338,7 +401,19 @@ fn vertical_strip_caps_rows_and_reports_overflow() {
     let members: Vec<GalleryMember> = (0..7)
         .map(|i| member(&format!("agent{i}"), "running", None, &[]))
         .collect();
-    let lines = render_swarm_strip_vertical(&members, 0, false, &hints(), None, 0, 80, 4, 12);
+    let lines = render_swarm_strip_vertical(
+        &members,
+        0,
+        false,
+        &hints(),
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 12,
+        },
+    );
     assert_eq!(lines.len(), 4, "capped to max_rows lines");
     let last = plain_line(&lines[3]);
     assert!(last.contains("+4 more"), "overflow marker: {last:?}");
@@ -349,7 +424,19 @@ fn vertical_strip_windows_to_keep_selection_visible() {
     let members: Vec<GalleryMember> = (0..7)
         .map(|i| member(&format!("agent{i}"), "running", None, &[]))
         .collect();
-    let lines = render_swarm_strip_vertical(&members, 6, true, &[], None, 0, 80, 4, 4);
+    let lines = render_swarm_strip_vertical(
+        &members,
+        6,
+        true,
+        &[],
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 4,
+        },
+    );
     let text: String = lines.iter().map(plain_line).collect();
     assert!(text.contains("agent6"), "selected agent visible: {text:?}");
 }
@@ -360,7 +447,19 @@ fn vertical_strip_focused_expands_accordion_under_selected_row() {
     fox.icon = Some("🦊".to_string());
     let mut bee = member("bee", "ready", None, &["waiting for work"]);
     bee.icon = Some("🐝".to_string());
-    let lines = render_swarm_strip_vertical(&[fox, bee], 1, true, &hints(), None, 0, 80, 4, 14);
+    let lines = render_swarm_strip_vertical(
+        &[fox, bee],
+        1,
+        true,
+        &hints(),
+        None,
+        0,
+        80,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 14,
+        },
+    );
     let texts: Vec<String> = lines.iter().map(plain_line).collect();
     let all = texts.join("\n");
     let bee_row = texts
@@ -539,8 +638,10 @@ fn vertical_strip_unfocused_keeps_live_card_details_in_chat() {
         Some("alt+n controls"),
         2,
         100,
-        4,
-        16,
+        SwarmStripRows {
+            max_rows: 4,
+            max_height: 16,
+        },
     );
     let all = lines.iter().map(plain_line).collect::<Vec<_>>().join("\n");
     assert_eq!(lines.len(), 1, "unfocused strip stays compact: {all}");
@@ -586,8 +687,19 @@ fn vertical_strip_focused_detail_stays_within_height_budget() {
     ];
     let members = vec![m, member("bee", "ready", None, &[])];
     for max_height in 3..=14 {
-        let lines =
-            render_swarm_strip_vertical(&members, 0, true, &hints(), None, 0, 80, 4, max_height);
+        let lines = render_swarm_strip_vertical(
+            &members,
+            0,
+            true,
+            &hints(),
+            None,
+            0,
+            80,
+            SwarmStripRows {
+                max_rows: 4,
+                max_height,
+            },
+        );
         assert!(
             lines.len() <= max_height,
             "focused vertical strip exceeded max_height {max_height}: {} lines",
@@ -619,8 +731,10 @@ fn vertical_strip_is_display_width_bounded_at_all_widths() {
                 Some("alt+n controls"),
                 3,
                 width,
-                4,
-                12,
+                SwarmStripRows {
+                    max_rows: 4,
+                    max_height: 12,
+                },
             );
             for line in &lines {
                 assert!(

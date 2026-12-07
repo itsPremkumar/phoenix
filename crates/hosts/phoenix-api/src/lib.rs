@@ -1,12 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(
-    dead_code,
-    unused_variables,
-    unused_assignments,
-    unreachable_patterns,
-    deprecated,
-    unused_imports
-)]
 
 pub use phoenix_api_kernel::{auth, ownership};
 pub mod plugin;

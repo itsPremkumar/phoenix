@@ -73,7 +73,7 @@ impl Default for RecursionState {
 
 pub fn decide(state: &RecursionState, now: i64) -> RecursionDecision {
     let improvement = marginal_improvement(state.best_score, state.last_score.unwrap_or(0.0));
-    let mut stop = |reason: String| RecursionDecision {
+    let stop = |reason: String| RecursionDecision {
         action: RecursionAction::Stop,
         reason,
         marginal_improvement: improvement,
