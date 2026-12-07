@@ -261,7 +261,6 @@ pub fn check_beliefs(claims: &[String], ground_truth: &[String]) -> Vec<Belief> 
             let mut status = BeliefStatus::Unknown;
             let mut evidence = None;
             for entry in ground_truth {
-                let lowered = entry.to_lowercase();
                 if entry.lines().any(|line| {
                     let line = line.trim().to_lowercase();
                     line.starts_with("supports:") && line["supports:".len()..].trim() == needle

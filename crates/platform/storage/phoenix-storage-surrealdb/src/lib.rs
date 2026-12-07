@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 
 pub use phoenix_storage_artifacts::artifact;
 pub use phoenix_storage_attachments::*;

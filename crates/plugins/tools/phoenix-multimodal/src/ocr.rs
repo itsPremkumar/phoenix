@@ -1,9 +1,6 @@
-use std::time::Duration;
-
 use serde_json::{json, Value};
 
 const MAX_ENGINE_OUTPUT_BYTES: usize = 1024 * 1024;
-const ENGINE_TIMEOUT_SECONDS: u64 = 60;
 
 pub fn attempt_row(
     tier: &str,
@@ -106,7 +103,6 @@ pub fn ocr_local(
                 rows.push(row);
             }
             Ok(text) => {
-                ran_any = true;
                 rows.extend(failures.clone());
                 return LocalOcrOutcome::Extracted {
                     text: text.trim().to_string(),
