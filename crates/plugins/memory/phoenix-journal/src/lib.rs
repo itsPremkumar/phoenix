@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod bot_work_journal;
 pub use bot_work_journal::*;
 

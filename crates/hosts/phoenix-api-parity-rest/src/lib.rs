@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Remaining parity route modules moved from phoenix-api.
 
 pub use phoenix_api_kernel::*;

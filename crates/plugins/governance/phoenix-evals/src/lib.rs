@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod batch;
 pub mod compaction;
 pub mod compress;

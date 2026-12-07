@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub use phoenix_provider_contracts::base;
 pub use phoenix_provider_contracts::cache_semantics;
 pub use phoenix_provider_contracts::canonical;

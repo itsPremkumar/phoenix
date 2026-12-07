@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `phoenix-api-parity-completion` - the completion parity route family
 //! extracted from `phoenix-api`.
 //!

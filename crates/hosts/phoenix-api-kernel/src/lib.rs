@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `phoenix-api-kernel` - the shared kernel of the Phoenix HTTP gateway.
 //!
 //! Owns the pieces every route family needs and nothing route-specific:

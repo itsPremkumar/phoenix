@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod capabilities;
 pub mod console;
 pub mod feedback;

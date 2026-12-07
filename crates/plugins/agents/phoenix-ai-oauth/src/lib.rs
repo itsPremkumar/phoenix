@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `oauth` extracted from `phoenix-agent-ai`.
 //! The parent re-exports it under the historical `oauth` path.
 

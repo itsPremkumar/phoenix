@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared service layer extracted from phoenix-memory.
 #![allow(unused_imports, dead_code)]
 

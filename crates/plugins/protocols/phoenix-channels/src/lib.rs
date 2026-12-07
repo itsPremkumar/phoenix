@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod adapters;
 pub mod discord_slack;
 pub mod governor;

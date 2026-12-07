@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 // TODO(arch-gates, QA follow-up): this crate was deleted by 70a739e and the
 // baseline files by 705a221, leaving both gates.rs files under tests/ inert.
 // The library and its declarative baselines are restored here and wired as

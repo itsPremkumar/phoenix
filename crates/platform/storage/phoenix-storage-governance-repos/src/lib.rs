@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Repository implementations moved from phoenix-storage-surrealdb.
 //! The parent re-exports these modules so all historical paths keep working.
 

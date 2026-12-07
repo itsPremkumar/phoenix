@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Speech and voice foundations for Phoenix.
 //!
 //! This crate defines the provider contracts, a deterministic provider

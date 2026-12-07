@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `utils_inner` extracted from `phoenix-agent-ai`.
 //! The parent re-exports it under both `utils_inner` and `utils`.
 

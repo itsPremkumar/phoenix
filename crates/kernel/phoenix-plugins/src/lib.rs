@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod catalog;
 pub mod composition;
 pub mod factory;

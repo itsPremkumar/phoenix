@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared type/model vocabulary extracted from `phoenix-agent-ai`.
 //! Parent crates re-export these modules under their historical paths.
 

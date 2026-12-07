@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared core repositories extracted from phoenix-storage-surrealdb.
 //! Other repository crates depend on this for SurrealCoreStore and record types.
 

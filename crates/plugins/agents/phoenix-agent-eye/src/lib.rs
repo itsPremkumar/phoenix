@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod agent_eye;
 pub use agent_eye::*;
 

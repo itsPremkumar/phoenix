@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_imports, unused_variables, dead_code)]
 
 use std::time::Duration;

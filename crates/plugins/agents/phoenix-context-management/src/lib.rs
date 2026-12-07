@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod format;
 pub mod model;
 pub mod provider;

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenAiResetCredits {
     pub available_count: u64,

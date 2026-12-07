@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod batches;
 pub mod router;
 pub mod supervision;

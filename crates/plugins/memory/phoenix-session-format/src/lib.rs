@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

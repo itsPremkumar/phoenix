@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_imports, dead_code)]
 
 use std::path::PathBuf;

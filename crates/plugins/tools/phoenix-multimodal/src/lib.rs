@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_imports, unused_assignments, dead_code)]
 
 pub mod audio;

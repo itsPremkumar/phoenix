@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Peer network/discovery routes moved from phoenix-api.
 
 pub use phoenix_api_kernel::*;

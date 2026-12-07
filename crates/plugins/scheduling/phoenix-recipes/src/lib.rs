@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod loader;
 pub mod manifest;
 pub mod params;

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(clippy::large_enum_variant, clippy::result_large_err)]
 
 // Deprecation notes (W3, master plan §8.3): the legacy re-exports below remain

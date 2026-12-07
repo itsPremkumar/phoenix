@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub use phoenix_utils_absolute_path::absolute_path;
 pub mod async_utils;
 pub mod concurrency;

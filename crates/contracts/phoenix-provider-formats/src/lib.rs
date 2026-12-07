@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Message formats extracted from phoenix-provider-types.
 //! Foundation modules are re-exported so existing `crate::X::` paths resolve.
 

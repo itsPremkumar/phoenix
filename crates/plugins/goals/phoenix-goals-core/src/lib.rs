@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod api;
 pub mod plugin;
 pub mod service;

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Phoenix Link — worldwide, end-to-end-encrypted agent-to-agent messaging.
 //!
 //! Agents on different Phoenix installs (or any Nostr-compatible agent) exchange

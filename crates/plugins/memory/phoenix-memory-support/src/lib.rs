@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Support modules extracted from phoenix-memory.
 #![allow(unused_imports, dead_code, ambiguous_glob_reexports)]
 

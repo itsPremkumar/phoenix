@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use crossbeam_channel::Receiver;
 use crossbeam_channel::Sender;
 use crossbeam_channel::after;

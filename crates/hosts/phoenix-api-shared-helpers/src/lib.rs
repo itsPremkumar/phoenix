@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared route helpers extracted from phoenix-api so route crates can depend
 //! on them without a cycle.
 

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Integration route modules moved from phoenix-api.
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 

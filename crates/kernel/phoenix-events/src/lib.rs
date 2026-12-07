@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod audit;
 pub mod coalesce;
 pub mod log;

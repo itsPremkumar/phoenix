@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared foundation types for phoenix-memory.
 
 pub mod embedder;

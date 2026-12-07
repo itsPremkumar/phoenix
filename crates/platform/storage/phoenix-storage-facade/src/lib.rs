@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Composition root extracted from phoenix-storage-surrealdb.
 
 #![allow(unused_imports, unused_mut, unused_variables, dead_code, ambiguous_glob_reexports)]

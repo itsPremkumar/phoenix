@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Peer-to-peer parity HTTP routes extracted from phoenix-api.
 //!
 //! These modules are re-exported by `phoenix-api`'s `routes::parity` module so

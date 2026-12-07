@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Artifact verification and git-shadow checkpoint primitives.
 //!
 //! These modules were extracted from `phoenix-storage-surrealdb` so the large

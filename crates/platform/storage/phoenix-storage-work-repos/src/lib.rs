@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Repository implementations moved from phoenix-storage-surrealdb.
 
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]

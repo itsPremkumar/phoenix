@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod process;
 
 pub use process::ProcessEnv;

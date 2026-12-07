@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Schema constants extracted from `phoenix-storage-surrealdb`.
 //! The parent crate re-exports these modules under their historical paths.
 

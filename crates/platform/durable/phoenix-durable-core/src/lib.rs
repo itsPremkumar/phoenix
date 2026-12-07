@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_imports, unused_variables, dead_code)]
 
 #![allow(clippy::type_complexity)]

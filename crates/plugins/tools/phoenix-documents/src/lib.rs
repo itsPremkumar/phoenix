@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod documents;
 pub mod generate;
 pub mod parse;

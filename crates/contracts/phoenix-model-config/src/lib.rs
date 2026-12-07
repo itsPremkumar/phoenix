@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Pure typed model-configuration contracts for Phoenix.
 //!
 //! This crate owns no IO, no embedding, and no environment access. It provides:

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Shared contracts extracted from phoenix-provider-types.
 
 pub mod base;

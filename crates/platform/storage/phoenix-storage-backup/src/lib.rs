@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod backup;
 
 pub use phoenix_surreal_engine::{config, engine, error, schema};

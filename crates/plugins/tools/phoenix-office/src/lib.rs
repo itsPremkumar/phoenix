@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod claim;
 pub mod frontmatter;
 pub mod layout;

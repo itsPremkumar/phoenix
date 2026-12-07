@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_variables, dead_code)]
 
 pub mod council;

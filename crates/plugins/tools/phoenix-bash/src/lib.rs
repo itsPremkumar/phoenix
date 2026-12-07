@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use serde::{Deserialize, Serialize};
 
 /// Shell execution settings. The mountable shell tool is registered by

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Route modules moved from phoenix-api; parent re-exports preserve paths.
 
 pub use phoenix_api_kernel::*;

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Extracted from phoenix-storage-surrealdb.
 
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]

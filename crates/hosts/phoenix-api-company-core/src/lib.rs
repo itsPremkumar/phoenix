@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Company core route family extracted from `phoenix-api`.
 //! The parent re-exports these under historical `routes::company` paths.
 

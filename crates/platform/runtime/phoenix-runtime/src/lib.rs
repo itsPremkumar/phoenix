@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod absolute_path;
 pub mod apply;
 pub mod build_info;

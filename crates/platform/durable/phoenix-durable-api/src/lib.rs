@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod routes;
 
 use phoenix_durable_core::Harness;

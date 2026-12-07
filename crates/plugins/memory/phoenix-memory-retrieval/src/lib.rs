@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! phoenix-memory-retrieval extracted from phoenix-memory.
 #![allow(unused_imports, dead_code)]
 

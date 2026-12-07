@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod group_chat;
 pub use group_chat::*;
 

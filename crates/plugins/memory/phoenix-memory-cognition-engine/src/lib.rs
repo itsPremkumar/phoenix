@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Cognition engine extracted from phoenix-memory.
 #![allow(unused_imports, dead_code)]
 

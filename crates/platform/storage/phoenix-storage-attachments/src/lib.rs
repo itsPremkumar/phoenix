@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod attachment_store;
 pub mod bucket_store;
 

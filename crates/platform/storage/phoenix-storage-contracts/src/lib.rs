@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Contract traits, record re-exports and support helpers extracted from
 //! `phoenix-storage-surrealdb`. Everything the moved modules reference as
 //! `crate::X` is re-exported here so no source edits to those files were needed.

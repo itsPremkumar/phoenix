@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod protocol_shim;
 
 mod elevation;

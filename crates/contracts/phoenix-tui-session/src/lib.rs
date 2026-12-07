@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use async_trait::async_trait;
 use phoenix_core::ThreadId;
 use serde::{Deserialize, Serialize};

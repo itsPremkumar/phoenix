@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::io::Write;
 use std::process::{Command, Stdio};
 

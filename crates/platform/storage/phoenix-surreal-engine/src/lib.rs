@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod config;
 mod contracts;
 pub mod error;

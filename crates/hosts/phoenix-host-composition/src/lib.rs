@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod model_config_plugin;
 pub mod usage;
 

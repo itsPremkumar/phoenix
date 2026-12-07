@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![allow(unused_mut, dead_code)]
 
 use std::sync::Arc;
