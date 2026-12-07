@@ -217,6 +217,10 @@ export interface CollaborationSettings {
   standup_interval_turns: number | null;
 }
 
+// `CrewView` is deliberately NOT merged with `projects.CrewView`: the field
+// text matches, but `collaboration` resolves to this module's nullable
+// `CollaborationSettings` here and to the concrete form there, so the two
+// types are not interchangeable.
 export interface CrewView {
   project_id: string;
   members: CrewMember[];

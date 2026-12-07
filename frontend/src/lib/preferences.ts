@@ -10,6 +10,13 @@
 
 import { errMsg, get, send } from "./http";
 
+/**
+ * The minimal `Storage` surface the server-backed preference adapters need.
+ * Declared here because this module owns preference persistence; the composer
+ * preference modules re-export it instead of defining their own copies.
+ */
+export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
 export interface PreferenceRecord<T = Record<string, unknown>> {
   owner_id: string;
   namespace: string;

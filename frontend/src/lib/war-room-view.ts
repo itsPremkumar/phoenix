@@ -1,10 +1,11 @@
 /**
  * Pure presentation derivations for the Enterprise War Room section.
  *
- * Nothing here imports anything, for the same reason
+ * Nothing here imports anything at runtime, for the same reason
  * `group-coordination-model.ts` does not: the claims below decide what an
  * operator is told about which number is real, so `node --test` has to be able
- * to drive them without a bundler or a Gateway.
+ * to drive them without a bundler or a Gateway. The `BadgeTone` import is
+ * type-only and erased at build time.
  *
  * Three rules this file exists to keep:
  *
@@ -34,7 +35,9 @@ export type WarRoomTabId = "coordination" | "org_chart" | "rfcs" | "treasury" | 
  */
 export type TabProvenance = "measured" | "preview";
 
-export type BadgeTone = "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo";
+import type { BadgeTone } from "./group-coordination-model";
+
+export type { BadgeTone };
 
 export interface WarRoomTab {
   id: WarRoomTabId;

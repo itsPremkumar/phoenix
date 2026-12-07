@@ -162,3 +162,51 @@ test("lib/mention-palette.tsx owns the mention section grouping for both palette
     assert.match(src, /\{sections\.map\(/, `${file} renders the shared grouping`);
   }
 });
+
+// Exact mirrored type shapes now have one declaration each. The former copies
+// keep their exported names as type-only re-exports, which are erased at build
+// time, so no module gains a runtime dependency.
+test("exact mirrored exported types have one declaration each", () => {
+  const cases = [
+    {
+      name: "StorageLike",
+      owner: "lib/preferences.ts",
+      copies: ["lib/delegation-preference.ts", "lib/swarm-preference.ts"],
+    },
+    {
+      name: "BadgeTone",
+      owner: "lib/group-coordination-model.ts",
+      copies: ["lib/war-room-view.ts"],
+    },
+  ];
+  for (const { name, owner, copies } of cases) {
+    assert.match(
+      source(owner),
+      new RegExp(`export\\s+(interface|type)\\s+${name}\\b`),
+      `${owner} declares ${name}`,
+    );
+    for (const file of copies) {
+      const src = source(file);
+      assert.equal(
+        new RegExp(`export\\s+(interface|type)\\s+${name}\\b`).test(src),
+        false,
+        `${file} no longer declares ${name}`,
+      );
+      assert.match(
+        src,
+        new RegExp(`export\\s+type\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`),
+        `${file} re-exports ${name}`,
+      );
+      assert.match(
+        src,
+        new RegExp(`import\\s+(type\\s+)?\\{[^}]*\\b${name}\\b[^}]*\\}`),
+        `${file} imports ${name}`,
+      );
+    }
+  }
+  // CrewView is deliberately NOT merged: the field text matches, but its
+  // `collaboration` field resolves to the inspector's nullable settings type
+  // and the project client's concrete one, so the two are not interchangeable.
+  assert.match(source("lib/projects.ts"), /export interface CrewView\b/);
+  assert.match(source("lib/project-inspector.ts"), /export interface CrewView\b/);
+});

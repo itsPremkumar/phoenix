@@ -22,7 +22,9 @@ export type SwarmModePreference = {
   concurrency: number;
 };
 
-export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+import { readServerPreference, writeServerPreference, type StorageLike } from "./preferences";
+
+export type { StorageLike };
 
 const ALWAYS_VALID_MODES = new Set(["auto", "parallel", "map_reduce", "scatter_gather", "hierarchical", "debate", "ensemble", "coding_worktree", "read_fanout", "critical_path_split"]);
 
@@ -50,8 +52,6 @@ export const SWARM_MODES: readonly [string, string][] = [
 export function isSwarmModeShape(value: unknown): value is string {
   return typeof value === "string" && ALWAYS_VALID_MODES.has(value);
 }
-
-import { readServerPreference, writeServerPreference } from "./preferences";
 
 const SWARM_PREF_NS = "composer.swarm";
 let cachedSwarmRaw: string | null = null;

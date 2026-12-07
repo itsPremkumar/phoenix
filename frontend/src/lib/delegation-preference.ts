@@ -29,12 +29,12 @@ const ALWAYS_VALID = new Set(["off", "auto"]);
 /** The prefixes that name something the catalog must actually carry. */
 const PREFIXES = ["type:", "category:"] as const;
 
-export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+import { readServerPreference, writeServerPreference, type StorageLike } from "./preferences";
+
+export type { StorageLike };
 
 /** The mode used when nothing valid is stored. Matches the server's own posture. */
 export const DEFAULT_DELEGATION_MODE = "off";
-
-import { readServerPreference, writeServerPreference } from "./preferences";
 
 const DELEGATION_PREF_NS = "composer.delegation";
 let cachedDelegationMode: string | null = null;
