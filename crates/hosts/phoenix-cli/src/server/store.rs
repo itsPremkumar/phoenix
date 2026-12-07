@@ -25,6 +25,7 @@ pub(crate) struct StoreServer {
     health_url: String,
     startup_timeout: Duration,
     check_interval: Duration,
+    seed_import: Option<PathBuf>,
     launcher: PathBuf,
     /// Handoff marker for the supervisor's orphan reaper. The sidecar writes
     /// its PID here on spawn and removes it on graceful shutdown (SL-12).
@@ -38,6 +39,7 @@ struct StoreParts {
     bind: String,
     username: String,
     password: String,
+    seed_import: Option<PathBuf>,
 }
 
 impl StoreServer {
@@ -58,6 +60,11 @@ impl StoreServer {
                     bind: store.bind.trim().to_string(),
                     username: store.username.trim().to_string(),
                     password: store.password.trim().to_string(),
+                    seed_import: resolve_seed_import(
+                        seed_env_override(),
+                        base,
+                        current_exe_dir().as_deref(),
+                    ),
                 },
             ))),
             // No `[service.store]` opt-in or opt-out (P0): when the
@@ -84,7 +91,14 @@ impl StoreServer {
                     env_endpoint.as_deref(),
                     discovered,
                 ) {
-                    Some(parts) => Ok(Some(Self::build(config, parts))),
+                    Some(mut parts) => {
+                        parts.seed_import = resolve_seed_import(
+                            seed_env_override(),
+                            base,
+                            current_exe_dir().as_deref(),
+                        );
+                        Ok(Some(Self::build(config, parts)))
+                    }
                     None => {
                         if let Some(endpoint) = effective_endpoint(config, env_endpoint.as_deref())
                         {
@@ -103,13 +117,19 @@ impl StoreServer {
     }
 
     fn build(config: &Config, parts: StoreParts) -> Self {
-        let mut args = vec![
-            "start".to_string(),
+        // The pinned component binary takes bare `start`; the older shim
+        // nests it under `db` (see surreal_sidecar::command_prefix).
+        let mut args: Vec<String> = crate::server::surreal_sidecar::command_prefix(&parts.program)
+            .iter()
+            .map(|part| (*part).to_string())
+            .collect();
+        args.push("start".to_string());
+        args.extend([
             "--log".to_string(),
             "warn".to_string(),
             "--bind".to_string(),
             parts.bind.clone(),
-        ];
+        ]);
         if !parts.username.trim().is_empty() {
             args.push("--user".to_string());
             args.push(parts.username.trim().to_string());
@@ -127,6 +147,7 @@ impl StoreServer {
             health_url: format!("http://{}/health", parts.bind),
             startup_timeout: Duration::from_secs(config.service.store.startup_seconds),
             check_interval: Duration::from_secs(config.service.store.check_interval_seconds),
+            seed_import: parts.seed_import,
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
             pid_marker: paths.service_dir.join(phoenix_supervisor::SIDECAR_PID_FILE),
         }
@@ -151,14 +172,19 @@ impl StoreServer {
     }
 
     pub(crate) fn write_launcher(&self) -> Result<()> {
-        if let Some(parent) = self.launcher.parent() {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "the datastore launcher directory {} could not be created",
-                    parent.display()
-                )
-            })?;
-        }
+        let log_dir = self
+            .launcher
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        std::fs::create_dir_all(&log_dir).with_context(|| {
+            format!(
+                "the datastore launcher directory {} could not be created",
+                log_dir.display()
+            )
+        })?;
+        prune_store_logs(&log_dir, 14);
+        let log_path = log_dir.join(dated_store_log_name(chrono::Local::now().naive_local()));
         let mut script = String::from("@echo off\r\n");
         match &self.password {
             Some(PasswordSource::Environment(name)) => {
@@ -176,6 +202,15 @@ impl StoreServer {
             }
             None => {}
         }
+        if cfg!(windows) {
+            if let Some(seed) = &self.seed_import {
+                script.push_str(&format!(
+                    "start \"\" /B powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\" >>\"{}\" 2>&1\r\n",
+                    seed.display(),
+                    log_path.display()
+                ));
+            }
+        }
         script.push_str(&format!("\"{}\"", self.program.display()));
         for argument in &self.args {
             script.push(' ');
@@ -185,7 +220,7 @@ impl StoreServer {
                 script.push_str(argument);
             }
         }
-        script.push_str("\r\n");
+        script.push_str(&format!(" >>\"{}\" 2>&1\r\n", log_path.display()));
         std::fs::write(&self.launcher, script).with_context(|| {
             format!(
                 "the datastore launcher could not be written to {}",
@@ -360,7 +395,7 @@ fn appdata_dir() -> Option<PathBuf> {
 /// (2) the per-user `%APPDATA%\phoenix\surreal-data` that exists, then the
 /// state home's `surreal-data` (the `service_paths` derivation) that
 /// exists. Returns `None` when no existing directory resolves: the managed
-/// default never invents a fresh empty store beside the real one — only an
+/// default never invents a fresh empty store beside the real one â€” only an
 /// explicit `enabled=true` may point SurrealDB at a not-yet-existing path.
 fn managed_data_path(
     configured: Option<PathBuf>,
@@ -423,7 +458,71 @@ fn managed_parts(
         bind,
         username,
         password,
+        seed_import: None,
     })
+}
+
+fn seed_env_override() -> Option<PathBuf> {
+    std::env::var_os("PHOENIX_SEED_IMPORT").map(PathBuf::from)
+}
+
+fn current_exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// Generation-time seed-import resolution for the launcher: the first
+/// existing candidate wins â€” the `PHOENIX_SEED_IMPORT` override, then
+/// `seed/import.ps1` under the configuration directory, then under up to
+/// five ancestors of the executable directory. The seed script health-waits
+/// for the store itself; the launcher only launches it.
+fn resolve_seed_import(
+    env_override: Option<PathBuf>,
+    base: &Path,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(override_path) = env_override {
+        candidates.push(override_path);
+    }
+    candidates.push(base.join("seed").join("import.ps1"));
+    if let Some(dir) = exe_dir {
+        candidates.extend(
+            dir.ancestors()
+                .take(5)
+                .map(|ancestor| ancestor.join("seed").join("import.ps1")),
+        );
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// Dated store log file name (`store-YYYYMMDD-HHMMSS.log`); lexicographic
+/// order matches chronological order, which the prune relies on.
+fn dated_store_log_name(now: chrono::NaiveDateTime) -> String {
+    format!("store-{}.log", now.format("%Y%m%d-%H%M%S"))
+}
+
+/// Delete all but the newest `keep` dated store logs in `dir`
+/// (best-effort: listing/removal errors are ignored).
+fn prune_store_logs(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut logs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("store-") && name.ends_with(".log"))
+        })
+        .collect();
+    logs.sort();
+    let excess = logs.len().saturating_sub(keep);
+    for stale in logs.into_iter().take(excess) {
+        let _ = std::fs::remove_file(stale);
+    }
 }
 
 #[cfg(test)]
@@ -449,7 +548,7 @@ mod tests {
     #[test]
     fn a_store_that_is_not_asked_for_is_none() {
         // Premise updated for the P0 managed-store default: the absence of
-        // `[service.store]` no longer means "no store" by itself — a
+        // `[service.store]` no longer means "no store" by itself â€” a
         // loopback endpoint plus an existing data dir and a resolvable
         // program now resolves `Some(..)` (see
         // `a_loopback_endpoint_without_a_store_section_resolves_the_managed_store`).
@@ -529,6 +628,7 @@ mod tests {
             health_url: String::new(),
             startup_timeout: Duration::from_secs(30),
             check_interval: Duration::from_secs(1),
+            seed_import: None,
             launcher: dir.path().join("store.cmd"),
             pid_marker: dir.path().join("sidecar.pid"),
         };
@@ -766,6 +866,158 @@ mod tests {
         );
         assert_eq!(loopback_bind("ws://10.0.0.5:8000"), None);
         assert_eq!(loopback_bind("not a url"), None);
+    }
+
+    #[test]
+    fn build_prefixes_db_start_for_the_shim_and_bare_start_for_the_component() {
+        let mut shim = config_with_store("");
+        shim.service.store.program = r"C:\bin\surreal.exe".to_string();
+        let shim_store = StoreServer::from_config(&shim, Path::new("."))
+            .expect("builds")
+            .expect("exists");
+        assert_eq!(shim_store.args[..2], ["db", "start"]);
+
+        let mut component = config_with_store("");
+        component.service.store.program = r"C:\bin\surreal-db.exe".to_string();
+        let component_store = StoreServer::from_config(&component, Path::new("."))
+            .expect("builds")
+            .expect("exists");
+        assert_eq!(component_store.args[0], "start");
+        assert_eq!(component_store.args[1], "--log");
+
+        let mut upper = config_with_store("");
+        upper.service.store.program = r"C:\bin\SURREAL-DB.EXE".to_string();
+        let upper_store = StoreServer::from_config(&upper, Path::new("."))
+            .expect("builds")
+            .expect("exists");
+        assert_eq!(upper_store.args[0], "start");
+    }
+
+    fn launcher_store(dir: &Path, seed_import: Option<PathBuf>) -> StoreServer {
+        StoreServer {
+            program: dir.join("surreal-db.exe"),
+            args: vec!["start".to_string(), "--log".to_string(), "warn".to_string()],
+            password: None,
+            health_url: String::new(),
+            startup_timeout: Duration::from_secs(30),
+            check_interval: Duration::from_secs(1),
+            seed_import,
+            launcher: dir.join("store.cmd"),
+            pid_marker: dir.join("sidecar.pid"),
+        }
+    }
+
+    #[test]
+    fn the_launcher_redirects_to_a_dated_log_and_seeds_before_the_server() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let seed = dir.path().join("seed").join("import.ps1");
+        std::fs::create_dir_all(seed.parent().expect("seed parent")).expect("seed dir");
+        std::fs::write(&seed, "").expect("seed script");
+        let store = launcher_store(dir.path(), Some(seed.clone()));
+        store.write_launcher().expect("the launcher is written");
+        let script = std::fs::read_to_string(store.launcher.clone()).expect("the launcher reads");
+        assert!(
+            script.contains(">>\""),
+            "server output is redirected to the dated log: {script}"
+        );
+        assert!(
+            script.contains("store-"),
+            "the redirect names a dated store log: {script}"
+        );
+        let seed_line = format!(
+            "start \"\" /B powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
+            seed.display()
+        );
+        let seed_at = script.find(&seed_line).expect("seed line present");
+        let program_at = script.find("surreal-db.exe").expect("program line present");
+        assert!(
+            seed_at < program_at,
+            "seed launches before the server: {script}"
+        );
+        assert!(
+            !script.contains("Wait-Process"),
+            "no wait primitive in the template: {script}"
+        );
+        assert!(
+            !script.contains("Start-Sleep"),
+            "no sleep primitive in the template: {script}"
+        );
+
+        let bare = launcher_store(dir.path(), None);
+        bare.write_launcher().expect("the launcher is written");
+        let bare_script =
+            std::fs::read_to_string(bare.launcher.clone()).expect("the launcher reads");
+        assert!(
+            !bare_script.contains("powershell"),
+            "no seed line without a seed import: {bare_script}"
+        );
+    }
+
+    #[test]
+    fn seed_resolution_prefers_env_then_base_then_exe_ancestors() {
+        let base = tempfile::tempdir().expect("base dir");
+        let exe = tempfile::tempdir().expect("exe dir");
+        assert_eq!(
+            resolve_seed_import(None, base.path(), Some(exe.path())),
+            None
+        );
+
+        let base_seed = base.path().join("seed").join("import.ps1");
+        std::fs::create_dir_all(base_seed.parent().expect("seed parent")).expect("seed dir");
+        std::fs::write(&base_seed, "").expect("seed script");
+        let ancestor_seed = exe.path().join("seed").join("import.ps1");
+        std::fs::create_dir_all(ancestor_seed.parent().expect("seed parent")).expect("seed dir");
+        std::fs::write(&ancestor_seed, "").expect("seed script");
+        assert_eq!(
+            resolve_seed_import(None, base.path(), Some(exe.path())),
+            Some(base_seed.clone()),
+            "the configuration directory beats exe ancestors"
+        );
+
+        let env_seed = base.path().join("custom-seed.ps1");
+        std::fs::write(&env_seed, "").expect("env seed script");
+        assert_eq!(
+            resolve_seed_import(Some(env_seed.clone()), base.path(), Some(exe.path())),
+            Some(env_seed),
+            "the env override wins when it exists"
+        );
+        assert_eq!(
+            resolve_seed_import(
+                Some(base.path().join("missing.ps1")),
+                base.path(),
+                Some(exe.path())
+            ),
+            Some(base_seed),
+            "a missing env override falls through to the base candidate"
+        );
+    }
+
+    #[test]
+    fn dated_log_names_sort_chronologically_and_prune_keeps_the_newest() {
+        let stamp =
+            chrono::NaiveDateTime::parse_from_str("2026-12-05 09:30:15", "%Y-%m-%d %H:%M:%S")
+                .expect("valid stamp");
+        assert_eq!(dated_store_log_name(stamp), "store-20261205-093015.log");
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        for index in 0..17 {
+            let name = format!("store-20261205-09{:02}00.log", index);
+            std::fs::write(dir.path().join(name), "").expect("log file");
+        }
+        std::fs::write(dir.path().join("keep.txt"), "").expect("unrelated file");
+        prune_store_logs(dir.path(), 14);
+        let remaining: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("store-"))
+            .collect();
+        assert_eq!(remaining.len(), 14);
+        assert!(remaining.iter().all(|name| !name.ends_with("090000.log")));
+        assert!(
+            dir.path().join("keep.txt").exists(),
+            "unrelated files survive the prune"
+        );
     }
 
     #[test]

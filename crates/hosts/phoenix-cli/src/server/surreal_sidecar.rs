@@ -208,7 +208,7 @@ fn reserve_loopback_port() -> std::io::Result<u16> {
 
 // SurrealDB 4 installs `surreal-db.exe` with top-level commands; older
 // releases install `surreal.exe` and nest them under `db`.
-fn command_prefix(executable: &Path) -> Vec<&'static str> {
+pub(crate) fn command_prefix(executable: &Path) -> Vec<&'static str> {
     let name = executable
         .file_name()
         .and_then(|name| name.to_str())
@@ -227,11 +227,28 @@ fn surreal_component_path(base: &Path, version: &str) -> PathBuf {
         .join("surreal-db.exe")
 }
 
-pub(crate) fn find_surreal_executable(version: &str) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-    {
+/// Executable candidates in resolution order, injectable for tests.
+struct SurrealExeCandidates {
+    env_exe: Option<PathBuf>,
+    component_exe: Option<PathBuf>,
+    path_dirs: Vec<PathBuf>,
+    program_files_exe: Option<PathBuf>,
+    local_appdata_exe: Option<PathBuf>,
+    component_sibling_exe: Option<PathBuf>,
+}
+
+fn find_surreal_executable_in(candidates: &SurrealExeCandidates) -> Option<PathBuf> {
+    let existing = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .filter(|candidate| candidate.is_file())
+            .cloned()
+    };
+    if let Some(path) = existing(&candidates.env_exe) {
+        return Some(path);
+    }
+    // The pinned-version component wins over PATH: a stock `surreal` on
+    // PATH may be a different version than the one this build requires.
+    if let Some(path) = existing(&candidates.component_exe) {
         return Some(path);
     }
     let names: &[&str] = if cfg!(windows) {
@@ -239,24 +256,44 @@ pub(crate) fn find_surreal_executable(version: &str) -> Option<PathBuf> {
     } else {
         &["surreal-db", "surreal"]
     };
-    if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).find_map(|dir| {
-            names
-                .iter()
-                .map(|name| dir.join(name))
-                .find(|path| path.is_file())
-        })
-    }) {
+    for dir in &candidates.path_dirs {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(path) = existing(&candidates.program_files_exe) {
         return Some(path);
     }
-    [
-        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
-        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
-        std::env::var_os("USERPROFILE").map(|p| surreal_component_path(Path::new(&p), version)),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|path| path.is_file())
+    if let Some(path) = existing(&candidates.local_appdata_exe) {
+        return Some(path);
+    }
+    existing(&candidates.component_sibling_exe)
+}
+
+pub(crate) fn find_surreal_executable(version: &str) -> Option<PathBuf> {
+    let component_exe = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .map(|base| surreal_component_path(&base, version));
+    // Older installers may place the shim next to the component binary.
+    let component_sibling_exe = component_exe
+        .as_ref()
+        .map(|path| path.with_file_name("surreal.exe"));
+    let candidates = SurrealExeCandidates {
+        env_exe: std::env::var_os("PHOENIX_SURREAL_EXE").map(PathBuf::from),
+        component_exe,
+        path_dirs: std::env::var_os("PATH")
+            .map(|paths| std::env::split_paths(&paths).collect())
+            .unwrap_or_default(),
+        program_files_exe: std::env::var_os("ProgramFiles")
+            .map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
+        local_appdata_exe: std::env::var_os("LOCALAPPDATA")
+            .map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
+        component_sibling_exe,
+    };
+    find_surreal_executable_in(&candidates)
 }
 
 fn install_surrealdb(version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -438,6 +475,72 @@ mod tests {
         std::fs::write(&marker, "not-a-pid").expect("write corrupt marker");
         reclaim_stale_marker(&marker).expect("unreadable marker must be discarded");
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn command_prefix_follows_the_executable_name() {
+        assert!(command_prefix(Path::new("surreal-db.exe")).is_empty());
+        assert!(command_prefix(Path::new("SURREAL-DB.EXE")).is_empty());
+        assert_eq!(command_prefix(Path::new("surreal.exe")), vec!["db"]);
+    }
+
+    #[test]
+    fn executable_resolution_prefers_env_then_the_pinned_component() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let touch = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"").expect("touch candidate");
+            path
+        };
+        let env_exe = touch("env-surreal.exe");
+        let component_exe = touch("component-surreal-db.exe");
+        let path_dir = dir.path().join("pathbin");
+        std::fs::create_dir_all(&path_dir).expect("path dir");
+        let path_exe = path_dir.join("surreal.exe");
+        std::fs::write(&path_exe, b"").expect("touch path candidate");
+
+        let base = SurrealExeCandidates {
+            env_exe: Some(env_exe.clone()),
+            component_exe: Some(component_exe.clone()),
+            path_dirs: vec![path_dir.clone()],
+            program_files_exe: None,
+            local_appdata_exe: None,
+            component_sibling_exe: None,
+        };
+        assert_eq!(
+            find_surreal_executable_in(&base),
+            Some(env_exe),
+            "the explicit env override wins first"
+        );
+        assert_eq!(
+            find_surreal_executable_in(&SurrealExeCandidates {
+                env_exe: None,
+                ..base
+            }),
+            Some(component_exe),
+            "the pinned component wins over PATH"
+        );
+        assert_eq!(
+            find_surreal_executable_in(&SurrealExeCandidates {
+                env_exe: None,
+                component_exe: None,
+                path_dirs: vec![path_dir],
+                program_files_exe: None,
+                local_appdata_exe: None,
+                component_sibling_exe: None,
+            }),
+            Some(path_exe),
+            "PATH is scanned when env and component are absent"
+        );
+        let empty = SurrealExeCandidates {
+            env_exe: None,
+            component_exe: None,
+            path_dirs: vec![],
+            program_files_exe: None,
+            local_appdata_exe: None,
+            component_sibling_exe: None,
+        };
+        assert_eq!(find_surreal_executable_in(&empty), None);
     }
 
     #[test]
