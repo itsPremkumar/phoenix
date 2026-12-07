@@ -149,5 +149,6 @@ tempfile.workspace = true
 surrealdb.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# The terminal interface's suspend/resume cycle raises SIGTSTP to the process.
-libc = "0.2"
+# The terminal interface's suspend/resume cycle stops the process group through
+# the audited SIGTSTP wrapper in phoenix-agent-types.
+phoenix-agent-types.workspace = true

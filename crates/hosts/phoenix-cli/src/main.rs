@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub(crate) mod cli;
 pub mod cognitive;
 pub mod commands;

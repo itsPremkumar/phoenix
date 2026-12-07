@@ -98,11 +98,11 @@ fn resolve_key(
 #[cfg(unix)]
 fn suspend_and_resume(terminal: &mut DefaultTerminal) {
     ratatui::restore();
-    // SAFETY: `raise` has no memory-safety preconditions; SIGTSTP is a valid signal
-    // constant and the terminal has already been restored to cooked mode, so the
-    // process can safely stop here and resume when the shell sends SIGCONT.
-    unsafe {
-        libc::raise(libc::SIGTSTP);
+    // `stop_own_process_group` owns the SIGTSTP FFI call and its safety argument
+    // (see phoenix-agent-types-platform). The terminal is already restored to
+    // cooked mode, so the process can stop here and resume on SIGCONT.
+    if let Err(error) = phoenix_agent_types::platform::process::stop_own_process_group() {
+        tracing::warn!(%error, "suspending the process group failed");
     }
     let _ = crossterm::terminal::enable_raw_mode();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
