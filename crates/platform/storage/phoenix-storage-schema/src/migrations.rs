@@ -329,6 +329,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -971,11 +972,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 221 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 222 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
-    /// table, the 0103 runtime configuration tables and the 0104 index
-    /// additions) plus one
+    /// table, the 0103 runtime configuration tables, the 0104 index
+    /// additions and the 0107 index cleanup) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -985,7 +986,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 221);
+        assert_eq!(migration_statements().len(), 222);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1056,7 +1057,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104])
+                .chain([99, 100, 101, 102, 103, 104, 107])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1131,6 +1132,39 @@ mod tests {
             assert!(
                 all.iter().any(|statement| statement.contains(table)),
                 "migration files are missing table {table}"
+            );
+        }
+    }
+
+    #[test]
+    fn index_cleanup_migration_is_embedded() {
+        // 0107 removes only indexes that an EXPLAIN pass proved redundant (see
+        // task-7-8-report.md): each dropped index was either never chosen or
+        // fully replaced by a longer index with the same leading fields.
+        let all = migrations(OwnerConfig::defaults());
+        let cleanup = all
+            .iter()
+            .find(|migration| migration.version == 107)
+            .expect("0107 index cleanup migration is embedded");
+        assert_eq!(cleanup.name, "0107_index_cleanup");
+        assert_eq!(cleanup.checksum.len(), 64);
+        assert!(cleanup.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let statements = cleanup.statements.join("\n");
+        for index in [
+            "run_event_run",
+            "usage_record_owner_created_v2",
+            "context_window_thread_seq",
+            "evolution_version_history",
+            "audit_event_owner_created",
+            "message_run",
+            "usage_record_owner_run",
+            "memory_item_owner",
+            "recipe_runs_owner",
+            "memory_blackboard_topic",
+        ] {
+            assert!(
+                statements.contains(&format!("REMOVE INDEX IF EXISTS {index} ON")),
+                "0107 is missing the removal of {index}"
             );
         }
     }
