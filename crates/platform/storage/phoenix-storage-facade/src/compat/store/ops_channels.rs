@@ -3,7 +3,6 @@
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
 use sha2::Digest;
-use crate::*;
 use phoenix_core::PhoenixError;
 
 // Channel compatibility rows live in the owner-scoped capability ledger. These
@@ -335,7 +334,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::channels::ChannelBinding> {
         self.repositories
             .conversations
-            .get_thread(thread_id.clone())
+            .get_thread(thread_id)
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?
             .ok_or_else(|| PhoenixError::NotFound {

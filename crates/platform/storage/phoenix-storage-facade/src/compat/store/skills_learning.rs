@@ -2,8 +2,9 @@
 // `super::*` re-exposes the parent's items: Store, parse_key, unavailable,
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
-use crate::*;
-use phoenix_core::PhoenixError;
+
+/// One evolution trace row: `(kind, target, success, score, tokens, detail)`.
+type EvolutionTrace = (String, Option<String>, bool, f64, u64, String);
 
 impl Store {
 
@@ -215,7 +216,7 @@ impl Store {
         &self,
         experiment_id: &str,
         candidate_id: Option<&str>,
-        traces: &[(String, Option<String>, bool, f64, u64, String)],
+        traces: &[EvolutionTrace],
     ) -> phoenix_core::Result<()> {
         self.repositories
             .evolution

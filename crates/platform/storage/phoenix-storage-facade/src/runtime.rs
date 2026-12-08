@@ -589,7 +589,7 @@ impl SurrealRepositories {
 mod tests {
     use super::*;
     use crate::{
-        ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow, NotificationRepository,
+        ExpertCatalogRow, MemoryRecordFilter, MemoryRow, NotificationRepository,
         OperationsRepository,
     };
     use std::any::{Any, TypeId};
@@ -674,7 +674,7 @@ mod tests {
         };
         repositories
             .experts
-            .initialize_experts(&[default.clone()])
+            .initialize_experts(std::slice::from_ref(&default))
             .await
             .unwrap();
         assert_eq!(

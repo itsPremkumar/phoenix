@@ -341,7 +341,7 @@ pub fn render_html(export: &ThreadExport) -> String {
         body.push_str(&format!(
             "<section class=\"message {}\"><h2>{}</h2>",
             escape_html(&message.role),
-            escape_html(&role_label(&message.role))
+            escape_html(role_label(&message.role))
         ));
         if !message.text.trim().is_empty() {
             body.push_str(&format!("<pre>{}</pre>", escape_html(&message.text)));
@@ -537,6 +537,23 @@ pub async fn import_thread_from_repository(
     })
 }
 
+pub fn parse_export(json: &str) -> Result<ThreadExport> {
+    serde_json::from_str(json)
+        .map_err(|error| PhoenixError::Invalid(format!("the export could not be read: {error}")))
+}
+
+pub fn export_thread_id(export: &ThreadExport) -> Option<ThreadId> {
+    export.thread_id.parse().ok()
+}
+
+pub fn summarize(thread: &ThreadRow, message_count: usize) -> String {
+    let title = thread.title.as_deref().unwrap_or("(untitled)");
+    format!(
+        "{title} — {message_count} message(s) — {}",
+        thread.updated_at
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,19 +629,3 @@ mod tests {
     }
 }
 
-pub fn parse_export(json: &str) -> Result<ThreadExport> {
-    serde_json::from_str(json)
-        .map_err(|error| PhoenixError::Invalid(format!("the export could not be read: {error}")))
-}
-
-pub fn export_thread_id(export: &ThreadExport) -> Option<ThreadId> {
-    export.thread_id.parse().ok()
-}
-
-pub fn summarize(thread: &ThreadRow, message_count: usize) -> String {
-    let title = thread.title.as_deref().unwrap_or("(untitled)");
-    format!(
-        "{title} — {message_count} message(s) — {}",
-        thread.updated_at
-    )
-}
