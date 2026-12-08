@@ -1282,6 +1282,20 @@ mod tests {
     }
 
     #[test]
+    fn granting_on_a_missing_root_reports_the_security_query_error() {
+        // A real SID converts, then the DACL query fails on the missing path and the
+        // allocated SID must still be released; no elevation is involved.
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("removed");
+        let error = ensure_root_writable(&random_sid_string(), &missing)
+            .expect_err("a missing root has no DACL to extend");
+        assert!(
+            error.to_string().contains("GetNamedSecurityInfoW failed"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
     fn revoking_a_root_that_no_longer_exists_is_a_noop() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("removed");

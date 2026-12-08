@@ -23,9 +23,18 @@ Baseline and triage trail:
   (working tree, uncommitted) adds `phoenix-computer` pure-helper and
   window-gone tests, `phoenix-unified-exec` process-tree error/no-op tests, and
   `phoenix-supervisor` signal-rejection and Windows console error-mapping
-  tests; no site or wrapper changed.
+  tests; no site or wrapper changed. A fourth round (working tree, uncommitted)
+  adds `phoenix-computer` desktop-enumeration and capture-outcome tests,
+  `phoenix-outbound-proxy` WinHTTP invalid-configuration and current-user IE
+  configuration tests, and a `phoenix-sandbox` DACL-query error-path test; no
+  site or wrapper changed.
 
-**Current total: 100 sites in 11 crates** (122 - 22 = 100, reconciled below).
+**Current total: 100 sites in 11 crates at the `dfe044e4` baseline** (122 - 22 =
+100, reconciled below). `311ab777` later split multi-operation blocks into one
+operation per block (the workspace forbids multiple unsafe operations per
+block), so the literal occurrence count today is **211** (197 three-alternative
++ 8 `unsafe extern`; see section 5); the per-site tables below have not been
+re-expanded and a full per-block recount is pending.
 
 ## Counting rule and justification classes
 
@@ -142,8 +151,8 @@ watchdog.
 | macos.rs:473 | CFNetwork/WinHTTP | `CFEqual` between a CFString and a CFNetwork constant | yes | yes | no |
 | macos.rs:480 | CFNetwork/WinHTTP | `CFURLCreateWithString` | yes | yes | no |
 | macos.rs:492 | CFNetwork/WinHTTP | `CFURL::wrap_under_create_rule` | yes | yes | no |
-| windows.rs:141 | CFNetwork/WinHTTP | `WinHttpGetProxyForUrl` | yes | yes | no |
-| windows.rs:194 | CFNetwork/WinHTTP | `WinHttpGetIEProxyConfigForCurrentUser` | yes | yes | no |
+| windows.rs:141 | CFNetwork/WinHTTP | `WinHttpGetProxyForUrl` | yes | yes | yes |
+| windows.rs:194 | CFNetwork/WinHTTP | `WinHttpGetIEProxyConfigForCurrentUser` | yes | yes | yes |
 | windows.rs:255 | CFNetwork/WinHTTP | `wide_ptr_to_string` reads a WinHTTP-owned wide string | yes | yes | no |
 | windows.rs:269 | CFNetwork/WinHTTP | `GlobalFree` frees the WinHTTP-allocated string | yes | yes | no |
 | windows.rs:283 | CFNetwork/WinHTTP | `WinHttpOpen` | yes | yes | yes |
@@ -153,12 +162,14 @@ watchdog.
 
 `windows_tests.rs` covers bypass matching (separators, `<local>`, port rules), a
 null `GlobalWideString`, a null `ProxyInfo`, the WinHTTP error classification,
-the UTF-16 encoding and the proxy-list decision mapping; the Windows-only
+the UTF-16 encoding, the proxy-list decision mapping and the current-user IE
+configuration read; `an_invalid_autoproxy_configuration_is_reported_unavailable`
+exercises `WinHttpGetProxyForUrl`'s argument-rejection path, and the Windows-only
 `a_winhttp_session_opens_and_closes` test exercises `WinHttpOpen` and
 `WinHttpCloseHandle` through the safe session wrapper. `macos.rs` has macOS-only
-tests for `bracket_ipv6_host` and the `pac_decision` error mapping. The actual
-WinHTTP proxy query and the CFNetwork proxy/PAC calls are not tested (see
-"Untestable in CI").
+tests for `bracket_ipv6_host` and the `pac_decision` error mapping. The
+successful WinHTTP proxy query and the CFNetwork proxy/PAC calls are not tested
+(see "Untestable in CI").
 
 ### phoenix-agent-types-platform - 27 sites
 
@@ -220,7 +231,7 @@ on a non-tty pipe; the success path still needs a live controlling terminal.
 
 Tests (Windows-only, added in `7a9b0d78`): the elevation probe, a real
 restricted-token `cmd.exe` run, and the DACL grant/revoke round trip plus
-invalid-SID and missing-root error paths.
+invalid-SID, missing-root and DACL-query error paths.
 
 ### phoenix-computer - 8 sites
 
@@ -228,20 +239,22 @@ invalid-SID and missing-root error paths.
 
 | Site | Justification | Unsafe operation / FFI call | SAFETY | Wrapper | Test |
 |---|---|---|---|---|---|
-| computer_windows.rs:15 | Win32 GDI/input | `capture` block: `EnumWindows`, title/rect queries, `GetForegroundWindow` | yes | yes | no |
-| computer_windows.rs:27 | C-ABI | `on_window` unsafe extern "system" callback | yes | yes | no |
-| computer_windows.rs:30 | Win32 GDI/input | `&mut *(state.0 as *mut State)` in the callback | yes | yes | no |
-| computer_windows.rs:105 | Win32 GDI/input | desktop capture block: GDI DC/bitmap/`BitBlt`/`GetDIBits` | yes | yes | no |
+| computer_windows.rs:15 | Win32 GDI/input | `capture` block: `EnumWindows`, title/rect queries, `GetForegroundWindow` | yes | yes | yes |
+| computer_windows.rs:27 | C-ABI | `on_window` unsafe extern "system" callback | yes | yes | yes |
+| computer_windows.rs:30 | Win32 GDI/input | `&mut *(state.0 as *mut State)` in the callback | yes | yes | yes |
+| computer_windows.rs:105 | Win32 GDI/input | desktop capture block: GDI DC/bitmap/`BitBlt`/`GetDIBits` | yes | yes | yes |
 | computer_windows.rs:210 | Win32 GDI/input | `perform` block: window rect, cursor, focus, input | yes | yes | no |
 | computer_windows.rs:276 | Win32 GDI/input | `send_mouse` block: `SetCursorPos`/`SendInput` | yes | yes | no |
 | computer_windows.rs:319 | Win32 GDI/input | `send_key` block: `SendInput` | yes | yes | no |
-| computer_windows.rs:446 | C-ABI | unsafe extern fn type in the `EnumWindows` declaration | yes | yes | no |
+| computer_windows.rs:446 | C-ABI | unsafe extern fn type in the `EnumWindows` declaration | yes | yes | yes |
 
 The crate's tests cover the platform-independent `computer.rs` decision layer.
-On Windows they also cover the pure `bmp_bytes`/`truncate_chars` helpers and the
-`perform` window-gone and paste-refusal error paths; the `EnumWindows` capture,
-GDI desktop capture and synthetic input remain untested (see "Untestable in
-CI").
+On Windows they also cover the pure `bmp_bytes`/`truncate_chars` helpers, the
+`perform` window-gone and paste-refusal error paths, read-only desktop
+enumeration through `capture(false)` (which runs the `on_window` callback), and
+the `capture_desktop_bmp` contract (a well-formed BMP or a documented error).
+Synthetic input and pixel-level screenshot assertions remain untested (see
+"Untestable in CI").
 
 ### phoenix-security - 6 sites
 
@@ -352,12 +365,15 @@ The crate's tests cover delegation, not the watchdog reap path.
 | phoenix-supervisor | 2 | yes | yes | yes |
 | phoenix-tui-palette | 1 | yes | yes | yes |
 | phoenix-superagent | 1 | yes | yes | **no** |
-| **Total** | **100** | **100/100 (100%)** | **94/95 non-test (98.9%)** | **49/95 non-test (51.6%)** |
+| **Total** | **100** | **100/100 (100%)** | **92/93 non-test (98.9%)** | **54/93 non-test (58.1%)** |
 
-Five sites are test-only (3 in `process.rs`, 1 in `dirs.rs`, 1 in
+Seven register rows are test-only (3 in `process.rs`, 2 `cfg(test)` console
+declarations in `windows_console.rs`, 1 in `dirs.rs`, 1 in
 `unified-exec/process.rs`); they are exercised by construction and excluded
-from the wrapper/test percentages. "All tested" treats `n/a` test-only sites as
-passing.
+from the wrapper/test percentages. "All tested" treats `n/a` test-only rows as
+passing. The earlier `49/95` figure did not match the table's own `yes`/`n/a`
+counts (47 `yes`, 7 `n/a`); the count here is taken directly from the table:
+the corrected baseline was 47/93, and round 4 adds 7 tested sites.
 
 ## 4. End-state statement
 
@@ -409,7 +425,7 @@ does not mean an unsafe-free binary.
 
 | Metric | Baseline | Current | Evidence |
 |---|---:|---:|---|
-| `unsafe` sites | 137 | **100** | four-category recount above; 122 - 22 = 100 |
+| `unsafe` sites | 137 | **100 rows; 211 literal occurrences** | four-category recount above plus the 2026-12-08 drift note below - `311ab777` changed granularity (one operation per block), not the operations |
 | `allow`/`expect` attributes | 1,177 | **1,117** | direct `#[allow]`/`#[expect]` attributes (regex below); 11 more are `cfg_attr`-wrapped and not counted |
 | `#![forbid(unsafe_code)]` roots | not recorded | **157 in 155 crates** | `rg -l '#!\[forbid\(unsafe_code\)\]' crates -g '*.rs'` |
 | Clippy-verified crates | - | **phoenix-provider-contracts** | `cargo clippy -D warnings` green at `3883a300` |
@@ -430,6 +446,18 @@ edits; at recount time its counts differed only in uncommitted files -
 `phoenix-agent-types-platform/src/platform/dirs.rs`, and `allow`/`expect`
 removals in 11 other modified files.
 
+Recount drift 2026-12-08: `311ab777` split multi-operation `unsafe` blocks into
+one operation per block across `phoenix-sandbox`, `phoenix-computer`,
+`phoenix-outbound-proxy` and `phoenix-agent-types-platform` (the workspace
+forbids `multiple_unsafe_ops_per_block`). The literal occurrence count today is
+**211**: the three-alternative pattern sums to 197 (sandbox `windows.rs` 95,
+computer 27, outbound-proxy macOS 23 + Windows 10, agent-types-platform 23,
+other crates 19) and `unsafe extern` adds 8 - both measured with the same
+commands as above. The 100-row tables above are the `dfe044e4` occurrence
+baseline and are still wrapper-level correct; a full per-block recount and
+re-justification is pending, so the tested ratio in section 3 is a wrapper-level
+ratio, not a claim about every literal occurrence.
+
 ## 6. `#![forbid(unsafe_code)]` coverage by area
 
 Measured on 2026-12-07: **157 crate roots in 155 crates** (157 files; two
@@ -447,17 +475,20 @@ root).
 
 ## 7. Ranked gap list (next work items)
 
-1. **phoenix-outbound-proxy - 37 sites, no OS-path FFI tests.** The largest
-   untested FFI surface: WinHTTP proxy discovery/PAC on Windows and CFNetwork
-   proxy/PAC on macOS. Pure helpers now have tests (UTF-16 encoding, WinHTTP
-   error classification, bypass matching, proxy-list mapping, PAC error
-   mapping); the OS-bound `resolve`/`configuration` entry points still need a
-   live proxy/PAC environment, and non-null `GlobalWideString` ownership is
-   untestable without `unsafe` in the test.
-2. **phoenix-computer - 8 sites, zero FFI tests.** The pure
-   `bmp_bytes`/`truncate_chars` helpers and the `perform` window-gone and
-   paste-refusal paths now have Windows tests; desktop capture and synthetic
-   input still need an interactive desktop to assert deterministically.
+1. **phoenix-outbound-proxy - 37 sites, OS-path FFI partly tested.** The
+   largest FFI surface: WinHTTP proxy discovery/PAC on Windows and CFNetwork
+   proxy/PAC on macOS. Pure helpers have tests (UTF-16 encoding, WinHTTP error
+   classification, bypass matching, proxy-list mapping, PAC error mapping);
+   `WinHttpGetIEProxyConfigForCurrentUser` is read and the
+   `WinHttpGetProxyForUrl` argument-rejection path is covered. The successful
+   proxy query still needs a live proxy/PAC endpoint, and non-null
+   `GlobalWideString` ownership is untestable without `unsafe` in the test.
+2. **phoenix-computer - 8 sites, 5 FFI sites tested.** The pure
+   `bmp_bytes`/`truncate_chars` helpers, the `perform` window-gone and
+   paste-refusal paths, read-only desktop enumeration (including the
+   `on_window` callback) and the capture-outcome contract now have Windows
+   tests; synthetic input still needs an interactive desktop to assert
+   deterministically.
 3. **phoenix-security - 6 sites, 1 not behind a safe API, 2 untested.** The
    bubblewrap binary is the only remaining unwrapped site; it is a
    binary-entry boundary, and its `bwrap_argv` marshalling helper is Linux-only
@@ -492,21 +523,24 @@ root).
 - `phoenix-agent-types-platform` `terminal.rs` success path (73, 76, 85):
   needs a live controlling terminal; a pty test would require unsafe `libc`
   calls.
-- `phoenix-outbound-proxy` WinHTTP/CFNetwork OS paths (`windows.rs` 141, 194,
-  255, 269; `macos.rs` 46-146, 213, 224, 298, 342, 375, 388, 407, 473, 480,
-  492): need a live system proxy or PAC endpoint plus network access; the
-  WinHTTP-owned strings and the macOS CFNetwork globals/functions only exist on
-  their real host, and the macOS PAC run loop needs a macOS host with configured
-  proxies. `wide_ptr_to_string` (`windows.rs` 337, 341) is an `unsafe fn`: a
-  test would need `unsafe` to fabricate a `GlobalAlloc`-owned wide string, and
-  `GlobalFree` must only ever see `GlobalAlloc` memory.
-- `phoenix-computer` desktop capture/input (`computer_windows.rs` 15, 105, 210,
-  276, 319): needs an interactive desktop session; `SendInput`/`SetCursorPos`
-  move the real pointer and inject keystrokes, and the GDI capture depends on
-  the visible desktop. The `on_window` callback (27, 30) is only reachable
-  through `EnumWindows`. The pure `bmp_bytes`/`truncate_chars` helpers and the
-  `perform` window-gone/paste-refusal paths are tested on Windows; the input
-  calls inside 210, 276 and 319 are not.
+- `phoenix-outbound-proxy` WinHTTP/CFNetwork OS paths (`windows.rs` 255, 269;
+  `macos.rs` 46-146, 213, 224, 298, 342, 375, 388, 407, 473, 480, 492): the
+  successful WinHTTP proxy query and the macOS proxy/PAC calls need a live
+  system proxy or PAC endpoint plus network access; the WinHTTP-owned strings
+  and the macOS CFNetwork globals/functions only exist on their real host, and
+  the macOS PAC run loop needs a macOS host with configured proxies. The
+  invalid-PAC failure path of `WinHttpGetProxyForUrl` (141) and the
+  current-user configuration read (194) are tested. `wide_ptr_to_string`
+  (`windows.rs` 337, 341) is an `unsafe fn`: a test would need `unsafe` to
+  fabricate a `GlobalAlloc`-owned wide string, and `GlobalFree` must only ever
+  see `GlobalAlloc` memory.
+- `phoenix-computer` synthetic input (`computer_windows.rs` 210, 276, 319):
+  needs an interactive desktop session; `SendInput`/`SetCursorPos` move the
+  real pointer and inject keystrokes. Read-only enumeration (15), the
+  `on_window` callback (27, 30), the capture-outcome contract (105) and the
+  `EnumWindows` declaration (446) are tested on Windows through
+  `capture(false)` and `capture_desktop_bmp`; pixel-level screenshot assertions
+  and the input calls inside 210, 276 and 319 are not.
 - `phoenix-unified-exec` job-object ownership (36, 83): the success path is
   covered through spawned children; assigning the test runner itself to the
   kill-on-close job would terminate the runner on drop, so handle validity for

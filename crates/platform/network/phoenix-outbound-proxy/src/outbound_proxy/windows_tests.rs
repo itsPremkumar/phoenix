@@ -216,3 +216,50 @@ fn a_winhttp_session_opens_and_closes() {
     let session = WinHttpSession::open().expect("WinHTTP session creation");
     drop(session);
 }
+
+#[test]
+fn an_invalid_autoproxy_configuration_is_reported_unavailable() {
+    // `WINHTTP_AUTOPROXY_CONFIG_URL` without a script URL is rejected by WinHTTP
+    // before any network access; the wrapper must map the failure instead of
+    // reporting a direct route.
+    let options = WINHTTP_AUTOPROXY_OPTIONS {
+        dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
+        dwAutoDetectFlags: 0,
+        lpszAutoConfigUrl: std::ptr::null(),
+        lpvReserved: std::ptr::null_mut(),
+        dwReserved: 0,
+        fAutoLogonIfChallenged: FALSE,
+    };
+    let origin = RequestOrigin {
+        scheme: "https".to_string(),
+        host: "example.com".to_string(),
+        port: 443,
+    };
+
+    let decision = resolve_with_winhttp_options("https://example.com/", &origin, options);
+
+    assert!(
+        matches!(&decision, SystemProxyDecision::Unavailable { .. }),
+        "an invalid PAC configuration must not report a route: {decision:?}"
+    );
+}
+
+#[test]
+fn the_current_user_ie_proxy_configuration_is_readable() {
+    // Reads the current user's IE/WinHTTP configuration; it changes no system state
+    // and needs no network. Every returned string is either absent or non-empty.
+    let config = current_user_ie_proxy_config().expect("the current user's IE proxy configuration");
+
+    for value in [
+        &config.auto_config_url,
+        &config.static_proxy,
+        &config.proxy_bypass,
+    ] {
+        if let Some(text) = value {
+            assert!(
+                !text.is_empty(),
+                "a WinHTTP-owned string converts to a non-empty value"
+            );
+        }
+    }
+}

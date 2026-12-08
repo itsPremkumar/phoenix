@@ -6,20 +6,31 @@ pub struct CaptureHandles {
 }
 
 #[cfg(windows)]
+#[derive(Default)]
+struct CaptureState {
+    handles: Vec<isize>,
+    elements: Vec<ObservedElement>,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static CAPTURE_STATE: std::cell::RefCell<CaptureState> =
+        std::cell::RefCell::new(CaptureState::default());
+}
+
+#[cfg(windows)]
 pub fn capture(
     include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
-    struct State {
-        handles: Vec<isize>,
-        elements: Vec<ObservedElement>,
-    }
-    // SAFETY: C callback ABI: `EnumWindows` invokes this synchronously with the
-    // `LPARAM` supplied below and a valid window handle; returning 1 continues
-    // enumeration.
-    unsafe extern "system" fn on_window(window: HWND, state: LPARAM) -> BOOL {
-        // SAFETY: `EnumWindows` hands back exactly the `LPARAM` supplied by
-        // `capture`, which points to a live `State` for the synchronous call.
-        let state = unsafe { &mut *(state.0 as *mut State) };
+    // The Win32 callback receives only an opaque `LPARAM`, so the state travels
+    // through this thread's TLS instead of a pointer cast. The callback is a safe
+    // `extern "system" fn`: it handles every handle the OS supplies, and the
+    // individual Win32 calls that do have pointer preconditions keep their own
+    // `unsafe` blocks.
+    extern "system" fn on_window(window: HWND, _state: LPARAM) -> BOOL {
+        let Ok(Ok(mut state)) = CAPTURE_STATE.try_with(|state| state.try_borrow_mut()) else {
+            return 0;
+        };
         // SAFETY: `window` is a valid window handle supplied by `EnumWindows`.
         if unsafe { IsWindowVisible(window) } == 0 {
             return 1;
@@ -61,15 +72,20 @@ pub fn capture(
         });
         1
     }
-    let mut state = State {
-        handles: Vec::new(),
-        elements: Vec::new(),
-    };
-    // SAFETY: `on_window` matches the callback ABI and `state` lives on this stack
-    // frame for the whole synchronous enumeration.
-    unsafe { EnumWindows(Some(on_window), LPARAM(&mut state as *mut State as isize)) };
-    let handles = state.handles;
-    let elements = state.elements;
+    let (handles, elements) = CAPTURE_STATE
+        .try_with(|state| {
+            *state.borrow_mut() = CaptureState::default();
+            // SAFETY: `on_window` matches the callback ABI; it ignores the
+            // `LPARAM` and reads this thread's `CAPTURE_STATE` during the
+            // synchronous enumeration, so no pointer crosses the boundary.
+            unsafe { EnumWindows(Some(on_window), LPARAM(0)) };
+            let mut state = state.borrow_mut();
+            (
+                std::mem::take(&mut state.handles),
+                std::mem::take(&mut state.elements),
+            )
+        })
+        .map_err(|_| "the window capture state is unavailable".to_string())?;
 
     let sentinel = uuid::Uuid::new_v4().simple().to_string();
     let at = std::time::SystemTime::now()
@@ -466,7 +482,7 @@ mod ffi {
     // valid handles, initialized structures and buffers with their exact lengths.
     extern "system" {
         pub fn EnumWindows(
-            callback: Option<unsafe extern "system" fn(HWND, LPARAM) -> BOOL>,
+            callback: Option<extern "system" fn(HWND, LPARAM) -> BOOL>,
             state: LPARAM,
         ) -> BOOL;
         pub fn IsWindowVisible(window: HWND) -> BOOL;
@@ -600,5 +616,53 @@ mod tests {
     fn perform_refuses_paste_before_touching_the_window() {
         let error = perform(&ElementAction::PasteClipboard { index: 0 }, 0, false).unwrap_err();
         assert_eq!(error, "paste through the model is not enabled");
+    }
+
+    #[test]
+    fn capture_enumerates_the_desktop_without_touching_input() {
+        // Read-only enumeration: `EnumWindows` runs the `on_window` callback over the
+        // current desktop and the test asserts the documented observation shape. It
+        // moves no pointer and injects no input.
+        let (observation, handles, screenshot) = capture(false).expect("enumerate the desktop");
+
+        assert!(screenshot.is_none(), "no screenshot was requested");
+        assert_eq!(
+            handles.handles.len(),
+            observation.elements.len(),
+            "every captured window keeps its handle and its observed element"
+        );
+        for (index, element) in &observation.elements {
+            assert_eq!(*index, element.index);
+            assert_eq!(element.role, "window");
+            assert!(element.actionable);
+            assert!(!element.label.is_empty());
+            assert!(element.label.chars().count() <= 120);
+        }
+    }
+
+    #[test]
+    fn desktop_capture_returns_a_well_formed_bmp_or_a_documented_error() {
+        // Pixel content depends on the visible desktop, so the test asserts the
+        // environment-independent contract: a complete BMP on success, or one of the
+        // documented errors when no desktop pixels can be read.
+        match capture_desktop_bmp() {
+            Ok(bmp) => {
+                assert!(bmp.starts_with(b"BM"));
+                let declared = u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize;
+                assert_eq!(declared, bmp.len(), "the BMP header covers the whole file");
+                assert!(bmp.len() > 54, "the capture carries pixel rows");
+            }
+            Err(message) => {
+                assert!(
+                    matches!(
+                        message.as_str(),
+                        "the desktop has no measurable size"
+                            | "could not access the desktop device context"
+                            | "the desktop capture returned no pixels"
+                    ),
+                    "unexpected error: {message}"
+                );
+            }
+        }
     }
 }
