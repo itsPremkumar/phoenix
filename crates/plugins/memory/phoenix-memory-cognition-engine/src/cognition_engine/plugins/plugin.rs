@@ -1391,7 +1391,7 @@ mod tests {
 
     #[tokio::test]
     async fn mounts_the_cognition_service_without_opening_a_second_engine() {
-        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_isolated()
             .await
             .unwrap();
         let service = CognitionService::new(

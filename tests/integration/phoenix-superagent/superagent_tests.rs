@@ -148,9 +148,9 @@ async fn test_slot_manager_concurrency_and_human_reserve() {
 #[tokio::test]
 async fn test_surrealdb_repository_lifecycle() {
     let engine = Arc::new(
-        SurrealEngine::open_in_memory()
+        SurrealEngine::open_isolated()
             .await
-            .expect("in-memory surreal open failed"),
+            .expect("isolated surreal open failed"),
     );
     let repo = SuperagentRepository::new(engine);
 
@@ -211,9 +211,9 @@ async fn test_surrealdb_repository_lifecycle() {
 #[tokio::test]
 async fn test_end_to_end_coordinator_processing() {
     let engine = Arc::new(
-        SurrealEngine::open_in_memory()
+        SurrealEngine::open_isolated()
             .await
-            .expect("in-memory surreal"),
+            .expect("isolated surreal"),
     );
     let repo = SuperagentRepository::new(engine);
     repo.initialize_schema().await.expect("schema");
@@ -296,9 +296,9 @@ async fn test_end_to_end_coordinator_processing() {
 #[tokio::test]
 async fn test_outbox_exponential_backoff() {
     let engine = Arc::new(
-        SurrealEngine::open_in_memory()
+        SurrealEngine::open_isolated()
             .await
-            .expect("in-memory surreal"),
+            .expect("isolated surreal"),
     );
     let repo = SuperagentRepository::new(engine);
     repo.initialize_schema().await.expect("schema");
@@ -695,7 +695,7 @@ mod wave3 {
 
     async fn repo() -> SuperagentRepository {
         let repo =
-            SuperagentRepository::new(Arc::new(SurrealEngine::open_in_memory().await.unwrap()));
+            SuperagentRepository::new(Arc::new(SurrealEngine::open_isolated().await.unwrap()));
         repo.initialize_schema().await.unwrap();
         repo
     }
@@ -808,7 +808,7 @@ mod wave3 {
         let store = sa::durable_store::DurableStore::new(repo.engine().clone());
         let effects = sa::effects::Effects::new(store);
         let other = sa::durable_store::DurableStore::new(Arc::new(
-            SurrealEngine::open_in_memory().await.unwrap(),
+            SurrealEngine::open_isolated().await.unwrap(),
         ));
         let wrong = sa::receipts::Outbox::new(other.clone(), sa::effects::Effects::new(other));
         assert!(coordinator.attach_spine(effects, wrong).is_err());

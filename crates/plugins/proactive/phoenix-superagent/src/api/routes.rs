@@ -688,9 +688,9 @@ mod tests {
 
     async fn panel() -> PanelFixture {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine.clone());
         repo.initialize_schema().await.expect("superagent schema");

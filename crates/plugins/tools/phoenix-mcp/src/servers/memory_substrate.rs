@@ -210,7 +210,13 @@ impl State {
     async fn substrate(&self) -> Result<&MemorySubstrate, ErrorData> {
         self.substrate
             .get_or_try_init(|| async {
-                let engine = storage_backend::engine::SurrealEngine::open_in_memory()
+                // There is no embedded engine: use the configured SurrealDB
+                // service and fail closed when none is configured.
+                let config = storage_backend::SurrealConfig::from_settings(
+                    &storage_backend::config::DatabaseSettings::default(),
+                )
+                .map_err(failed)?;
+                let engine = storage_backend::engine::SurrealEngine::open(&config)
                     .await
                     .map_err(failed)?;
                 let substrate = MemorySubstrate::new(engine);

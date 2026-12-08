@@ -59,7 +59,7 @@ async fn approval(repositories: &SurrealRepositories) -> (String, RunId) {
 
 #[tokio::test]
 async fn decided_calls_remain_reviewable_until_consumed_without_changing_pending_semantics() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (id, _) = approval(&repositories).await;
     assert_eq!(
         repositories
@@ -126,7 +126,7 @@ async fn decided_calls_remain_reviewable_until_consumed_without_changing_pending
 
 #[tokio::test]
 async fn denied_calls_keep_a_refusal_continuation_but_never_retain_arguments() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (id, _) = approval(&repositories).await;
     repositories
         .approvals
@@ -156,7 +156,7 @@ async fn denied_calls_keep_a_refusal_continuation_but_never_retain_arguments() {
 
 #[tokio::test]
 async fn review_and_facade_reads_obey_owner_fences_and_zero_limits() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (id, _) = approval(&repositories).await;
     let bob = repositories.scoped_to("bob");
     assert!(bob
@@ -188,7 +188,7 @@ async fn review_and_facade_reads_obey_owner_fences_and_zero_limits() {
 
 #[tokio::test]
 async fn cancellation_and_foreign_run_links_do_not_enter_the_continuation_queue() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (_, run) = approval(&repositories).await;
     repositories
         .engine
@@ -222,7 +222,7 @@ async fn cancellation_and_foreign_run_links_do_not_enter_the_continuation_queue(
 
 #[tokio::test]
 async fn racing_continuations_consume_only_once() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (id, _) = approval(&repositories).await;
     repositories
         .approvals

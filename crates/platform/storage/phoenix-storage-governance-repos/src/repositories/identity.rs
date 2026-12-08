@@ -645,14 +645,20 @@ mod ownership_check_tests {
     use crate::LOCAL_OWNER_SCOPE;
     use phoenix_security::identity::{Principal, Role, UserId};
     use std::collections::BTreeSet;
-    use std::sync::Arc;
 
-    async fn repositories() -> Arc<crate::SurrealRepositories> {
-        Arc::new(
-            crate::SurrealRepositories::open_in_memory("ownership-check-test")
-                .await
-                .expect("SurrealDB test repositories"),
-        )
+    struct TestRepositories {
+        core: crate::SurrealCoreStore,
+        ownership: SurrealIdentityRepository,
+    }
+
+    async fn repositories() -> TestRepositories {
+        let engine = crate::SurrealEngine::open_isolated()
+            .await
+            .expect("SurrealDB test repositories");
+        TestRepositories {
+            core: crate::SurrealCoreStore::new(engine.clone()),
+            ownership: SurrealIdentityRepository::new(engine),
+        }
     }
 
     fn user(email: &str) -> Principal {
@@ -675,16 +681,29 @@ mod ownership_check_tests {
         phoenix_core::ThreadId::from_uuid(uuid::Uuid::from_bytes(raw)).to_string()
     }
 
-    async fn thread_with_owner(repos: &crate::SurrealRepositories, label: &str, owner: &str) {
-        let id = thread_record_id(label).parse().expect("derived thread id");
+    async fn thread_with_owner(repos: &TestRepositories, label: &str, owner: &str) {
+        let record_id = thread_record_id(label);
         repos
-            .conversations
-            .create_thread(id, Some("ownership test"), None)
+            .core
+            .create_thread(&crate::ThreadRecord {
+                id: RecordId::new("thread", record_id.clone()),
+                record_id: record_id.clone(),
+                owner_id: LOCAL_OWNER_SCOPE.to_string(),
+                title: Some("ownership test".to_string()),
+                workspace: None,
+                mode: "chat".to_string(),
+                session_name: None,
+                forked_from: None,
+                forked_at_message_id: None,
+                created_at: Datetime::now(),
+                updated_at: Datetime::now(),
+                history_seq: 0,
+            })
             .await
             .expect("thread row");
         let recorded = repos
             .ownership
-            .set_resource_owner(OwnedResource::Threads, &thread_record_id(label), owner)
+            .set_resource_owner(OwnedResource::Threads, &record_id, owner)
             .await
             .expect("owner recorded");
         assert!(recorded, "the thread row exists, so the owner can be set");

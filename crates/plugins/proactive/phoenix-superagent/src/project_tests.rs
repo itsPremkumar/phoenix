@@ -30,7 +30,7 @@ async fn fixture() -> (
     tempfile::TempDir,
 ) {
     let engine = Arc::new(
-        phoenix_storage_surrealdb::SurrealEngine::open_in_memory()
+        phoenix_storage_surrealdb::SurrealEngine::open_isolated()
             .await
             .unwrap(),
     );
@@ -205,7 +205,7 @@ async fn scoped_repo_trio() -> (
     SuperagentRepository,
 ) {
     let engine = Arc::new(
-        phoenix_storage_surrealdb::SurrealEngine::open_in_memory()
+        phoenix_storage_surrealdb::SurrealEngine::open_isolated()
             .await
             .unwrap(),
     );

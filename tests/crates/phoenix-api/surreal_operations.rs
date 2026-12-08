@@ -32,7 +32,7 @@ async fn operator_apis_use_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealOperationsRepository::new(engine);
     repository
         .record_rsi_prediction(0.75, Some(RunId::new()))

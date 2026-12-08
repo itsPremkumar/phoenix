@@ -57,7 +57,7 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("assistants-api-test")
+    let repositories = SurrealRepositories::open_isolated("assistants-api-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

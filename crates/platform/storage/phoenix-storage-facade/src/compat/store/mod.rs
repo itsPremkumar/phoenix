@@ -222,7 +222,6 @@ impl Store {
     pub fn new_at_version(path: &std::path::Path, version: i64) -> phoenix_core::Result<Self> {
         unavailable("new_at_version")
     }
-    #[allow(unused_variables)]
     pub fn new(path: &std::path::Path) -> phoenix_core::Result<Self> {
         if path.is_file() {
             return Err(phoenix_core::PhoenixError::Unavailable(format!(
@@ -230,24 +229,28 @@ impl Store {
                 path.display()
             )));
         }
-        let endpoint = if path.as_os_str().is_empty() || path == std::path::Path::new(":memory:") {
-            crate::config::SurrealEndpoint::Memory
-        } else {
-            crate::config::SurrealEndpoint::Local {
-                path: path.to_path_buf(),
-            }
-        };
-        let cfg = crate::config::SurrealConfig {
-            endpoint,
-            namespace: "phoenix".into(),
-            database: "phoenix".into(),
-            username: None,
-            password: None,
-        };
         let open_fut = async {
-            let repos = crate::SurrealRepositories::open(&cfg, crate::LOCAL_OWNER_SCOPE)
-                .await
-                .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+            let repos = if path.as_os_str().is_empty() || path == std::path::Path::new(":memory:") {
+                // No embedded engine exists: an "in-memory" request is served
+                // by one isolated database on the external test service, and
+                // fails closed when that service is not configured.
+                crate::SurrealRepositories::open_isolated(crate::LOCAL_OWNER_SCOPE)
+                    .await
+                    .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?
+            } else {
+                let cfg = crate::config::SurrealConfig {
+                    endpoint: crate::config::SurrealEndpoint::Local {
+                        path: path.to_path_buf(),
+                    },
+                    namespace: "phoenix".into(),
+                    database: "phoenix".into(),
+                    username: None,
+                    password: None,
+                };
+                crate::SurrealRepositories::open(&cfg, crate::LOCAL_OWNER_SCOPE)
+                    .await
+                    .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?
+            };
             Ok(repos.store_for_owner(crate::LOCAL_OWNER_SCOPE))
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {

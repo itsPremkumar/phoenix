@@ -107,7 +107,7 @@ impl AttachmentStore for SurrealAttachmentStore {
             let size_bytes = i64::try_from(request.data.len()).unwrap_or(i64::MAX);
 
             // Write bytes to the durable bucket when one is available. Keep
-            // the base64 column only as a fallback for in-memory engines and
+            // the base64 column only as a fallback for isolated engines and
             // as a rollback path for existing rows.
             let bucket_key = format!("{}/{}", request.thread_id, file_id);
             let (file_ref, data) = match &self.bucket {
@@ -184,7 +184,7 @@ impl AttachmentStore for SurrealAttachmentStore {
             let file_url = match request.download_url_ttl {
                 Some(_) => {
                     // Prefer durable bucket bytes; fall back to the legacy
-                    // base64 column for old rows and in-memory engines.
+                    // base64 column for old rows and isolated engines.
                     let encoded = if record.file_ref.is_some() {
                         let key = format!("{}/{}", record.thread_id, request.file_id);
                         match &self.bucket {
@@ -234,7 +234,7 @@ mod tests {
 
     #[tokio::test]
     async fn uploaded_attachments_round_trip_through_the_table() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let store = SurrealAttachmentStore::from_engine(engine)
             .await
             .expect("attachment table prepares");
@@ -280,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn ephemeral_uploads_stay_inline_and_unstored() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let store = SurrealAttachmentStore::from_engine(engine)
             .await
             .expect("attachment table prepares");
@@ -308,7 +308,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolving_an_unknown_file_id_reports_not_found() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let store = SurrealAttachmentStore::from_engine(engine)
             .await
             .expect("attachment table prepares");

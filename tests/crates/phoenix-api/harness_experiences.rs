@@ -48,7 +48,7 @@ async fn experience_list_and_detail_match_the_frontend_contract() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("harness-experience-contract-test")
+    let repositories = SurrealRepositories::open_isolated("harness-experience-contract-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(
@@ -126,7 +126,7 @@ async fn experience_maintenance_is_dry_run_by_default_and_never_deletes_records(
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("harness-experience-maintenance-test")
+    let repositories = SurrealRepositories::open_isolated("harness-experience-maintenance-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

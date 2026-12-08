@@ -1,7 +1,7 @@
 use phoenix_storage_surrealdb::{GoalState, Judgement, SurrealRepositories, Verdict};
 
 async fn repositories() -> SurrealRepositories {
-    SurrealRepositories::open_in_memory("alice").await.unwrap()
+    SurrealRepositories::open_isolated("alice").await.unwrap()
 }
 
 fn continue_judgement() -> Judgement {

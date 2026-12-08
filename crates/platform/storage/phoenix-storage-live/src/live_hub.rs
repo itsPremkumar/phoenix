@@ -408,7 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_subscription_delivers_filtered_project_handoff_events() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let mut sub = subscribe_table_live(
             &engine,
             "project_handoff",

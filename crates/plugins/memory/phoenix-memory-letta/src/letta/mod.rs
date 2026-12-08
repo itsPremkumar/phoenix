@@ -280,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn stateful_agent_can_attach_to_an_already_open_surreal_connection() {
-        let primary = SurrealEngine::open_in_memory().await.unwrap();
+        let primary = SurrealEngine::open_isolated().await.unwrap();
         let mut config = phoenix_config::Config::default();
         config.letta.enabled = true;
 

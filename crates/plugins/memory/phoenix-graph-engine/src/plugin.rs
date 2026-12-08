@@ -101,7 +101,7 @@ mod tests {
 
     #[tokio::test]
     async fn graph_engine_is_exposed_through_the_plugin_lifecycle() {
-        let engine = GraphEngine::open_in_memory().await.unwrap();
+        let engine = GraphEngine::open_isolated().await.unwrap();
         let plugin = Arc::new(GraphPlugin::new(engine));
         let manifest = plugin.manifest();
         assert_eq!(manifest.id, GraphPlugin::ID);
@@ -142,7 +142,7 @@ mod tests {
 
     #[tokio::test]
     async fn graph_plugin_health_pings_its_repository() {
-        let engine = GraphEngine::open_in_memory().await.unwrap();
+        let engine = GraphEngine::open_isolated().await.unwrap();
         let plugin = GraphPlugin::new(engine);
         plugin.health_check().await.unwrap();
     }

@@ -1,11 +1,10 @@
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
-use std::path::Path;
 
 use chrono::{Duration, Utc};
 use phoenix_storage_surrealdb::memory_substrate::{MemorySubstrate, RememberRequest};
 use phoenix_storage_surrealdb::schema::migrations::substrate_statements;
-use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
+use phoenix_storage_surrealdb::{SurrealConfig, SurrealEngine};
 use serde_json::json;
 
 const OWNER_A: &str = "owner-agent-alice";
@@ -31,15 +30,9 @@ where
         .expect("restart persistence test body panicked");
 }
 
-fn make_config(dir: &Path) -> SurrealConfig {
-    SurrealConfig {
-        endpoint: SurrealEndpoint::Local {
-            path: dir.to_path_buf(),
-        },
-        namespace: "restart_durability".into(),
-        database: "persistence_suite".into(),
-        ..SurrealConfig::default()
-    }
+/// One isolated external database, reused across simulated engine restarts.
+fn make_config() -> SurrealConfig {
+    SurrealConfig::isolated_for_tests().expect("the isolated SurrealDB test store is configured")
 }
 
 fn rfc3339_offset(hours: i64) -> String {
@@ -79,19 +72,14 @@ async fn graph_traverse(
 }
 
 #[test]
-fn test_surrealkv_restart_durability_across_engine_drops() {
+fn test_external_restart_durability_across_engine_drops() {
     run_restart_test(|| async {
-        let root = tempfile::Builder::new()
-            .prefix("phoenix-restart-durability-")
-            .tempdir()
-            .expect("create temp dir");
-        let store_path = root.path().join("store");
-        let config = make_config(&store_path);
+        let config = make_config();
 
         let (ep_id, sem_id, concept_id, past_due_id, future_id, watermark_payload) = {
             let engine = SurrealEngine::open(&config)
                 .await
-                .expect("phase 1: file-backed SurrealEngine open");
+                .expect("phase 1: external SurrealEngine open");
             let substrate = MemorySubstrate::new(engine);
             substrate
                 .apply_schema()
@@ -433,14 +421,9 @@ fn test_surrealkv_restart_durability_across_engine_drops() {
 }
 
 #[test]
-fn test_surrealkv_restart_schema_idempotency_multiple_cycles() {
+fn test_external_restart_schema_idempotency_multiple_cycles() {
     run_restart_test(|| async {
-        let root = tempfile::Builder::new()
-            .prefix("phoenix-restart-idempotency-")
-            .tempdir()
-            .expect("create temp dir");
-        let store_path = root.path().join("store");
-        let config = make_config(&store_path);
+        let config = make_config();
 
         let record_id = {
             let engine = SurrealEngine::open(&config)

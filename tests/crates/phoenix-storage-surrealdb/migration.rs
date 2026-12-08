@@ -33,7 +33,7 @@ async fn unmapped_sqlite_rows_are_archived_and_derived_indexes_are_skipped() {
         .expect("create a derived full-text table");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -102,7 +102,7 @@ async fn the_complete_phoenix_sqlite_schema_is_fully_accounted_for() {
     drop(source);
     assert!(source_tables.len() >= 170);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -191,7 +191,7 @@ async fn identity_records_migrate_as_native_surreal_records_and_links() {
         .expect("create identity records");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -295,7 +295,7 @@ async fn automation_records_migrate_with_typed_booleans_and_job_links() {
         .expect("create automation records");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -370,7 +370,7 @@ async fn review_records_migrate_to_typed_owner_scoped_surreal_tables() {
         .expect("create legacy review rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -485,7 +485,7 @@ async fn memory_policy_and_reasoning_rows_migrate_to_typed_surreal_tables() {
         .expect("create and populate memory policy rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -571,7 +571,7 @@ async fn a_mapped_thread_migrates_with_native_datetime_fields() {
         .expect("create a SQLite thread");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -603,7 +603,7 @@ async fn context_window_archive_rows_migrate_with_native_links_types_and_search(
     ).expect("create context archive source records");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -676,7 +676,7 @@ async fn message_migration_preserves_thread_and_run_record_links() {
         .expect("create linked SQLite conversation rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -721,7 +721,7 @@ async fn a_goal_from_the_phoenix_sqlite_schema_migrates_with_its_full_payload() 
         .expect("create a SQLite goal with the Phoenix baseline columns");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -781,7 +781,7 @@ async fn a_run_from_the_phoenix_sqlite_schema_keeps_its_execution_state() {
         .expect("create a populated Phoenix SQLite run");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -861,7 +861,7 @@ async fn a_task_from_the_phoenix_sqlite_schema_keeps_its_work_and_lease_state() 
         .expect("create populated Phoenix task and goal rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -957,7 +957,7 @@ async fn workforce_profiles_and_swarms_migrate_with_their_full_payloads() {
         .expect("create populated Phoenix workforce rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -1049,7 +1049,7 @@ async fn approvals_migrate_with_the_exact_tool_call_and_decision_context() {
         .expect("create a populated Phoenix approval row");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -1117,7 +1117,7 @@ async fn legacy_approval_rows_without_call_ids_get_stable_ids() {
         .expect("create a baseline Phoenix approval row");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -1226,7 +1226,7 @@ async fn cognitive_memory_tiers_migrate_as_typed_surreal_records() {
         .expect("create all five Phoenix cognitive memory records");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -1344,7 +1344,7 @@ async fn cognitive_memory_journals_migrate_into_queryable_surreal_records() {
         .expect("create retrieval and consolidation journal rows");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)
@@ -1417,7 +1417,7 @@ async fn a_typed_memory_row_migrates_without_lossy_field_names() {
         .expect("create a typed SQLite memory record");
     drop(source);
 
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB destination");
     let report = migrate_sqlite(&source_path, &engine)

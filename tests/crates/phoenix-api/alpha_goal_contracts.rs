@@ -46,7 +46,7 @@ async fn alpha_goal_contract_plan_and_attempt_lifecycle_uses_surreal_ledger() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("alpha-goal-contract-api-test")
+    let repositories = SurrealRepositories::open_isolated("alpha-goal-contract-api-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

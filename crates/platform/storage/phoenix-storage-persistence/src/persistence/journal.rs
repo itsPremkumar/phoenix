@@ -228,7 +228,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_journal_reloads_in_sequence_order() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens with the durability migration");
         let write = ExecutionJournal::with_engine(engine.clone(), "owner-a");

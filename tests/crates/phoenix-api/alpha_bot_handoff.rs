@@ -39,7 +39,7 @@ async fn bot_handoff_matches_alpha_package_and_persists_to_surreal_ledger() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("alpha-bot-handoff-api-test")
+    let repositories = SurrealRepositories::open_isolated("alpha-bot-handoff-api-test")
         .await
         .unwrap();
     for (name, role) in [("architect", "architect"), ("coder", "engineer")] {
@@ -126,7 +126,7 @@ async fn work_discovery_ranks_active_bot_profiles_and_keeps_legacy_shape() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("alpha-work-discovery-api-test")
+    let repositories = SurrealRepositories::open_isolated("alpha-work-discovery-api-test")
         .await
         .unwrap();
     let bot = repositories

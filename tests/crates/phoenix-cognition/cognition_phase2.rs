@@ -1,6 +1,6 @@
 //! The phase-2 integration suite: the skill library, the hierarchy, agent
 //! models, causal chains, the calibration ledger, portability, the memory
-//! tools, and the memory OS — each against the real in-memory engine.
+//! tools, and the memory OS — each against the real isolated engine.
 
 use phoenix_cognition::graph;
 use phoenix_cognition::repo::CognitionRepo;
@@ -9,7 +9,7 @@ use phoenix_cognition::{hierarchy, portable, skills, tomind, tools};
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 
 async fn repo() -> CognitionRepo {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("the engine opens");
     CognitionRepo::new(engine)
 }
 
@@ -264,7 +264,7 @@ async fn memory_bundles_export_and_import() {
 
 #[tokio::test]
 async fn memory_tools_dispatch_end_to_end() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("the engine opens");
     let service = phoenix_cognition::service::CognitionService::new(
         engine,
         phoenix_config::CognitionConfig::default(),
@@ -342,7 +342,7 @@ async fn memory_tools_dispatch_end_to_end() {
 
 #[tokio::test]
 async fn the_memory_os_ticks_and_reports_residency() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("the engine opens");
     let mut config = phoenix_config::CognitionConfig::default();
     config.working_budget_bytes = 4096;
     let service = phoenix_cognition::service::CognitionService::new(

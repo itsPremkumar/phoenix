@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_store_survives_a_new_projection() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens with the durability migration");
         let write = CheckpointStore::with_engine(engine.clone(), "owner-a");
@@ -405,7 +405,7 @@ mod tests {
         assert!(read.get_latest_checkpoint("run-durable").await.is_some());
 
         let other = CheckpointStore::with_engine(
-            SurrealEngine::open_in_memory().await.expect("second engine"),
+            SurrealEngine::open_isolated().await.expect("second engine"),
             "owner-a",
         );
         assert_eq!(other.load().await.expect("empty store loads"), 0);
@@ -472,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_derives_owner_keys_and_persists_before_projecting() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(
@@ -505,7 +505,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_projection_never_projects_a_failed_persist() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens");
         let projection = DurableProjection::<WorkflowCheckpoint>::new(

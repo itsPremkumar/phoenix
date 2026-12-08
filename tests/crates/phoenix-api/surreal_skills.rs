@@ -21,7 +21,7 @@ async fn skill_routes_read_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("skills-api-test")
+    let repositories = SurrealRepositories::open_isolated("skills-api-test")
         .await
         .unwrap();
     repositories

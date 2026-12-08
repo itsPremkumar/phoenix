@@ -208,25 +208,22 @@ fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<Appr
 mod tests {
     use super::*;
     use crate::engine::value;
-    use crate::runtime::SurrealRepositories;
 
     #[tokio::test]
-    async fn in_memory_approval_repository_works() {
-        let repositories = SurrealRepositories::open_in_memory("test-owner")
+    async fn isolated_approval_repository_works() {
+        let engine = crate::SurrealEngine::open_isolated()
             .await
             .expect("repositories open");
 
-        let approval_repo = repositories.core.clone();
+        let approval_repo = SurrealCoreStore::new(engine.clone());
 
-        repositories
-            .engine
+        engine
             .execute(
                 "CREATE type::record('thread', 'test-thread-1') SET record_id = 'test-thread-1', owner_id = 'test-owner', created_at = time::now(), updated_at = time::now();",
             )
             .await
             .expect("thread row");
-        repositories
-            .engine
+        engine
             .execute(
                 "CREATE type::record('run', 'test-run-1') SET record_id = 'test-run-1', owner_id = 'test-owner', state = 'awaiting_approval', started_at = time::now(), steps = 0, created_at = time::now();",
             )

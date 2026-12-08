@@ -15,7 +15,7 @@ const PASSWORD: &str = "Isolated-Viewer-2026!";
 
 async fn application(root: &std::path::Path) -> Router {
     let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);

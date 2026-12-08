@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::{
 
 #[tokio::test]
 async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);
@@ -109,7 +109,7 @@ async fn repository_runs_owner_scoped_task_lifecycle_on_surrealdb() {
 
 #[tokio::test]
 async fn repository_links_runs_only_to_the_live_task_lease() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);
@@ -250,7 +250,7 @@ fn planned_task(id: TaskId, goal_id: phoenix_core::GoalId, title: &str) -> TaskR
 
 #[tokio::test]
 async fn repository_applies_task_graph_atomically_and_rejects_cycles() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);
@@ -365,7 +365,7 @@ async fn repository_applies_task_graph_atomically_and_rejects_cycles() {
 
 #[tokio::test]
 async fn repository_fences_running_task_cancellation_and_journals_finalization() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);
@@ -475,7 +475,7 @@ async fn repository_fences_running_task_cancellation_and_journals_finalization()
 
 #[tokio::test]
 async fn repository_exposes_scoped_goal_task_read_models() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);
@@ -753,7 +753,7 @@ async fn repository_exposes_scoped_goal_task_read_models() {
 
 #[tokio::test]
 async fn repository_applies_bounded_operator_task_transitions() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine);

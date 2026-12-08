@@ -1257,14 +1257,11 @@ impl BotRepository for SurrealBotRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::SurrealRepositories;
 
     #[tokio::test]
     async fn a_bot_with_metadata_survives_being_read_back() {
-        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
-            .await
-            .unwrap();
-        let owner = SurrealBotRepository::new(repositories.core.clone(), "local");
+        let engine = crate::SurrealEngine::open_isolated().await.unwrap();
+        let owner = SurrealBotRepository::new(SurrealCoreStore::new(engine), "local");
         let bot = owner
             .create_bot(
                 "coded",
@@ -1296,10 +1293,8 @@ mod tests {
 
     #[tokio::test]
     async fn bot_repository_is_owner_scoped_and_keeps_revision_events_and_kill_switch() {
-        let repositories = SurrealRepositories::open_in_memory("bot-owner-a")
-            .await
-            .unwrap();
-        let core = repositories.core.clone();
+        let engine = crate::SurrealEngine::open_isolated().await.unwrap();
+        let core = SurrealCoreStore::new(engine);
         let owner = SurrealBotRepository::new(core.clone(), "bot-owner-a");
         let other = SurrealBotRepository::new(core, "bot-owner-b");
         let bot = owner

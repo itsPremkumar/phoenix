@@ -1,6 +1,6 @@
 //! The SurrealDB backend, against a real engine.
 //!
-//! These tests run against an in-memory SurrealDB datastore. Nothing is mocked: the
+//! These tests run against an isolated external SurrealDB database. Nothing is mocked: the
 //! schema is applied, the records are written, the HNSW index and the full-text
 //! index are queried, and the graph is walked.
 
@@ -73,7 +73,7 @@ fn vector(length: usize) -> Vec<f32> {
 
 #[tokio::test]
 async fn the_schema_applies_and_the_engine_answers() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     engine.health_check().await.expect("the engine is healthy");
@@ -86,7 +86,7 @@ async fn the_schema_applies_and_the_engine_answers() {
 
 #[tokio::test]
 async fn health_probe_rejects_a_reachable_unmarked_datastore() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     engine
@@ -105,7 +105,7 @@ async fn health_probe_rejects_a_reachable_unmarked_datastore() {
 
 #[tokio::test]
 async fn a_record_round_trips() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -128,9 +128,9 @@ async fn a_record_round_trips() {
 
 #[tokio::test]
 async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open an in-memory SurrealDB engine");
+        .expect("open an isolated SurrealDB engine");
     let store = SurrealMemoryStore::new(engine);
     let repository = store.scoped_to("owner-1");
 
@@ -217,9 +217,9 @@ async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() 
 
 #[tokio::test]
 async fn failed_run_counts_use_owner_scoped_surreal_records() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open an in-memory SurrealDB engine");
+        .expect("open an isolated SurrealDB engine");
     let core = SurrealCoreStore::new(engine.clone());
     let now = surrealdb::types::Datetime::now();
     for (record_id, owner_id, failure_class) in [
@@ -278,9 +278,9 @@ async fn failed_run_counts_use_owner_scoped_surreal_records() {
 
 #[tokio::test]
 async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open an in-memory SurrealDB engine");
+        .expect("open an isolated SurrealDB engine");
     let store = SurrealMemoryStore::new(engine);
     let mut row = phoenix_storage::MemoryRow::new(
         "phoenix-row-1",
@@ -395,9 +395,9 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
 
 #[tokio::test]
 async fn phoenix_memory_service_uses_owner_scoped_surreal_native_recall() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open an in-memory SurrealDB engine");
+        .expect("open an isolated SurrealDB engine");
     let store = SurrealMemoryStore::new(engine);
     let repository = store.scoped_to("agent-owner");
     let preference = phoenix_storage::MemoryPreferenceRow {
@@ -661,7 +661,7 @@ async fn phoenix_memory_service_uses_owner_scoped_surreal_native_recall() {
 
 #[tokio::test]
 async fn epistemic_memory_uses_owner_scoped_native_surreal_tables() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let store = SurrealMemoryStore::new(engine);
@@ -765,7 +765,7 @@ async fn epistemic_memory_uses_owner_scoped_native_surreal_tables() {
 
 #[tokio::test]
 async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let store = SurrealMemoryStore::new(engine);
@@ -1024,7 +1024,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
 
 #[tokio::test]
 async fn a_record_is_listed_by_scope() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1054,7 +1054,7 @@ async fn a_record_is_listed_by_scope() {
 
 #[tokio::test]
 async fn a_lexical_recall_finds_the_record() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1102,7 +1102,7 @@ async fn a_lexical_recall_finds_the_record() {
 
 #[tokio::test]
 async fn a_hybrid_recall_fuses_both_halves() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1168,7 +1168,7 @@ async fn a_hybrid_recall_fuses_both_halves() {
 
 #[tokio::test]
 async fn the_knowledge_graph_is_walkable() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1199,7 +1199,7 @@ async fn the_knowledge_graph_is_walkable() {
 
 #[tokio::test]
 async fn a_superseded_record_is_marked_and_keeps_its_history() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1230,7 +1230,7 @@ async fn a_superseded_record_is_marked_and_keeps_its_history() {
 
 #[tokio::test]
 async fn a_keyed_write_supersedes_the_record_it_replaces() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1270,7 +1270,7 @@ async fn a_keyed_write_supersedes_the_record_it_replaces() {
 
 #[tokio::test]
 async fn a_retrieval_trace_is_persisted() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1301,7 +1301,7 @@ async fn a_retrieval_trace_is_persisted() {
 
 #[tokio::test]
 async fn one_owner_never_sees_another_owners_records() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1338,7 +1338,7 @@ async fn one_owner_never_sees_another_owners_records() {
 
 #[tokio::test]
 async fn consolidation_review_state_round_trips_and_settles_once() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
@@ -1412,7 +1412,7 @@ async fn consolidation_review_state_round_trips_and_settles_once() {
 
 #[tokio::test]
 async fn conflict_review_keeps_both_sources_and_resolution() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);

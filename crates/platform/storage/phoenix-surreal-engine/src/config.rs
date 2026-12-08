@@ -119,27 +119,27 @@ impl DatabaseSettings {
     }
 }
 
+/// The store topology. There is no `Memory` endpoint: the pinned client is
+/// built with `protocol-ws` and no embedded storage engine, so an in-memory
+/// datastore cannot be opened. DB-backed tests use an isolated database on the
+/// external service named by `PHOENIX_TEST_SURREAL_ENDPOINT`.
+///
+/// ```compile_fail
+/// use phoenix_surreal_engine::SurrealEndpoint;
+/// let _ = SurrealEndpoint::Memory;
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SurrealEndpoint {
-    Memory,
+    /// The datastore directory the Phoenix CLI supervises as an external
+    /// SurrealDB server. The `surrealkv://` form of this path is a *server*
+    /// launch argument, never a client connection.
     Local {
         path: PathBuf,
     },
     Remote {
         url: String,
     },
-}
-
-impl Default for SurrealEndpoint {
-    // `Default` is only used by ephemeral/test stores. There is no topology
-    // literal here: when an endpoint is configured it is used, otherwise the
-    // explicit in-memory store is the safe last resort. Production callers go
-    // through `SurrealConfig::from_settings`, which fails closed when neither
-    // a path nor an endpoint is configured.
-    fn default() -> Self {
-        Self::from_environment().unwrap_or(Self::Memory)
-    }
 }
 
 impl SurrealEndpoint {
@@ -184,7 +184,6 @@ impl SurrealEndpoint {
 
     pub fn as_url(&self) -> String {
         match self {
-            Self::Memory => "memory".to_string(),
             Self::Local { path } => format!("surrealkv://{}", path.display()),
             Self::Remote { url } => url.clone(),
         }
@@ -255,19 +254,86 @@ fn default_database() -> String {
     "phoenix".to_string()
 }
 
-impl Default for SurrealConfig {
-    fn default() -> Self {
-        Self {
-            endpoint: SurrealEndpoint::default(),
-            namespace: default_namespace(),
-            database: default_database(),
-            username: None,
-            password: None,
-        }
+/// The environment variable naming the isolated external SurrealDB test
+/// store. `powershell/tests/Run-IsolatedDbTests.ps1` exports it for every
+/// DB-backed test command.
+pub const TEST_SURREAL_ENDPOINT_ENV: &str = "PHOENIX_TEST_SURREAL_ENDPOINT";
+
+/// Namespace that holds every isolated test database. It is deliberately
+/// distinct from the production namespace so a run can never reach live data
+/// even when both point at the same server.
+const TEST_SURREAL_NAMESPACE: &str = "phoenix_test";
+
+/// Serializes environment reads/writes in this crate's tests: the process
+/// environment is global while tests run in parallel.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Suffix source for isolated test database names. Each open gets its own
+/// database, so tests running in parallel (or a later run against a persisted
+/// test store) never observe another test's rows.
+static NEXT_ISOLATED_DATABASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn isolated_test_database_name() -> String {
+    let sequence = NEXT_ISOLATED_DATABASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    format!("test_{}_{nanos}_{sequence}", std::process::id())
+}
+
+/// Settings for one isolated test database. Taking the endpoint as a value
+/// keeps the fail-closed rule testable without mutating the process
+/// environment (which parallel tests share).
+fn isolated_test_settings(endpoint: Option<String>) -> Result<DatabaseSettings, String> {
+    let endpoint = endpoint.ok_or_else(|| {
+        format!(
+            "no external SurrealDB test store is configured: set \
+             {TEST_SURREAL_ENDPOINT_ENV} to an isolated ws:// endpoint \
+             (powershell/tests/Run-IsolatedDbTests.ps1 starts one)"
+        )
+    })?;
+    let mut settings = DatabaseSettings {
+        namespace: TEST_SURREAL_NAMESPACE.to_string(),
+        database: isolated_test_database_name(),
+        endpoint: Some(endpoint),
+        ..DatabaseSettings::default()
+    };
+    // Tests share the process environment, so read the credential pair once
+    // under the same lock the config tests use: a transient half-set pair
+    // (another test mutating it) must not turn into a spurious "username and
+    // password must both be present" failure or a bogus sign-in. A genuinely
+    // half-configured authenticated store still fails at connect.
+    let credentials = {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            non_empty_var("PHOENIX_SURREAL_USERNAME"),
+            non_empty_var("PHOENIX_SURREAL_PASSWORD"),
+        )
+    };
+    if let (Some(username), Some(password)) = credentials {
+        settings.username = Some(username);
+        settings.password = Some(password);
+        settings.resolve_credentials()?;
     }
+    Ok(settings)
 }
 
 impl SurrealConfig {
+    /// Configuration for one isolated database on the external SurrealDB test
+    /// service named by [`TEST_SURREAL_ENDPOINT_ENV`].
+    ///
+    /// There is deliberately no embedded fallback: the pinned client is built
+    /// with `protocol-ws` and without a `kv-mem`/`kv-surrealkv` engine, so an
+    /// unset variable is an actionable error instead of a `connect("memory")`
+    /// that cannot work.
+    pub fn isolated_for_tests() -> Result<Self, String> {
+        let settings = isolated_test_settings(non_empty_var(TEST_SURREAL_ENDPOINT_ENV))?;
+        Self::from_settings(&settings)
+    }
+
     pub fn from_settings(settings: &DatabaseSettings) -> Result<Self, String> {
         for (name, raw) in [
             ("namespace", &settings.namespace),
@@ -344,9 +410,6 @@ impl SurrealConfig {
 mod tests {
     use super::*;
 
-    // Env vars are process-global; tests that touch them share this lock.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn a_configured_endpoint_is_used_without_a_guessed_url() {
         let settings = DatabaseSettings {
@@ -388,6 +451,23 @@ mod tests {
     }
 
     #[test]
+    fn isolated_open_requires_an_endpoint() {
+        let error = isolated_test_settings(None)
+            .expect_err("an unset test endpoint must fail closed, never use an embedded store");
+        assert!(error.contains(TEST_SURREAL_ENDPOINT_ENV), "{error}");
+
+        let settings = isolated_test_settings(Some("ws://127.0.0.1:18000".to_string()))
+            .expect("a configured test endpoint resolves");
+        let config = SurrealConfig::from_settings(&settings).expect("the test endpoint is valid");
+        assert!(
+            matches!(config.endpoint, SurrealEndpoint::Remote { .. }),
+            "isolated test databases are always on the external service"
+        );
+        assert_eq!(config.namespace, TEST_SURREAL_NAMESPACE);
+        assert!(config.database.starts_with("test_"));
+    }
+
+    #[test]
     fn phoenix_settings_reject_ambiguous_path_and_endpoint() {
         let mut database = DatabaseSettings::default();
         database.path = Some("local.surrealdb".to_string());
@@ -398,6 +478,11 @@ mod tests {
 
     #[test]
     fn connection_settings_fail_closed_and_redact_secrets() {
+        // The endpoint-less case below resolves through the process
+        // environment, which sibling tests mutate.
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut settings = DatabaseSettings::default();
         settings.username = Some("user".into());
         assert!(SurrealConfig::from_settings(&settings).is_err());

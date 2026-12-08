@@ -124,26 +124,27 @@ pub struct EvolutionRegistry {
 impl EvolutionRegistry {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, RegistryError> {
         let path = path.as_ref();
-        let endpoint = if path.as_os_str().is_empty() || path == Path::new(":memory:") {
-            SurrealEndpoint::Memory
+        let repos = if path.as_os_str().is_empty() || path == Path::new(":memory:") {
+            SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .map_err(|e| RegistryError::Store(e.to_string()))?
         } else {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
             }
-            SurrealEndpoint::Local {
-                path: path.to_path_buf(),
-            }
+            let cfg = SurrealConfig {
+                endpoint: SurrealEndpoint::Local {
+                    path: path.to_path_buf(),
+                },
+                namespace: "phoenix".into(),
+                database: "phoenix".into(),
+                username: None,
+                password: None,
+            };
+            SurrealRepositories::open(&cfg, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .map_err(|e| RegistryError::Store(e.to_string()))?
         };
-        let cfg = SurrealConfig {
-            endpoint,
-            namespace: "phoenix".into(),
-            database: "phoenix".into(),
-            username: None,
-            password: None,
-        };
-        let repos = SurrealRepositories::open(&cfg, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-            .await
-            .map_err(|e| RegistryError::Store(e.to_string()))?;
         let engine = Arc::new(repos.engine);
 
         engine

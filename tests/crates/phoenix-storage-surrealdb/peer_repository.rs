@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::{SurrealPeerRepository, SurrealRepositories};
 
 #[tokio::test]
 async fn peer_records_are_owner_scoped_and_preserve_invite_pairing_receipt_lifecycle() {
-    let installation = SurrealRepositories::open_in_memory("bootstrap")
+    let installation = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let owner_a = SurrealPeerRepository::new(installation.core.clone(), "owner-a");
@@ -101,7 +101,7 @@ async fn peer_records_are_owner_scoped_and_preserve_invite_pairing_receipt_lifec
 
 #[tokio::test]
 async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
-    let installation = SurrealRepositories::open_in_memory("bootstrap")
+    let installation = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let owner_a = SurrealPeerRepository::new(installation.core.clone(), "owner-a");
@@ -167,7 +167,7 @@ async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
 
 #[tokio::test]
 async fn rotating_peer_invite_atomically_expires_prior_open_codes() {
-    let installation = SurrealRepositories::open_in_memory("bootstrap")
+    let installation = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let repository = SurrealPeerRepository::new(installation.core.clone(), "network-owner");
@@ -196,7 +196,7 @@ async fn rotating_peer_invite_atomically_expires_prior_open_codes() {
 
 #[tokio::test]
 async fn local_installation_identity_is_stable_and_refreshes_addresses() {
-    let installation = SurrealRepositories::open_in_memory("bootstrap")
+    let installation = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let repository = SurrealPeerRepository::new(

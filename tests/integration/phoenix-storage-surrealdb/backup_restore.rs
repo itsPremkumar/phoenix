@@ -21,7 +21,8 @@ fn configuration(path: &Path) -> SurrealConfig {
         },
         namespace: "backup_rehearsal".into(),
         database: "isolated_fixture".into(),
-        ..SurrealConfig::default()
+        username: None,
+        password: None,
     }
 }
 

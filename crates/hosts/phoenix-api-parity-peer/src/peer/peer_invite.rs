@@ -361,7 +361,7 @@ mod tests {
 
     #[tokio::test]
     async fn durable_epoch_watermark_rejects_replay_and_advances_after_remote_epoch() {
-        let repositories = SurrealRepositories::open_in_memory("bootstrap")
+        let repositories = SurrealRepositories::open_isolated("bootstrap")
             .await
             .unwrap();
         let ledger = repositories

@@ -99,8 +99,8 @@ impl GraphEngine {
         Self::offline(SurrealGraphRepository::from_engine(engine))
     }
 
-    pub async fn open_in_memory() -> Result<Self> {
-        let engine = SurrealEngine::open_in_memory().await.map_err(|error| {
+    pub async fn open_isolated() -> Result<Self> {
+        let engine = SurrealEngine::open_isolated().await.map_err(|error| {
             PhoenixError::Storage(format!("cannot open the graph datastore: {error}"))
         })?;
         Self::offline(SurrealGraphRepository::from_engine(engine))
@@ -1635,7 +1635,7 @@ Phoenix stores its knowledge graph in SurrealDB. The SurrealDB engine provides B
 and vector search for the Phoenix memory. Alpha will not support graph traversal anymore.";
 
     async fn offline_engine() -> GraphEngine {
-        GraphEngine::open_in_memory().await.expect("engine opens")
+        GraphEngine::open_isolated().await.expect("engine opens")
     }
 
     #[tokio::test]

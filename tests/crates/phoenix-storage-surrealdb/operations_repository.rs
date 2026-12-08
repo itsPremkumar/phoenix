@@ -4,7 +4,7 @@ use phoenix_storage_surrealdb::{SurrealEngine, SurrealOperationsRepository};
 
 #[tokio::test]
 async fn operator_records_and_rsi_calibration_use_the_surreal_repository() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealOperationsRepository::new(engine);
 
     let benchmark = BenchmarkResultRow {

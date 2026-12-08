@@ -2202,9 +2202,9 @@ mod tests {
 
     async fn test_repo() -> SuperagentRepository {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine.clone());
         repo.initialize_schema().await.expect("superagent schema");
@@ -2809,7 +2809,7 @@ mod tests {
             .attach_spine(effects.clone(), outbox.clone())
             .expect("same-spine re-attach is idempotent");
         let other_engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
                 .expect("second engine open"),
         );

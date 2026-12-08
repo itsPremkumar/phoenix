@@ -182,9 +182,9 @@ mod tests {
     use super::*;
 
     async fn repository() -> SurrealBoardRepository {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
-            .expect("the in-memory datastore opens");
+            .expect("the isolated datastore opens");
         SurrealBoardRepository::new(engine)
     }
 

@@ -377,18 +377,21 @@ fn candidate_from_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage_surrealdb::{Store, SurrealConfig, SurrealEndpoint, SurrealRepositories};
-    use tempfile::tempdir;
+    use phoenix_storage_surrealdb::{SurrealConfig, SurrealRepositories};
 
-    async fn registry() -> (tempfile::TempDir, CandidateRegistry) {
-        let dir = tempdir().unwrap();
-        let store = Arc::new(Store::new(&dir.path().join("evolution.db")).unwrap());
-        (dir, CandidateRegistry::new(store))
+    async fn registry() -> CandidateRegistry {
+        let repositories =
+            SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .unwrap();
+        CandidateRegistry::new(Arc::new(
+            repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
+        ))
     }
 
     #[tokio::test]
     async fn an_experiment_round_trips_through_the_registry() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         let record = registry
             .create_experiment("exp-1", &target, "{}", Some("synthetic"), Some("owner"))
@@ -405,7 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_candidate_round_trips_through_the_registry() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -438,7 +441,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_version_is_pushed_and_rolled_back() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -477,14 +480,14 @@ mod tests {
 
     #[tokio::test]
     async fn rolling_back_to_a_missing_version_is_refused() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         assert!(registry.rollback(&target, 7).await.is_err());
     }
 
     #[tokio::test]
     async fn a_decision_is_recorded() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -508,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn examples_and_traces_are_stored() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -559,7 +562,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_candidate_state_can_be_moved_forward() {
-        let (_dir, registry) = registry().await;
+        let registry = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -579,16 +582,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_experiment_survives_a_restart() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("evolution.db");
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
-        let config = SurrealConfig {
-            endpoint: SurrealEndpoint::Local { path: path.clone() },
-            namespace: "phoenix".into(),
-            database: "phoenix".into(),
-            username: None,
-            password: None,
-        };
+        // One isolated external database, reused across the simulated restart.
+        let config = SurrealConfig::isolated_for_tests().unwrap();
         {
             let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
             let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));

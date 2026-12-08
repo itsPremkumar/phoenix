@@ -21,7 +21,7 @@ async fn learning_routes_use_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("learning-api-test")
+    let repositories = SurrealRepositories::open_isolated("learning-api-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

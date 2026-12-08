@@ -25,7 +25,7 @@ impl TaskExecutor for VerifiedExecutor {
 
 #[tokio::test]
 async fn worker_claims_executes_and_completes_a_surreal_task_without_sqlite() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open embedded SurrealDB");
     let repository = Arc::new(SurrealTaskRepository::new(

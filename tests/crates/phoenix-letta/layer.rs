@@ -1,6 +1,6 @@
 //! The layer, exercised against a real datastore.
 //!
-//! These tests use the in-memory SurrealDB engine, so they run the real schema,
+//! These tests use an isolated external SurrealDB database, so they run the real schema,
 //! the real queries and the real constraints. A test that only checked the pure
 //! functions would miss the half of the layer that talks to the database, and the
 //! half that talks to the database is where the interesting failures are.
@@ -29,13 +29,13 @@ fn block(label: &str, description: &str, value: &str) -> MemoryBlock {
 
 #[tokio::test]
 async fn the_schema_is_applied_and_the_store_answers() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     store.health_check().await.expect("the store answers");
 }
 
 #[tokio::test]
 async fn a_block_is_written_read_and_edited() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let blocks = BlockStore::new(store);
 
     let mut persona = block("persona", "Who I am.", "I am Phoenix.");
@@ -75,7 +75,7 @@ async fn a_block_is_written_read_and_edited() {
 
 #[tokio::test]
 async fn a_read_only_block_refuses_the_agent_and_accepts_the_operator() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let blocks = BlockStore::new(store);
 
     let mut persona = block("persona", "Who I am.", "I am Phoenix.");
@@ -113,7 +113,7 @@ async fn a_read_only_block_refuses_the_agent_and_accepts_the_operator() {
 
 #[tokio::test]
 async fn a_block_over_its_limit_is_refused() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let blocks = BlockStore::new(store);
 
     let mut persona = block("persona", "Who I am.", "I am Phoenix.");
@@ -137,7 +137,7 @@ async fn a_block_over_its_limit_is_refused() {
 
 #[tokio::test]
 async fn a_stale_version_is_refused() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let blocks = BlockStore::new(store);
     blocks
         .put(&block("persona", "Who I am.", "I am Phoenix."))
@@ -161,7 +161,7 @@ async fn a_stale_version_is_refused() {
 
 #[tokio::test]
 async fn the_memory_filesystem_is_projected_and_read_back() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let memfs = store.memfs();
 
     let blocks = vec![
@@ -201,7 +201,7 @@ async fn the_memory_filesystem_is_projected_and_read_back() {
 
 #[tokio::test]
 async fn a_message_is_indexed_and_found() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let search = MessageSearchStore::new(store);
 
     search
@@ -239,7 +239,7 @@ async fn a_message_is_indexed_and_found() {
 
 #[tokio::test]
 async fn a_message_of_another_owner_is_not_returned() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let search = MessageSearchStore::new(store);
 
     search
@@ -274,7 +274,7 @@ async fn a_message_of_another_owner_is_not_returned() {
 
 #[tokio::test]
 async fn a_dream_run_proposes_and_the_proposal_is_decided() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let dreaming = store.dreaming();
 
     let run = dreaming
@@ -323,7 +323,7 @@ async fn a_dream_run_proposes_and_the_proposal_is_decided() {
 
 #[tokio::test]
 async fn a_mod_is_installed_and_toggled() {
-    let store = LettaStore::open_in_memory().await.expect("the store opens");
+    let store = LettaStore::open_isolated().await.expect("the store opens");
     let mods = store.mods();
 
     let manifest = phoenix_letta::ModManifest {

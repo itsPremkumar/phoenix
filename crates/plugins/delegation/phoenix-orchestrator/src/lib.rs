@@ -2562,7 +2562,7 @@ mod tests {
     async fn executor_reads_prerequisite_context_through_injected_repository() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::new(&directory.path().join("executor-runtime.db")).unwrap();
-        let engine = phoenix_storage_surrealdb::SurrealEngine::open_in_memory()
+        let engine = phoenix_storage_surrealdb::SurrealEngine::open_isolated()
             .await
             .unwrap();
         let repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> =

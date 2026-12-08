@@ -1774,7 +1774,7 @@ mod tests {
     #[tokio::test]
     async fn multi_project_composition_uses_existing_project_owners_and_distinct_execution_roots() {
         let root = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
@@ -1838,7 +1838,7 @@ mod tests {
     #[tokio::test]
     async fn missing_or_foreign_projects_fail_before_runtime_activation() {
         let root = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await

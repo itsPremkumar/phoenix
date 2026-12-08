@@ -19,9 +19,9 @@ fn project(id: &str, name: &str) -> ProjectRow {
 
 #[tokio::test]
 async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
-    let repositories = SurrealRepositories::open_in_memory("owner-a")
+    let repositories = SurrealRepositories::open_isolated("owner-a")
         .await
-        .expect("in-memory SurrealDB opens");
+        .expect("isolated SurrealDB opens");
     let owner_a = repositories.projects.clone();
     let owner_b = owner_a.scoped_to("owner-b");
 
@@ -90,9 +90,9 @@ async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
 
 #[tokio::test]
 async fn project_event_journal_allocates_ordered_owner_scoped_sequences() {
-    let repositories = SurrealRepositories::open_in_memory("owner-a")
+    let repositories = SurrealRepositories::open_isolated("owner-a")
         .await
-        .expect("in-memory SurrealDB opens");
+        .expect("isolated SurrealDB opens");
     let projects = repositories.projects.clone();
     projects
         .create_project(&project("project-events", "Event log"))

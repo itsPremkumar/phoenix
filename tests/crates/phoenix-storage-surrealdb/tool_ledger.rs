@@ -31,7 +31,7 @@ async fn running_run(
 
 #[tokio::test]
 async fn tool_ledger_is_idempotent_recoverable_and_owner_scoped() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let conversations = SurrealConversationRepository::new(core.clone(), "ledger-owner");
     let runs = SurrealRunRepository::new(core.clone(), "ledger-owner");

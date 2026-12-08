@@ -260,7 +260,7 @@ mod tests {
     }
 
     async fn store() -> SurrealAgentGraphStore {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         SurrealAgentGraphStore::from_engine(engine)
             .await
             .expect("edge table prepares")

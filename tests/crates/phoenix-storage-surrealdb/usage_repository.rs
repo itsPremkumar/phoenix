@@ -25,7 +25,7 @@ fn observation(id: &str, run_id: Option<&str>, input: i64, output: i64, ok: bool
 
 #[tokio::test]
 async fn usage_repository_folds_observations_into_surreal_runs_and_totals() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let conversations = SurrealConversationRepository::new(core.clone(), "usage-owner");
     let runs = SurrealRunRepository::new(core.clone(), "usage-owner");

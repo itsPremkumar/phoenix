@@ -19,7 +19,7 @@ fn row() -> ManagedSubagentRow {
 
 #[tokio::test]
 async fn managed_subagents_round_trip_update_and_isolate_by_owner() {
-    let repositories = SurrealRepositories::open_in_memory("managed-owner-a")
+    let repositories = SurrealRepositories::open_isolated("managed-owner-a")
         .await
         .unwrap();
     let repository = repositories.managed_subagents.clone();

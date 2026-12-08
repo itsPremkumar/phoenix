@@ -1726,7 +1726,7 @@ mod tests {
     /// the real owner. The installation-wide trait is checked separately.
     #[tokio::test]
     async fn wrong_owner_cannot_get_update_or_delete_another_owners_message() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealGroupGraphRepository::new(engine.clone());
         seed_group_for_owner(&engine, "alice-group", "owner-a", "shared-room").await;
         seed_group_for_owner(&engine, "bob-group", "owner-b", "shared-room").await;
@@ -1826,7 +1826,7 @@ mod tests {
 
     #[tokio::test]
     async fn visibility_fans_out_but_authority_is_unique_and_relays_keep_provenance() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealGroupGraphRepository::new(engine.clone());
         for id in ["child", "p1", "p2", "p3"] {
             seed_group(&engine, id).await;
@@ -1886,7 +1886,7 @@ mod tests {
     /// caller's own group only; the global lookup is not a substitute.
     #[tokio::test]
     async fn owner_scoped_name_lookup_never_returns_another_owners_group() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealGroupGraphRepository::new(engine.clone());
         for (id, owner) in [("alice-room", "owner-a"), ("bob-room", "owner-b")] {
             let row = GroupRecord {

@@ -1,6 +1,6 @@
 //! The end-to-end integration suite for the cognition superstructure.
 //!
-//! Every test opens the real in-memory SurrealDB engine, applies the real schema,
+//! Every test opens a real isolated external SurrealDB database, applies the real schema,
 //! and exercises the subsystems through their public facades — the same paths the
 //! agent runtime uses. The unit tests inside each module cover the math; these
 //! cover the seams: schema-to-repo-to-engine round trips, the graph's bitemporal
@@ -15,7 +15,7 @@ use phoenix_cognition::{blackboard, communities, handoff, profiles, prospective,
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 
 async fn repo() -> CognitionRepo {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("the engine opens");
     CognitionRepo::new(engine)
 }
 
@@ -417,7 +417,7 @@ async fn one_dream_runs_every_stage() {
 #[tokio::test]
 async fn the_service_assembles_a_context_block() {
     let repo = repo().await;
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("the engine opens");
     let config = phoenix_config::CognitionConfig::default();
     let owner = owner();
     let service = service::CognitionService::new(engine, config, owner.clone(), "agent-1");

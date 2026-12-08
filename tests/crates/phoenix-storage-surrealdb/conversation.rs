@@ -7,7 +7,7 @@ use phoenix_storage_surrealdb::{SurrealConversationRepository, SurrealCoreStore,
 
 #[tokio::test]
 async fn conversation_repository_round_trips_and_scopes_transcripts() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealConversationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     let thread_id = ThreadId::new();
 
@@ -48,7 +48,7 @@ async fn conversation_repository_round_trips_and_scopes_transcripts() {
 
 #[tokio::test]
 async fn queued_messages_are_owner_scoped_ordered_and_consumed_atomically() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealConversationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     let thread_id = ThreadId::new();
     repository
@@ -81,7 +81,7 @@ async fn queued_messages_are_owner_scoped_ordered_and_consumed_atomically() {
 
 #[tokio::test]
 async fn thread_mode_and_session_names_are_persisted_and_unique() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealConversationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     let first = ThreadId::new();
     let second = ThreadId::new();
@@ -129,7 +129,7 @@ async fn thread_mode_and_session_names_are_persisted_and_unique() {
 
 #[tokio::test]
 async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealConversationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     let thread_id = ThreadId::new();
     repository

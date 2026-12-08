@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn attempts_and_operator_handoffs_round_trip_in_surreal() {
-    let repositories = SurrealRepositories::open_in_memory("repair-owner")
+    let repositories = SurrealRepositories::open_isolated("repair-owner")
         .await
         .unwrap();
     let repair = repositories.repair.clone();

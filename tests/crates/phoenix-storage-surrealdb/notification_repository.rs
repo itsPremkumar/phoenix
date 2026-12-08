@@ -16,7 +16,7 @@ fn notification(id: &str, created_at: &str) -> NotificationRow {
 
 #[tokio::test]
 async fn notification_repository_round_trips_and_isolates_owners() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealNotificationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     repository
         .insert_notification(&notification("notice-1", "2026-10-24T10:00:00Z"))
@@ -58,7 +58,7 @@ async fn notification_repository_round_trips_and_isolates_owners() {
 
 #[tokio::test]
 async fn notification_preferences_are_owner_scoped_and_upserted() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealNotificationRepository::new(SurrealCoreStore::new(engine), "owner-a");
     repository
         .set_notification_preference("approval", false, "none")

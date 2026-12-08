@@ -10236,7 +10236,7 @@ mod tests {
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
         config.memory.cognition.enabled = true;
-        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_isolated()
             .await
             .unwrap();
         let cognition = phoenix_memory::cognition_engine::CognitionService::new(
@@ -11620,7 +11620,7 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
@@ -11745,7 +11745,7 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_denial_retains_a_denied_receipt_without_running_the_tool() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice")
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("alice")
             .await
             .unwrap();
         let store = repositories.store_for_owner("alice");
@@ -11834,7 +11834,7 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_racing_approved_calls_only_execute_once() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice")
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("alice")
             .await
             .unwrap();
         let store = repositories.store_for_owner("alice");

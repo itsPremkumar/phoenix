@@ -19,7 +19,7 @@ async fn run(repositories: &SurrealRepositories) -> RunId {
 
 #[tokio::test]
 async fn admission_persists_the_model_and_does_not_replace_an_existing_selection() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let id = run(&repositories).await;
     repositories
         .runs
@@ -82,7 +82,7 @@ async fn admission_persists_the_model_and_does_not_replace_an_existing_selection
 
 #[tokio::test]
 async fn a_foreign_owner_cannot_bind_the_model_through_either_repository_or_facade() {
-    let alice = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let alice = SurrealRepositories::open_isolated("alice").await.unwrap();
     let id = run(&alice).await;
     let bob = alice.scoped_to("bob");
     assert!(bob
@@ -116,7 +116,7 @@ async fn a_foreign_owner_cannot_bind_the_model_through_either_repository_or_faca
 
 #[tokio::test]
 async fn invalid_or_late_selections_do_not_create_or_mutate_a_run() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let id = run(&repositories).await;
     for model in ["", " ", "unconfigured"] {
         assert!(repositories.runs.set_run_model(id, model).await.is_err());

@@ -130,7 +130,7 @@ async fn swarm(
 
 #[tokio::test]
 async fn paused_bot_and_global_stop_are_reported_before_execution() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     let bot = bot(&repositories).await;
@@ -183,7 +183,7 @@ async fn paused_bot_and_global_stop_are_reported_before_execution() {
 
 #[tokio::test]
 async fn unassigned_work_is_not_exempt_from_execution_stop_or_owner_checks() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     assert!(repositories
@@ -220,7 +220,7 @@ async fn unassigned_work_is_not_exempt_from_execution_stop_or_owner_checks() {
 
 #[tokio::test]
 async fn planning_swarm_and_removed_members_cannot_be_claimed() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     let bot = bot(&repositories).await;
@@ -274,7 +274,7 @@ async fn planning_swarm_and_removed_members_cannot_be_claimed() {
 
 #[tokio::test]
 async fn first_claim_is_not_rejected_by_its_own_swarm_concurrency_or_task_charge() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     let bot = bot(&repositories).await;
@@ -359,7 +359,7 @@ async fn usage(
 
 #[tokio::test]
 async fn goal_budget_counts_descendant_work_and_blocks_exhausted_new_claims() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(
         &repositories,
         Some(Budget {
@@ -453,7 +453,7 @@ async fn goal_budget_counts_descendant_work_and_blocks_exhausted_new_claims() {
 
 #[tokio::test]
 async fn malformed_stored_budget_does_not_silently_become_unlimited() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     repositories
@@ -477,7 +477,7 @@ async fn malformed_stored_budget_does_not_silently_become_unlimited() {
 
 #[tokio::test]
 async fn swarm_budget_restores_steps_tools_and_child_usage_without_double_charging() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories, None).await;
     let task = task(&repositories, goal).await;
     let bot = bot(&repositories).await;

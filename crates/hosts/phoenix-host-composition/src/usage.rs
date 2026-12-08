@@ -225,7 +225,7 @@ mod tests {
     #[tokio::test]
     async fn sink_persists_observations_and_folds_them_into_the_run() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated("installation")
                 .await
                 .unwrap();
         let store = repositories.store_for_owner("user-owner");
@@ -300,7 +300,7 @@ mod tests {
     #[tokio::test]
     async fn unpriced_usage_is_disclosed_as_unknown_instead_of_a_measured_zero() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated("installation")
                 .await
                 .unwrap();
         let store = repositories.store_for_owner("user-owner");
@@ -404,7 +404,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_usage_write_is_returned_instead_of_swallowed() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated("installation")
                 .await
                 .unwrap();
         let store = repositories.store_for_owner("user-owner");
@@ -459,7 +459,7 @@ mod tests {
     #[tokio::test]
     async fn usage_without_an_owning_run_is_reported_as_an_accounting_failure() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated("installation")
                 .await
                 .unwrap();
         let sink = StoreUsageSink::with_repositories(repositories.usage, repositories.ownership);

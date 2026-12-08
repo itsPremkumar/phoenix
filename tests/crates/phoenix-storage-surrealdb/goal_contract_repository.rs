@@ -34,7 +34,7 @@ fn task(id: TaskId, goal_id: GoalId, result: Option<&str>) -> TaskRow {
 
 #[tokio::test]
 async fn contracts_are_owner_scoped_and_integrity_uses_surreal_task_results() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let owner = "contract-owner";
     let goal_id = GoalId::new();
@@ -87,7 +87,7 @@ async fn contracts_are_owner_scoped_and_integrity_uses_surreal_task_results() {
 
 #[tokio::test]
 async fn a_task_without_a_result_keeps_goal_integrity_incomplete() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let owner = "incomplete-owner";
     let goal_id = GoalId::new();

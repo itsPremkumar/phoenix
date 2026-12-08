@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::{SurrealEngine, SurrealIdentityRepository};
 
 #[tokio::test]
 async fn identity_accounts_sessions_tokens_and_signing_key_round_trip() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let repo = SurrealIdentityRepository::new(engine);
@@ -94,7 +94,7 @@ async fn identity_accounts_sessions_tokens_and_signing_key_round_trip() {
 
 #[tokio::test]
 async fn ownership_checks_and_claims_use_native_surreal_records() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let repo = SurrealIdentityRepository::new(engine.clone());

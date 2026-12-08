@@ -21,7 +21,7 @@ fn request(name: &str, key: &str) -> ProvisionRequest {
 
 #[tokio::test]
 async fn a_companys_employees_are_bot_profiles() {
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await

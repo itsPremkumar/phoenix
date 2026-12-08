@@ -146,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn changefeed_cursor_and_show_changes_advance_incrementally() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let pipeline = ChangefeedPipeline::new(engine.clone());
 
         engine

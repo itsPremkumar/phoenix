@@ -41,7 +41,7 @@ async fn run(repositories: &SurrealRepositories) -> (ThreadId, RunId) {
 
 #[tokio::test]
 async fn autopilot_preserves_stages_briefs_counters_and_owner_fences() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal = goal(&repositories).await.to_string();
     let row = repositories
         .autopilot
@@ -130,7 +130,7 @@ async fn autopilot_preserves_stages_briefs_counters_and_owner_fences() {
 
 #[tokio::test]
 async fn batch_progress_is_atomic_ordered_and_duplicate_completion_is_idempotent() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let batch = repositories
         .batches
         .create(None, &["first".into(), "second".into()], None)
@@ -183,7 +183,7 @@ async fn batch_progress_is_atomic_ordered_and_duplicate_completion_is_idempotent
 
 #[tokio::test]
 async fn cancelled_batches_cannot_be_resurrected_by_late_workers() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let batch = repositories
         .batches
         .create(None, &["work".into()], None)
@@ -229,7 +229,7 @@ async fn cancelled_batches_cannot_be_resurrected_by_late_workers() {
 
 #[tokio::test]
 async fn effects_preserve_digest_only_accounting_unknown_recovery_and_one_verdict() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (thread, run) = run(&repositories).await;
     let effect = repositories
         .effects
@@ -282,7 +282,7 @@ async fn effects_preserve_digest_only_accounting_unknown_recovery_and_one_verdic
 
 #[tokio::test]
 async fn jobs_and_delivery_receipts_preserve_reference_identity_and_isolation() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let (thread, run) = run(&repositories).await;
     let job = repositories
         .jobs
@@ -333,7 +333,7 @@ async fn jobs_and_delivery_receipts_preserve_reference_identity_and_isolation() 
 
 #[tokio::test]
 async fn facade_scope_rebinding_does_not_reuse_another_owners_bot_configuration() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let alice = repositories.store_for_owner("alice");
     let bob = alice.scoped_to("bob");
     let row = phoenix_storage_surrealdb::BotModelConfigRow {
@@ -379,7 +379,7 @@ async fn facade_scope_rebinding_does_not_reuse_another_owners_bot_configuration(
 
 #[tokio::test]
 async fn global_kill_switch_fences_unassigned_task_claims() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let goal_id = GoalId::new();
     repositories
         .tasks

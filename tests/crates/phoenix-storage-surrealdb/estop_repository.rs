@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn emergency_stop_lifecycle_is_persisted_in_surreal() {
-    let repositories = SurrealRepositories::open_in_memory("estop-test")
+    let repositories = SurrealRepositories::open_isolated("estop-test")
         .await
         .unwrap();
     let repository = repositories.estops;
@@ -36,7 +36,7 @@ async fn emergency_stop_lifecycle_is_persisted_in_surreal() {
 
 #[tokio::test]
 async fn concurrent_emergency_stop_raises_converge_on_one_active_record() {
-    let repositories = SurrealRepositories::open_in_memory("estop-concurrent-test")
+    let repositories = SurrealRepositories::open_isolated("estop-concurrent-test")
         .await
         .unwrap();
     let repository = repositories.estops;

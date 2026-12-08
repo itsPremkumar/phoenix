@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn surreal_mod_policy_rules_holds_and_audit_share_the_primary_engine() {
-    let repositories = SurrealRepositories::open_in_memory("operator")
+    let repositories = SurrealRepositories::open_isolated("operator")
         .await
         .expect("the SurrealDB schema opens");
 

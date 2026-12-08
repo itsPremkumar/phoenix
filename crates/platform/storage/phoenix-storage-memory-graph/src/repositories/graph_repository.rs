@@ -1070,7 +1070,7 @@ mod tests {
 
     #[tokio::test]
     async fn entities_and_relations_round_trip() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repository = SurrealGraphRepository::from_engine(engine);
         let scope = GraphScope {
             owner_id: "tester".into(),

@@ -1899,7 +1899,7 @@ impl std::fmt::Display for OwnerLabelViolation {
 
 pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
     let literal = Regex::new(
-        r#"(?:open_in_memory|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
+        r#"(?:open_isolated|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
     )
     .expect("the owner pattern compiles");
     let mut found = Vec::new();

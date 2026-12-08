@@ -26,7 +26,7 @@ async fn add_message_drains_and_persists_the_injected_surreal_queue() {
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
 
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let conversations = SurrealConversationRepository::new(core.clone(), "local-user");
     let runs = SurrealRunRepository::new(core, "local-user");

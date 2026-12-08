@@ -21,7 +21,7 @@ fn facade_is_send_sync_and_cannot_open_a_legacy_file_database() {
 
 #[tokio::test]
 async fn usage_remains_owner_fenced_and_records_the_leaf_model() {
-    let repositories = SurrealRepositories::open_in_memory("installation")
+    let repositories = SurrealRepositories::open_isolated("installation")
         .await
         .unwrap();
     let alice = repositories.store_for_owner("alice");
@@ -94,7 +94,7 @@ async fn usage_remains_owner_fenced_and_records_the_leaf_model() {
 
 #[tokio::test]
 async fn facade_and_typed_services_share_persistence_and_owner_boundaries() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     repositories.engine.health_check().await.unwrap();
     let alice = repositories.store_for_owner("alice");
     let bob = repositories.store_for_owner("bob");

@@ -1764,11 +1764,11 @@ mod scoped_state_tests {
     /// store that other callers keep using.
     #[tokio::test]
     async fn store_scoping_is_facade_supported_and_non_mutating() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
-        .expect("open in-memory repositories");
+        .expect("open isolated repositories");
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let scoped = store.scoped_to("tenant-b");
         assert_eq!(scoped.owner_id(), "tenant-b");

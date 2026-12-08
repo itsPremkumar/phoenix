@@ -223,7 +223,7 @@ mod surreal_store_plugin_tests {
     async fn activation_migrates_and_exposes_the_shared_primary_run_store() {
         let db: Surreal<Any> = surrealdb::engine::any::connect("memory")
             .await
-            .expect("the in-memory SurrealDB engine opens");
+            .expect("the isolated SurrealDB engine opens");
         db.use_ns("phoenix")
             .use_db("primary")
             .await

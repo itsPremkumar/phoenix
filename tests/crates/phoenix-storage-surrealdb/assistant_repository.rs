@@ -3,9 +3,9 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn compat_assistants_threads_messages_and_runs_use_surreal_records() {
-    let repositories = SurrealRepositories::open_in_memory("owner-a")
+    let repositories = SurrealRepositories::open_isolated("owner-a")
         .await
-        .expect("open in-memory SurrealDB");
+        .expect("open isolated SurrealDB");
     let assistant = repositories
         .assistants
         .create_assistant(Some("local-model"), Some("Scribe"), Some("Be concise"))
@@ -79,9 +79,9 @@ async fn compat_assistants_threads_messages_and_runs_use_surreal_records() {
 
 #[tokio::test]
 async fn compat_assistant_mappings_are_owner_scoped() {
-    let repositories = SurrealRepositories::open_in_memory("owner-a")
+    let repositories = SurrealRepositories::open_isolated("owner-a")
         .await
-        .expect("open in-memory SurrealDB");
+        .expect("open isolated SurrealDB");
     let assistant = repositories
         .assistants
         .create_assistant(None, Some("Private"), None)

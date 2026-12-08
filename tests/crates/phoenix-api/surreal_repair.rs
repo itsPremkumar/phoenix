@@ -21,7 +21,7 @@ async fn repair_handoff_api_reads_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("repair-api-test")
+    let repositories = SurrealRepositories::open_isolated("repair-api-test")
         .await
         .unwrap();
     let handoff = repositories

@@ -170,8 +170,8 @@ mod peer_bearer_crypto_tests {
 #[cfg(test)]
 mod peer_bearer_surreal_tests {
     use super::{Pairing, SurrealPeerRepository, ENCRYPTED_PEER_BEARER_PREFIX};
-    use crate::{engine::value, SurrealRepositories};
-    use crate::{peers::NETWORK_OWNER, PeerRepository};
+    use crate::engine::value;
+    use crate::{peers::NETWORK_OWNER, PeerRepository, SurrealCoreStore};
     use std::sync::Once;
 
     fn ensure_test_key() {
@@ -187,10 +187,11 @@ mod peer_bearer_surreal_tests {
     #[tokio::test]
     async fn new_bearers_are_encrypted_and_legacy_rows_upgrade_on_read() {
         ensure_test_key();
-        let repositories = SurrealRepositories::open_in_memory("peer-bearer-tests")
+        let engine = crate::SurrealEngine::open_isolated()
             .await
-            .expect("in-memory SurrealDB should open");
-        let peers = SurrealPeerRepository::new(repositories.core.clone(), NETWORK_OWNER);
+            .expect("isolated SurrealDB should open");
+        let repositories = SurrealCoreStore::new(engine);
+        let peers = SurrealPeerRepository::new(repositories.clone(), NETWORK_OWNER);
         peers
             .upsert_peer_identity("peer-a", "Peer A", &[])
             .await
@@ -206,7 +207,6 @@ mod peer_bearer_surreal_tests {
 
         let read_stored = || async {
             repositories
-                .core
                 .engine()
                 .query_with::<Pairing>(
                     "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;",
@@ -233,7 +233,6 @@ mod peer_bearer_surreal_tests {
         );
 
         repositories
-            .core
             .engine()
             .query_with::<Pairing>(
                 "UPDATE phoenix_peer_pairing SET outbound_token=$legacy WHERE owner_id=$owner AND record_id=$peer RETURN AFTER;",
