@@ -161,11 +161,14 @@ struct WorkflowCheckpointRow {
 /// durable row is written before the caller is allowed to touch its in-memory
 /// projection. With no engine the persist step is a no-op and only the
 /// projection runs, matching the old in-memory-only behaviour.
+/// Key derivation callback shared by durable projections.
+type DeriveKey<T> = Arc<dyn Fn(&str, &T) -> String + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct DurableProjection<T> {
     engine: Option<SurrealEngine>,
     owner_id: String,
-    derive_key: Arc<dyn Fn(&str, &T) -> String + Send + Sync>,
+    derive_key: DeriveKey<T>,
 }
 
 impl<T> DurableProjection<T> {
@@ -304,7 +307,6 @@ impl CheckpointStore {
             .parse()
             .map_err(|error| format!("invalid checkpoint timestamp: {error}"))?;
         let owner_id = self.durable.owner_id().to_string();
-        let run_id = checkpoint.run_id.clone();
         let row = WorkflowCheckpointRow {
             id: RecordId::new("persistence_checkpoint", self.row_id(&checkpoint.run_id).as_str()),
             record_id: self.row_id(&checkpoint.run_id),
