@@ -223,8 +223,15 @@ Method: every `SELECT ... FROM <table> ... WHERE` shape under
 candidate was `EXPLAIN`ed against the isolated store with 30-120 seeded rows.
 An index was added only when the plan was a full `TableScan` (or an unbounded
 owner-partition scan whose filter/sort the index removes) and the added index
-is the access path afterwards. Raw plans: `task8-high-before.log`,
-`task8-medium.log`, `task8-medium-supplement.log` in
+is the access path afterwards.
+
+Round-2 re-capture (review fix): the first capture replayed a migrations
+directory that already contained 0108, so its "before" plans were not a true
+0104-only state. The plans below now come from two distinct fresh namespace
+replays: `task8-round2-before-0104.log` (boot set through 0104 only) and
+`task8-round2-after-final.log` (the final boot set: 0104 + 0107 + 0108).
+`task8-medium-supplement.log` holds the follow-up probes for
+scheduled_job/estop/group-name. Both logs live in
 `.superpowers/sdd/surrealdb-indexes/explain/`.
 
 | Table | Query shape | Before | After (0108 index) | Status |
@@ -239,12 +246,12 @@ is the access path afterwards. Raw plans: `task8-high-before.log`,
 | memory_vector | `owner_id = $o AND scope = $s ... ORDER BY updated_at` | TableScan | `memory_vector_owner_scope_updated` | added |
 | memory_vector | `owner_id = $o AND record_id IN [...]` | TableScan | `memory_vector_owner_record` | added |
 | memory_vector | `owner_id = $o AND scope = $s` count | TableScan | IndexCountScan | added |
-| memory_item | `record_id = $id / IN $ids AND owner_id = $o` | IndexScan `memory_item_owner` + Filter | - | not indexed: `record_id` equals the record key; rewrite to `id = type::record('memory_item', $id)` in the repository task |
-| agent_message | `record_id = $id AND owner_id = $o` | IndexScan + Filter | `agent_message_owner_record` | added |
-| agent_message | `record_id = $id` (no owner) | TableScan | - | not indexed: record key rewrite, same as above |
-| proactive_candidate | `record_id = $id AND owner_id = $o` | IndexScan + Filter | `proactive_candidate_owner_record` | added |
+| memory_item | `record_id = $id / IN $ids AND owner_id = $o` | IndexScan `memory_item_owner` + Filter (0104-only) | IndexScan `memory_item_fact` + Filter (final: 0107 removed `memory_item_owner`) | not indexed: `record_id` equals the record key; rewrite to `id = type::record('memory_item', $id)` in the repository task |
+| agent_message | `record_id = $id AND owner_id = $o` | IndexScan `agent_message_group` + Filter | `agent_message_owner_record` | added |
+| agent_message | `record_id = $id` (no owner) | TableScan | TableScan | not indexed: record key rewrite, same as above |
+| proactive_candidate | `record_id = $id AND owner_id = $o` | IndexScan `proactive_candidate_dedup` + Filter | `proactive_candidate_owner_record` | added |
 | proactive_candidate | `status = $s AND expires_at > now ORDER BY priority, created_at` | TableScan + Sort | `proactive_candidate_status_priority` | added |
-| phoenix_project | `record_id = $id AND owner_id = $o` | IndexScan + Filter | `phoenix_project_owner_record` | added |
+| phoenix_project | `record_id = $id AND owner_id = $o` | IndexScan `phoenix_project_owner_created` + Filter | `phoenix_project_owner_record` | added |
 | scheduled_run | `status IN (...) AND finished_at cursor` | TableScan + Sort | `scheduled_run_status_finished` | added |
 | scheduled_run | `status = 'running' ORDER BY started_at` | TableScan + Sort | `scheduled_run_status_finished` (status prefix) | added |
 | thread | `owner_id = $o ORDER BY updated_at` | IndexScan + Sort | `thread_owner_updated` | added |
@@ -271,17 +278,26 @@ is the access path afterwards. Raw plans: `task8-high-before.log`,
 | scheduled_job | `ORDER BY created_at, record_id` (admin list) | TableScan + Sort | `scheduled_job_created` | added |
 | phoenix_company_document | `owner_id AND company_id` | `phoenix_company_document_owner_company` | - | already covered |
 | phoenix_group | `name = $name` (admin) | `phoenix_group_name` UNIQUE | `phoenix_group_name_lookup` | replaced: name is per-owner |
-| phoenix_group | `name = $name AND owner_id = $o` | IndexScan `phoenix_group_name` + Filter | `phoenix_group_owner_name` UNIQUE | added |
+| phoenix_group | `name = $name AND owner_id = $o` | IndexScan `phoenix_group_name` + Filter | `phoenix_group_name_lookup` + Filter (the planner does not pick `phoenix_group_owner_name`) | added (uniqueness), plan unchanged |
 | phoenix_group | `owner_id ORDER BY created_at` | TableScan + Sort | `phoenix_group_owner_created` | added |
 | phoenix_group | `parent_id = $p ORDER BY created_at` | TableScan + Sort | `phoenix_group_parent_created` | added |
 | phoenix_group | `project_id = $p ORDER BY created_at` | TableScan + Sort | `phoenix_group_project_created` | added |
 | phoenix_estop | `scope AND state ORDER BY created_at, record_id` | TableScan + Sort | `phoenix_estop_scope_state_created` | added |
-| phoenix_estop | `ORDER BY created_at, record_id` | TableScan + Sort | `phoenix_estop_created` | added |
+| phoenix_estop | `ORDER BY created_at, record_id` | TableScan + Sort | `phoenix_estop_created_record` | added |
 | kv | `key = $key` | TableScan | - | not indexed: `kv` get/delete already uses the `kv:<key>` record key; rewrite the query in the repository task |
 
 `phoenix_group_name` was globally `UNIQUE`; the request path resolves names
 per owner, so 0108 replaces it with `(owner_id, name) UNIQUE` and keeps a plain
-`name` index for the installation-level admin lookup.
+`name` index for the installation-level admin lookup. The planner still prefers
+the plain `name` index for the `(name, owner)` query (the owner predicate stays a
+filter); the `(owner_id, name) UNIQUE` index enforces the per-owner invariant.
+
+Cross-check: the same round-2 final replay re-ran the 0107 probes. Every row in
+the cleanup table above kept its post-0107 plan (`run_event_run_seq_unique`,
+`context_window_thread_seq_unique`, `evolution_version_unique`,
+`audit_event_owner_recent`, `usage_record_owner_run_created`,
+`recipe_runs_owner_state`), and the `memory_item` lookups now use
+`memory_item_fact` instead of the removed `memory_item_owner`.
 
 ## Proposed append-only migration sketch
 
