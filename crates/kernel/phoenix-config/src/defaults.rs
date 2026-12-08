@@ -314,22 +314,15 @@ memory_retrieval_limit = 9
     fn generated_toml_matches_lib_rs_wrappers() {
         let _guard = TEST_LOCK.lock().unwrap();
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace = crate_dir
-            .parent()
-            .and_then(Path::parent)
-            .expect("crate dir has two parents");
+        // crates/kernel/phoenix-config -> workspace root.
+        let workspace = crate_dir.join("../../..");
         let defaults_dir = workspace.join("config").join("defaults");
         let lib = fs::read_to_string(crate_dir.join("src").join("lib.rs")).unwrap();
 
         let mut from_lib = Vec::new();
-        let marker = r#"crate::defaults::configured(""#;
-        let mut rest = lib.as_str();
-        while let Some(pos) = rest.find(marker) {
-            let after = &rest[pos + marker.len()..];
-            let end = after.find('"').expect("closing quote");
-            from_lib.push(after[..end].to_string());
-            rest = &after[end + 1..];
-        }
+        let mut calls = Vec::new();
+        extract_default_calls(&lib, &mut calls);
+        from_lib.extend(calls.into_iter().map(|(key, _)| key));
 
         let mut from_toml = Vec::new();
         for entry in fs::read_dir(&defaults_dir).unwrap() {
@@ -584,10 +577,16 @@ memory_retrieval_limit = 9
     /// Extract `(key, fallback expression)` from every
     /// `crate::defaults::configured("defaults.key", <literal>)` call site.
     fn extract_default_calls(source: &str, out: &mut Vec<(String, String)>) {
-        const MARKER: &str = r#"crate::defaults::configured(""#;
+        const MARKER: &str = "crate::defaults::configured(";
         let mut rest = source;
         while let Some(position) = rest.find(MARKER) {
-            let after = &rest[position + MARKER.len()..];
+            // rustfmt may put the key on the line after the call's `(`, so
+            // skip whitespace before requiring the opening quote.
+            let after = rest[position + MARKER.len()..].trim_start();
+            let Some(after) = after.strip_prefix('"') else {
+                rest = after;
+                continue;
+            };
             let Some(end) = after.find('"') else { break };
             let key = &after[..end];
             let after_key = &after[end + 1..];
@@ -628,7 +627,11 @@ memory_retrieval_limit = 9
                 }
             }
             let Some(close) = close else { break };
-            out.push((key.to_string(), raw_expr[..close].to_string()));
+            // A trailing comma before the closing paren is punctuation, not
+            // part of the fallback expression.
+            let expr = raw_expr[..close].trim();
+            let expr = expr.strip_suffix(',').unwrap_or(expr).trim();
+            out.push((key.to_string(), expr.to_string()));
             rest = &raw_expr[close + 1..];
         }
     }
@@ -641,10 +644,8 @@ memory_retrieval_limit = 9
     fn defaults_values_match_rust_literals_for_all_keys() {
         let _guard = TEST_LOCK.lock().unwrap();
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace = crate_dir
-            .parent()
-            .and_then(Path::parent)
-            .expect("crate dir has two parents");
+        // crates/kernel/phoenix-config -> workspace root.
+        let workspace = crate_dir.join("../../..");
         let defaults_dir = workspace.join("config").join("defaults");
         let src_dir = crate_dir.join("src");
 
