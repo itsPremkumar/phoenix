@@ -15,7 +15,9 @@
    `schema_version` ledger + drift verification) is the only place schema
    changes originate. SurrealKit `check` may inspect; it may not apply.
 3. **Adopt only with a test.** A feature is ADOPTED only when a test pins the
-   behavior it is adopted for; otherwise it is DEFERRED or REJECTED.
+   behavior it is adopted for; otherwise it is DEFERRED or REJECTED. A policy
+   adoption with no current use (only `DEFINE SEQUENCE` today) must add that
+   test with its first use.
 4. **Revisit only on the recorded trigger.** A DEFER is not a backlog item until
    its trigger fires.
 
@@ -28,7 +30,7 @@
 | `DEFINE BUCKET` | **DEFER** (no new use) | File storage is Phoenix-owned; the one existing attachment bucket is the only justified use, and no new bucket is added without a product requirement. | Existing use: `phoenix-storage-attachments/src/bucket_store.rs:7,51-58` (`phoenix_local_files`), `attachment_store/surreal_store.rs:72-73`; `seed/README.md:90`. Guardrail: keep the `file:` backend allowlisted (`SURREAL_BUCKET_FOLDER_ALLOWLIST`) and set explicit bucket permissions. |
 | `DEFINE CONFIG` | **REJECT** | It configures SurrealDB's HTTP/GraphQL API and middleware, which Phoenix does not expose; Phoenix runtime settings belong to its own typed configuration. | No `DEFINE CONFIG` in the tree; AGENTS.md rule 1 (typed configuration); SurrealDB 4.x defines it for API middleware/permissions, GraphQL exposure and default namespace/database. |
 | `DEFINE MODULE` (4.x: `DEFINE EXTENSION`) | **REJECT** | Phoenix's plugin host is the only extension mechanism; loading WASM into the database would bypass plugin lifecycle, permissions and observability. | No `DEFINE MODULE` in the tree; `crates/kernel/phoenix-plugins/src/host.rs`; AGENTS.md rule 5; SurrealDB 4.x documents `MODULE` as the deprecated alias of `EXTENSION`. |
-| `DEFINE SEQUENCE` | **ADOPT** (bounded; none defined today) | Useful for monotonic counters, but sequences are database-global, so they may only back non-tenant-visible IDs; per-owner numbering keeps the Rust counter rows. | No `DEFINE SEQUENCE` in the tree; per-owner counter `audit_source_cursor` in `0024_durability.surql:30-33`; `goal_assessment_iteration` sequence index in `0004_core.surql:575-583`. |
+| `DEFINE SEQUENCE` | **ADOPT** (policy; no current use - first use requires a test) | Useful for monotonic counters, but sequences are database-global, so they may only back non-tenant-visible IDs; per-owner numbering keeps the Rust counter rows. First use is limited to an ID no tenant can observe. | No `DEFINE SEQUENCE` in the tree; per-owner counter `audit_source_cursor` in `0024_durability.surql:30-33`; `goal_assessment_iteration` sequence index in `0004_core.surql:575-583`. |
 | Views (`DEFINE TABLE ... AS SELECT`) | **DEFER** | No measured query yet; a view is piloted only if a measured query is faster through it, otherwise it is rejected as a second copy of the truth. | No view in the tree (`AS SELECT` appears only in the plan, Task 19). Trigger: EXPLAIN/benchmark evidence on one read model. |
 | `CHANGEFEED` | **ADOPT** | Replay, audit and backup pipelines depend on server-side change history. | 206 `CHANGEFEED` clauses in 20 migrations (e.g. `0001_base.surql:35,62,132`; `0099_server_permissions.surql:4,6`); `phoenix-storage-live/src/changefeed.rs:37,91`; `phoenix-storage-core-repos/src/repositories/core.rs:2997` (`SHOW CHANGES`). |
 | `LIVE SELECT` | **ADOPT** | Realtime fan-out feeds SSE connections and agent event streams. | `phoenix-storage-live/src/live_hub.rs:242,333`; `phoenix-superagent/src/realtime.rs:176,184,237`; `surrealdb-query-patterns.md` findings 22-23. |
@@ -91,7 +93,9 @@
 
 Survey facts (plan Task 6a, 278 tables): 217 have `PERMISSIONS NONE`, 3 are
 `PERMISSIONS FULL` (`brain_file`, `brain_proposal`, `recipe_runs` in
-`0023_facade_operations.surql:5,7,9` - none has an `owner_id` field), 38 have no
+`0023_facade_operations.surql:5,7,9` - SCHEMALESS, so no `DEFINE FIELD`, but
+`owner_id` is written and indexed: `0023_facade_operations.surql:6,8,10`,
+`run_repository.rs:756` writes it, `:850,870` filter on it), 38 have no
 `PERMISSIONS` clause at all (SurrealDB's implicit default is FULL), and 20 carry
 an explicit `owner_id = $auth.owner` predicate.
 
@@ -114,5 +118,4 @@ Ruling, recorded here for the 0109 migration:
 |---|---|
 | Views | One measured query is faster through the view than the direct read (Task 19). |
 | `DEFINE BUCKET` (new surfaces) | A product requirement for another server-side file store; the attachment bucket stays as-is. |
-| `DEFINE SEQUENCE` | A monotonic ID that no tenant can observe. |
 | `$auth.owner` / record access | An approved record-access design with a tested token setup. |
