@@ -1,8 +1,8 @@
 # Runtime configuration master execution plan (2026-12-06)
 
 Status: **PROPOSED EXECUTION PLAN - docs only.** No `cargo` command was run for
-this document and it claims no gate has passed.
-Status refreshed 2026-12-07.
+this document; §1.4 records the cargo gates verified since.
+Status refreshed 2026-12-08.
 
 Owner: runtime/config · Created: 2026-12-06
 
@@ -42,7 +42,7 @@ The progress ledger
 (`.superpowers/sdd/2026-12-05-model-config-consolidation/progress.md`) now runs
 past `e7f44c41` (the specification). Commits after it are still classified from
 git subjects and the tree, not from recorded gate output; §1.4 tracks the
-`RC-*` tasks.
+`RC-*` tasks and records the gates verified since.
 
 ### 1.1 Program components already committed
 
@@ -102,23 +102,45 @@ against.
 
 ### 1.4 Task status (RC-*)
 
-Refreshed 2026-12-07 from `git log`, the SDD ledger tail, the live feature
-matrix and the UI bug-hunt tracker. Two cargo states are used:
+Refreshed 2026-12-08 from `git log`, the SDD ledger tail, the live feature
+matrix and the UI bug-hunt tracker. Three cargo states are used:
 
+- **verified <date>** - the task's gate command has a recorded green result
+  (or a green full-crate suite that subsumes it).
 - **code landed (cargo gate queued)** - the task's code is committed; its gate
   command has no recorded result yet.
 - **gated - G#** - the task's code is not in the tree; the named gate command
   is what it must run first.
 
-The only cargo-verified runtime_config suite in the evidence is
-`cargo test -p phoenix-config runtime_config` at `ebb77156` (G1); no gates
-evidence file exists yet (RC-0-01). `RC-5-08` and `RC-7-02` are `[PS]` tasks
-with no cargo gate, so their recorded frontend/JS results are quoted instead.
+The cargo-verified runtime_config suites in the evidence are
+`cargo test -p phoenix-config runtime_config` at `ebb77156` (G1) and the full
+`phoenix-config` suite at `63f1008f` (184+2 tests, EXIT=0), which includes the
+G1 filter; no gates evidence file exists yet (RC-0-01). `RC-5-08` and `RC-7-02`
+are `[PS]` tasks with no cargo gate, so their recorded frontend/JS results are
+quoted instead.
+
+Verified gate evidence recorded 2026-12-08 (commit, exit code):
+
+- `phoenix-storage-contracts` Clippy - EXIT=0.
+- `phoenix-storage-persistence` Clippy - EXIT=0 (`0f225d15`, `3cd48ee9`,
+  `16def806`; tests 13 pass / 6 known environment failures).
+- `phoenix-agent-types-platform` Clippy 0 + 29 tests (`7499e33e`).
+- `phoenix-config` - 184+2 tests, EXIT=0 (`df68bde0`..`63f1008f`); clears G1.
+- `phoenix-sandbox` 34 tests and `phoenix-outbound-proxy` 13 tests - exit 0
+  (`e5a1e10a`).
+- `phoenix-computer` 16 tests (`7499e33e`).
+- FFI wrapper coverage 54/93 (`3360072e`).
+- `serde_json` CVEs cleared (`92311299`).
+
+No other `RC-*` cell moves: the remaining evidence covers crates whose tasks
+are still `gated` (their code is not in the tree), and no recorded result
+exists for the `phoenix-plugins`, `phoenix-models`, `phoenix-api` or
+`phoenix-cli` gates.
 
 | Task | Status | Commit / gate |
 |---|---|---|
 | RC-0-01 | gated - G1..G11 | No gates evidence file yet; run the §2.1 commands one at a time. |
-| RC-1-01 | code landed (cargo gate queued) | `cd46e561`, `10efd9f9` - G1 `cargo test -p phoenix-config runtime_config` |
+| RC-1-01 | verified 2026-12-08 | `cd46e561`, `10efd9f9` - G1 `cargo test -p phoenix-config runtime_config`; `phoenix-config` 184+2 tests EXIT=0 (`df68bde0`..`63f1008f`) |
 | RC-1-02 | code landed (cargo gate queued) | `78a36a77` - G3 `cargo test -p phoenix-plugins plugin_reload` |
 | RC-1-03 | code landed (cargo gate queued) | `78a36a77` - G2/G8 `cargo test -p phoenix-models credential_layer` |
 | RC-1-04 | code landed (cargo gate queued) | `735718c6` - G5 `cargo check -p phoenix-api` |
@@ -1099,4 +1121,5 @@ The program is done when all of the following hold on one build:
 
 ---
 
-*End of plan. Nothing here is a claim that a gate has run.*
+*End of plan. Except where §1.4 records a verified gate, nothing here is a
+claim that a gate has run.*
