@@ -1802,6 +1802,120 @@ mod tests {
         assert!(report.deleted.iter().all(|(_, count)| *count == 0));
     }
 
+    #[derive(Debug, surrealdb::types::SurrealValue)]
+    struct OwnerCount {
+        owner_id: String,
+        total: i64,
+    }
+
+    #[derive(Debug, surrealdb::types::SurrealValue)]
+    struct Total {
+        total: i64,
+    }
+
+    /// Semantic prune coverage: with real rows, only the requested owner's
+    /// expired rows go, the delete is bounded by `max_per_table`, and fresh
+    /// rows and other owners are untouched.
+    #[tokio::test]
+    async fn prune_expired_deletes_only_the_owners_expired_rows_up_to_the_limit() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        // Two owners with expired rows and one fresh row for owner-a. The age
+        // is a literal SurrealQL expression chosen here, never input.
+        for (id, owner, age) in [
+            ("prune-a-expired-1", "owner-a", "time::now() - 2d"),
+            ("prune-a-expired-2", "owner-a", "time::now() - 2d"),
+            ("prune-a-expired-3", "owner-a", "time::now() - 2d"),
+            ("prune-a-fresh", "owner-a", "time::now() + 1d"),
+            ("prune-b-expired-1", "owner-b", "time::now() - 2d"),
+            ("prune-b-expired-2", "owner-b", "time::now() - 2d"),
+        ] {
+            engine
+                .execute_with(
+                    &format!(
+                        "CREATE type::record('message', $id) SET record_id = $id, \
+                         owner_id = $owner, \
+                         thread_id = type::record('thread', 'prune-thread'), \
+                         role = 'user', parts = 'prune probe', created_at = {age};"
+                    ),
+                    vec![
+                        ("id", value(id.to_string())),
+                        ("owner", value(owner.to_string())),
+                    ],
+                )
+                .await
+                .expect("seed message row");
+        }
+
+        let report = engine
+            .prune_expired(
+                "owner-a",
+                RetentionPolicy {
+                    event_days: 0,
+                    message_days: 0,
+                },
+                2,
+            )
+            .await
+            .expect("prune succeeds on a seeded schema");
+        assert_eq!(report.deleted.len(), 8, "every pruned table is reported");
+        let deleted = |table: &str| {
+            report
+                .deleted
+                .iter()
+                .find(|(name, _)| name == table)
+                .map(|(_, count)| *count)
+        };
+        assert_eq!(
+            deleted("message"),
+            Some(2),
+            "the delete stops at max_per_table and the report counts it"
+        );
+        assert!(
+            report
+                .deleted
+                .iter()
+                .all(|(table, count)| table == "message" || *count == 0),
+            "no other table had rows to prune"
+        );
+
+        let counts: Vec<OwnerCount> = engine
+            .query(
+                "SELECT owner_id, count() AS total FROM message \
+                 GROUP BY owner_id ORDER BY owner_id;",
+            )
+            .await
+            .expect("message rows are readable");
+        let total = |owner: &str| {
+            counts
+                .iter()
+                .find(|row| row.owner_id == owner)
+                .map(|row| row.total)
+        };
+        assert_eq!(
+            total("owner-a"),
+            Some(2),
+            "one expired row (limit) plus the fresh row remain"
+        );
+        assert_eq!(
+            total("owner-b"),
+            Some(2),
+            "another owner's expired rows are untouched"
+        );
+
+        let expired: Vec<Total> = engine
+            .query(
+                "SELECT count() AS total FROM message \
+                 WHERE owner_id = 'owner-a' AND created_at < time::now() GROUP ALL;",
+            )
+            .await
+            .expect("expired rows are countable");
+        assert_eq!(
+            expired.first().map(|row| row.total),
+            Some(1),
+            "exactly the rows beyond the limit remain expired"
+        );
+    }
+
     #[test]
     fn conflict_classification_excludes_validation_errors() {
         assert!(is_retryable_conflict("Write conflict: can be retried"));

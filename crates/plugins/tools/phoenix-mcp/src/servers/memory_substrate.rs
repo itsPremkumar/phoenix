@@ -206,14 +206,26 @@ struct State {
     owner: String,
 }
 
+/// Resolve the substrate's database configuration: environment overrides
+/// (`PHOENIX_SURREAL_ENDPOINT/PATH/NAMESPACE/DATABASE/USERNAME/PASSWORD`) win
+/// over the defaults, credential references are expanded, and the engine
+/// validates the result. There is no embedded fallback.
+fn substrate_config_from(
+    mut settings: storage_backend::config::DatabaseSettings,
+) -> Result<storage_backend::SurrealConfig, String> {
+    settings.apply_env_overrides()?;
+    settings.resolve_credentials()?;
+    storage_backend::SurrealConfig::from_settings(&settings)
+}
+
 impl State {
     async fn substrate(&self) -> Result<&MemorySubstrate, ErrorData> {
         self.substrate
             .get_or_try_init(|| async {
                 // There is no embedded engine: use the configured SurrealDB
                 // service and fail closed when none is configured.
-                let config = storage_backend::SurrealConfig::from_settings(
-                    &storage_backend::config::DatabaseSettings::default(),
+                let config = substrate_config_from(
+                    storage_backend::config::DatabaseSettings::default(),
                 )
                 .map_err(failed)?;
                 let engine = storage_backend::engine::SurrealEngine::open(&config)
@@ -838,5 +850,69 @@ impl ServerHandler for SubstrateMemoryServer {
                  pillar-encoded and tri-temporal; conflicts are stored as \
                  uncertainty, never silently blended.",
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use storage_backend::config::DatabaseSettings;
+
+    // The process environment is global; this test binary's env-mutating
+    // tests share this lock.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    const PHOENIX_SURREAL_VARIABLES: [&str; 6] = [
+        "PHOENIX_SURREAL_ENDPOINT",
+        "PHOENIX_SURREAL_PATH",
+        "PHOENIX_SURREAL_NAMESPACE",
+        "PHOENIX_SURREAL_DATABASE",
+        "PHOENIX_SURREAL_USERNAME",
+        "PHOENIX_SURREAL_PASSWORD",
+    ];
+
+    /// The substrate must keep the configured namespace/database identity and
+    /// credentials instead of silently using `phoenix`/`phoenix` with none.
+    #[test]
+    fn substrate_config_keeps_the_configured_identity_and_resolves_credentials() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let saved: Vec<(&str, Option<std::ffi::OsString>)> = PHOENIX_SURREAL_VARIABLES
+            .iter()
+            .map(|name| (*name, std::env::var_os(name)))
+            .collect();
+        for name in PHOENIX_SURREAL_VARIABLES {
+            std::env::remove_var(name);
+        }
+        const SECRET: &str = "PHOENIX_SURREAL_TEST_SUBSTRATE_SECRET";
+        std::env::set_var(SECRET, "resolved-secret");
+
+        let config = substrate_config_from(DatabaseSettings {
+            endpoint: Some("ws://127.0.0.1:18000".to_string()),
+            namespace: "agent_ns".to_string(),
+            database: "agent_db".to_string(),
+            username: Some("agent".to_string()),
+            password: Some(format!("env:{SECRET}")),
+            ..DatabaseSettings::default()
+        })
+        .expect("the configured identity and credentials resolve");
+
+        assert_eq!(config.namespace, "agent_ns");
+        assert_eq!(config.database, "agent_db");
+        assert_eq!(config.username.as_deref(), Some("agent"));
+        assert_eq!(config.password.as_deref(), Some("resolved-secret"));
+        assert!(matches!(
+            config.endpoint,
+            storage_backend::SurrealEndpoint::Remote { .. }
+        ));
+
+        std::env::remove_var(SECRET);
+        for (name, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
     }
 }
