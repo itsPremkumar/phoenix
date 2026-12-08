@@ -3,16 +3,12 @@ use async_trait::async_trait;
 use serde_json::json;
 
 pub struct FeishuConnector {
-    app_id: String,
     app_secret: Option<String>,
 }
 
 impl FeishuConnector {
-    pub fn new(app_id: impl Into<String>, app_secret: Option<String>) -> Self {
-        Self {
-            app_id: app_id.into(),
-            app_secret,
-        }
+    pub fn new(app_secret: Option<String>) -> Self {
+        Self { app_secret }
     }
 }
 
