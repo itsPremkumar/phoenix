@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use phoenix_core::ProviderKind;
+use phoenix_model_config::schema::{AuthType as AuthorityAuthType, WireProtocol};
 use serde::{Deserialize, Serialize};
 
 /// Legacy embedded profiles removed in Wave 3. Provider facts now come from
@@ -114,6 +115,31 @@ fn default_wire_api() -> ProfileWireApi {
     ProfileWireApi::ChatCompletions
 }
 
+/// Bridge the authority's credential kind onto the legacy profile vocabulary.
+fn profile_auth_type(auth: AuthorityAuthType) -> AuthType {
+    match auth {
+        AuthorityAuthType::ApiKey => AuthType::ApiKey,
+        AuthorityAuthType::None => AuthType::None,
+        AuthorityAuthType::OAuthDeviceCode => AuthType::OAuthDeviceCode,
+        AuthorityAuthType::OAuthExternal => AuthType::OAuthExternal,
+        AuthorityAuthType::AwsSdk => AuthType::AwsSdk,
+    }
+}
+
+/// Bridge the authority's wire protocol onto the legacy profile vocabulary.
+fn profile_wire_api(protocol: WireProtocol) -> ProfileWireApi {
+    match protocol {
+        WireProtocol::Anthropic => ProfileWireApi::AnthropicMessages,
+        WireProtocol::Gemini => ProfileWireApi::GeminiGenerateContent,
+        WireProtocol::Ollama => ProfileWireApi::OllamaChat,
+        WireProtocol::Responses => ProfileWireApi::Responses,
+        // The remaining authority variants are OpenAI-shaped at this boundary.
+        WireProtocol::OpenAiCompatible | WireProtocol::Bedrock | WireProtocol::Vertex => {
+            ProfileWireApi::ChatCompletions
+        }
+    }
+}
+
 impl ProviderProfile {
     pub fn label(&self) -> &str {
         if self.display_name.is_empty() {
@@ -134,13 +160,45 @@ impl ProviderProfileRegistry {
         Self::default()
     }
 
+    /// The built-in profiles are a compatibility view of the provider
+    /// authority (`config/providers.toml`), read through the one model-config
+    /// loader. Only when the authority is unavailable does the legacy
+    /// `profiles.toml` rollback catalogue apply.
     pub fn builtin() -> Self {
         let mut registry = Self::new();
-        if registry.load_toml(provider_profiles_text()).is_err() {
+        if let Ok(snapshot) = crate::model_config::load() {
+            for entry in snapshot.catalog.providers().values() {
+                let mut env_vars = Vec::new();
+                if let Some(name) = &entry.api_key_env {
+                    env_vars.push(name.clone());
+                }
+                env_vars.extend(entry.extra_env.iter().cloned());
+                registry.register(ProviderProfile {
+                    name: entry.id.clone(),
+                    display_name: entry.display_name.clone(),
+                    description: String::new(),
+                    aliases: entry.aliases.clone(),
+                    base_url: (!entry.base_url.is_empty()).then(|| entry.base_url.clone()),
+                    models_url: entry.models_url.clone(),
+                    auth_type: profile_auth_type(entry.auth_type),
+                    env_vars,
+                    wire_api: profile_wire_api(entry.wire_protocol),
+                    signup_url: None,
+                    hidden: !entry.enabled,
+                    supports_health_check: false,
+                    supports_model_listing: entry.models_url.is_some(),
+                    supports_vision: false,
+                    default_model: None,
+                });
+            }
+        }
+        if registry.profiles.is_empty() {
             // A malformed external catalogue must not erase the built-in
-            // profiles, so retry with the packaged blob.
-            registry = Self::new();
-            let _ = registry.load_toml(BUILTIN_PROFILES);
+            // profiles, so fall back to the packaged blob.
+            if registry.load_toml(provider_profiles_text()).is_err() {
+                registry = Self::new();
+                let _ = registry.load_toml(BUILTIN_PROFILES);
+            }
         }
         registry
     }
@@ -262,7 +320,9 @@ mod tests {
     #[test]
     fn a_profile_is_found_by_its_alias() {
         let registry = ProviderProfileRegistry::builtin();
-        let by_alias = registry.get("openai-compatible");
+        // `gemini` is an alias declared by the `google` entry in the provider
+        // authority; the deleted profiles.toml used to carry the alias.
+        let by_alias = registry.get("gemini");
         assert!(by_alias.is_some());
     }
 
