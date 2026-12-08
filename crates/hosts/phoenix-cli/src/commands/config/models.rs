@@ -237,7 +237,6 @@ struct Cost {
 struct ModelFact {
     canonical_id: String,
     provider: String,
-    #[allow(dead_code)]
     upstream_name: String,
     display_name: String,
     context_window: u64,

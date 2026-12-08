@@ -1264,12 +1264,7 @@ async fn run_startup(
     automation_service.set_executor(build_automation_executor_with_repositories(
         &config,
         store.clone(),
-        memory_repository.clone(),
-        repos.goals(),
-        repos.runs(),
-        repos.tasks(),
-        repos.tool_ledger(),
-        repos.audit(),
+        AgentRepositories::from_engine(&repos, memory_repository.clone()),
         models.clone(),
         tools.clone(),
     ));
@@ -1297,12 +1292,7 @@ async fn run_startup(
         let agent = build_background_agent(
             &config,
             &store,
-            memory_repository.clone(),
-            repos.goals(),
-            repos.runs(),
-            repos.tasks(),
-            repos.tool_ledger(),
-            repos.audit(),
+            AgentRepositories::from_engine(&repos, memory_repository.clone()),
             models.clone(),
             &tools,
         );
@@ -1330,12 +1320,7 @@ async fn run_startup(
         let agent = build_background_agent(
             &config,
             &store,
-            memory_repository.clone(),
-            repos.goals(),
-            repos.runs(),
-            repos.tasks(),
-            repos.tool_ledger(),
-            repos.audit(),
+            AgentRepositories::from_engine(&repos, memory_repository.clone()),
             models.clone(),
             &tools,
         );
@@ -1343,11 +1328,13 @@ async fn run_startup(
             store.clone(),
             surreal_repos.cron.clone(),
             agent,
-            config.scheduler.tick_seconds.max(5),
-            config.scheduler.max_parallel_jobs.max(1),
-            config.scheduler.inactivity_timeout_seconds,
-            config.scheduler.catch_up_missed,
-            config.scheduler.catch_up_grace_seconds,
+            CronSchedulerSettings {
+                tick_seconds: config.scheduler.tick_seconds.max(5),
+                max_parallel: config.scheduler.max_parallel_jobs.max(1),
+                run_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
+                catch_up_missed: config.scheduler.catch_up_missed,
+                catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
+            },
             cancellation.clone(),
         )
     };
@@ -1948,32 +1935,16 @@ async fn run_startup(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_automation_service_with_repositories(
     config: &Config,
     store: phoenix_storage_surrealdb::Store,
     automation_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AutomationRepository>,
-    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
-    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
-    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
-    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
-    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
-    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+    repositories: AgentRepositories,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_scheduler::automations::AutomationService {
-    let executor = build_automation_executor_with_repositories(
-        config,
-        store,
-        memory_repository,
-        goal_repository,
-        run_repository,
-        task_repository,
-        tool_ledger_repository,
-        audit_repository,
-        models,
-        tools,
-    );
+    let executor =
+        build_automation_executor_with_repositories(config, store, repositories, models, tools);
     let endpoints = phoenix_scheduler::automations::local_endpoints(config);
     if !endpoints.is_empty() {
         tracing::info!(
@@ -1986,31 +1957,59 @@ pub fn build_automation_service_with_repositories(
         .with_preflight(endpoints)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Durable repositories shared by background agents and automation executors.
+struct AgentRepositories {
+    memory: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    goal: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
+    run: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    task: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
+    tool_ledger: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
+    audit: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+}
+
+impl AgentRepositories {
+    fn from_engine(
+        repos: &EngineRepos,
+        memory: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    ) -> Self {
+        Self {
+            memory,
+            goal: repos.goals(),
+            run: repos.runs(),
+            task: repos.tasks(),
+            tool_ledger: repos.tool_ledger(),
+            audit: repos.audit(),
+        }
+    }
+}
+
 fn build_background_agent(
     config: &Config,
     store: &phoenix_storage_surrealdb::Store,
-    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
-    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
-    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
-    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
-    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
-    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+    repositories: AgentRepositories,
     models: phoenix_models::ModelRouter,
     tools: &phoenix_tools::ToolRegistry,
 ) -> phoenix_agent::AgentRunner {
+    let AgentRepositories {
+        memory,
+        goal,
+        run,
+        task,
+        tool_ledger,
+        audit,
+    } = repositories;
     let mut agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
-            .with_memory_repository(memory_repository)
-            .with_goal_repository(goal_repository)
-            .with_run_repository(run_repository)
-            .with_task_repository(task_repository)
-            .with_tool_ledger_repository(tool_ledger_repository);
+            .with_memory_repository(memory)
+            .with_goal_repository(goal)
+            .with_run_repository(run)
+            .with_task_repository(task)
+            .with_tool_ledger_repository(tool_ledger);
     if tools
         .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
         .is_none()
     {
-        agent = agent.with_audit_repository(audit_repository);
+        agent = agent.with_audit_repository(audit);
     }
     agent
 }
@@ -2018,27 +2017,11 @@ fn build_background_agent(
 fn build_automation_executor_with_repositories(
     config: &Config,
     store: phoenix_storage_surrealdb::Store,
-    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
-    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
-    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
-    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
-    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
-    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+    repositories: AgentRepositories,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> std::sync::Arc<dyn phoenix_scheduler::automations::AutomationExecutor> {
-    let agent = build_background_agent(
-        config,
-        &store,
-        memory_repository,
-        goal_repository,
-        run_repository,
-        task_repository,
-        tool_ledger_repository,
-        audit_repository,
-        models,
-        &tools,
-    );
+    let agent = build_background_agent(config, &store, repositories, models, &tools);
     let workspace = config
         .security
         .workspace_roots
@@ -2163,18 +2146,29 @@ fn spawn_automation_scheduler(
 /// `CronScheduler::run` loops on its own tick and only exits on cancellation —
 /// exactly the shape `spawn_supervised` expects: a panic or stall is restarted
 /// with backoff, a clean shutdown is not logged as a false restart.
-#[allow(clippy::too_many_arguments)]
-fn spawn_cron_scheduler(
-    store: phoenix_storage_surrealdb::Store,
-    cron_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>,
-    agent: phoenix_agent::AgentRunner,
+/// Timing and catch-up knobs for the cron scheduler worker.
+struct CronSchedulerSettings {
     tick_seconds: u64,
     max_parallel: usize,
     run_timeout_seconds: i64,
     catch_up_missed: bool,
     catch_up_grace_seconds: i64,
+}
+
+fn spawn_cron_scheduler(
+    store: phoenix_storage_surrealdb::Store,
+    cron_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>,
+    agent: phoenix_agent::AgentRunner,
+    options: CronSchedulerSettings,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
+    let CronSchedulerSettings {
+        tick_seconds,
+        max_parallel,
+        run_timeout_seconds,
+        catch_up_missed,
+        catch_up_grace_seconds,
+    } = options;
     let settings = phoenix_orchestrator::scheduler::SchedulerSettings {
         tick: Duration::from_secs(tick_seconds.clamp(5, 3600)),
         max_concurrency: max_parallel.clamp(1, 32),
@@ -3971,12 +3965,14 @@ mod scheduled_jobs_worker_tests {
         let agent = build_background_agent(
             &config,
             &store,
-            repositories.memory.clone(),
-            repositories.goals.clone(),
-            repositories.runs.clone(),
-            repositories.tasks.clone(),
-            repositories.tool_ledger.clone(),
-            repositories.audit.clone(),
+            AgentRepositories {
+                memory: repositories.memory.clone(),
+                goal: repositories.goals.clone(),
+                run: repositories.runs.clone(),
+                task: repositories.tasks.clone(),
+                tool_ledger: repositories.tool_ledger.clone(),
+                audit: repositories.audit.clone(),
+            },
             models,
             &tools,
         );
@@ -4146,12 +4142,14 @@ mod scheduled_jobs_worker_tests {
         let agent = build_background_agent(
             &config,
             &store,
-            repositories.memory.clone(),
-            repositories.goals.clone(),
-            repositories.runs.clone(),
-            repositories.tasks.clone(),
-            repositories.tool_ledger.clone(),
-            repositories.audit.clone(),
+            AgentRepositories {
+                memory: repositories.memory.clone(),
+                goal: repositories.goals.clone(),
+                run: repositories.runs.clone(),
+                task: repositories.tasks.clone(),
+                tool_ledger: repositories.tool_ledger.clone(),
+                audit: repositories.audit.clone(),
+            },
             models,
             &tools,
         );

@@ -540,7 +540,6 @@ impl<'a> ApiRequestBuilder<'a> {
         Ok(self)
     }
 
-    #[allow(dead_code)]
     pub fn headers(mut self, headers: HeaderMap) -> Self {
         self.headers.extend(headers);
         self
@@ -791,10 +790,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let (first, second) = tokio::join!(
-            client.refresh_credentials(),
-            client.refresh_credentials()
-        );
+        let (first, second) =
+            tokio::join!(client.refresh_credentials(), client.refresh_credentials());
         assert!(first.is_ok() && second.is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }

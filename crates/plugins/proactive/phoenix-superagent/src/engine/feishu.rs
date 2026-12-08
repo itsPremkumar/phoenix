@@ -1,4 +1,3 @@
-use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -29,26 +28,13 @@ impl Default for FeishuConfig {
 
 pub struct FeishuSource {
     config: FeishuConfig,
-    #[allow(dead_code)]
-    client: reqwest::Client,
     coordinator: Arc<SuperagentCoordinator>,
 }
 
 impl FeishuSource {
     pub fn new(config: FeishuConfig, coordinator: Arc<SuperagentCoordinator>) -> Self {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/json; charset=utf-8"),
-        );
-        let client = reqwest::Client::builder()
-            .default_headers(headers)
-            .build()
-            .unwrap_or_default();
-
         Self {
             config,
-            client,
             coordinator,
         }
     }

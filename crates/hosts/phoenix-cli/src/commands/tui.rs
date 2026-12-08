@@ -109,7 +109,6 @@ fn suspend_and_resume(terminal: &mut DefaultTerminal) {
     let _ = terminal.clear();
 }
 
-#[allow(clippy::too_many_lines)]
 async fn event_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,

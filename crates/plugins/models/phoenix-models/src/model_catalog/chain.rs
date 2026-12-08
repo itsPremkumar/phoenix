@@ -46,6 +46,16 @@ impl PhoenixCredentials {
     }
 }
 
+/// Last Phoenix Inference scope observed by [`ModelCatalog::credentials_changed`].
+#[derive(Clone, Default)]
+enum ObservedScope {
+    /// Nothing observed yet; fall back to the scope stored by the inference client.
+    #[default]
+    Never,
+    /// The scope passed on the previous call (`None` when the caller was anonymous).
+    Observed(Option<String>),
+}
+
 pub struct ModelCatalog {
     provider_cache: CatalogCache<Vec<Model>>,
     phoenix_inference: PhoenixInferenceCatalog,
@@ -58,8 +68,7 @@ pub struct ModelCatalog {
     /// a test seam) keeps the legacy cache/bundled/compiled chain.
     runtime_catalog_path: Option<PathBuf>,
     hourly_loop: OnceLock<()>,
-    #[allow(clippy::option_option)]
-    phoenix_scope_seen: Mutex<Option<Option<String>>>,
+    phoenix_scope_seen: Mutex<ObservedScope>,
 }
 
 impl ModelCatalog {
@@ -124,7 +133,7 @@ impl ModelCatalog {
             phoenix_base_url: Arc::from(phoenix_base_url),
             runtime_catalog_path,
             hourly_loop: OnceLock::new(),
-            phoenix_scope_seen: Mutex::new(None),
+            phoenix_scope_seen: Mutex::new(ObservedScope::Never),
         }
     }
 
@@ -157,13 +166,19 @@ impl ModelCatalog {
     }
 
     pub fn credentials_changed(&self, credentials: Option<&PhoenixCredentials>) -> bool {
-        let current = credentials
-            .map(|credentials| self.phoenix_inference.scope_for(&credentials.as_inference()));
-        let mut seen = self.phoenix_scope_seen.lock().expect("scope observation lock");
-        let last = seen
-            .clone()
-            .unwrap_or_else(|| self.phoenix_inference.stored_scope());
-        *seen = Some(current.clone());
+        let current = credentials.map(|credentials| {
+            self.phoenix_inference
+                .scope_for(&credentials.as_inference())
+        });
+        let mut seen = self
+            .phoenix_scope_seen
+            .lock()
+            .expect("scope observation lock");
+        let last = match &*seen {
+            ObservedScope::Never => self.phoenix_inference.stored_scope(),
+            ObservedScope::Observed(scope) => scope.clone(),
+        };
+        *seen = ObservedScope::Observed(current.clone());
         last != current
     }
 

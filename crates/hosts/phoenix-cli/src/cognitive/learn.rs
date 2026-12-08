@@ -1,6 +1,6 @@
 use crate::cli::{LearnArgs, LearnSubcommand};
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Duration, Utc};
+use chrono::Utc;
 use phoenix_learning::{Curator, CuratorConfig, MemoryCard, SkillCard, SkillLedger};
 use phoenix_skills::SkillLibrary;
 
@@ -122,18 +122,4 @@ fn build_graph(library: &SkillLibrary) -> Result<phoenix_learning::LearningGraph
         }
     }
     Ok(phoenix_learning::build_learning_graph(&skills, &memories))
-}
-
-#[allow(dead_code)]
-fn idle_days(now: DateTime<Utc>, then: DateTime<Utc>) -> i64 {
-    (now - then).num_days().max(0)
-}
-
-#[allow(dead_code)]
-fn humanise(days: i64) -> String {
-    match Duration::days(days) {
-        d if d.num_days() == 0 => "today".to_string(),
-        d if d.num_days() == 1 => "yesterday".to_string(),
-        d => format!("{} days ago", d.num_days()),
-    }
 }

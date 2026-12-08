@@ -227,13 +227,16 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn parses_a_valid_entry() {
         let parsed = parse_model_catalog(&catalog(vec![entry(&json!({}))]), InvalidEntries::Reject)
             .expect("valid");
         assert_eq!(parsed.models.len(), 1);
         assert_eq!(parsed.models[0].id, "model-a");
-        assert_eq!(parsed.models[0].cost.cache_write.as_f64(), 1.25);
+        let cache_write = parsed.models[0].cost.cache_write.as_f64();
+        assert!(
+            (cache_write - 1.25).abs() < f64::EPSILON,
+            "unexpected cache_write cost: {cache_write}"
+        );
     }
 
     #[test]

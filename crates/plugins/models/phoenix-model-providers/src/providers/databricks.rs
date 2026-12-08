@@ -107,24 +107,55 @@ pub struct DatabricksProvider {
     session_id_provider: Option<DatabricksSessionIdProvider>,
 }
 
+/// Optional collaborators and transport settings for [`DatabricksProvider::new`].
+#[derive(Default)]
+pub struct DatabricksProviderOptions {
+    /// TLS configuration for the provider's HTTP client.
+    pub tls_config: Option<TlsConfig>,
+    /// Supplies OAuth tokens on demand.
+    pub oauth_token_provider: Option<DatabricksOauthTokenProvider>,
+    /// Resolves a static token from the environment.
+    pub token_resolver: Option<DatabricksTokenResolver>,
+    /// Decorates every outgoing HTTP request.
+    pub request_builder: Option<crate::providers::api_client::RequestBuilderDecorator>,
+    /// Databricks instance identifier, when known.
+    pub instance_id: Option<String>,
+    /// Called after an OAuth token refresh.
+    pub refresh_hook: Option<DatabricksRefreshHook>,
+    /// Supplies the session identifier for request headers.
+    pub session_id_provider: Option<DatabricksSessionIdProvider>,
+}
+
+impl std::fmt::Debug for DatabricksProviderOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DatabricksProviderOptions")
+            .field("tls_config", &self.tls_config)
+            .field("instance_id", &self.instance_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl DatabricksProvider {
     pub async fn cleanup() -> Result<()> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         host: String,
         auth: DatabricksAuth,
         retry_config: RetryConfig,
-        tls_config: Option<TlsConfig>,
-        oauth_token_provider: Option<DatabricksOauthTokenProvider>,
-        token_resolver: Option<DatabricksTokenResolver>,
-        request_builder: Option<crate::providers::api_client::RequestBuilderDecorator>,
-        instance_id: Option<String>,
-        refresh_hook: Option<DatabricksRefreshHook>,
-        session_id_provider: Option<DatabricksSessionIdProvider>,
+        options: DatabricksProviderOptions,
     ) -> Result<Self> {
+        let DatabricksProviderOptions {
+            tls_config,
+            oauth_token_provider,
+            token_resolver,
+            request_builder,
+            instance_id,
+            refresh_hook,
+            session_id_provider,
+        } = options;
         let token_cache = Arc::new(Mutex::new(match &auth {
             DatabricksAuth::Token(t) => Some(t.clone()),
             _ => None,

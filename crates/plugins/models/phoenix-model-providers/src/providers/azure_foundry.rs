@@ -167,6 +167,23 @@ pub struct AzureFoundryProvider {
     deployments: Mutex<DeploymentCache>,
 }
 
+/// Authentication used by each Azure AI Foundry client.
+pub struct AzureFoundryAuth {
+    pub chat: AuthMethod,
+    pub responses: AuthMethod,
+    pub anthropic: AuthMethod,
+    pub deployments: AuthMethod,
+}
+
+impl std::fmt::Debug for AzureFoundryAuth {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Auth material must never be printed; only the shape is reported.
+        formatter
+            .debug_struct("AzureFoundryAuth")
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProviderDescriptor for AzureFoundryProvider {
     fn metadata() -> ProviderMetadata {
         ProviderMetadata::new(
@@ -188,18 +205,20 @@ impl ProviderDescriptor for AzureFoundryProvider {
 }
 
 impl AzureFoundryProvider {
-    #[allow(clippy::too_many_arguments)]
     pub fn create(
         endpoint: String,
         api_version: Option<String>,
         maas_model: Option<String>,
-        chat_auth: AuthMethod,
-        responses_auth: AuthMethod,
-        anthropic_auth: AuthMethod,
-        deployments_auth: AuthMethod,
+        auth: AzureFoundryAuth,
         tls_config: Option<TlsConfig>,
         request_builder: Option<RequestBuilderDecorator>,
     ) -> Result<Self> {
+        let AzureFoundryAuth {
+            chat: chat_auth,
+            responses: responses_auth,
+            anthropic: anthropic_auth,
+            deployments: deployments_auth,
+        } = auth;
         let endpoint = endpoint.trim_end_matches('/').to_string();
         let endpoint_kind = endpoint_kind(&endpoint);
         let native_inference = endpoint_kind != EndpointKind::Maas;
@@ -656,10 +675,12 @@ mod tests {
             project_endpoint(server),
             None,
             None,
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
+            AzureFoundryAuth {
+                chat: AuthMethod::NoAuth,
+                responses: AuthMethod::NoAuth,
+                anthropic: AuthMethod::NoAuth,
+                deployments: AuthMethod::NoAuth,
+            },
             None,
             None,
         )
@@ -1342,10 +1363,12 @@ mod tests {
             server.uri(),
             None,
             Some("bound-model".to_string()),
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
-            AuthMethod::NoAuth,
+            AzureFoundryAuth {
+                chat: AuthMethod::NoAuth,
+                responses: AuthMethod::NoAuth,
+                anthropic: AuthMethod::NoAuth,
+                deployments: AuthMethod::NoAuth,
+            },
             None,
             None,
         )

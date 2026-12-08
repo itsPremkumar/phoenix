@@ -1504,7 +1504,6 @@ impl SuperagentRepository {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn record_capability_event(
         &self,
         ticket_id: &str,

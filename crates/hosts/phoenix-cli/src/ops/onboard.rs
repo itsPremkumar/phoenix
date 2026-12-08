@@ -556,8 +556,8 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
     })
 }
 
-#[allow(dead_code, private_interfaces)]
-pub(crate) fn render_toml(candidate: &Candidate) -> String {
+#[cfg(test)]
+fn render_toml(candidate: &Candidate) -> String {
     render_toml_with(candidate, ".", ports::host(), ports::phoenix_port())
 }
 

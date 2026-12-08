@@ -1,5 +1,5 @@
 macro_rules! expose_declarative_provider {
-    ($module:ident, $definition:expr) => {
+    ($module:ident) => {
         pub mod $module {
             use anyhow::Result;
 
@@ -11,8 +11,6 @@ macro_rules! expose_declarative_provider {
 
             // Legacy provider JSON deleted in Wave 3. Real definitions come
             // from config/providers.toml via the model-config service.
-            #[allow(dead_code)]
-            pub const LEGACY_DEFINITION: &str = $definition;
             pub const JSON: &str = "";
 
             pub fn create(
@@ -27,7 +25,7 @@ macro_rules! expose_declarative_provider {
 
 macro_rules! expose_declarative_providers {
     ($($module:ident),+ $(,)?) => {
-        $(expose_declarative_provider!($module, stringify!($module));)+
+        $(expose_declarative_provider!($module);)+
 
         pub(crate) fn fixed_provider_configs() -> anyhow::Result<Vec<DeclarativeProviderConfig>> {
             fixed_provider_config_entries()

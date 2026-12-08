@@ -50,7 +50,6 @@ impl OpenAiCompatibleProvider {
         self
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build_request_for_model(
         &self,
         model_config: &ModelConfig,

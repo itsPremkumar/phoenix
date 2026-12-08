@@ -55,7 +55,6 @@ pub enum ResponseFormat {
 pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<Message>,
-    #[allow(clippy::type_complexity)]
     pub tools: Vec<ToolSpec>,
     pub tool_choice: Option<ToolChoice>,
     pub max_tokens: Option<u32>,

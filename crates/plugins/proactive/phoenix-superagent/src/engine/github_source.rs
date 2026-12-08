@@ -18,6 +18,27 @@ use crate::sources::{
 
 const MAX_TRIGGER_TEXT: usize = 4_000;
 
+/// Identity and payload of a GitHub-sourced trigger.
+struct GithubTrigger<'a> {
+    native_id: String,
+    actor: &'a str,
+    actor_is_bot: bool,
+    addressed: Addressing,
+    text: &'a str,
+    updated_at: &'a str,
+    number: u64,
+    meta: Value,
+}
+
+/// A CI baseline change reported by the GitHub source.
+struct CiChange<'a> {
+    revision: u64,
+    fingerprint: &'a str,
+    newly_failing: &'a [String],
+    recovered: &'a [String],
+    recovery: bool,
+}
+
 #[async_trait::async_trait]
 pub trait GitHubTransport: Send + Sync {
     async fn notifications(&self, since: Option<&str>) -> Result<Vec<Value>, String>;
@@ -135,14 +156,16 @@ impl GitHubSource {
         });
         Some(self.trigger(
             "issue_comment",
-            native_id,
-            login,
-            login_is_bot(login, user_type),
-            address_detection(body, &self.agent_login),
-            body,
-            updated,
-            number,
-            meta,
+            GithubTrigger {
+                native_id,
+                actor: login,
+                actor_is_bot: login_is_bot(login, user_type),
+                addressed: address_detection(body, &self.agent_login),
+                text: body,
+                updated_at: updated,
+                number,
+                meta,
+            },
         ))
     }
 
@@ -162,14 +185,16 @@ impl GitHubSource {
         });
         Some(self.trigger(
             "issue",
-            native_id,
-            login,
-            login_is_bot(login, user_type),
-            address_detection(body, &self.agent_login),
-            body,
-            updated,
-            number,
-            meta,
+            GithubTrigger {
+                native_id,
+                actor: login,
+                actor_is_bot: login_is_bot(login, user_type),
+                addressed: address_detection(body, &self.agent_login),
+                text: body,
+                updated_at: updated,
+                number,
+                meta,
+            },
         ))
     }
 
@@ -208,14 +233,16 @@ impl GitHubSource {
         });
         Some(self.trigger(
             "pull",
-            native_id,
-            login,
-            login_is_bot(login, user_type),
-            address_detection(body, &self.agent_login),
-            body,
-            updated,
-            number,
-            meta,
+            GithubTrigger {
+                native_id,
+                actor: login,
+                actor_is_bot: login_is_bot(login, user_type),
+                addressed: address_detection(body, &self.agent_login),
+                text: body,
+                updated_at: updated,
+                number,
+                meta,
+            },
         ))
     }
 
@@ -235,29 +262,27 @@ impl GitHubSource {
         });
         Some(self.trigger(
             "pull_review",
-            native_id,
-            login,
-            login_is_bot(login, user_type),
-            address_detection(body, &self.agent_login),
-            body,
-            submitted,
-            number,
-            meta,
+            GithubTrigger {
+                native_id,
+                actor: login,
+                actor_is_bot: login_is_bot(login, user_type),
+                addressed: address_detection(body, &self.agent_login),
+                text: body,
+                updated_at: submitted,
+                number,
+                meta,
+            },
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn ci_trigger(
-        &self,
-        number: u64,
-        head_sha: &str,
-        revision: u64,
-        fingerprint: &str,
-        newly_failing: &[String],
-        recovered: &[String],
-        recovery: bool,
-        at: i64,
-    ) -> Trigger {
+    fn ci_trigger(&self, number: u64, head_sha: &str, change: CiChange<'_>, at: i64) -> Trigger {
+        let CiChange {
+            revision,
+            fingerprint,
+            newly_failing,
+            recovered,
+            recovery,
+        } = change;
         let native_id = format!("ci:{number}:{fingerprint}:{revision}");
         let text = if recovery {
             format!("CI recovered on PR #{number}: all checks pass.")
@@ -280,31 +305,31 @@ impl GitHubSource {
         });
         self.trigger(
             "ci",
-            native_id,
-            "github-actions[bot]",
-            true,
-            Addressing::None,
-            &text,
-            "",
-            number,
-            meta,
+            GithubTrigger {
+                native_id,
+                actor: "github-actions[bot]",
+                actor_is_bot: true,
+                addressed: Addressing::None,
+                text: &text,
+                updated_at: "",
+                number,
+                meta,
+            },
         )
         .with_at(at)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn trigger(
-        &self,
-        kind: &str,
-        native_id: String,
-        actor: &str,
-        actor_is_bot: bool,
-        addressed: Addressing,
-        text: &str,
-        updated_at: &str,
-        number: u64,
-        meta: Value,
-    ) -> Trigger {
+    fn trigger(&self, kind: &str, event: GithubTrigger<'_>) -> Trigger {
+        let GithubTrigger {
+            native_id,
+            actor,
+            actor_is_bot,
+            addressed,
+            text,
+            updated_at,
+            number,
+            meta,
+        } = event;
         Trigger {
             id: ids::key(&["github", &native_id]),
             source_id: self.source_id.clone(),
@@ -493,11 +518,13 @@ impl GitHubSource {
                     self.ci_trigger(
                         number,
                         head_sha,
-                        revision,
-                        &fingerprint,
-                        &newly_failing,
-                        &recovered,
-                        recovery,
+                        CiChange {
+                            revision,
+                            fingerprint: &fingerprint,
+                            newly_failing: &newly_failing,
+                            recovered: &recovered,
+                            recovery,
+                        },
                         at,
                     ),
                 );

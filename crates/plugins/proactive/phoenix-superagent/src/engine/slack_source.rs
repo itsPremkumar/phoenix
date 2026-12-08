@@ -225,7 +225,6 @@ impl SlackSource {
         render_text(raw, cache)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn message_trigger(
         &self,
         channel: &SlackChannelCfg,

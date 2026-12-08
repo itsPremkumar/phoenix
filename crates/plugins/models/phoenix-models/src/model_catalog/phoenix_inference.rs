@@ -91,7 +91,8 @@ pub fn resolve_phoenix_inference_sentinels(models: &mut [Model], resolved_base_u
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
-const MIN_CATALOG_COVERAGE: f64 = 0.5;
+/// Minimum share of bundled models a live catalog must cover, in percent.
+const MIN_CATALOG_COVERAGE_PERCENT: usize = 50;
 
 const CACHE_FILE: &str = "phoenix-inference-models-cache.json";
 
@@ -222,17 +223,16 @@ struct WireItem {
     reasoning: Option<serde_json::Value>,
 }
 
-#[allow(clippy::struct_field_names)]
 #[derive(Debug, Default, Deserialize)]
 struct WirePricing {
-    #[serde(default)]
-    input_usd_per_mtok: Option<f64>,
-    #[serde(default)]
-    output_usd_per_mtok: Option<f64>,
-    #[serde(default)]
-    cache_read_usd_per_mtok: Option<f64>,
-    #[serde(default)]
-    cache_write_usd_per_mtok: Option<f64>,
+    #[serde(default, rename = "input_usd_per_mtok")]
+    input: Option<f64>,
+    #[serde(default, rename = "output_usd_per_mtok")]
+    output: Option<f64>,
+    #[serde(default, rename = "cache_read_usd_per_mtok")]
+    cache_read: Option<f64>,
+    #[serde(default, rename = "cache_write_usd_per_mtok")]
+    cache_write: Option<f64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -274,7 +274,6 @@ fn parse_string_array(value: Option<&serde_json::Value>) -> Option<Vec<String>> 
     (!entries.is_empty()).then_some(entries)
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn parse_phoenix_inference_model_catalog(
     value: &serde_json::Value,
     allow_empty: bool,
@@ -299,18 +298,10 @@ pub fn parse_phoenix_inference_model_catalog(
         {
             continue;
         }
-        let Some(input) = wire
-            .pricing
-            .input_usd_per_mtok
-            .filter(|v| v.is_finite() && *v >= 0.0)
-        else {
+        let Some(input) = wire.pricing.input.filter(|v| v.is_finite() && *v >= 0.0) else {
             continue;
         };
-        let Some(output) = wire
-            .pricing
-            .output_usd_per_mtok
-            .filter(|v| v.is_finite() && *v >= 0.0)
-        else {
+        let Some(output) = wire.pricing.output.filter(|v| v.is_finite() && *v >= 0.0) else {
             continue;
         };
         if !seen.insert(wire.id.clone()) {
@@ -355,11 +346,11 @@ pub fn parse_phoenix_inference_model_catalog(
             output,
             cache_read: wire
                 .pricing
-                .cache_read_usd_per_mtok
+                .cache_read
                 .filter(|v| v.is_finite() && *v >= 0.0),
             cache_write: wire
                 .pricing
-                .cache_write_usd_per_mtok
+                .cache_write
                 .filter(|v| v.is_finite() && *v >= 0.0),
             supported_parameters,
             reasoning_efforts,
@@ -397,7 +388,6 @@ fn default_compat() -> ModelCompat {
     )))
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn build_phoenix_inference_models(
     bundled: &[Model],
     entries: &[PhoenixInferenceEntry],
@@ -520,13 +510,12 @@ pub fn build_phoenix_inference_models(
             compat: Some(compat),
         });
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        clippy::cast_sign_loss
-    )]
-    let minimum_models = minimum_models
-        .unwrap_or_else(|| ((bundled.len() as f64) * MIN_CATALOG_COVERAGE).ceil() as usize);
+    let minimum_models = minimum_models.unwrap_or_else(|| {
+        bundled
+            .len()
+            .saturating_mul(MIN_CATALOG_COVERAGE_PERCENT)
+            .div_ceil(100)
+    });
     let covered = models
         .iter()
         .filter(|model| templates.contains_key(&model.id.to_ascii_lowercase()))
