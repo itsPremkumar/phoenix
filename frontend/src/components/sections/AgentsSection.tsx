@@ -64,7 +64,12 @@ export function AgentsSection(props: { enabled: boolean | null }) {
       return;
     }
     try {
-      await createAgent({ name: form.name.trim().toLowerCase(), description: form.description.trim(), model: form.model.trim() || undefined, soul: form.soul.trim() || undefined });
+      await createAgent({
+        name: form.name.trim().toLowerCase(),
+        description: form.description.trim(),
+        ...(form.model.trim() ? { model: form.model.trim() } : {}),
+        ...(form.soul.trim() ? { soul: form.soul.trim() } : {}),
+      });
       setForm({ name: "", description: "", model: "", soul: "" });
       setShowForm(false);
       flash("Agent created.");

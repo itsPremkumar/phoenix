@@ -48,7 +48,7 @@ interface SwarmRunBoardProps {
   /** Hand the operator to Team Ops, which owns every lifecycle control. */
   onOpenTeamOps?: () => void;
   /** Pin the board to one swarm (composer dispatch). Omit for the full list. */
-  swarmId?: string;
+  swarmId?: string | undefined;
 }
 
 interface ExpandedState {

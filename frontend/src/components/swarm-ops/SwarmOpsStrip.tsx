@@ -71,7 +71,7 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
         {
           voter: voter.trim(),
           stance,
-          evidence: evidence.trim() ? evidence.trim() : undefined,
+          ...(evidence.trim() ? { evidence: evidence.trim() } : {}),
         },
       ]);
       setConsensus(result);

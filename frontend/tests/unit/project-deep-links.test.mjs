@@ -142,7 +142,7 @@ test("the chat header offers the drill-down beside the in-chat overview", () => 
   );
   assert.match(
     header,
-    /onOpenDetails=\{onOpenProjectDetails\}/,
+    /\.\.\.\(onOpenProjectDetails \? \{ onOpenDetails: onOpenProjectDetails \} : \{\}\)/,
     "the header must thread the handler through to the menu",
   );
   assert.match(
@@ -200,7 +200,7 @@ test("a control that could open nothing is not offered", () => {
   // The rail menu only exists when the shell can honour it.
   assert.match(
     read("chat-shell/BotWorkspaceRail.tsx"),
-    /onOpenDetails=\{onOpenProjectDetails\}/,
+    /\.\.\.\(onOpenProjectDetails \? \{ onOpenDetails: onOpenProjectDetails \} : \{\}\)/,
     "the sidebar rail's project menu must carry the handler too",
   );
 

@@ -19,22 +19,22 @@ import type { CapabilitiesReport } from "@/lib/multimodal";
 
 export interface VoiceControlsProps {
   /** Push-to-talk/wake transcript insertion (legacy dictation behavior). */
-  onTranscript?: (text: string) => void;
+  onTranscript?: ((text: string) => void) | undefined;
   /** Final hands-free transcript. The host may route it through normal chat send. */
-  onVoiceTranscript?: (text: string, meta: VoiceTranscriptMeta) => void;
+  onVoiceTranscript?: ((text: string, meta: VoiceTranscriptMeta) => void) | undefined;
   /** Interim transcript is also displayed locally; this hook is optional. */
-  onPartialTranscript?: (text: string, meta: VoiceTranscriptMeta) => void;
-  onPhaseChange?: (phase: VoicePhase) => void;
-  onConversationStateChange?: (active: boolean) => void;
+  onPartialTranscript?: ((text: string, meta: VoiceTranscriptMeta) => void) | undefined;
+  onPhaseChange?: ((phase: VoicePhase) => void) | undefined;
+  onConversationStateChange?: ((active: boolean) => void) | undefined;
   /** Controlled by ChatView so thread/view changes can turn the mode off. */
-  conversationEnabled?: boolean;
+  conversationEnabled?: boolean | undefined;
   /** Changing this key stops capture before the next thread/view is used. */
-  conversationScopeKey?: string;
+  conversationScopeKey?: string | undefined;
   /** Suppresses a local-id→server-id remap while this voice turn is in flight. */
-  conversationTurnActive?: boolean;
+  conversationTurnActive?: boolean | undefined;
   /** Increment after a voice turn's response + speech to resume capture. */
-  resumeConversationToken?: number;
-  className?: string;
+  resumeConversationToken?: number | undefined;
+  className?: string | undefined;
 }
 
 /**

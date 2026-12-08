@@ -76,9 +76,9 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
       const forged = await forgeBot({
         name: name.trim(),
         role: role.trim(),
-        template: template || undefined,
-        department: department.trim() || undefined,
-        model: model.trim() || undefined,
+        ...(template ? { template } : {}),
+        ...(department.trim() ? { department: department.trim() } : {}),
+        ...(model.trim() ? { model: model.trim() } : {}),
         skills: skills
           .split(",")
           .map((s) => s.trim())

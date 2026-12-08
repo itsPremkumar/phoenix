@@ -109,21 +109,21 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
-  thinking?: string;
-  toolCalls?: ToolCall[];
+  thinking?: string | undefined;
+  toolCalls?: ToolCall[] | undefined;
   todos?: TodoItem[];
   artifacts?: ArtifactItem[];
   approvalRequest?: HumanApproval;
-  autonomousDetection?: AutonomousDetection;
+  autonomousDetection?: AutonomousDetection | undefined;
   createdAt: string | null;
   /** Durable thread-global message sequence when supplied by the Gateway. */
   sequence?: number;
   /** Complete normalized Gateway event, retained by the on-device archive. */
   raw?: unknown;
   /** Newest run that produced this message (enables feedback + stop). */
-  runId?: string;
+  runId?: string | undefined;
   /** Your rating for this answer (+1 / -1). */
-  rating?: 1 | -1;
+  rating?: 1 | -1 | undefined;
 }
 
 export interface Thread {

@@ -292,7 +292,7 @@ function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
 export function ProjectOverviewPanel(props: {
   projectId: string;
   /** Opens the live per-project control surface with THIS project selected. */
-  onOpenLive?: (projectId: string) => void;
+  onOpenLive?: ((projectId: string) => void) | undefined;
 }) {
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);

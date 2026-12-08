@@ -8,9 +8,9 @@ export interface GroupRoom {
   members: string[];
   status: string;
   /** Room orchestration mode, verbatim. Absent on an older Gateway — undefined, never a guessed default. */
-  mode?: string;
+  mode?: string | undefined;
   /** The room's moderator, when it has one. */
-  moderator?: string;
+  moderator?: string | undefined;
 }
 
 export async function listGroups(): Promise<GroupRoom[]> {
@@ -246,14 +246,14 @@ export interface Swarm {
   id: string;
   objective: string;
   status: string;
-  mode?: string;
-  maxConcurrency?: number;
+  mode?: string | undefined;
+  maxConcurrency?: number | undefined;
   /** Server-reported maximum roster size; not a count of connected workers. */
-  memberLimit?: number;
-  progress?: SwarmProgress;
+  memberLimit?: number | undefined;
+  progress?: SwarmProgress | undefined;
   qualityScore?: number | null;
   terminalReason?: string | null;
-  revision?: number;
+  revision?: number | undefined;
 }
 
 const TERMINAL_SWARM_STATES = new Set(["completed", "failed", "cancelled", "budget_exhausted", "stalled"]);

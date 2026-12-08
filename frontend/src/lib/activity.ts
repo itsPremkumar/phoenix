@@ -21,9 +21,9 @@ export interface ActivityState {
 
 /** The subset of a message the activity derivation reads. */
 export interface ActivitySource {
-  content?: string;
-  thinking?: string;
-  toolCalls?: ToolCall[];
+  content?: string | undefined;
+  thinking?: string | undefined;
+  toolCalls?: ToolCall[] | undefined;
 }
 
 /**

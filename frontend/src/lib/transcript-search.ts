@@ -25,10 +25,10 @@ export interface TranscriptMatch {
 
 export interface SearchableMessage {
   id: string;
-  content?: string;
-  thinking?: string;
-  toolCalls?: Array<{ name?: string; output?: string }>;
-  todos?: Array<{ content?: string }>;
+  content?: string | undefined;
+  thinking?: string | undefined;
+  toolCalls?: Array<{ name?: string; output?: string }> | undefined;
+  todos?: Array<{ content?: string }> | undefined;
 }
 
 /**

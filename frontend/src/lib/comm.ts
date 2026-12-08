@@ -37,7 +37,7 @@ export interface ChatMsg {
   /** Server stamp, or `null` when the row carried none — never `""` as a time. */
   at: string | null;
   kind: string;
-  read?: boolean;
+  read?: boolean | undefined;
   /**
    * The *named* recipient on a direct row, from the mailbox's own
    * `receiver_name`.
@@ -57,7 +57,7 @@ export interface ChatMsg {
   /** A deleted row keeps its id so replies still resolve. */
   deleted?: boolean;
   /** emoji -> the actors who reacted. */
-  reactions?: Record<string, string[]>;
+  reactions?: Record<string, string[]> | undefined;
   /**
    * Server-reported pin state for a group message. The Gateway always sends
    * the boolean (`pinned`, with `pinned_at`/`pinned_by`), so `false` is the
@@ -810,7 +810,7 @@ export function subscribeRoomEvents(
       }
       // A malformed frame is skipped, not fatal.
     },
-    onStatus,
+    ...(onStatus ? { onStatus } : {}),
     // A reconnect is not proof that no events were missed; refetch the room.
     onReopen: onReopen ?? (() => onEvent({ type: "resync", room: name })),
   });

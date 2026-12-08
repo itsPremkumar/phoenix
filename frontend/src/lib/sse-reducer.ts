@@ -1,7 +1,7 @@
 import type { TodoItem, TodoProgress, ToolCall, ToolCallStatus, ToolCallVerdict } from "../types/chat";
 
-export type SseFrame = { event: string; data: unknown; id?: string };
-export type ReplayGapEvent = { type: "replay-gap"; runId?: string; lastEventId?: string; eventId?: string };
+export type SseFrame = { event: string; data: unknown; id?: string | undefined };
+export type ReplayGapEvent = { type: "replay-gap"; runId?: string | undefined; lastEventId?: string | undefined; eventId?: string | undefined };
 export type StreamMessage = { id: string; runId: string; content: string; toolCalls?: ToolCall[]; thinking?: string };
 
 /**
@@ -20,11 +20,11 @@ export const SSE_CHANNEL_EVENTS = ["custom", "updates", "debug", "tasks", "check
 export type SseChannelEvent = (typeof SSE_CHANNEL_EVENTS)[number];
 export type SseChannelFrame = { event: SseChannelEvent; eventId?: string; data: unknown; truncated: boolean };
 
-type ToolPart = { id?: string; index?: number; name?: string; args: string | Record<string, unknown> };
+type ToolPart = { id?: string | undefined; index?: number | undefined; name?: string | undefined; args: string | Record<string, unknown> };
 type Part = { id: string; content: string; snapshot: boolean; toolCalls: ToolPart[]; thinking: string };
 type PartialMessage = StreamMessage & { parts: Part[]; firstEventId: string; visible: boolean };
 export type SseState = {
-  runId?: string;
+  runId?: string | undefined;
   messages: Map<string, PartialMessage>;
   seen: Set<string>;
   pending: SseFrame[];

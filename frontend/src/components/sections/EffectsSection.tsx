@@ -334,7 +334,11 @@ export function EffectsSection() {
     // blank a list that answered, or vice versa.
     const [summaryResult, listResult] = await Promise.allSettled([
       fetchSideEffectSummary(),
-      fetchSideEffectList({ status: statusFilter === "" ? undefined : statusFilter, level: levelFilter === "" ? undefined : levelFilter, limit }),
+      fetchSideEffectList({
+        ...(statusFilter !== "" ? { status: statusFilter } : {}),
+        ...(levelFilter !== "" ? { level: levelFilter } : {}),
+        limit,
+      }),
     ]);
     if (summaryResult.status === "fulfilled") {
       setSummary(summaryResult.value);

@@ -710,7 +710,7 @@ export default function ChatView({
      * project-scoped, while the workspace Memory view is scoped to the
      * conversation, so the two are not interchangeable.
      */
-    tab?: InspectorTab;
+    tab?: InspectorTab | undefined;
   } | null>(null);
   const projectDetailNonceRef = useRef(0);
   const openProjectDetails = (projectId: string, tab?: InspectorTab) => {
@@ -775,7 +775,7 @@ export default function ChatView({
   const companyOpenNonceRef = useRef(0);
   const openCompany = (companyId: string, panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals") => {
     companyOpenNonceRef.current += 1;
-    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, panel });
+    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, ...(panel !== undefined ? { panel } : {}) });
     setView("company", { company: companyId, ...(panel ? { panel } : {}) });
   };
   const openEmployeeBot = (handle: string) => {
@@ -4151,8 +4151,8 @@ export default function ChatView({
                                     ? activeBot.display_name || activeBot.name
                                     : null
                                 }
-                                botRole={activeBot?.role}
-                                botAvatar={activeBot?.avatar}
+                                {...(activeBot?.role !== undefined ? { botRole: activeBot.role } : {})}
+                                {...(activeBot?.avatar !== undefined ? { botAvatar: activeBot.avatar } : {})}
                                 projectId={activeProjectId}
                                 projectName={
                                   projects.find((p) => p.id === activeProjectId)
@@ -4570,11 +4570,9 @@ export default function ChatView({
                         </div>
                       )}
                       <Composer
-                        botDisplayName={
-                          activeBot
-                            ? activeBot.display_name || activeBot.name
-                            : undefined
-                        }
+                        {...(activeBot
+                          ? { botDisplayName: activeBot.display_name || activeBot.name }
+                          : {})}
                         input={input}
                         setInput={setInput}
                         onSubmit={handleSubmit}
@@ -4727,7 +4725,7 @@ export default function ChatView({
 
       <LionPet
         state={lionState}
-        message={lionMessage || undefined}
+        {...(lionMessage ? { message: lionMessage } : {})}
         onOpenChat={() => setView("chat")}
       />
 

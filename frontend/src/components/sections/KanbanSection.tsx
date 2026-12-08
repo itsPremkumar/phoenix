@@ -663,7 +663,7 @@ export function KanbanSection(props: {
           project_id: next.projectId,
           project_name: next.projectName || null,
           company_id: cardCompany(next),
-          comment: commentDraft.trim() || undefined,
+          ...(commentDraft.trim() ? { comment: commentDraft.trim() } : {}),
         });
       } catch (e) {
         setError(`Could not update card on server: ${errMsg(e)}`);

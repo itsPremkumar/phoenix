@@ -601,7 +601,7 @@ export function subscribeBoardEvents(
     url: `${KANBAN_SSE_BASE}${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`,
     events: ["board_event", "resync"],
     onEvent: () => onEvent(),
-    onStatus,
+    ...(onStatus ? { onStatus } : {}),
     // The stream does not replay frames emitted while it was disconnected.
     onReopen: onReopen ?? onEvent,
   });

@@ -71,19 +71,19 @@ export interface ModelMenuProps {
   onSelectModel: (id: string) => void;
   providers: FreeProviderHealth[];
   /** Omitted when the surface has no probe — the row is then absent, not dead. */
-  onRefresh?: () => void;
+  onRefresh?: (() => void) | undefined;
   refreshing: boolean;
   /** The header's free-model sentence, carried so the two surfaces cannot drift. */
   note: string | null;
   /** True when the last catalog read rejected; distinct from "no providers". */
-  readFailed?: boolean;
+  readFailed?: boolean | undefined;
   /** Omitted when the surface has no settings route — the row is then absent. */
-  onOpenSettings?: () => void;
+  onOpenSettings?: (() => void) | undefined;
   keyProviders: KeyProviderOption[];
   /** Resolves with anything — the menu ignores the payload, because nothing is painted from a click. */
   onSaveKey: (provider: string, apiKey: string) => Promise<unknown>;
-  onModelsUpdated?: () => void | Promise<void>;
-  className?: string;
+  onModelsUpdated?: (() => void | Promise<void>) | undefined;
+  className?: string | undefined;
 }
 
 export function ModelMenu(props: ModelMenuProps) {

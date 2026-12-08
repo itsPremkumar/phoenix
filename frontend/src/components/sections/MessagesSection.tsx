@@ -319,7 +319,7 @@ function Avatar(props: {
   name: string;
   group?: boolean;
   avatar?: string | null;
-  title?: string;
+  title?: string | undefined;
   size?: "sm" | "md" | "lg";
   className?: string;
   children?: React.ReactNode;
@@ -431,7 +431,7 @@ export function MessagesSection(props: {
    * reaches the project's own hub, so the hub's *Room* shortcut is a step in a
    * task rather than a dead end.
    */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   /** Navigate to the dedicated External Phoenix view (Phoenix Link home). */
   onOpenExternal?: () => void;
 }) {
@@ -4209,7 +4209,7 @@ function MemberRow(props: {
   title: string;
   muted?: boolean;
   /** Profile pictures, keyed by agent name; absent one renders initials. */
-  avatars?: Record<string, string>;
+  avatars?: Record<string, string> | undefined;
 }) {
   const mine = props.name === OPERATOR;
   return (
@@ -4311,7 +4311,7 @@ function DetailsPane(props: {
    * conversation rows do: a roster read that carries no avatar would render
    * every member here as bare initials and read as "no picture exists".
    */
-  avatars?: Record<string, string>;
+  avatars?: Record<string, string> | undefined;
   /** Why the roster could not be read, or null. Never conflated with empty. */
   presenceError: string | null;
   /**
@@ -4342,7 +4342,7 @@ function DetailsPane(props: {
    * way back; without it the room names its project and can even unlink it, but
    * never open it.
    */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   onAddSubgroup: (name: string) => void;
   onRefreshRoster: () => Promise<void>;
   onExclude: (bot: string, excluded: boolean) => Promise<void>;

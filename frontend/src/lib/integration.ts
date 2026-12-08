@@ -29,7 +29,7 @@ export interface CapabilityStatus {
   target: string;
   kind: string;
   description: string;
-  error?: string;
+  error?: string | undefined;
 }
 
 /**

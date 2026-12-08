@@ -330,9 +330,9 @@ export function subscribeRoomEvents(
       }
       // A frame we cannot parse is not an event we can act on.
     },
-    onStatus,
-    onConnectionError: onError,
-    onReopen,
+    ...(onStatus ? { onStatus } : {}),
+    ...(onError ? { onConnectionError: onError } : {}),
+    ...(onReopen ? { onReopen } : {}),
   });
 }
 

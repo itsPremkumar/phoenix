@@ -323,9 +323,9 @@ export function configuredFetchWithTimeout(options: ConfiguredFetchTimeoutOption
   const primaryMs = options.timeoutMs ?? 30_000;
   const retryMs = options.retryTimeoutMs ?? 2_000;
   const makeClient = (ms: number, sentence: string) => createApiClient({
-    baseUrl: options.baseUrl,
-    fetch: options.fetch,
-    request: options.request,
+    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+    ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+    ...(options.request !== undefined ? { request: options.request } : {}),
     timeoutMs: ms,
     errorText: { timeout: sentence, ...options.errorText },
   });

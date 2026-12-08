@@ -59,18 +59,19 @@ export function createBackend(requestHeaders: Headers, signal?: AbortSignal): Re
       if (init.query) {
         for (const [key, value] of init.query) url.searchParams.append(key, value);
       }
+      const forwardedSignal = init.signal ?? signal;
       return fetch(url, {
         method: init.method,
         headers,
-        body: init.raw !== undefined
-          ? init.raw
+        ...(init.raw !== undefined
+          ? { body: init.raw }
           : init.body === undefined
-            ? undefined
-            : JSON.stringify(init.body),
+            ? {}
+            : { body: JSON.stringify(init.body) }),
         cache: "no-store",
         credentials: "include",
         redirect: "error",
-        signal: init.signal ?? signal,
+        ...(forwardedSignal ? { signal: forwardedSignal } : {}),
       });
     },
   };
@@ -143,7 +144,7 @@ export async function relay(request: Request, path: string): Promise<Response> {
     method: context.method,
     query,
     body: forwardedBody,
-    raw: rawBody,
+    ...(rawBody !== undefined ? { raw: rawBody } : {}),
     headers: requestHeaders,
   });
 

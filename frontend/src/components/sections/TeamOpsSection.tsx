@@ -365,9 +365,9 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
       const projection = await createSwarm(goal, {
         mode: swarmMode,
         maxConcurrency: swarmConcurrency,
-        items: items.length ? items : undefined,
+        ...(items.length ? { items } : {}),
         // Map/reduce adds one gather task after the item workers.
-        maxTasks: items.length ? Math.max(256, items.length + 1) : undefined,
+        ...(items.length ? { maxTasks: Math.max(256, items.length + 1) } : {}),
       });
       setLastSwarmProjection({ goal, projection });
       setSwarmObjective("");

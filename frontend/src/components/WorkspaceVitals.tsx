@@ -270,7 +270,7 @@ function Cluster({
 }: {
   label: string;
   title: string;
-  onOpen?: () => void;
+  onOpen?: (() => void) | undefined;
   children: React.ReactNode;
 }) {
   const body = (
@@ -315,7 +315,7 @@ export function WorkspaceVitals({
    * real navigation: a cluster answers "which thing is this" with one click,
    * and the page behind it holds every measurement the strip summarises.
    */
-  onOpenVitals?: () => void;
+  onOpenVitals?: (() => void) | undefined;
 }) {
   const [vitals, setVitals] = useState<Vitals | null>(null);
   const [loading, setLoading] = useState(true);
@@ -462,11 +462,11 @@ export function VitalsStrip({
 }: {
   vitals: Vitals;
   className?: string;
-  onOpenVitals?: () => void;
+  onOpenVitals?: (() => void) | undefined;
   /** Omitted in the pure-render tests, which pass no control at all. */
-  onRetryConnectivity?: () => void;
-  rechecking?: boolean;
-  recheckError?: string | null;
+  onRetryConnectivity?: (() => void) | undefined;
+  rechecking?: boolean | undefined;
+  recheckError?: string | null | undefined;
 }) {
   const s = vitals.stats;
   const host = vitals.host;

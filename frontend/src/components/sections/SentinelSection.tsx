@@ -204,7 +204,7 @@ function AnalyticsPanel(props: { refreshKey: number }) {
   );
 }
 
-function StatCard(props: { label: string; value: string; sub?: string }) {
+function StatCard(props: { label: string; value: string; sub?: string | undefined }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
       <div className="text-sm font-bold leading-tight break-words">{props.value}</div>

@@ -56,7 +56,7 @@ interface BotProfileCardProps {
    * rather than being derived here, so the filter, the summary strip and the
    * card all quote one verdict instead of three.
    */
-  working?: WorkingStatus | null;
+  working?: WorkingStatus | null | undefined;
 }
 
 function statusBadge(status: string | null) {

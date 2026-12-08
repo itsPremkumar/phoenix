@@ -208,7 +208,7 @@ function Failed(props: { label: string; section: InspectorSection<unknown> }) {
   );
 }
 
-function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; note?: string }) {
+function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; note?: string | undefined }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
       <Head icon={props.icon} title={props.title} />
@@ -364,7 +364,7 @@ function CrewPanel(props: {
   section: InspectorSection<CrewView>;
   projectId: string;
   /** Opens one of this project's rooms in the Messages view. */
-  onOpenRoom?: (name: string) => void;
+  onOpenRoom?: ((name: string) => void) | undefined;
 }) {
   const { section } = props;
   if (section.status === "error") return <Failed label="Project crew" section={section} />;
@@ -515,7 +515,7 @@ function CrewPanel(props: {
  */
 function ProjectRoomsPanel(props: {
   projectId: string;
-  onOpenRoom?: (name: string) => void;
+  onOpenRoom?: ((name: string) => void) | undefined;
 }) {
   const { read } = useAsyncRead<ProjectRoomsView>({
     load: () => projectRooms(props.projectId),
@@ -582,7 +582,7 @@ function ProjectRoomsPanel(props: {
  */
 function CompanyPanel(props: {
   projectId: string;
-  onOpenCompany?: (companyId: string) => void;
+  onOpenCompany?: ((companyId: string) => void) | undefined;
 }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
   const [companies, setCompanies] = useState<ProjectCompanyRef[]>([]);
@@ -763,7 +763,7 @@ function SkillsPanel(props: { crew: InspectorSection<CrewView> }) {
  */
 function BoardPanel(props: {
   projectId: string;
-  onOpenBoard?: (projectId: string) => void;
+  onOpenBoard?: ((projectId: string) => void) | undefined;
 }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
   const [cards, setCards] = useState<Card[]>([]);
@@ -1936,7 +1936,7 @@ export function ProjectInspectorSection(props: {
    * project picker defaults to the first project — so this must select the
    * project explicitly, not merely switch views.
    */
-  onOpenLiveProject?: (projectId: string) => void;
+  onOpenLiveProject?: ((projectId: string) => void) | undefined;
   /**
    * Open one of this project's message rooms in the Messages view.
    *
@@ -1944,16 +1944,16 @@ export function ProjectInspectorSection(props: {
    * the surface that owns it, so this switches views rather than embedding a
    * second chat.
    */
-  onOpenRoom?: (name: string) => void;
+  onOpenRoom?: ((name: string) => void) | undefined;
   /**
    * Open this project's board in the Kanban view, already filtered to it.
    *
    * The board is shared across projects and this tab only reads its slice, so
    * moving a card belongs to the view that owns the write.
    */
-  onOpenProjectBoard?: (projectId: string) => void;
+  onOpenProjectBoard?: ((projectId: string) => void) | undefined;
   /** Open the company this project is linked to, in the Companies view. */
-  onOpenCompany?: (companyId: string) => void;
+  onOpenCompany?: ((companyId: string) => void) | undefined;
   /**
    * The tab to open on, instead of Overview.
    *
@@ -1963,7 +1963,7 @@ export function ProjectInspectorSection(props: {
    * Overview), so a tab left behind by one chip cannot leak into the next
    * open.
    */
-  initialTab?: InspectorTab;
+  initialTab?: InspectorTab | undefined;
 }) {
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
   const [loading, setLoading] = useState(true);

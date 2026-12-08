@@ -85,7 +85,7 @@ export function CountTile(props: {
  */
 export function PresenceDot(props: {
   view: PresenceView;
-  windowSeconds?: number;
+  windowSeconds?: number | undefined;
   className?: string;
 }) {
   return (

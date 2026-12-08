@@ -187,7 +187,7 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
   // Called before synthesis so a direct speaker-button click still qualifies as
   // user activation. Later automatic turns reuse this already-running context.
   const context = await ensureSpeakerContext();
-  const { blob } = await synthesizeSpeech(speech, { signal: options.signal });
+  const { blob } = await synthesizeSpeech(speech, options.signal ? { signal: options.signal } : {});
   if (options.signal?.aborted) throw abortError();
   const playbackContext = await ensureSpeakerContext();
 

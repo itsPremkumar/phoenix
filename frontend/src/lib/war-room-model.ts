@@ -101,7 +101,7 @@ export interface WarRoomRun {
   status: RunStatus | "unreadable";
   strategy: string;
   strategy_rationale: string;
-  topic?: string;
+  topic?: string | undefined;
   synthesis: string | null;
   error: string;
   failure_reason: string;
@@ -123,13 +123,13 @@ export interface RunListItem {
   run_id: string;
   room: string;
   status: RunStatus | "unreadable";
-  strategy?: string;
-  started_at?: string;
-  finished_at?: string;
+  strategy?: string | undefined;
+  started_at?: string | undefined;
+  finished_at?: string | undefined;
   tainted?: boolean;
   verification?: Verification;
   error?: string;
-  topic?: string;
+  topic?: string | undefined;
 }
 
 export interface TranscriptMessage {

@@ -438,8 +438,8 @@ export function MemorySection() {
     try {
       setSubstrateRecords(
         await fetchSubstrateRecords({
-          pillar: substratePillar || undefined,
-          category: substrateCategory || undefined,
+          ...(substratePillar ? { pillar: substratePillar } : {}),
+          ...(substrateCategory ? { category: substrateCategory } : {}),
           limit: 100,
         }),
       );
@@ -547,7 +547,7 @@ export function MemorySection() {
         content: subRememberContent.trim(),
         pillar: subRememberPillar,
         category: subRememberCategory,
-        about: subRememberAbout.trim() || undefined,
+        ...(subRememberAbout.trim() ? { about: subRememberAbout.trim() } : {}),
         confidence: Number.isFinite(conf) ? conf : 0.75,
       });
       setSubRememberContent("");
@@ -566,7 +566,7 @@ export function MemorySection() {
     try {
       const hits = await recallSubstrateRecords({
         query: subRecallQuery.trim(),
-        strategy: subRecallStrategy || undefined,
+        ...(subRecallStrategy ? { strategy: subRecallStrategy } : {}),
         include_uncertain: subRecallUncertain,
         limit: 10,
       });
@@ -666,9 +666,9 @@ export function MemorySection() {
     try {
       await upsertParametricEntry({
         model_id: paramModelId.trim(),
-        model_name: paramModelName.trim() || undefined,
-        provider: paramProvider.trim() || undefined,
-        version: paramVersion.trim() || undefined,
+        ...(paramModelName.trim() ? { model_name: paramModelName.trim() } : {}),
+        ...(paramProvider.trim() ? { provider: paramProvider.trim() } : {}),
+        ...(paramVersion.trim() ? { version: paramVersion.trim() } : {}),
       });
       setParamModelId("");
       setParamModelName("");

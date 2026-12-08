@@ -67,9 +67,9 @@ export function CompanyWorkspacePanel({
   onCompaniesLoaded,
 }: {
   api?: WorkspaceApi;
-  openCompanyRequest?: CompanyWorkspaceOpenRequest | null;
-  onOpenCompanyRequestHandled?: () => void;
-  onNavigate?: (request: CompanyWorkspaceNavigationRequest) => void;
+  openCompanyRequest?: CompanyWorkspaceOpenRequest | null | undefined;
+  onOpenCompanyRequestHandled?: (() => void) | undefined;
+  onNavigate?: ((request: CompanyWorkspaceNavigationRequest) => void) | undefined;
   /** Reports this registry's own count so the parent can pick a populated directory. */
   onCompaniesLoaded?: (count: number) => void;
 }) {
@@ -217,7 +217,7 @@ export function CompanyWorkspacePanel({
       const result = await client.createCompany({
         name: companyName.trim(),
         blueprint,
-        tagline: tagline.trim() || undefined,
+        ...(tagline.trim() ? { tagline: tagline.trim() } : {}),
       });
       setCompanyName("");
       setTagline("");
@@ -330,7 +330,7 @@ export function CompanyWorkspacePanel({
     if (!selected || !cardTitle.trim()) return;
     setBusy(true);
     try {
-      await client.createCard(selected, { title: cardTitle.trim(), project_id: boardProject || undefined });
+      await client.createCard(selected, { title: cardTitle.trim(), ...(boardProject ? { project_id: boardProject } : {}) });
       setCardTitle("");
       const [nextView, nextAnalytics] = await Promise.all([
         client.workspace(selected),
@@ -565,8 +565,8 @@ export function CompanyWorkspacePanel({
         {view && (
           <nav aria-label="Open company workspace in top navigation" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>
-            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", { projectId: boardProject || undefined })}>Open Board</button>
-            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: room?.room.name })}>Open Messages</button>
+            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", boardProject ? { projectId: boardProject } : {})}>Open Board</button>
+            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", room?.room.name ? { roomName: room.room.name } : {})}>Open Messages</button>
           </nav>
         )}
       </div>

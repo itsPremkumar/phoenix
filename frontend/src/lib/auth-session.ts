@@ -27,12 +27,12 @@ export function parseBrowserSession(body: unknown): BrowserSession {
 
 export async function fetchBrowserSession(signal?: AbortSignal): Promise<BrowserSessionState> {
   try {
-    const response = await apiFetch("/api/v1/auth/me", { signal });
+    const response = await apiFetch("/api/v1/auth/me", signal ? { signal } : {});
     return { status: "authenticated", session: parseBrowserSession(await response.json()) };
   } catch (error) {
     // A network/storage failure is not proof that an installation needs setup.
     if (!(error instanceof ApiClientError) || error.status !== 401) throw error;
-    const response = await apiFetch("/api/v1/auth/setup-status", { signal });
+    const response = await apiFetch("/api/v1/auth/setup-status", signal ? { signal } : {});
     const value: unknown = await response.json();
     if (!value || typeof value !== "object" || typeof (value as Record<string, unknown>).needs_setup !== "boolean") {
       throw new Error("The runtime did not report its account setup status.");
@@ -42,8 +42,8 @@ export async function fetchBrowserSession(signal?: AbortSignal): Promise<Browser
 }
 
 export async function signInBrowser(email: string, password: string, needsSetup = false, signal?: AbortSignal): Promise<BrowserSession> {
-  const init = { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: email.trim(), password }), signal };
+  const init: RequestInit = { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim(), password }), ...(signal ? { signal } : {}) };
   if (needsSetup) await apiFetch("/api/v1/auth/initialize", init);
   await apiFetch("/api/v1/auth/login/local", init);
   // The login body is not session evidence: the browser must actually retain

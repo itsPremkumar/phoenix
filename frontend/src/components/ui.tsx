@@ -6,7 +6,7 @@ import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 /** Consistent page section wrapper: title + plain-language subtitle + actions. */
 export function Section(props: {
   title: string;
-  hint?: string;
+  hint?: string | undefined;
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -39,7 +39,7 @@ export function Section(props: {
 export function StatCard(props: {
   label: string;
   value: string;
-  sub?: string;
+  sub?: string | undefined;
 }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
@@ -58,7 +58,7 @@ export function StatCard(props: {
 
 export function EmptyState(props: {
   title: string;
-  hint?: string;
+  hint?: string | undefined;
   action?: React.ReactNode;
 }) {
   return (
@@ -76,7 +76,7 @@ export function EmptyState(props: {
   );
 }
 
-export function ErrorBox(props: { message: string; onRetry?: () => void }) {
+export function ErrorBox(props: { message: string; onRetry?: (() => void) | undefined }) {
   return (
     <div className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap">
       <span className="flex-1 min-w-40">{props.message}</span>
@@ -105,7 +105,7 @@ export function ErrorBox(props: { message: string; onRetry?: () => void }) {
  */
 export type NoticeTone = "success" | "warn" | "neutral";
 
-export function Notice(props: { message: string; tone?: NoticeTone }) {
+export function Notice(props: { message: string; tone?: NoticeTone | undefined }) {
   const tone = props.tone ?? "success";
   const style =
     tone === "success"
@@ -126,9 +126,9 @@ export function Notice(props: { message: string; tone?: NoticeTone }) {
 /** Labeled form field with hint text — keeps every form self-explanatory. */
 export function Field(props: {
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   children: React.ReactNode;
-  className?: string;
+  className?: string | undefined;
 }) {
   return (
     <label className={`block space-y-1 ${props.className || ""}`}>
@@ -148,20 +148,20 @@ export const inputCls =
 
 export function Btn(props: {
   children: React.ReactNode;
-  onClick?: (e: React.MouseEvent) => void;
-  type?: "button" | "submit";
-  variant?: "primary" | "ghost" | "danger";
-  disabled?: boolean;
-  title?: string;
+  onClick?: ((e: React.MouseEvent) => void) | undefined;
+  type?: "button" | "submit" | undefined;
+  variant?: "primary" | "ghost" | "danger" | undefined;
+  disabled?: boolean | undefined;
+  title?: string | undefined;
   /** Required for an icon-only button; ignored when the button has text. */
-  ariaLabel?: string;
+  ariaLabel?: string | undefined;
   /**
    * Marks the current view for assistive tech. A selected tab conveyed by
    * colour alone is unreadable to a screen reader and to colour-blind users,
    * so the visual variant and this attribute travel together.
    */
-  ariaCurrent?: boolean | "false" | "true" | "page" | "step" | "location" | "date" | "time";
-  className?: string;
+  ariaCurrent?: boolean | "false" | "true" | "page" | "step" | "location" | "date" | "time" | undefined;
+  className?: string | undefined;
 }) {
   const base =
     "inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-opacity disabled:opacity-40";
@@ -192,13 +192,13 @@ export function Btn(props: {
 export function Badge(props: {
   children: React.ReactNode;
   tone?:
-    "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo";
+    "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo" | undefined;
   /**
    * Native tooltip. Added so a status chip can carry the *reason* it is in that
    * state — required for the honesty pattern where "not reported" must be
    * distinguishable from "off", since a badge has no room to explain itself.
    */
-  title?: string;
+  title?: string | undefined;
 }) {
   const tone =
     props.tone === "green"
@@ -316,8 +316,8 @@ export function CapabilityBadge(props: { state: boolean | null }) {
 /** Simple accessible modal drawer used by detail views. */
 export function Modal(props: {
   title: string;
-  subtitle?: string;
-  className?: string;
+  subtitle?: string | undefined;
+  className?: string | undefined;
   footer?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;

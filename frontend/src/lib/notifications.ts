@@ -98,7 +98,7 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
     enabled: rows.find((r) => r.kind === "all")?.enabled !== false,
     sound_enabled: rows.find((r) => r.kind === "sound")?.enabled !== false,
     types,
-    valid_types: Array.isArray(d.valid_types) ? (d.valid_types as string[]) : undefined,
+    ...(Array.isArray(d.valid_types) ? { valid_types: d.valid_types as string[] } : {}),
   };
 }
 

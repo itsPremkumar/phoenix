@@ -740,7 +740,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
   );
 }
 
-function Detail(props: { label: string; value: string; note?: string }) {
+function Detail(props: { label: string; value: string; note?: string | undefined }) {
   return (
     <div className="rounded-xl bg-muted/40 px-2.5 py-2">
       <p className="text-[9px] uppercase tracking-wide text-muted-foreground">

@@ -40,7 +40,7 @@ export interface BotLivenessStripProps {
       active_task_id: string | null;
     }> | null;
   } | null;
-  reason?: string;
+  reason?: string | undefined;
   onRetry?: () => void;
   /**
    * How many bots have a run in flight right now, from the run store.

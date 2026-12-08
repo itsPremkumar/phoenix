@@ -474,9 +474,9 @@ function normalizeStatus(payload: WireEngineStatus | null): ProactiveEngineStatu
     dropped_by_gate: 0,
     deferred_by_gate: 0,
     model_judgments: e.briefs_rendered ?? 0,
-    dispatched: e.dispatched,
-    dispatch_failures: e.dispatch_failures,
-    shadow_cards: e.shadow_cards,
+    ...(e.dispatched !== undefined ? { dispatched: e.dispatched } : {}),
+    ...(e.dispatch_failures !== undefined ? { dispatch_failures: e.dispatch_failures } : {}),
+    ...(e.shadow_cards !== undefined ? { shadow_cards: e.shadow_cards } : {}),
     pending_cards: payload.pending_cards ?? 0,
     insights_stored: 0,
     anomalies_last_tick: e.anomalies_raised ?? 0,
@@ -498,8 +498,8 @@ function normalizeConfig(raw: Record<string, unknown>): ProactiveEngineConfig {
     max_suggestions_per_hour: Number(raw.max_items_per_day ?? raw.max_suggestions_per_hour ?? 0),
     cooldown_minutes: Number(raw.min_gap_minutes ?? raw.cooldown_minutes ?? 0),
     model_calls_per_tick: Number(raw.model_calls_per_tick_cap ?? raw.model_calls_per_tick ?? 0),
-    policy_version: raw.policy_version === undefined ? undefined : Number(raw.policy_version),
-    admission: Array.isArray(raw.admission) ? (raw.admission as ProactiveAdmissionRule[]) : undefined,
+    ...(raw.policy_version !== undefined ? { policy_version: Number(raw.policy_version) } : {}),
+    ...(Array.isArray(raw.admission) ? { admission: raw.admission as ProactiveAdmissionRule[] } : {}),
     __raw: raw,
   };
 }

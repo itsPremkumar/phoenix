@@ -1822,7 +1822,11 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     const runId = state.selectedRunId;
     if (!threadId || !runId) return;
     const verification = await recheckRunVerification(threadId, runId);
-    setState((prev) => ({ ...prev, verification, errors: { ...prev.errors, verification: undefined } }));
+    setState((prev) => {
+      const errors = { ...prev.errors };
+      delete errors.verification;
+      return { ...prev, verification, errors };
+    });
   }, [props.threadId, state.selectedRunId]);
 
   /**

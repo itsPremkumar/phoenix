@@ -90,18 +90,18 @@ function reasonOf(err: unknown): string {
 
 export function CompanySection(props: {
   /** Open a linked project's full read (the Projects view's drill-down). */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   /** Open a linked project's board in the Kanban view, filtered to it. */
-  onOpenProjectBoard?: (projectId: string) => void;
+  onOpenProjectBoard?: ((projectId: string) => void) | undefined;
   /** Open a company's server-named group room in the Messages view. */
-  onOpenRoom?: (roomName: string) => void;
+  onOpenRoom?: ((roomName: string) => void) | undefined;
   /** Open a real company employee bot in the shared Bots workspace. */
   onOpenEmployeeBot?: (handle: string) => void;
   /** Canonical Bots profiles available for company assignment. */
-  bots?: BotProfile[];
-  botsLoading?: boolean;
-  botsError?: string | null;
-  onOpenBots?: () => void;
+  bots?: BotProfile[] | undefined;
+  botsLoading?: boolean | undefined;
+  botsError?: string | null | undefined;
+  onOpenBots?: (() => void) | undefined;
   /**
    * One-shot request from another surface (a project card's company badge, the
    * project hub's company panel) to select ONE company here.
@@ -294,7 +294,7 @@ export function CompanySection(props: {
                 onOpenProjectDetails={props.onOpenProjectDetails}
                 onOpenProjectBoard={props.onOpenProjectBoard}
                 onOpenRoom={props.onOpenRoom}
-                onOpenEmployeeBot={props.onOpenEmployeeBot}
+                {...(props.onOpenEmployeeBot ? { onOpenEmployeeBot: props.onOpenEmployeeBot } : {})}
                 bots={props.bots}
                 botsLoading={props.botsLoading}
                 botsError={props.botsError}
@@ -359,17 +359,17 @@ function CompanyDetail({
   panel: Panel;
   setPanel: (p: Panel) => void;
   /** Open a linked project's full read (the Projects view's drill-down). */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   /** Open a linked project's board in the Kanban view, filtered to it. */
-  onOpenProjectBoard?: (projectId: string) => void;
-  onOpenRoom?: (roomName: string) => void;
+  onOpenProjectBoard?: ((projectId: string) => void) | undefined;
+  onOpenRoom?: ((roomName: string) => void) | undefined;
   onOpenEmployeeBot?: (handle: string) => void;
-  bots?: BotProfile[];
-  botsLoading?: boolean;
-  botsError?: string | null;
+  bots?: BotProfile[] | undefined;
+  botsLoading?: boolean | undefined;
+  botsError?: string | null | undefined;
   /** The company was deleted: clear the selection and reload the directory. */
   onCompanyDeleted: () => void;
-  onOpenBots?: () => void;
+  onOpenBots?: (() => void) | undefined;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -458,7 +458,7 @@ function CompanyDetail({
         <WorkforcePanel
           data={data}
           onReload={reload}
-          onOpenEmployeeBot={onOpenEmployeeBot}
+          {...(onOpenEmployeeBot ? { onOpenEmployeeBot } : {})}
           bots={bots}
           botsLoading={botsLoading}
           botsError={botsError}
@@ -681,10 +681,10 @@ function WorkforcePanel({
   data: Overview;
   onReload: () => Promise<void>;
   onOpenEmployeeBot?: (handle: string) => void;
-  bots?: BotProfile[];
-  botsLoading?: boolean;
-  botsError?: string | null;
-  onOpenBots?: () => void;
+  bots?: BotProfile[] | undefined;
+  botsLoading?: boolean | undefined;
+  botsError?: string | null | undefined;
+  onOpenBots?: (() => void) | undefined;
 }) {
   const [handle, setHandle] = useState("");
   const [role, setRole] = useState("");
@@ -964,10 +964,10 @@ function ProjectsPanel({
 }: {
   data: Overview;
   /** Open a linked project's full read. Optional: the panel works without it. */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
   /** Open a linked project's board. Optional: the panel works without it. */
-  onOpenProjectBoard?: (projectId: string) => void;
-  onOpenRoom?: (roomName: string) => void;
+  onOpenProjectBoard?: ((projectId: string) => void) | undefined;
+  onOpenRoom?: ((roomName: string) => void) | undefined;
 }) {
   const [pid, setPid] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -1090,7 +1090,7 @@ function GroupsPanel({
 }: {
   data: Overview;
   onReload: () => Promise<void>;
-  onOpenRoom?: (roomName: string) => void;
+  onOpenRoom?: ((roomName: string) => void) | undefined;
 }) {
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
@@ -1414,7 +1414,7 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
       setPreview(
         await api.previewBlueprint({
           prompt,
-          name: name || undefined,
+          ...(name ? { name } : {}),
           archetype,
           budget_daily_usd: budget.trim() === "" ? null : Number(budget),
         }),

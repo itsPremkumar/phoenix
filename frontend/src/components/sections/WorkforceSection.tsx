@@ -185,7 +185,7 @@ const STATE_FIELDS: Array<{ key: keyof ProjectStateSnapshot; label: string }> = 
 function PresenceTab(props: {
   focusedProjectId: string | null;
   /** Open the selected project's full read (Projects → drill-down). */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [projectsError, setProjectsError] = useState<string | null>(null);
@@ -524,7 +524,7 @@ function InsightsTab() {
 function WarRoomTab(props: {
   focusedProjectId: string | null;
   /** Open the selected project's full read (Projects → drill-down). */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   /* Empty means "no project chosen", and it is deliberately **not** the literal
@@ -2021,7 +2021,7 @@ export function WorkforceSection(props: {
   bots: WorkforceBot[];
   focusedProjectId: string | null;
   /** Open the project these controls act on, in full, without leaving the tab. */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const [tab, setTab] = useState<TabId>("warroom");
   return (

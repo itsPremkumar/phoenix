@@ -92,7 +92,7 @@ export function send<T = unknown>(path: string, method: string, payload?: unknow
   return req<T>(path, {
     method,
     headers: { "Content-Type": "application/json" },
-    body: payload === undefined ? undefined : JSON.stringify(payload),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }, timeoutMs);
 }
 

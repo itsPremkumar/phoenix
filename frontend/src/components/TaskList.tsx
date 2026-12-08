@@ -273,7 +273,7 @@ export function TaskList({
   );
 }
 
-function Count({ label, value, className = "" }: { label: string; value: number; className?: string }) {
+function Count({ label, value, className = "" }: { label: string; value: number; className?: string | undefined }) {
   if (!value) return null;
   return (
     <span className={className}>

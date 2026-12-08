@@ -46,12 +46,12 @@ function toTask(t: Record<string, unknown>): ScheduledTask {
     prompt: String(pick(t, ["prompt", "input"], "")),
     schedule_type: String(pick(t, ["schedule_type", "schedule_kind"], "")),
     schedule_spec: scheduleSpecOf(t),
-    schedule_label: typeof t.schedule === "string" && t.schedule.trim() ? t.schedule : undefined,
+    ...(typeof t.schedule === "string" && t.schedule.trim() ? { schedule_label: t.schedule } : {}),
     timezone: String(pick(t, ["timezone"], "")),
     status: String(pick(t, ["status", "state"], "unknown")),
-    last_status: typeof t.last_status === "string" ? t.last_status : undefined,
-    assistant_id: typeof t.assistant_id === "string" ? t.assistant_id : undefined,
-    next_run: typeof t.next_run_at === "string" ? t.next_run_at : typeof t.next_run === "string" ? t.next_run : undefined,
+    ...(typeof t.last_status === "string" ? { last_status: t.last_status } : {}),
+    ...(typeof t.assistant_id === "string" ? { assistant_id: t.assistant_id } : {}),
+    ...(typeof t.next_run_at === "string" ? { next_run: t.next_run_at } : typeof t.next_run === "string" ? { next_run: t.next_run } : {}),
   };
 }
 

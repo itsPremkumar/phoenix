@@ -740,7 +740,7 @@ export async function recallSubstrateRecords(opts: {
     trust: optNum(row.trust),
     source: text(row.source, "unknown"),
     at: text(row.at),
-    about: asNullableText(row.about) ?? undefined,
+    about: asNullableText(row.about),
   }));
 }
 
@@ -1011,7 +1011,7 @@ export function streamBlackboardSection(
     policy: contract.policy,
     contract,
     onEvent: (_type, data) => handleMessage(data),
-    onConnectionError: onError,
+    ...(onError ? { onConnectionError: onError } : {}),
   });
 }
 

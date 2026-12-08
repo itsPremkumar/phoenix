@@ -87,7 +87,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
         cron: draft.cron,
         interval_seconds: draft.interval_seconds,
         timezone: draft.timezone || browserTimezone(),
-        assistant_id: draft.assistant_id || undefined,
+        ...(draft.assistant_id ? { assistant_id: draft.assistant_id } : {}),
       });
       setDraft(EMPTY_DRAFT);
       setShowForm(false);

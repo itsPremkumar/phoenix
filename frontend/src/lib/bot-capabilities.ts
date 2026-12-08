@@ -246,8 +246,8 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
 
   const request = createApiClient({
     fetch: capture.fetch,
-    getCookie: options.getCookie,
-    baseUrl: options.baseUrl,
+    ...(options.getCookie ? { getCookie: options.getCookie } : {}),
+    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
   });
 
   const base = options.baseUrl ?? GATEWAY_BASE;

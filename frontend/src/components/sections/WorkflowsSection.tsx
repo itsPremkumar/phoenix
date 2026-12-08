@@ -408,7 +408,7 @@ function WorkflowsPanel(props: {
         id: draft.id.trim(),
         name: draft.name.trim(),
         description: draft.description,
-        graph,
+        ...(graph !== undefined ? { graph } : {}),
       });
       props.onNotice(
         created.version
@@ -538,7 +538,7 @@ function WorkflowsPanel(props: {
         mode: turn.mode,
         paradigm: turn.paradigm,
         max_waves: turn.maxWaves,
-        handoff_to: turn.handoffTo.trim() || undefined,
+        ...(turn.handoffTo.trim() ? { handoff_to: turn.handoffTo.trim() } : {}),
       });
       setTurnOutcome(outcome);
       if (outcome.run_id) await loadRun(outcome.run_id);
@@ -2268,7 +2268,7 @@ function OpsPanel(props: {
         throw new Error("Enter the command to run.");
       const result = await submitJob({
         command: jobDraft.command.trim(),
-        title: jobDraft.title.trim() || undefined,
+        ...(jobDraft.title.trim() ? { title: jobDraft.title.trim() } : {}),
         priority: jobDraft.priority,
         timeout_seconds: Number(jobDraft.timeout) || 300,
       });

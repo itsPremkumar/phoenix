@@ -101,7 +101,7 @@ export interface BotWorkspaceRailProps {
    * moves the active conversation into the project (see `ChatView`), which a
    * control that only wants to *look at* a project must never do.
    */
-  onOpenProjectDetails?: (projectId: string, tab?: InspectorTab) => void;
+  onOpenProjectDetails?: ((projectId: string, tab?: InspectorTab) => void) | undefined;
   /**
    * Open this project's board in the Kanban view, already filtered to it.
    *
@@ -109,7 +109,7 @@ export interface BotWorkspaceRailProps {
    * withheld rather than falling back to an unfiltered board that would show
    * every project at once.
    */
-  onOpenProjectBoard?: (projectId: string) => void;
+  onOpenProjectBoard?: ((projectId: string) => void) | undefined;
 }
 
 export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
@@ -698,7 +698,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             onSwitchProject={onPickProject}
                             onNewConversation={(id) => onNewConversation(id)}
                             onSelectThread={onSelectThread}
-                            onOpenDetails={onOpenProjectDetails}
+                            {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
                             onOpenOverview={() => onOpenProjectDetails?.(row.projectId)}
                             onOpenFiles={undefined}
                             onOpenTasks={

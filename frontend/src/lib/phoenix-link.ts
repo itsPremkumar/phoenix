@@ -19,7 +19,7 @@ export interface PhoenixLinkMessage {
   /** Resolved hex key of the recipient on outgoing rows. */
   to: string;
   /** The form the operator actually addressed (npub/hex/handle), if sent. */
-  to_addressed?: string;
+  to_addressed?: string | undefined;
   text: string;
   at: number;
   read: boolean;

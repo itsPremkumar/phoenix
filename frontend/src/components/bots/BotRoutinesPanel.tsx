@@ -129,8 +129,8 @@ export function BotRoutinesPanel({
         name: routineName,
         action: draft.action.trim(),
         schedule_type: draft.schedule_type,
-        cron: draft.schedule_type === "cron" ? draft.cron.trim() : undefined,
-        interval_seconds: draft.schedule_type === "interval" ? seconds : undefined,
+        ...(draft.schedule_type === "cron" ? { cron: draft.cron.trim() } : {}),
+        ...(draft.schedule_type === "interval" ? { interval_seconds: seconds } : {}),
         timezone: draft.timezone.trim() || browserTimezone(),
       });
       setDraft((d) => ({ ...d, name: "", action: "" }));

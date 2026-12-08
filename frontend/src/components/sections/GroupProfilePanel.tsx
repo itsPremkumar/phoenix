@@ -63,7 +63,7 @@ export function GroupProfilePanel(props: {
    * project named anywhere can be opened from there" rule the other surfaces
    * already obey.
    */
-  onOpenProjectDetails?: (projectId: string) => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const [profile, setProfile] = useState<GroupProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -826,7 +826,7 @@ function fieldLabel(field: string): string {
  * muted text — an empty box would read as "cleared", which is a different
  * claim from "never set".
  */
-function ProfileField(props: { label: string; value?: string | null; empty?: string }) {
+function ProfileField(props: { label: string; value?: string | null | undefined; empty?: string }) {
   const value = (props.value ?? "").trim();
   return (
     <div>

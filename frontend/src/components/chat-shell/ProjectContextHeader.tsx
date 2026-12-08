@@ -165,7 +165,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
                "Full project details" item and then open the project *list*,
                which is not what the label promises. Without a real handler the
                item is not offered at all. */
-            onOpenDetails={onOpenProjectDetails}
+            {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
             onOpenFiles={() => onTabChange?.("files")}
             onOpenTasks={() => onTabChange?.("tasks")}
             onOpenKnowledge={() => onTabChange?.("knowledge")}

@@ -147,7 +147,7 @@ export async function consumeChatStream(
   messages: StreamMessage[];
   tasks: SubagentTask[];
   todos: TodoPlan;
-  runId?: string;
+  runId?: string | undefined;
   sse: boolean;
 }> {
   const contentType = response.headers

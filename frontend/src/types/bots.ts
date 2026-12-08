@@ -52,7 +52,7 @@ export interface BotProfile {
   display_name: string;
   role: string;
   soul?: string;
-  model?: string;
+  model?: string | undefined;
   toolsets: string[];
   skills: string[];
   avatar: string;

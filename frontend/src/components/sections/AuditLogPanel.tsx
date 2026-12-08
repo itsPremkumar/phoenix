@@ -38,9 +38,9 @@ export function AuditLogPanel() {
       setError(null);
       try {
         const next = await fetchAuditEvents({
-          after,
           limit: PAGE_SIZE,
-          kind: kind || undefined,
+          ...(after !== undefined ? { after } : {}),
+          ...(kind ? { kind } : {}),
           // First page: newest rows. Later pages: the cursor window, so the
           // list does not shift under the reader between pages.
           recent: after === undefined,

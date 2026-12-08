@@ -31,12 +31,12 @@ export interface ProjectDropdownMenuProps {
   project: Project | null;
   projects: Project[];
   /** Conversations belonging to this project (or all conversations if needed). */
-  projectThreads?: Thread[];
-  activeThreadId?: string | null;
+  projectThreads?: Thread[] | undefined;
+  activeThreadId?: string | null | undefined;
   onSwitchProject: (projectId: string | null) => void;
   onNewConversation: (projectId: string | null) => void;
-  onSelectThread?: (threadId: string) => void;
-  onOpenOverview?: () => void;
+  onSelectThread?: ((threadId: string) => void) | undefined;
+  onOpenOverview?: (() => void) | undefined;
   /**
    * Open this project's *full* read — the Projects view's drill-down, which
    * re-reads every route the Gateway holds for the project.
@@ -47,10 +47,10 @@ export interface ProjectDropdownMenuProps {
    * project the menu was opened for.
    */
   onOpenDetails?: (projectId: string) => void;
-  onOpenFiles?: () => void;
-  onOpenTasks?: () => void;
-  onOpenKnowledge?: () => void;
-  onOpenSettings?: () => void;
+  onOpenFiles?: (() => void) | undefined;
+  onOpenTasks?: (() => void) | undefined;
+  onOpenKnowledge?: (() => void) | undefined;
+  onOpenSettings?: (() => void) | undefined;
   /**
    * Withhold the "Files & Knowledge" item.
    *
@@ -61,14 +61,14 @@ export interface ProjectDropdownMenuProps {
    * mentioned. A project row must not offer it at all; the chat header's own
    * menu, whose subject *is* the current conversation, keeps it.
    */
-  hideFiles?: boolean;
-  onOpenView?: (view: WorkspaceView) => void;
+  hideFiles?: boolean | undefined;
+  onOpenView?: ((view: WorkspaceView) => void) | undefined;
   /**
    * Classes for the custom `children` trigger wrapper. Supplied separately
    * because the caller can no longer put them on an inner `<button>` — the
    * wrapper itself is the control now.
    */
-  triggerClassName?: string;
+  triggerClassName?: string | undefined;
   children?: React.ReactNode;
 }
 

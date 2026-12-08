@@ -40,9 +40,9 @@ export async function listWorkflows(): Promise<WorkflowListItem[]> {
 export interface WorkflowGraphNode {
   id: string;
   type: string;
-  executor?: string;
-  requires_approval?: boolean;
-  status?: string;
+  executor?: string | undefined;
+  requires_approval?: boolean | undefined;
+  status?: string | undefined;
   prompt?: string | null;
 }
 
@@ -1288,7 +1288,7 @@ export interface JobRecord {
   completed_at: number | null;
   metadata: Record<string, unknown>;
   /** From JobResult.metadata.title (queue.py:73) when the server sent one. */
-  title?: string;
+  title?: string | undefined;
 }
 
 function toJob(j: Record<string, unknown>): JobRecord {

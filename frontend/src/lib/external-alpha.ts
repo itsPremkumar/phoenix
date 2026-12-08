@@ -136,7 +136,7 @@ export interface Transcript {
 export interface PeerStreamEvent {
   type: string;
   at: string;
-  seq?: number;
+  seq?: number | undefined;
   data: Record<string, unknown>;
 }
 

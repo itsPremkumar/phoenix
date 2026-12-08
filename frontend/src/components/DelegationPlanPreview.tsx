@@ -64,7 +64,14 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
     const mine = ++generation.current;
     setState({ kind: "loading" });
     const timer = setTimeout(() => {
-      void previewExecutionPlan({ prompt: trimmed, delegationEnabled: true, arena, council, workflow, childBudget })
+      void previewExecutionPlan({
+        prompt: trimmed,
+        delegationEnabled: true,
+        ...(arena !== undefined ? { arena } : {}),
+        ...(council !== undefined ? { council } : {}),
+        ...(workflow !== undefined ? { workflow } : {}),
+        ...(typeof childBudget === "number" ? { childBudget } : {}),
+      })
         .then((plan) => {
           if (generation.current === mine) setState({ kind: "loaded", plan });
         })

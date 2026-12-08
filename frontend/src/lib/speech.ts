@@ -298,7 +298,7 @@ interface SpeechTask {
   player: SpeechPlayer;
   resolve: () => void;
   reject: (error: unknown) => void;
-  externalSignal?: AbortSignal;
+  externalSignal?: AbortSignal | undefined;
   externalAbort?: () => void;
   settled: boolean;
   controller: AbortController;

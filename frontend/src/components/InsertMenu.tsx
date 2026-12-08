@@ -57,10 +57,10 @@ export interface InsertMenuProps {
   /** False when the surface passed no `onAttach` — the upload section then does not render. */
   canUpload: boolean;
   uploading: boolean;
-  onAttach?: (files: FileList) => void;
+  onAttach?: ((files: FileList) => void) | undefined;
   /** Inserts the fence into the draft; the caller owns focus, since it owns the textarea. */
   onInsertCode: () => void;
-  className?: string;
+  className?: string | undefined;
 }
 
 export function InsertMenu(props: InsertMenuProps) {

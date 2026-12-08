@@ -4,7 +4,7 @@ export interface SlashCommand {
   name: string;
   description: string;
   category: string;
-  usage?: string;
+  usage?: string | undefined;
 }
 
 function toCmd(c: Record<string, unknown>): SlashCommand {

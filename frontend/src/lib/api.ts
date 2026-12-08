@@ -550,7 +550,7 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
           incomplete: failed(error).error,
           // The last accepted cursor, not the newest page's: a later page's
           // cursor would skip everything already fetched.
-          resumeCursor: beforeSeq,
+          ...(beforeSeq !== undefined ? { resumeCursor: beforeSeq } : {}),
         };
       }
       console.error("Failed to fetch thread history:", error);

@@ -44,7 +44,7 @@ export interface SkillProposal {
   name: string;
   description: string;
   status: string;
-  reason?: string;
+  reason?: string | undefined;
 }
 
 export async function listProposals(): Promise<SkillProposal[]> {

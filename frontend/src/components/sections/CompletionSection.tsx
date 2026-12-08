@@ -243,9 +243,9 @@ function ScopeRow(props: {
 /** One gate's row inside the detail pane. */
 function GateRow(props: {
   gate: GateView;
-  onApprove?: () => void;
-  onReview?: () => void;
-  onRun?: () => void;
+  onApprove?: (() => void) | undefined;
+  onReview?: (() => void) | undefined;
+  onRun?: (() => void) | undefined;
 }) {
   const gate = props.gate;
   // A gate that has never been checked is not a gate that failed. Both are
@@ -607,7 +607,7 @@ export function CompletionSection() {
     try {
       setList(
         await fetchScopes({
-          status: statusFilter === "" ? undefined : statusFilter,
+          ...(statusFilter !== "" ? { status: statusFilter } : {}),
           limit,
         }),
       );

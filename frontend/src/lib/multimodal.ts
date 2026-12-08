@@ -91,7 +91,7 @@ export class MultimodalError extends Error {
   readonly status: number;
   readonly capability: string;
   readonly attempts: AttemptRow[];
-  readonly detail?: string;
+  readonly detail: string | undefined;
 
   constructor(status: number, capability: string, message: string, attempts: AttemptRow[] = [], detail?: string) {
     super(message);
@@ -194,7 +194,7 @@ export async function synthesizeSpeech(text: string, options: { voice?: string; 
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: options.signal,
+      ...(options.signal ? { signal: options.signal } : {}),
       body: JSON.stringify({
         text,
         ...(options.voice ? { voice: options.voice } : {}),
