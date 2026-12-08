@@ -2,10 +2,12 @@
 
 Status: in progress · Owner: engineering · Updated continuously as lanes report.
 
-Updated 2026-12-07: 40 landings recorded, 8 open ladder items; strictness
-scoreboard refreshed (unsafe 100 from 137, allow/expect 1,117 from 1,177); the
-automated bypass ratchet now refuses baseline growth, and ratchet slices 17-18
-plus FFI wrapper test round 2 landed.
+Updated 2026-12-08: 45 landings recorded, 8 open ladder items; unsafe
+elimination rounds 4a-4b landed (sandbox literal 95 -> 30, proxy windows
+10 -> 8, macOS 29 -> 21; six more logical sites) and FFI wrapper coverage round
+4 corrects the register to 54/93 tested (58.1%); phoenix-config's 29-failure set
+is root-caused and green (184+2 tests, EXIT=0); the bypass ratchet still refuses
+baseline growth; open decisions await the controller.
 
 ## Scope
 Every UI surface and data path: views that fail to render, details missing from the
@@ -99,6 +101,10 @@ the matrix section above.
   metadata for `openrouter/nvidia/nemotron-3.5-lightning:free`, record the
   operator confirmation in model config (or enable strict mode), and prove a
   tool-call round-trip.
+
+**Open decisions**: MSRV - `std::io::pipe` (stable 1.87) vs the declared 1.82
+needs the controller's ruling; outbound-proxy dead resolver wiring - keep or
+delete, also pending the controller.
 
 ## Strictness scoreboard (2026-12-07)
 Source: [unsafe-boundary register](audits/unsafe-boundary-register.md) (`7a0b0dd7`)
@@ -256,11 +262,28 @@ progress ledger and is not upgraded here.
 - 2026-12-07 FFI wrapper tests round 2 - WinHTTP helpers, proxy decisions and
   pid guards covered; the register records 48/95 FFI sites tested (tests
   queued). `ce8c4aef`
+- 2026-12-08 Unsafe elimination round 4a - Sandbox Windows handling moves to
+  owned handles/SID/DACL, the proxy callback/extern boundary is made safe and
+  the macOS proxy paths are narrowed: sandbox literal unsafe 95 -> 30, proxy
+  windows 10 -> 8, macOS 29 -> 21; sandbox 34 and proxy 13 tests green (Clippy
+  findings pre-existing). `e5a1e10a`
+- 2026-12-08 Unsafe elimination round 4b - Six more logical sites removed via
+  std handle/error accessors, thread-local capture state and safe callback
+  types; agent-types-platform Clippy clean with 29 tests and computer 16 tests.
+  `7499e33e`
+- 2026-12-08 FFI wrapper coverage round 4 - Desktop capture, WinHTTP
+  configuration and sandbox DACL error-path tests; the register is corrected to
+  54/93 tested (58.1%) (tests queued). `3360072e`
+- 2026-12-08 Phoenix-config green - The 29-failure set is root-caused and fixed:
+  workspace-root depth, extractor, deleted profile catalogue, fixtures without
+  an external DB, stale catalog expectations, operator_cutover fixtures; the
+  suite now reports 184+2 tests, EXIT=0. `df68bde0`, `49390db2`, `bb65568b`,
+  `df38d2bc`, `63f1008f`
 
-Blocked evidence (2026-12-07): phoenix-api suite 39 pass/52 fail, where 45 are
+Blocked evidence (2026-12-08): phoenix-api suite 39 pass/52 fail, where 45 are
 pre-existing memory-scheme DB opens and 7 non-DB failures are under active fix;
-phoenix-config 152/32, with the controller gate now 17/17 green for
-model_config; scheduler 82/39, all embedded-surrealdb opens.
+scheduler 82/39, all embedded-surrealdb opens. Phoenix-config is no longer
+blocked: 184+2 tests, EXIT=0, after the 29-failure root causes above were fixed.
 
 Controller gate: `cargo test -p phoenix-config -j 1 model_config` -> 17 passed,
 0 failed, EXIT=0.
