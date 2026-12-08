@@ -330,6 +330,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -972,11 +973,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 222 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 225 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
-    /// additions and the 0107 index cleanup) plus one
+    /// additions, the 0107 index cleanup and the 0108 gap fill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -986,7 +987,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 222);
+        assert_eq!(migration_statements().len(), 225);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1057,7 +1058,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 107])
+                .chain([99, 100, 101, 102, 103, 104, 107, 108])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1165,6 +1166,40 @@ mod tests {
             assert!(
                 statements.contains(&format!("REMOVE INDEX IF EXISTS {index} ON")),
                 "0107 is missing the removal of {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn index_gap_fill_migration_is_embedded() {
+        // 0108 adds only indexes that an EXPLAIN pass showed were needed (a
+        // table scan or an unbounded owner-partition scan before the addition).
+        let all = migrations(OwnerConfig::defaults());
+        let gap_fill = all
+            .iter()
+            .find(|migration| migration.version == 108)
+            .expect("0108 index gap fill migration is embedded");
+        assert_eq!(gap_fill.name, "0108_index_gap_fill");
+        assert_eq!(gap_fill.checksum.len(), 64);
+        assert!(gap_fill.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        for statement in &gap_fill.statements {
+            assert!(
+                statement.contains("DEFINE INDEX IF NOT EXISTS")
+                    || statement.contains("REMOVE INDEX IF EXISTS"),
+                "0108 contains a non-idempotent statement: {statement}"
+            );
+        }
+        let statements = gap_fill.statements.join("\n");
+        for index in [
+            "goal_owner_record",
+            "run_state_finished",
+            "memory_vector_owner_record",
+            "scheduled_run_status_finished",
+            "phoenix_group_owner_name",
+        ] {
+            assert!(
+                statements.contains(index),
+                "0108 is missing the proven index {index}"
             );
         }
     }
