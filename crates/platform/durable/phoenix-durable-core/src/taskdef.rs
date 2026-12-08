@@ -6,12 +6,10 @@ use serde_json::Value;
 use crate::clock::Clock;
 use crate::registry::{DurableRuntime, ServiceMap};
 use crate::task::{TaskOutcome, TaskRecord};
-use crate::Ctx;
 
 #[derive(Clone)]
 pub struct Phase {
     pub name: &'static str,
-    #[allow(clippy::type_complexity)]
     pub run: PhaseFn,
 }
 

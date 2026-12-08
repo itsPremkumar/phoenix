@@ -248,18 +248,6 @@ impl SurrealGroupGraphRepository {
         rows.into_iter().map(Self::decode).collect()
     }
 
-    async fn list_key<T: serde::de::DeserializeOwned>(
-        &self,
-        domain: &str,
-        key1: &str,
-    ) -> Result<Vec<T>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND key1 = $key ORDER BY created_at ASC, record_id ASC;",
-            vec![("domain", crate::engine::value(domain.to_owned())), ("key", crate::engine::value(key1.to_owned()))],
-        ).await.map_err(Self::storage)?;
-        rows.into_iter().map(Self::decode).collect()
-    }
-
     async fn delete_doc(&self, domain: &str, id: &str) -> Result<bool> {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "DELETE phoenix_group_document WHERE domain = $domain AND record_id = $record_id RETURN BEFORE;",
@@ -1636,7 +1624,6 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
 /// holding the `storage.admin.unscoped` capability; the bodies are the exact
 /// pre-split implementations, kept as inherent methods above and unchanged.
 #[async_trait]
-#[allow(deprecated)]
 impl GroupGraphAdminRepository for SurrealGroupGraphRepository {
     async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
         self.get_group_by_name_unscoped(name).await

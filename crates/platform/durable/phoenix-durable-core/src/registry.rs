@@ -133,7 +133,6 @@ pub struct DurableTool {
     pub callers: Callers,
     pub deferred: bool,
     pub structured_output_schema: Option<Value>,
-    #[allow(clippy::type_complexity)]
     pub execute: ToolFn,
 }
 
@@ -234,7 +233,6 @@ impl ToolApi {
 pub struct PromptSection {
     pub name: String,
     pub position: i32,
-    #[allow(clippy::type_complexity)]
     pub render: Arc<dyn Fn(SectionCtx) -> BoxFuture<'static, Result<String, String>> + Send + Sync>,
 }
 

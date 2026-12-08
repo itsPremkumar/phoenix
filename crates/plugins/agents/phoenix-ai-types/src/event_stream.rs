@@ -260,12 +260,10 @@ pub fn create_assistant_message_event_stream(
     AssistantMessageEventStream::new()
 }
 
-#[allow(dead_code)]
 pub fn initial_assistant_message(api: &str, provider: &str, model_id: &str) -> AssistantMessage {
-    #[allow(clippy::cast_possible_truncation)]
     let timestamp_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     AssistantMessage {
         content: Vec::new(),
         api: api.to_string(),
@@ -283,7 +281,6 @@ pub fn initial_assistant_message(api: &str, provider: &str, model_id: &str) -> A
     }
 }
 
-#[allow(dead_code)]
 pub fn empty_content() -> Vec<AssistantContent> {
     Vec::new()
 }

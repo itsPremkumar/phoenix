@@ -845,10 +845,6 @@ impl Harness {
             .cloned()
     }
 
-    fn conversation_busy(&self, conversation_id: &str) -> bool {
-        self.active_generation_task(conversation_id).is_some()
-    }
-
     pub fn conversation_ids(&self) -> Vec<String> {
         self.state
             .read()

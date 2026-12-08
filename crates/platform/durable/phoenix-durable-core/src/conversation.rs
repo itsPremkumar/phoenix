@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tokio::sync::Notify;
 
 use crate::commit::{Seq, Tx};
 use crate::doc::{AgentConfig, InboxDoc, InboxItem, DOC_AGENT, DOC_INBOX};

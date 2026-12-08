@@ -9,8 +9,6 @@ static ORIGINAL: std::sync::OnceLock<OriginalConsole> = std::sync::OnceLock::new
 
 #[cfg(windows)]
 mod winapi {
-    #![allow(non_snake_case)]
-
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
 
@@ -21,12 +19,16 @@ mod winapi {
     // SAFETY: These are the documented Win32 console entry points; every call site
     // below passes a standard-stream handle and valid out-parameters.
     unsafe extern "system" {
-        fn GetConsoleMode(handle: Handle, mode: *mut u32) -> i32;
-        fn SetConsoleMode(handle: Handle, mode: u32) -> i32;
+        #[link_name = "GetConsoleMode"]
+        fn get_console_mode(handle: Handle, mode: *mut u32) -> i32;
+        #[link_name = "SetConsoleMode"]
+        fn set_console_mode(handle: Handle, mode: u32) -> i32;
         #[cfg(test)]
-        fn GetConsoleOutputCP() -> u32;
+        #[link_name = "GetConsoleOutputCP"]
+        fn get_console_output_cp() -> u32;
         #[cfg(test)]
-        fn GetConsoleCP() -> u32;
+        #[link_name = "GetConsoleCP"]
+        fn get_console_cp() -> u32;
     }
 
     pub(crate) fn stdout_handle() -> Handle {
@@ -39,25 +41,25 @@ mod winapi {
         let mut mode = 0;
         // SAFETY: `mode` is a live `u32` out-parameter; `handle` is used only for this
         // console query and `GetConsoleMode` writes at most one `u32` into it.
-        let ok = unsafe { GetConsoleMode(handle, std::ptr::from_mut(&mut mode)) };
+        let ok = unsafe { get_console_mode(handle, std::ptr::from_mut(&mut mode)) };
         (ok != 0).then_some(mode)
     }
 
     pub(crate) fn set_output_mode(handle: Handle, mode: u32) -> bool {
         // SAFETY: `SetConsoleMode` only consumes the handle and a plain mode value.
-        unsafe { SetConsoleMode(handle, mode) != 0 }
+        unsafe { set_console_mode(handle, mode) != 0 }
     }
 
     #[cfg(test)]
     pub(crate) fn output_codepage() -> u32 {
         // SAFETY: `GetConsoleOutputCP` takes no arguments and has no preconditions.
-        unsafe { GetConsoleOutputCP() }
+        unsafe { get_console_output_cp() }
     }
 
     #[cfg(test)]
     pub(crate) fn input_codepage() -> u32 {
         // SAFETY: `GetConsoleCP` takes no arguments and has no preconditions.
-        unsafe { GetConsoleCP() }
+        unsafe { get_console_cp() }
     }
 
     pub(crate) const fn enable_vt() -> u32 {

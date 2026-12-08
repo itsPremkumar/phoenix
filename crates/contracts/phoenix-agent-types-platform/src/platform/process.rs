@@ -103,8 +103,9 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
         return None;
     }
     let mut buffer = [0u8; 4 * libc::PATH_MAX as usize];
-    #[allow(clippy::cast_possible_truncation)]
-    let buffer_len = buffer.len() as u32;
+    let Ok(buffer_len) = u32::try_from(buffer.len()) else {
+        return None;
+    };
     // SAFETY: `buffer` is a live PATH_MAX array and `pid` is converted to the C `pid_t`;
     // `proc_pidpath` writes at most `buffer_len` bytes into it.
     let written =
@@ -112,8 +113,10 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     if written <= 0 {
         return None;
     }
-    #[allow(clippy::cast_sign_loss)]
-    let written = (written as usize).min(buffer.len());
+    let Ok(written) = usize::try_from(written) else {
+        return None;
+    };
+    let written = written.min(buffer.len());
     let end = buffer[..written]
         .iter()
         .position(|&byte| byte == 0)
@@ -136,8 +139,9 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
     }
     let handle = winapi::open_process(winapi::PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
     let mut buffer = [0u16; 1024];
-    #[allow(clippy::cast_possible_truncation)]
-    let mut size = buffer.len() as u32;
+    let Ok(mut size) = u32::try_from(buffer.len()) else {
+        return None;
+    };
     let written = winapi::query_full_process_image_name(
         handle,
         buffer.as_mut_ptr(),
@@ -343,8 +347,6 @@ mod darwin {
 
 #[cfg(windows)]
 mod winapi {
-    #![allow(non_snake_case)]
-
     use std::ffi::c_void;
 
     pub(crate) const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -354,13 +356,13 @@ mod winapi {
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     struct FileTime {
-        dwLowDateTime: u32,
-        dwHighDateTime: u32,
+        low_date_time: u32,
+        high_date_time: u32,
     }
 
     impl FileTime {
         fn ticks(self) -> u64 {
-            (u64::from(self.dwHighDateTime)) << 32 | u64::from(self.dwLowDateTime)
+            (u64::from(self.high_date_time)) << 32 | u64::from(self.low_date_time)
         }
     }
 
@@ -369,16 +371,21 @@ mod winapi {
     // SAFETY: These are the documented Win32 process APIs; call sites below pass
     // handles obtained from `OpenProcess` and valid out-parameters.
     unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit_handle: i32, process_id: usize) -> Handle;
-        fn CloseHandle(handle: Handle) -> i32;
-        fn QueryFullProcessImageNameW(
+        #[link_name = "OpenProcess"]
+        fn open_process_win32(access: u32, inherit_handle: i32, process_id: usize) -> Handle;
+        #[link_name = "CloseHandle"]
+        fn close_handle_win32(handle: Handle) -> i32;
+        #[link_name = "QueryFullProcessImageNameW"]
+        fn query_full_process_image_name_win32(
             handle: Handle,
             flags: u32,
             exe_name: *mut u16,
             size: *mut u32,
         ) -> i32;
-        fn GetExitCodeProcess(handle: Handle, exit_code: *mut u32) -> i32;
-        fn GetProcessTimes(
+        #[link_name = "GetExitCodeProcess"]
+        fn get_exit_code_process(handle: Handle, exit_code: *mut u32) -> i32;
+        #[link_name = "GetProcessTimes"]
+        fn get_process_times(
             handle: Handle,
             creation_time: *mut FileTime,
             exit_time: *mut FileTime,
@@ -390,14 +397,14 @@ mod winapi {
     pub(crate) fn open_process(access: u32, pid: u32) -> Option<Handle> {
         // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is null
         // or an owned process handle, checked here.
-        let handle = unsafe { OpenProcess(access, 0, pid as usize) };
+        let handle = unsafe { open_process_win32(access, 0, pid as usize) };
         (!handle.is_null()).then_some(handle)
     }
 
     pub(crate) fn close_handle(handle: Handle) {
         // SAFETY: `handle` is an owned, live handle from `open_process`; the caller
         // gives up ownership and never uses it again.
-        unsafe { CloseHandle(handle) };
+        unsafe { close_handle_win32(handle) };
     }
 
     pub(crate) fn query_full_process_image_name(
@@ -407,7 +414,7 @@ mod winapi {
     ) -> i32 {
         // SAFETY: The caller guarantees `handle` is live and `buffer`/`size` describe a
         // valid writable UTF-16 buffer and its capacity.
-        unsafe { QueryFullProcessImageNameW(handle, 0, buffer, size) }
+        unsafe { query_full_process_image_name_win32(handle, 0, buffer, size) }
     }
 
     pub(crate) fn process_creation_ticks(handle: Handle) -> Option<u64> {
@@ -418,7 +425,7 @@ mod winapi {
         // SAFETY: `handle` is a live process handle and all four out-parameters are
         // valid, distinct `FileTime` values on this stack frame.
         let ok = unsafe {
-            GetProcessTimes(
+            get_process_times(
                 handle,
                 std::ptr::from_mut(&mut creation),
                 std::ptr::from_mut(&mut exit),
@@ -437,7 +444,7 @@ mod winapi {
         };
         let mut exit_code = 0;
         // SAFETY: `handle` is live and `exit_code` is a valid `u32` out-parameter.
-        let ok = unsafe { GetExitCodeProcess(handle, std::ptr::from_mut(&mut exit_code)) };
+        let ok = unsafe { get_exit_code_process(handle, std::ptr::from_mut(&mut exit_code)) };
         close_handle(handle);
         ok != 0 && exit_code == STILL_ACTIVE
     }
@@ -449,8 +456,8 @@ mod winapi {
         #[test]
         fn file_time_ticks_combine_the_high_and_low_words() {
             let time = FileTime {
-                dwLowDateTime: u32::MAX,
-                dwHighDateTime: 1,
+                low_date_time: u32::MAX,
+                high_date_time: 1,
             };
             assert_eq!(time.ticks(), 0x1_FFFF_FFFF);
             assert_eq!(FileTime::default().ticks(), 0);
