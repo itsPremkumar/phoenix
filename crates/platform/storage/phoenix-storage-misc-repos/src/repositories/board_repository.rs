@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::engine::{optional, value};
+use crate::engine::value;
 
 #[derive(Debug, Clone, SurrealValue)]
 struct BoardMessageRecord {
@@ -131,11 +131,11 @@ impl BoardRepository for SurrealBoardRepository {
         let task_id = task_id.map(str::trim).filter(|id| !id.is_empty());
         let mut statement = format!("SELECT * FROM {TABLE}");
         match (thread_id, task_id) {
-            (Some(thread), Some(task)) => {
+            (Some(_), Some(_)) => {
                 statement.push_str(" WHERE thread_id = $thread AND task_id = $task");
             }
-            (Some(thread), None) => statement.push_str(" WHERE thread_id = $thread"),
-            (None, Some(task)) => statement.push_str(" WHERE task_id = $task"),
+            (Some(_), None) => statement.push_str(" WHERE thread_id = $thread"),
+            (None, Some(_)) => statement.push_str(" WHERE task_id = $task"),
             (None, None) => {}
         }
         statement.push_str(" ORDER BY created_at DESC, record_id DESC LIMIT $limit;");
