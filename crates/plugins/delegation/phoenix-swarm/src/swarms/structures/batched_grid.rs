@@ -3,7 +3,7 @@ use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::util::run_bounded;
 use crate::swarms::structures::{impl_structure, SwarmContext};
-use crate::swarms::types::{OutputType, SwarmType};
+use crate::swarms::types::SwarmType;
 use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -13,7 +13,6 @@ pub struct BatchedGridWorkflow {
     name: String,
     agents: Vec<Arc<SwarmAgent>>,
     max_loops: usize,
-    output_type: OutputType,
     conversation: RwLock<Arc<Conversation>>,
 }
 
@@ -23,7 +22,6 @@ impl BatchedGridWorkflow {
         name: impl Into<String>,
         agents: Vec<Arc<SwarmAgent>>,
         max_loops: usize,
-        output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
             return Err(SwarmsError::invalid(
@@ -38,7 +36,6 @@ impl BatchedGridWorkflow {
             name: name.into(),
             agents,
             max_loops,
-            output_type,
             conversation: RwLock::new(Arc::new(Conversation::new(None, None, None, "User", 8192))),
         })
     }
@@ -71,7 +68,7 @@ impl BatchedGridWorkflow {
         Ok(results)
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::BatchedGridWorkflow)
     }
 
@@ -132,9 +129,7 @@ mod tests {
             ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let swarm =
-            BatchedGridWorkflow::new(ctx, "grid", vec![make("a"), make("b")], 1, OutputType::List)
-                .unwrap();
+        let swarm = BatchedGridWorkflow::new(ctx, "grid", vec![make("a"), make("b")], 1).unwrap();
         let out = swarm.run("task one\ntask two").await.unwrap();
         let rounds = out.as_array().unwrap();
         assert_eq!(rounds.len(), 1);

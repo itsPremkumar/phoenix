@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-use crate::swarms::{api::SwarmsApiState, store::SwarmsStore, SwarmContext};
+use crate::swarms::{api::SwarmsApiState, SwarmContext};
 
 pub struct SwarmsApiPlugin {
     manifest: PluginManifest,

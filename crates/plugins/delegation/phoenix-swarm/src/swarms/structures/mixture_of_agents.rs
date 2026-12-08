@@ -20,7 +20,6 @@ pub struct MixtureOfAgents {
     aggregator: Arc<SwarmAgent>,
     layers: usize,
     max_loops: usize,
-    output_type: OutputType,
     conversation: RwLock<Arc<Conversation>>,
 }
 
@@ -32,7 +31,6 @@ impl MixtureOfAgents {
         aggregator_agent: Option<Arc<SwarmAgent>>,
         layers: usize,
         max_loops: usize,
-        output_type: OutputType,
     ) -> Result<Self> {
         if workers.len() < 2 {
             return Err(SwarmsError::invalid(
@@ -58,7 +56,6 @@ impl MixtureOfAgents {
             aggregator,
             layers,
             max_loops: max_loops.max(1),
-            output_type,
             conversation: RwLock::new(Arc::new(Conversation::new(None, None, None, "User", 8192))),
         })
     }
@@ -104,7 +101,7 @@ impl MixtureOfAgents {
         Ok(parts.join("\n\n"))
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::MixtureOfAgents)
     }
 
@@ -178,7 +175,6 @@ mod tests {
             Some(aggregator),
             2,
             1,
-            OutputType::Final,
         )
         .unwrap();
         let out = swarm.run("task").await.unwrap();

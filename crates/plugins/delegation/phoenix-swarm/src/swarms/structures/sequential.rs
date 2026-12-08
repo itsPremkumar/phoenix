@@ -24,24 +24,33 @@ pub struct SequentialWorkflow {
     conversation: RwLock<Arc<Conversation>>,
 }
 
+#[derive(Default)]
+pub struct SequentialWorkflowOptions {
+    pub name: String,
+    pub agents: Vec<Arc<SwarmAgent>>,
+    pub max_loops: usize,
+    pub output_type: OutputType,
+    pub team_awareness: bool,
+    pub drift_detection: bool,
+    pub drift_threshold: f64,
+    pub drift_max_retries: usize,
+}
+
 impl SequentialWorkflow {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        ctx: SwarmContext,
-        name: impl Into<String>,
-        agents: Vec<Arc<SwarmAgent>>,
-        max_loops: usize,
-        output_type: OutputType,
-        team_awareness: bool,
-        _multi_agent_collab_prompt: bool,
-        _collab_prompt: Option<String>,
-        drift_detection: bool,
-        drift_threshold: f64,
-        drift_max_retries: usize,
-    ) -> Self {
+    pub fn new(ctx: SwarmContext, options: SequentialWorkflowOptions) -> Self {
+        let SequentialWorkflowOptions {
+            name,
+            agents,
+            max_loops,
+            output_type,
+            team_awareness,
+            drift_detection,
+            drift_threshold,
+            drift_max_retries,
+        } = options;
         Self {
             ctx,
-            name: name.into(),
+            name,
             agents,
             max_loops,
             output_type,
@@ -105,7 +114,7 @@ impl SequentialWorkflow {
         value.get("score").and_then(|s| s.as_f64())
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::SequentialWorkflow)
     }
 
@@ -141,7 +150,6 @@ impl_structure!(SequentialWorkflow, SwarmType::SequentialWorkflow);
 mod tests {
     use super::*;
     use crate::swarms::llm::ScriptedLlm;
-    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn chains_agents_in_order() {
@@ -154,16 +162,16 @@ mod tests {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec!["0.9"])));
         let swarm = SequentialWorkflow::new(
             ctx,
-            "seq",
-            vec![make("a", "A"), make("b", "B"), make("c", "C")],
-            1,
-            OutputType::Final,
-            false,
-            false,
-            None,
-            false,
-            0.75,
-            3,
+            SequentialWorkflowOptions {
+                name: "seq".into(),
+                agents: vec![make("a", "A"), make("b", "B"), make("c", "C")],
+                max_loops: 1,
+                output_type: OutputType::Final,
+                team_awareness: false,
+                drift_detection: false,
+                drift_threshold: 0.75,
+                drift_max_retries: 3,
+            },
         );
         assert_eq!(swarm.sequential_flow(), "a -> b -> c");
         let out = swarm.run("do it").await.unwrap();

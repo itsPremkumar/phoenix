@@ -67,7 +67,7 @@ impl LlmCouncil {
         })
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::LlmCouncil)
     }
 
@@ -247,7 +247,7 @@ impl CouncilAsAJudge {
         }
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::CouncilAsAJudge)
     }
 
@@ -387,7 +387,7 @@ impl DebateWithJudge {
         })
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::DebateWithJudge)
     }
 
@@ -452,7 +452,7 @@ impl_structure!(DebateWithJudge, SwarmType::DebateWithJudge);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::llm::ScriptedLlm;
     use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]

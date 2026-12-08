@@ -1,39 +1,39 @@
 #![forbid(unsafe_code)]
-use crossbeam_channel::Receiver;
-use crossbeam_channel::Sender;
 use crossbeam_channel::after;
 use crossbeam_channel::never;
 use crossbeam_channel::select;
 use crossbeam_channel::unbounded;
-use ignore::WalkBuilder;
+use crossbeam_channel::Receiver;
+use crossbeam_channel::Sender;
 use ignore::overrides::OverrideBuilder;
+use ignore::WalkBuilder;
+use nucleo::pattern::CaseMatching;
+use nucleo::pattern::Normalization;
 use nucleo::Config;
 use nucleo::Injector;
 use nucleo::Matcher;
 use nucleo::Nucleo;
 use nucleo::Utf32String;
-use nucleo::pattern::CaseMatching;
-use nucleo::pattern::Normalization;
 use serde::Serialize;
 use std::num::NonZero;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::RwLock;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use tokio::process::Command;
 
 #[cfg(test)]
-use nucleo::Utf32Str;
-#[cfg(test)]
 use nucleo::pattern::AtomKind;
 #[cfg(test)]
 use nucleo::pattern::Pattern;
+#[cfg(test)]
+use nucleo::Utf32Str;
 
 mod cli;
 mod snapshot;
@@ -111,11 +111,9 @@ pub struct FileSearchOptions {
 impl Default for FileSearchOptions {
     fn default() -> Self {
         Self {
-            #[expect(clippy::unwrap_used)]
-            limit: NonZero::new(20).unwrap(),
+            limit: NonZero::<usize>::new(20).unwrap_or(NonZero::<usize>::MIN),
             exclude: Vec::new(),
-            #[expect(clippy::unwrap_used)]
-            threads: NonZero::new(2).unwrap(),
+            threads: NonZero::<usize>::new(2).unwrap_or(NonZero::<usize>::MIN),
             compute_indices: false,
             respect_gitignore: true,
         }
@@ -264,7 +262,7 @@ pub async fn run_main<T: Reporter>(
             compute_indices,
             respect_gitignore: true,
         },
-         None,
+        None,
     )?;
     let match_count = matches.len();
     let matches_truncated = total_match_count > match_count;
@@ -562,15 +560,18 @@ struct RunReporter {
 
 impl SessionReporter for RunReporter {
     fn on_update(&self, snapshot: &FileSearchSnapshot) {
-        #[allow(clippy::unwrap_used)]
-        let mut guard = self.snapshot.write().unwrap();
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = snapshot.clone();
     }
 
     fn on_complete(&self) {
         let (cv, mutex) = &self.completed;
-        #[allow(clippy::unwrap_used)]
-        let mut completed = mutex.lock().unwrap();
+        let mut completed = mutex
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *completed = true;
         cv.notify_all();
     }
@@ -579,16 +580,18 @@ impl SessionReporter for RunReporter {
 impl RunReporter {
     fn wait_for_complete(&self) -> FileSearchSnapshot {
         let (cv, mutex) = &self.completed;
-        #[allow(clippy::unwrap_used)]
-        let mut completed = mutex.lock().unwrap();
+        let mut completed = mutex
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         while !*completed {
-            #[allow(clippy::unwrap_used)]
-            {
-                completed = cv.wait(completed).unwrap();
-            }
+            completed = cv
+                .wait(completed)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        #[allow(clippy::unwrap_used)]
-        self.snapshot.read().unwrap().clone()
+        self.snapshot
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 

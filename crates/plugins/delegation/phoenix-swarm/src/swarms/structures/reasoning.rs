@@ -1,6 +1,6 @@
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
-use crate::swarms::llm::{request_json, LlmRequest, SwarmLlm};
+use crate::swarms::llm::{request_json, LlmRequest};
 use crate::swarms::structures::util::run_bounded;
 use crate::swarms::structures::{impl_structure, SwarmContext};
 use crate::swarms::types::{OutputType, SwarmType};
@@ -38,7 +38,7 @@ impl ReasoningDuo {
         }
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::ReasoningDuo)
     }
 
@@ -120,7 +120,7 @@ impl SelfConsistencyAgent {
         }
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::SelfConsistency)
     }
 
@@ -318,7 +318,7 @@ impl TreeOfThoughts {
             .content)
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::TreeOfThoughts)
     }
 
@@ -453,7 +453,7 @@ impl ReflexionAgent {
             .unwrap_or(false))
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::Reflexion)
     }
 

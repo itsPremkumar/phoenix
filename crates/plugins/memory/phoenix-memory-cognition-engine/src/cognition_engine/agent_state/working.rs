@@ -137,9 +137,7 @@ pub async fn load(
     struct Row {
         page_no: i64,
         entries: Vec<WorkingEntry>,
-        #[allow(dead_code)]
         pinned: bool,
-        #[allow(dead_code)]
         token_estimate: i64,
     }
     let rows: Vec<Row> = repo

@@ -41,21 +41,34 @@ pub struct HierarchicalSwarm {
     conversation: RwLock<Arc<Conversation>>,
 }
 
+#[derive(Default)]
+pub struct HierarchicalSwarmOptions {
+    pub name: String,
+    pub director: Option<Arc<SwarmAgent>>,
+    pub agents: Vec<Arc<SwarmAgent>>,
+    pub max_loops: usize,
+    pub output_type: OutputType,
+    pub director_feedback_on: bool,
+    pub agent_as_judge: bool,
+    pub parallel_execution: bool,
+    pub max_agent_retries: usize,
+    pub max_reassignment_attempts: usize,
+}
+
 impl HierarchicalSwarm {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        ctx: SwarmContext,
-        name: impl Into<String>,
-        director: Option<Arc<SwarmAgent>>,
-        agents: Vec<Arc<SwarmAgent>>,
-        max_loops: usize,
-        output_type: OutputType,
-        director_feedback_on: bool,
-        agent_as_judge: bool,
-        parallel_execution: bool,
-        max_agent_retries: usize,
-        max_reassignment_attempts: usize,
-    ) -> Result<Self> {
+    pub fn new(ctx: SwarmContext, options: HierarchicalSwarmOptions) -> Result<Self> {
+        let HierarchicalSwarmOptions {
+            name,
+            director,
+            agents,
+            max_loops,
+            output_type,
+            director_feedback_on,
+            agent_as_judge,
+            parallel_execution,
+            max_agent_retries,
+            max_reassignment_attempts,
+        } = options;
         if agents.is_empty() {
             return Err(SwarmsError::invalid(
                 "HierarchicalSwarm requires worker agents",
@@ -72,7 +85,7 @@ impl HierarchicalSwarm {
         });
         Ok(Self {
             ctx,
-            name: name.into(),
+            name,
             director,
             agents,
             max_loops: max_loops.max(1),
@@ -439,16 +452,18 @@ mod tests {
         ));
         let swarm = HierarchicalSwarm::new(
             ctx,
-            "hier",
-            None,
-            vec![w1, w2],
-            1,
-            OutputType::Str,
-            false,
-            false,
-            true,
-            1,
-            1,
+            HierarchicalSwarmOptions {
+                name: "hier".into(),
+                director: None,
+                agents: vec![w1, w2],
+                max_loops: 1,
+                output_type: OutputType::Str,
+                director_feedback_on: false,
+                agent_as_judge: false,
+                parallel_execution: true,
+                max_agent_retries: 1,
+                max_reassignment_attempts: 1,
+            },
         )
         .unwrap();
         let out = swarm.run("big task").await.unwrap();

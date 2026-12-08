@@ -10,14 +10,16 @@ use crate::swarms::structures::council::{
 };
 use crate::swarms::structures::graph_workflow::GraphWorkflow;
 use crate::swarms::structures::heavy_swarm::{HeavySwarm, SwarmVariant};
-use crate::swarms::structures::hierarchical::HierarchicalSwarm;
+use crate::swarms::structures::hierarchical::{HierarchicalSwarm, HierarchicalSwarmOptions};
 use crate::swarms::structures::misc_structures::{
     AdvisorSwarm, AuctionSwarm, Broadcast, ForestSwarm, OneToOne, SelfMoaSeq, Tree,
 };
 use crate::swarms::structures::mixture_of_agents::MixtureOfAgents;
 use crate::swarms::structures::model_router::ModelRouter;
 use crate::swarms::structures::multi_agent_router::MultiAgentRouter;
-use crate::swarms::structures::phased_fan_out::PhasedFanOutWorkflow;
+use crate::swarms::structures::phased_fan_out::{
+    PhasedFanOutWorkflow, PhasedFanOutWorkflowOptions,
+};
 use crate::swarms::structures::planner_generator_evaluator::PlannerGeneratorEvaluator;
 use crate::swarms::structures::planner_worker::PlannerWorkerSwarm;
 use crate::swarms::structures::reasoning::{
@@ -25,7 +27,7 @@ use crate::swarms::structures::reasoning::{
     TreeSearchAlgorithm,
 };
 use crate::swarms::structures::round_robin::RoundRobinSwarm;
-use crate::swarms::structures::sequential::SequentialWorkflow;
+use crate::swarms::structures::sequential::{SequentialWorkflow, SequentialWorkflowOptions};
 use crate::swarms::structures::spreadsheet::SpreadSheetSwarm;
 use crate::swarms::structures::SwarmContext;
 use crate::swarms::structures::SwarmStructure;
@@ -131,21 +133,20 @@ pub fn build_structure(
                 Some(aggregator[0].clone()),
                 max_loops,
                 1,
-                output_type,
             )?)
         }
         SwarmType::SequentialWorkflow => Box::new(SequentialWorkflow::new(
             ctx.clone(),
-            name,
-            agents,
-            max_loops,
-            output_type,
-            false,
-            false,
-            None,
-            false,
-            0.75,
-            3,
+            SequentialWorkflowOptions {
+                name: name.to_string(),
+                agents,
+                max_loops,
+                output_type,
+                team_awareness: false,
+                drift_detection: false,
+                drift_threshold: 0.75,
+                drift_max_retries: 3,
+            },
         )),
         SwarmType::ConcurrentWorkflow => Box::new(ConcurrentWorkflow::new(
             ctx.clone(),
@@ -174,16 +175,18 @@ pub fn build_structure(
         )?),
         SwarmType::HierarchicalSwarm => Box::new(HierarchicalSwarm::new(
             ctx.clone(),
-            name,
-            None,
-            agents,
-            max_loops,
-            output_type,
-            false,
-            false,
-            true,
-            1,
-            1,
+            HierarchicalSwarmOptions {
+                name: name.to_string(),
+                director: None,
+                agents,
+                max_loops,
+                output_type,
+                director_feedback_on: false,
+                agent_as_judge: false,
+                parallel_execution: true,
+                max_agent_retries: 1,
+                max_reassignment_attempts: 1,
+            },
         )?),
         SwarmType::MajorityVoting => Box::new(MajorityVoting::new(
             ctx.clone(),
@@ -264,10 +267,9 @@ pub fn build_structure(
             name,
             agents,
             max_loops,
-            output_type,
         )?),
         SwarmType::GraphWorkflow => {
-            let mut workflow = GraphWorkflow::new(ctx.clone(), name, max_loops, None, output_type);
+            let mut workflow = GraphWorkflow::new(ctx.clone(), name, max_loops, None);
             for agent in &agents {
                 workflow.add_node(agent.clone());
             }
@@ -275,15 +277,17 @@ pub fn build_structure(
         }
         SwarmType::PhasedFanOutWorkflow => Box::new(PhasedFanOutWorkflow::new(
             ctx.clone(),
-            name,
-            None,
-            agents,
-            true,
-            1000,
-            16,
-            2,
-            3,
-            output_type,
+            PhasedFanOutWorkflowOptions {
+                name: name.to_string(),
+                lead: None,
+                agents,
+                allow_inline_agents: true,
+                max_agents: 1000,
+                max_concurrent_agents: 16,
+                max_retries: 2,
+                max_plan_attempts: 3,
+                output_type,
+            },
         )),
         SwarmType::PlannerGeneratorEvaluator => Box::new(PlannerGeneratorEvaluator::new(
             ctx.clone(),
@@ -341,7 +345,6 @@ pub fn build_structure(
             agents,
             max_loops,
             None,
-            output_type,
         )?),
         SwarmType::Broadcast => {
             let (sender, receivers) = agents.split_at(1);
@@ -378,15 +381,9 @@ pub fn build_structure(
                 output_type,
             )?)
         }
-        SwarmType::OneOnOneDebate | SwarmType::ExpertPanelDiscussion => {
-            Box::new(DebateWithJudge::new(
-                ctx.clone(),
-                name,
-                agents,
-                max_loops,
-                output_type,
-            )?)
-        }
+        SwarmType::OneOnOneDebate | SwarmType::ExpertPanelDiscussion => Box::new(
+            DebateWithJudge::new(ctx.clone(), name, agents, max_loops, output_type)?,
+        ),
         SwarmType::ReasoningDuo => {
             let reasoning_model = agents[0].model_name.clone();
             let main_model = agents
@@ -519,7 +516,7 @@ impl SwarmRouter {
         build_structure(&ctx, &name, swarm_type, agents.clone(), &settings)?;
         Ok(Self {
             ctx,
-            name: name,
+            name,
             description: description.into(),
             swarm_type,
             agents,

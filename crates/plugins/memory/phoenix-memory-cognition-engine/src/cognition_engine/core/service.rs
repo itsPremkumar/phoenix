@@ -362,7 +362,6 @@ impl CognitionService {
         if self.config.affect && used + 64 < budget_bytes {
             if let Some(mood) = self.affect().await? {
                 let text = format!("mood: {}", mood.label.as_str());
-                used += text.len();
                 blocks.push(text);
             }
         }

@@ -1,5 +1,3 @@
-#![allow(unused_imports, unused_variables, unused_assignments, dead_code)]
-
 #[path = "agent_state/affect.rs"]
 pub mod affect;
 #[path = "retrieval/bandit.rs"]

@@ -1,7 +1,6 @@
 use uuid::Uuid;
 
 use crate::error::{Result, SwarmError};
-use crate::storage::SwarmStore;
 use crate::types::*;
 
 use super::{add_secs_rfc3339, IdentityService};

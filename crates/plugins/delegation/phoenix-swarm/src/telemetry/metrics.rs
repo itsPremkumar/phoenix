@@ -44,10 +44,6 @@ impl Telemetry {
         }
     }
 
-    pub(crate) fn last_consumed_lock(&self) -> &Mutex<u64> {
-        &self.last_consumed
-    }
-
     pub(crate) fn dead_letters_lock(&self) -> &Mutex<Vec<DeadLetter>> {
         &self.dead_letters
     }

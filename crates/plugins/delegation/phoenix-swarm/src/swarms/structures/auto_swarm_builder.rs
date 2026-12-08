@@ -19,7 +19,6 @@ pub struct AutoSwarmBuilder {
     ctx: SwarmContext,
     name: String,
     model_name: String,
-    max_loops: usize,
     auto_execute: bool,
     return_agents_only: bool,
     conversation: RwLock<Arc<Conversation>>,
@@ -30,7 +29,6 @@ impl AutoSwarmBuilder {
         ctx: SwarmContext,
         name: impl Into<String>,
         model_name: impl Into<String>,
-        max_loops: usize,
         auto_execute: bool,
         return_agents_only: bool,
     ) -> Self {
@@ -38,7 +36,6 @@ impl AutoSwarmBuilder {
             ctx,
             name: name.into(),
             model_name: model_name.into(),
-            max_loops: max_loops.max(1),
             auto_execute,
             return_agents_only,
             conversation: RwLock::new(Arc::new(Conversation::new(None, None, None, "User", 8192))),
@@ -111,7 +108,7 @@ impl AutoSwarmBuilder {
         Ok(config)
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::AutoSwarmBuilder)
     }
 
@@ -154,7 +151,6 @@ impl_structure!(AutoSwarmBuilder, SwarmType::AutoSwarmBuilder);
 mod tests {
     use super::*;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
-    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn generates_spec_without_executing() {
@@ -176,7 +172,7 @@ mod tests {
             ..Default::default()
         }]));
         let ctx = SwarmContext::new(llm);
-        let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", 1, false, true);
+        let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", false, true);
         let out = builder.run("organize a project").await.unwrap();
         let agents = out["agents"].as_array().unwrap();
         assert_eq!(agents.len(), 3);
@@ -202,7 +198,7 @@ mod tests {
             ..Default::default()
         }]));
         let ctx = SwarmContext::new(llm);
-        let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", 1, true, false);
+        let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", true, false);
         let out = builder.run("do the thing").await.unwrap();
         assert_eq!(out["swarm_type"], "concurrent_workflow");
         assert!(out.get("output").is_some());

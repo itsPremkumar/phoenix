@@ -57,7 +57,7 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
     id: &str,
     data: &T,
 ) -> Result<()> {
-    let mut resp = db
+    let resp = db
         .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
         .bind(("t", table))
         .bind(("id", id))
@@ -151,14 +151,14 @@ macro_rules! impl_swarm_store_for {
                     format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {proposal} FIELDS swarm_id;", self.index("prop_swarm")),
                 ];
                 for s in stmts {
-                    let mut response = self.db.query(s).await.map_err(surr)?;
+                    let response = self.db.query(s).await.map_err(surr)?;
                     response.check().map_err(surr)?;
                 }
                 let version_statement = format!(
                     "UPSERT {schema_version}:current CONTENT {{ version: {}, applied_at: time::now() }}",
                     crate::storage::migrate::CURRENT_SCHEMA_VERSION,
                 );
-                let mut response = self.db.query(version_statement).await.map_err(surr)?;
+                let response = self.db.query(version_statement).await.map_err(surr)?;
                 response.check().map_err(surr)?;
                 Ok(())
             }
@@ -179,7 +179,7 @@ macro_rules! impl_swarm_store_for {
             }
 
             async fn revoke_credential(&self, id: &str, at: &str, reason: &str) -> Result<()> {
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         "UPDATE type::record($table, $id) SET revoked_at = $at, revoke_reason = $r RETURN AFTER",
@@ -280,7 +280,7 @@ macro_rules! impl_swarm_store_for {
                 ttl_secs: u64,
             ) -> Result<TaskLease> {
                 let expires_at = crate::storage::add_secs_rfc3339_pub(now, ttl_secs);
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         format!("UPDATE {} SET state = 'claimed', worker_id = $w, fence = $f,
@@ -309,7 +309,7 @@ macro_rules! impl_swarm_store_for {
                 partial: Option<serde_json::Value>,
                 reason: Option<&str>,
             ) -> Result<()> {
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         "UPDATE type::record($table, $id) SET state = 'completed',
@@ -331,7 +331,7 @@ macro_rules! impl_swarm_store_for {
 
             async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
                 let expires_at = crate::storage::add_secs_rfc3339_pub(now, 0);
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         "UPDATE type::record($table, $id)
@@ -393,7 +393,7 @@ macro_rules! impl_swarm_store_for {
             }
 
             async fn ack_message(&self, id: &str, at: &str) -> Result<()> {
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         "UPDATE type::record($table, $id) SET acked = true, acked_at = $at RETURN AFTER",
@@ -442,7 +442,7 @@ macro_rules! impl_swarm_store_for {
             }
 
             async fn append_event(&self, e: &SwarmEvent) -> Result<EventSeq> {
-                let mut resp = self
+                let resp = self
                     .db
                     .query(
                         format!("BEGIN TRANSACTION;

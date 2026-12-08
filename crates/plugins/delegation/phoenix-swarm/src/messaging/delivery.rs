@@ -1,11 +1,8 @@
-use std::sync::Arc;
-
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use crate::error::{Result, SwarmError};
 use crate::types::*;
 
 pub fn sign_message(secret: &str, msg: &PeerMessage) -> String {
@@ -161,9 +158,3 @@ impl WithTarget for PeerMessage {
         self
     }
 }
-
-#[allow(unused_imports)]
-use Arc as _ArcAlias;
-
-#[allow(dead_code)]
-fn _assert_error(_e: SwarmError) {}

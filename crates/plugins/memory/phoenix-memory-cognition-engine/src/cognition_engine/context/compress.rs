@@ -10,7 +10,6 @@ pub async fn compress(
         return text.to_string();
     }
     if let Some(llm) = llm {
-        let max_words = (budget_bytes / 8).clamp(20, 200);
         let system = "You compress retrieved memory for an agent's context window. \
                       Keep every fact relevant to the query; drop the rest. \
                       Reply with the compressed text only, no preamble.";

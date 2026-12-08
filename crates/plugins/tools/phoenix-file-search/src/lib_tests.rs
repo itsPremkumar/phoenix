@@ -2,15 +2,13 @@
 
 //! Unit tests for the crate and its related test suites.
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use pretty_assertions::assert_eq;
 use std::fs;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
@@ -220,12 +218,10 @@ fn session_accepts_query_updates_after_walk_complete() {
 
     let updates = reporter.updates();
     let last_update = updates.last().cloned().expect("update");
-    assert!(
-        last_update
-            .matches
-            .iter()
-            .any(|file_match| file_match.path.to_string_lossy().contains("beta.txt"))
-    );
+    assert!(last_update
+        .matches
+        .iter()
+        .any(|file_match| file_match.path.to_string_lossy().contains("beta.txt")));
 }
 
 #[test]
@@ -336,12 +332,10 @@ fn run_returns_matches_for_query() {
 
     assert!(!results.matches.is_empty());
     assert!(results.total_match_count >= results.matches.len());
-    assert!(
-        results
-            .matches
-            .iter()
-            .any(|m| m.path.to_string_lossy().contains("file-0000.txt"))
-    );
+    assert!(results
+        .matches
+        .iter()
+        .any(|m| m.path.to_string_lossy().contains("file-0000.txt")));
 }
 
 #[test]
@@ -454,12 +448,10 @@ fn parent_gitignore_outside_repo_does_not_hide_repo_files() {
         /*cancel_flag*/ None,
     )
     .expect("run ok");
-    assert!(
-        respect_results
-            .matches
-            .iter()
-            .any(|m| m.path.as_path() == Path::new("package.json"))
-    );
+    assert!(respect_results
+        .matches
+        .iter()
+        .any(|m| m.path.as_path() == Path::new("package.json")));
 
     let nested_file_results = run(
         "settings",
@@ -474,12 +466,10 @@ fn parent_gitignore_outside_repo_does_not_hide_repo_files() {
         /*cancel_flag*/ None,
     )
     .expect("run ok");
-    assert!(
-        nested_file_results
-            .matches
-            .iter()
-            .any(|m| m.path.as_path() == Path::new(".vscode/settings.json"))
-    );
+    assert!(nested_file_results
+        .matches
+        .iter()
+        .any(|m| m.path.as_path() == Path::new(".vscode/settings.json")));
 }
 
 #[test]
@@ -518,12 +508,10 @@ fn git_repo_still_respects_local_gitignore_when_enabled() {
         /*cancel_flag*/ None,
     )
     .expect("run ok");
-    assert!(
-        package_results
-            .matches
-            .iter()
-            .any(|m| m.path.as_path() == Path::new("package.json"))
-    );
+    assert!(package_results
+        .matches
+        .iter()
+        .any(|m| m.path.as_path() == Path::new("package.json")));
 
     let ignored_results = run(
         "extensions.json",
@@ -538,12 +526,10 @@ fn git_repo_still_respects_local_gitignore_when_enabled() {
         /*cancel_flag*/ None,
     )
     .expect("run ok");
-    assert!(
-        !ignored_results
-            .matches
-            .iter()
-            .any(|m| m.path.as_path() == Path::new(".vscode/extensions.json"))
-    );
+    assert!(!ignored_results
+        .matches
+        .iter()
+        .any(|m| m.path.as_path() == Path::new(".vscode/extensions.json")));
 
     let whitelisted_results = run(
         "settings.json",
@@ -558,12 +544,10 @@ fn git_repo_still_respects_local_gitignore_when_enabled() {
         /*cancel_flag*/ None,
     )
     .expect("run ok");
-    assert!(
-        whitelisted_results
-            .matches
-            .iter()
-            .any(|m| m.path.as_path() == Path::new(".vscode/settings.json"))
-    );
+    assert!(whitelisted_results
+        .matches
+        .iter()
+        .any(|m| m.path.as_path() == Path::new(".vscode/settings.json")));
 }
 
 #[path = "matcher_tests.rs"]

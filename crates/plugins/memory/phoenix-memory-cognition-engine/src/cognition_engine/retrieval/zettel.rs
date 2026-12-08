@@ -54,7 +54,6 @@ pub fn keywords(text: &str, max: usize) -> Vec<String> {
 #[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
 struct ItemRow {
     pub record_id: String,
-    #[allow(dead_code)]
     pub content: String,
 }
 

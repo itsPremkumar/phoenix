@@ -1,5 +1,4 @@
 use crate::error::Result;
-use crate::storage::SwarmStore;
 use crate::types::*;
 
 use super::claim::LeaseService;

@@ -98,7 +98,6 @@ impl AgentRegistry {
 mod tests {
     use super::*;
     use crate::swarms::llm::ScriptedLlm;
-    use crate::swarms::structures::SwarmStructure as _;
 
     #[test]
     fn registry_add_get_query() {

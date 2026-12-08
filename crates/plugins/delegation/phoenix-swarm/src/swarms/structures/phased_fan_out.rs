@@ -62,20 +62,32 @@ pub struct PhasedFanOutWorkflow {
     last_plan: RwLock<Option<WorkflowPlan>>,
 }
 
+#[derive(Default)]
+pub struct PhasedFanOutWorkflowOptions {
+    pub name: String,
+    pub lead: Option<Arc<SwarmAgent>>,
+    pub agents: Vec<Arc<SwarmAgent>>,
+    pub allow_inline_agents: bool,
+    pub max_agents: usize,
+    pub max_concurrent_agents: usize,
+    pub max_retries: usize,
+    pub max_plan_attempts: usize,
+    pub output_type: OutputType,
+}
+
 impl PhasedFanOutWorkflow {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        ctx: SwarmContext,
-        name: impl Into<String>,
-        lead: Option<Arc<SwarmAgent>>,
-        agents: Vec<Arc<SwarmAgent>>,
-        allow_inline_agents: bool,
-        max_agents: usize,
-        max_concurrent_agents: usize,
-        max_retries: usize,
-        max_plan_attempts: usize,
-        output_type: OutputType,
-    ) -> Self {
+    pub fn new(ctx: SwarmContext, options: PhasedFanOutWorkflowOptions) -> Self {
+        let PhasedFanOutWorkflowOptions {
+            name,
+            lead,
+            agents,
+            allow_inline_agents,
+            max_agents,
+            max_concurrent_agents,
+            max_retries,
+            max_plan_attempts,
+            output_type,
+        } = options;
         let lead = lead.unwrap_or_else(|| {
             Arc::new(
                 SwarmAgent::builder("Lead", ctx.llm.clone())
@@ -85,7 +97,7 @@ impl PhasedFanOutWorkflow {
         });
         Self {
             ctx,
-            name: name.into(),
+            name,
             lead,
             agents,
             allow_inline_agents,
@@ -290,7 +302,7 @@ impl PhasedFanOutWorkflow {
         Err(last_err.unwrap_or_else(|| SwarmsError::invalid("step failed")))
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::PhasedFanOutWorkflow)
     }
 

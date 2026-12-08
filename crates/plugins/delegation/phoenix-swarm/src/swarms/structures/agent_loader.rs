@@ -225,7 +225,6 @@ pub async fn load_agents_from_csv(
 mod tests {
     use super::*;
     use crate::swarms::llm::ScriptedLlm;
-    use crate::swarms::structures::SwarmStructure as _;
 
     #[test]
     fn markdown_frontmatter_parsing() {

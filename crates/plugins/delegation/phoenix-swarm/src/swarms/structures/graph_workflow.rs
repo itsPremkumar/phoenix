@@ -3,7 +3,7 @@ use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::util::run_bounded;
 use crate::swarms::structures::{impl_structure, SwarmContext};
-use crate::swarms::types::{OutputType, SwarmType};
+use crate::swarms::types::SwarmType;
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +31,6 @@ pub struct GraphWorkflow {
     edges: BTreeMap<String, BTreeSet<String>>,
     max_loops: usize,
     max_parallel_nodes: Option<usize>,
-    output_type: OutputType,
     conversation: RwLock<Arc<Conversation>>,
     compiled: RwLock<Option<Vec<Vec<String>>>>,
 }
@@ -42,7 +41,6 @@ impl GraphWorkflow {
         name: impl Into<String>,
         max_loops: usize,
         max_parallel_nodes: Option<usize>,
-        output_type: OutputType,
     ) -> Self {
         Self {
             ctx,
@@ -51,7 +49,6 @@ impl GraphWorkflow {
             edges: BTreeMap::new(),
             max_loops: max_loops.max(1),
             max_parallel_nodes,
-            output_type,
             conversation: RwLock::new(Arc::new(Conversation::new(None, None, None, "User", 8192))),
             compiled: RwLock::new(None),
         }
@@ -192,7 +189,7 @@ impl GraphWorkflow {
         prompt
     }
 
-pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
         crate::swarms::structures::run_impl_body!(self, task, SwarmType::GraphWorkflow)
     }
 
@@ -284,7 +281,7 @@ mod tests {
     #[tokio::test]
     async fn layered_dag_execution() {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let mut workflow = GraphWorkflow::new(ctx, "graph", 1, None, OutputType::Str);
+        let mut workflow = GraphWorkflow::new(ctx, "graph", 1, None);
         workflow.add_node(agent("entry", "E-OUT"));
         workflow.add_node(agent("mid", "M-OUT"));
         workflow.add_node(agent("final", "F-OUT"));
@@ -304,7 +301,7 @@ mod tests {
     #[tokio::test]
     async fn cycles_rejected() {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let mut workflow = GraphWorkflow::new(ctx, "cyclic", 1, None, OutputType::Str);
+        let mut workflow = GraphWorkflow::new(ctx, "cyclic", 1, None);
         workflow.add_node(agent("a", "x"));
         workflow.add_node(agent("b", "y"));
         workflow.add_edge("a", "b").unwrap();
@@ -315,7 +312,7 @@ mod tests {
     #[tokio::test]
     async fn parallel_layer_runs_both() {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let mut workflow = GraphWorkflow::new(ctx, "diamond", 1, None, OutputType::Str);
+        let mut workflow = GraphWorkflow::new(ctx, "diamond", 1, None);
         workflow.add_node(agent("in", "I"));
         workflow.add_node(agent("l", "L"));
         workflow.add_node(agent("r", "R"));

@@ -59,7 +59,6 @@ pub async fn fire_due(
     #[derive(SurrealValue, serde::Deserialize)]
     struct Row {
         record_id: String,
-        #[allow(dead_code)]
         intent: String,
         trigger: String,
         due_at: Option<surrealdb::types::Datetime>,

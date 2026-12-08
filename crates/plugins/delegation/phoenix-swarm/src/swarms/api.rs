@@ -3,8 +3,8 @@ use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::agent_loader::AgentConfig;
 use crate::swarms::structures::auto_swarm_builder::AutoSwarmBuilder;
 use crate::swarms::structures::swarm_router::{SwarmRouter, SwarmRouterSettings};
-use crate::swarms::structures::{agent_from_spec, SwarmContext};
-use crate::swarms::types::{AgentSpec, OutputType, SwarmType};
+use crate::swarms::structures::SwarmContext;
+use crate::swarms::types::{OutputType, SwarmType};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -164,8 +164,6 @@ async fn remove_agent(
 #[derive(Deserialize)]
 struct RunAgentBody {
     task: String,
-    #[serde(default)]
-    output_type: Option<String>,
 }
 
 async fn run_agent(
@@ -276,7 +274,6 @@ async fn run_auto_swarm(
         "api-auto-swarm",
         body.model
             .unwrap_or_else(|| state.ctx.default_model.clone()),
-        1,
         body.execute,
         !body.execute,
     );
@@ -410,11 +407,6 @@ async fn search_memory(
         "query": query.q,
         "hits": hits,
     })))
-}
-
-#[allow(dead_code)]
-fn _spec_example(spec: &AgentSpec, ctx: &SwarmContext) -> Arc<SwarmAgent> {
-    agent_from_spec(spec, ctx)
 }
 
 #[cfg(test)]

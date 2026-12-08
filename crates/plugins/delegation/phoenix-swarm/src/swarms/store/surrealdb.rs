@@ -8,7 +8,6 @@ use crate::storage::surreal_common::SchemaVersionRecord;
 use crate::swarms::error::{Result, SwarmsError};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
 use serde::Serialize;
 use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;

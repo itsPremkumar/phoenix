@@ -104,32 +104,6 @@ impl AgentRearrange {
         self.agents.iter().find(|a| a.name == agent_name).cloned()
     }
 
-    fn team_awareness_preamble(&self, agent_name: &str) -> Option<String> {
-        if !self.team_awareness {
-            return None;
-        }
-        let mut lines = vec![format!("Workflow structure: {}", self.flow)];
-        for (idx, step) in self.steps.iter().enumerate() {
-            let follows = if idx == 0 {
-                "start".to_owned()
-            } else {
-                self.steps[idx - 1].join(", ")
-            };
-            let leads_to = if idx + 1 == self.steps.len() {
-                "end".to_owned()
-            } else {
-                self.steps[idx + 1].join(", ")
-            };
-            lines.push(format!(
-                "Step {}: {} (follows: {follows}) (leads to: {leads_to})",
-                idx + 1,
-                step.join(", ")
-            ));
-        }
-        lines.push(format!("You are '{agent_name}'."));
-        Some(lines.join("\n"))
-    }
-
     async fn run_step(
         &self,
         conversation: &Arc<Conversation>,

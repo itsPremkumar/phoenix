@@ -3,7 +3,7 @@ use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::util::run_bounded;
 use crate::swarms::structures::{impl_structure, SwarmContext};
-use crate::swarms::types::{generate_id, OutputType, SwarmType};
+use crate::swarms::types::{generate_id, SwarmType};
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
@@ -14,7 +14,6 @@ pub struct SpreadSheetSwarm {
     agents: Vec<Arc<SwarmAgent>>,
     max_loops: usize,
     save_file_path: Option<String>,
-    output_type: OutputType,
     conversation: RwLock<Arc<Conversation>>,
 }
 
@@ -42,7 +41,6 @@ impl SpreadSheetSwarm {
         agents: Vec<Arc<SwarmAgent>>,
         max_loops: usize,
         save_file_path: Option<String>,
-        output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
             return Err(SwarmsError::invalid("SpreadSheetSwarm requires agents"));
@@ -53,7 +51,6 @@ impl SpreadSheetSwarm {
             agents,
             max_loops: max_loops.max(1),
             save_file_path,
-            output_type,
             conversation: RwLock::new(Arc::new(Conversation::new(None, None, None, "User", 8192))),
         })
     }
@@ -173,7 +170,6 @@ mod tests {
             vec![make("a"), make("b")],
             2,
             Some(path.clone()),
-            OutputType::Dict,
         )
         .unwrap();
         let out = swarm.run("task").await.unwrap();

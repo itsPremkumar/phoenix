@@ -27,22 +27,16 @@ pub use ids::*;
 pub use rgb::*;
 
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use adapt::*;
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use contrast::*;
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use detect::*;
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use grammar::{chrome_style, ChromeInk, SemanticFamily};
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use osc11::*;
 #[cfg(feature = "ratatui")]
-#[allow(unused_imports)]
 pub use themes::*;
 #[cfg(feature = "ratatui")]
 pub use tokens::*;
