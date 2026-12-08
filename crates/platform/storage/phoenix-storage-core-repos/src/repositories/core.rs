@@ -658,6 +658,21 @@ fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
     crate::repositories::common::parse_datetime(value)
 }
 
+/// Task plan to apply together with the swarm plan revision it approves.
+#[derive(Debug, Clone)]
+pub struct GoalTaskPlanApproval<'a> {
+    pub owner_id: &'a str,
+    pub goal_id: &'a str,
+    pub swarm_id: &'a str,
+    pub revision_id: &'a str,
+    pub reviewer: &'a str,
+    pub note: Option<&'a str>,
+    pub plan_json: &'a str,
+    pub tasks: &'a [TaskRecord],
+    pub dependencies: &'a [(String, Vec<String>)],
+    pub routes: &'a [(String, String, String)],
+}
+
 impl SurrealCoreStore {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
@@ -3299,17 +3314,20 @@ impl SurrealCoreStore {
 
     pub async fn apply_goal_task_plan_and_approve_swarm_revision(
         &self,
-        owner_id: &str,
-        goal_id: &str,
-        swarm_id: &str,
-        revision_id: &str,
-        reviewer: &str,
-        note: Option<&str>,
-        plan_json: &str,
-        tasks: &[TaskRecord],
-        dependencies: &[(String, Vec<String>)],
-        routes: &[(String, String, String)],
+        plan: GoalTaskPlanApproval<'_>,
     ) -> SurrealResult<()> {
+        let GoalTaskPlanApproval {
+            owner_id,
+            goal_id,
+            swarm_id,
+            revision_id,
+            reviewer,
+            note,
+            plan_json,
+            tasks,
+            dependencies,
+            routes,
+        } = plan;
         if owner_id.trim().is_empty()
             || reviewer.trim().is_empty()
             || note.is_some_and(|value| value.len() > 8 * 1024)

@@ -5,13 +5,13 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     str::FromStr,
     sync::Arc,
 };
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{engine::value, error::SurrealError, repositories::core::TaskRecord, SurrealCoreStore};
+use crate::{engine::value, error::SurrealError, repositories::core::{GoalTaskPlanApproval, TaskRecord}, SurrealCoreStore};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct SwarmRecord {
@@ -682,18 +682,18 @@ impl SwarmRepository for SurrealSwarmRepository {
             })
             .collect::<Vec<_>>();
         self.core
-            .apply_goal_task_plan_and_approve_swarm_revision(
-                &self.owner_id,
-                &goal_id,
+            .apply_goal_task_plan_and_approve_swarm_revision(GoalTaskPlanApproval {
+                owner_id: &self.owner_id,
+                goal_id: &goal_id,
                 swarm_id,
                 revision_id,
                 reviewer,
                 note,
-                &plan_json,
-                &records,
-                &dependencies,
-                &[],
-            )
+                plan_json: &plan_json,
+                tasks: &records,
+                dependencies: &dependencies,
+                routes: &[],
+            })
             .await
             .map_err(Self::error)?;
         let rows: Vec<SwarmPlanRevisionRecord> = self
