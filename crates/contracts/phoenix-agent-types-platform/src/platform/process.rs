@@ -34,9 +34,21 @@ fn ps_process_start_id(pid: u32) -> Option<String> {
 #[cfg(target_vendor = "apple")]
 fn ps_process_start_id(pid: u32) -> Option<String> {
     let start = darwin::kinfo_proc(pid).ok().flatten()?.p_starttime.tv_sec;
-    // SAFETY: `libc::tm` is a plain C struct for which the all-zero bit pattern is a
-    // valid value; `gmtime_r` fully initializes it on success.
-    let mut civil: libc::tm = unsafe { std::mem::zeroed() };
+    // `libc::tm` has no `Default` impl on every supported libc, so initialize the
+    // fields explicitly; `gmtime_r` fully overwrites the value on success.
+    let mut civil = libc::tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        tm_gmtoff: 0,
+        tm_zone: std::ptr::null_mut(),
+    };
     // SAFETY: `start` is a live `time_t` and `civil` is a writable `libc::tm`; `gmtime_r`
     // writes into it and returns null on failure, which is checked.
     if unsafe { libc::gmtime_r(&raw const start, &raw mut civil) }.is_null() {
@@ -337,7 +349,7 @@ mod winapi {
 
     pub(crate) const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     pub(crate) const STILL_ACTIVE: u32 = 259;
-    const ERROR_ACCESS_DENIED: u32 = 5;
+    const ERROR_ACCESS_DENIED: i32 = 5;
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -373,7 +385,6 @@ mod winapi {
             kernel_time: *mut FileTime,
             user_time: *mut FileTime,
         ) -> i32;
-        fn GetLastError() -> u32;
     }
 
     pub(crate) fn open_process(access: u32, pid: u32) -> Option<Handle> {
@@ -420,9 +431,9 @@ mod winapi {
 
     pub(crate) fn is_still_active(pid: u32) -> bool {
         let Some(handle) = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid) else {
-            // SAFETY: `GetLastError` reads thread-local state set by the failed call
-            // immediately above and has no preconditions.
-            return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+            // `last_os_error` is std's safe wrapper around `GetLastError`; the
+            // failed `OpenProcess` immediately above set it on this thread.
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
         };
         let mut exit_code = 0;
         // SAFETY: `handle` is live and `exit_code` is a valid `u32` out-parameter.

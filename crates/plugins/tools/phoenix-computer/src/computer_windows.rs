@@ -28,49 +28,55 @@ pub fn capture(
     // individual Win32 calls that do have pointer preconditions keep their own
     // `unsafe` blocks.
     extern "system" fn on_window(window: HWND, _state: LPARAM) -> BOOL {
-        let Ok(Ok(mut state)) = CAPTURE_STATE.try_with(|state| state.try_borrow_mut()) else {
-            return 0;
-        };
-        // SAFETY: `window` is a valid window handle supplied by `EnumWindows`.
-        if unsafe { IsWindowVisible(window) } == 0 {
-            return 1;
-        }
-        let mut title = [0u16; 512];
-        // SAFETY: `title` is a writable 512-element buffer and `window` is valid.
-        let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
-        if length <= 0 {
-            return 1;
-        }
-        let text = String::from_utf16_lossy(&title[..length as usize]);
-        if text.trim().is_empty() {
-            return 1;
-        }
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        // SAFETY: `rect` is a writable `RECT` and `window` is valid.
-        if unsafe { GetWindowRect(window, &mut rect) } == 0 {
-            return 1;
-        }
-        let width = rect.right - rect.left;
-        let height = rect.bottom - rect.top;
-        if width <= 0 || height <= 0 {
-            return 1;
-        }
-        if rect.left <= -20000 && rect.top <= -20000 {
-            return 1;
-        }
-        state.handles.push(window as isize);
-        state.elements.push(ObservedElement {
-            index: state.elements.len(),
-            role: "window".into(),
-            label: truncate_chars(&text, 120),
-            actionable: true,
+        let continued = CAPTURE_STATE.try_with(|state| {
+            let Ok(mut state) = state.try_borrow_mut() else {
+                return 0;
+            };
+            // SAFETY: `window` is a valid window handle supplied by `EnumWindows`.
+            if unsafe { IsWindowVisible(window) } == 0 {
+                return 1;
+            }
+            let mut title = [0u16; 512];
+            // SAFETY: `title` is a writable 512-element buffer and `window` is valid.
+            let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+            if length <= 0 {
+                return 1;
+            }
+            let text = String::from_utf16_lossy(&title[..length as usize]);
+            if text.trim().is_empty() {
+                return 1;
+            }
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: `rect` is a writable `RECT` and `window` is valid.
+            if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+                return 1;
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width <= 0 || height <= 0 {
+                return 1;
+            }
+            if rect.left <= -20000 && rect.top <= -20000 {
+                return 1;
+            }
+            let index = state.elements.len();
+            state.handles.push(window as isize);
+            state.elements.push(ObservedElement {
+                index,
+                role: "window".into(),
+                label: truncate_chars(&text, 120),
+                actionable: true,
+            });
+            1
         });
-        1
+        // A thread shutting down its TLS cannot be mid-`EnumWindows`; stopping the
+        // enumeration is the only sensible fallback if it ever were.
+        continued.unwrap_or(0)
     }
     let (handles, elements) = CAPTURE_STATE
         .try_with(|state| {

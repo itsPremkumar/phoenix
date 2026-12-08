@@ -12,16 +12,15 @@ mod winapi {
     #![allow(non_snake_case)]
 
     use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
 
-    const STD_OUTPUT_HANDLE: i32 = -11;
     const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
 
     type Handle = *mut c_void;
 
     // SAFETY: These are the documented Win32 console entry points; every call site
-    // below passes a handle obtained from `GetStdHandle` and valid out-parameters.
+    // below passes a standard-stream handle and valid out-parameters.
     unsafe extern "system" {
-        fn GetStdHandle(which: i32) -> Handle;
         fn GetConsoleMode(handle: Handle, mode: *mut u32) -> i32;
         fn SetConsoleMode(handle: Handle, mode: u32) -> i32;
         #[cfg(test)]
@@ -31,9 +30,9 @@ mod winapi {
     }
 
     pub(crate) fn stdout_handle() -> Handle {
-        // SAFETY: `GetStdHandle` has no memory-safety preconditions; it returns the
-        // process's stdout handle or an invalid/null pseudo-handle.
-        unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }
+        // `AsRawHandle for Stdout` is std's safe wrapper around
+        // `GetStdHandle(STD_OUTPUT_HANDLE)`.
+        std::io::stdout().as_raw_handle()
     }
 
     pub(crate) fn output_mode(handle: Handle) -> Option<u32> {
