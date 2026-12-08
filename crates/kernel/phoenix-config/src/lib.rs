@@ -6903,6 +6903,9 @@ mod tests {
 
     fn configured_host() -> Config {
         let mut config = Config::default();
+        // `validate` fails closed without an external SurrealDB store, so a
+        // fixture that expects a valid config must declare one.
+        config.database.surreal.endpoint = Some("ws://127.0.0.1:8000".into());
         config.providers.push(ProviderConfig {
             id: "test-local".into(),
             kind: ProviderKind::Ollama,
@@ -6914,11 +6917,23 @@ mod tests {
 
     #[test]
     fn shared_frontend_provider_catalog_defaults_to_alpha_metadata_and_allows_override() {
-        let config = Config::default();
+        // The bundled YAML catalog was retired in the model-config
+        // consolidation; the provider authority is the one source for
+        // provider identity, bridged into the legacy frontend shape by the S4
+        // bridge in `model_authority`.
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "openrouter".into(),
+            enabled: true,
+            kind: ProviderKind::OpenAiCompatible,
+            base_url: "https://openrouter.ai/api/v1".into(),
+            ..ProviderConfig::default()
+        });
+        crate::model_authority::apply_authority(&mut config);
         let bundled = config.model_catalog().unwrap();
-        assert!(bundled.len() >= 15);
+        assert!(!bundled.is_empty());
         assert!(bundled.iter().any(|provider| provider.id == "openrouter"));
-        assert!(bundled.iter().any(|provider| provider.id == "custom"));
+        assert!(bundled.iter().all(|provider| provider.category == "custom"));
 
         let mut configured = Config::default();
         configured.model_catalog = vec![ModelCatalogProvider {
@@ -7198,6 +7213,9 @@ mod tests {
             kind = "open_ai_compatible"
             base_url = "https://api.openai.com/v1"
             api_key = "phoenix-test-api-key"
+
+            [database.surreal]
+            endpoint = "ws://127.0.0.1:8000"
         "#;
         let config: Config = toml::from_str(raw).unwrap();
         let defaults = Config::default();
@@ -7230,6 +7248,9 @@ mod tests {
             eval_model = "default-chat"
             max_growth = 0.5
             require_approval = false
+
+            [database.surreal]
+            endpoint = "ws://127.0.0.1:8000"
         "#;
         let config: Config = toml::from_str(raw).unwrap();
         assert_eq!(config.evolution.iterations, 3);
@@ -7650,6 +7671,9 @@ auto_review_max_attempts = 10
             [[models]]
             id = "m"
             provider = "b"
+
+            [database.surreal]
+            endpoint = "ws://127.0.0.1:8000"
         "#;
         let config: Config = toml::from_str(raw).unwrap();
         let errs = config.validate();
@@ -7661,7 +7685,10 @@ auto_review_max_attempts = 10
     fn shipped_example_config_parses_and_validates() {
         std::env::set_var("OPENAI_API_KEY", "phoenix-test-api-key");
         let raw = include_str!("../../../../phoenix.toml.example");
-        let config: Config = toml::from_str(raw).unwrap();
+        let mut config: Config = toml::from_str(raw).unwrap();
+        // The example leaves the store to the environment (endpoint or
+        // PHOENIX_SURREAL_ENDPOINT); validation fails closed without one.
+        config.database.surreal.endpoint = Some("ws://127.0.0.1:8000".into());
         let errors = config.validate();
         assert!(errors.is_empty(), "example config errors: {errors:?}");
     }
@@ -8108,15 +8135,18 @@ read_only = true
     }
 
     #[test]
-    fn ignore_user_config_returns_defaults_without_touching_disk() {
+    fn ignore_user_config_returns_defaults_without_reading_the_user_file() {
         let options = ConfigLoadOptions {
             ignore_user_config: true,
             strict: true,
             ..ConfigLoadOptions::default()
         };
         let config = Config::load_with_options(options).unwrap();
-        assert!(config.providers.is_empty());
-        assert!(config.default_model.is_none());
+        // Ignoring USER config does not ignore the shipped model authority:
+        // providers and the default model are bridged from
+        // `config/providers.toml` + `config/models.toml` (see the S4 bridge).
+        assert!(!config.providers.is_empty());
+        assert!(config.default_model.is_some());
     }
 
     #[test]
@@ -8217,7 +8247,7 @@ profiles:
         assert_eq!(config.providers.len(), 1);
         let provider = &config.providers[0];
         assert_eq!(provider.id, "openrouter");
-        assert_eq!(provider.base_url, "https://openrouter.ai/api");
+        assert_eq!(provider.base_url, "https://openrouter.ai/api/v1");
         assert_eq!(provider.kind, ProviderKind::OpenAiCompatible);
         assert_eq!(provider.api_key.expose(), "test-secret");
 
@@ -8267,7 +8297,7 @@ models:
         let phoenix = phoenix.replace("profile = \"fast\"\n", "");
         options.profile = None;
         let config = Config::from_toml_layers(&path, &phoenix, &options).unwrap();
-        assert_eq!(config.providers[0].base_url, "https://api.openai.com");
+        assert_eq!(config.providers[0].base_url, "https://api.openai.com/v1");
         assert_eq!(config.models[0].id, "mini");
         assert_eq!(config.models[0].provider, "openai");
         assert_eq!(config.models[0].model, "gpt-4o-mini");

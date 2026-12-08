@@ -98,11 +98,10 @@ engine = "surreal"
 namespace = "phoenix"
 database = "phoenix"
 
-# With `endpoint` unset Phoenix starts a managed local SurrealDB on a random
-# loopback port and stores data at `database.surreal.path` (default
-# "phoenix.surrealdb"). Managed local SurrealDB is unauthenticated, so leave
-# the credentials unset here. To connect to a separately running server
-# instead, set all three (and start that server yourself):
+# Phoenix talks to an external SurrealDB server; no database engine is
+# embedded. Set the endpoint of the running server (the local port comes from
+# config/endpoints.json). Credentials are needed only when that server asks
+# for them:
 # endpoint = "ws://127.0.0.1:8000"
 # username = "root"
 # password = "env:PHOENIX_SURREAL_PASSWORD"
