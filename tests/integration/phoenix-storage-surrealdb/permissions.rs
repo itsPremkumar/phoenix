@@ -56,16 +56,14 @@ fn isolated_config() -> Result<SurrealConfig, String> {
 }
 
 async fn query_one(engine: &SurrealEngine, statement: &str) -> Result<Value, Box<dyn Error>> {
-    let value: surrealdb::types::Value = engine
-        .db()
-        .query(statement)
-        .await?
-        .check()?
-        .take(0)?;
+    let value: surrealdb::types::Value = engine.db().query(statement).await?.check()?.take(0)?;
     Ok(value.into_json_value())
 }
 
-fn table_definition<'a>(tables: &'a serde_json::Map<String, Value>, table: &str) -> Result<&'a str, String> {
+fn table_definition<'a>(
+    tables: &'a serde_json::Map<String, Value>,
+    table: &str,
+) -> Result<&'a str, String> {
     tables
         .get(table)
         .and_then(Value::as_str)
