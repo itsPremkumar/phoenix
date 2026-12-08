@@ -1,4 +1,5 @@
 use super::*;
+use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTOPROXY_CONFIG_URL;
 
 #[test]
 fn proxy_bypass_matches_whitespace_separated_winhttp_entries() {
@@ -250,16 +251,17 @@ fn the_current_user_ie_proxy_configuration_is_readable() {
     // and needs no network. Every returned string is either absent or non-empty.
     let config = current_user_ie_proxy_config().expect("the current user's IE proxy configuration");
 
-    for value in [
+    for text in [
         &config.auto_config_url,
         &config.static_proxy,
         &config.proxy_bypass,
-    ] {
-        if let Some(text) = value {
-            assert!(
-                !text.is_empty(),
-                "a WinHTTP-owned string converts to a non-empty value"
-            );
-        }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        assert!(
+            !text.is_empty(),
+            "a WinHTTP-owned string converts to a non-empty value"
+        );
     }
 }

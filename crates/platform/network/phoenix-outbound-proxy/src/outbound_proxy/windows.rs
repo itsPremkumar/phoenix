@@ -10,7 +10,6 @@ use super::parse_proxy_list;
 use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::Foundation::FALSE;
 use windows_sys::Win32::Foundation::GlobalFree;
-use windows_sys::Win32::Foundation::TRUE;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_AUTODETECTION_FAILED;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT;
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_CANNOT_CONNECT;
@@ -34,10 +33,6 @@ use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_UNHANDLED_SCRIPT_TYPE
 use windows_sys::Win32::Networking::WinHttp::ERROR_WINHTTP_UNRECOGNIZED_SCHEME;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_ACCESS_TYPE_NAMED_PROXY;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_ACCESS_TYPE_NO_PROXY;
-use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTO_DETECT_TYPE_DHCP;
-use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTO_DETECT_TYPE_DNS_A;
-use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTOPROXY_AUTO_DETECT;
-use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTOPROXY_CONFIG_URL;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_AUTOPROXY_OPTIONS;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_CURRENT_USER_IE_PROXY_CONFIG;
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_PROXY_INFO;
@@ -46,77 +41,6 @@ use windows_sys::Win32::Networking::WinHttp::WinHttpGetIEProxyConfigForCurrentUs
 use windows_sys::Win32::Networking::WinHttp::WinHttpGetProxyForUrl;
 use windows_sys::Win32::Networking::WinHttp::WinHttpOpen;
 use windows_sys::core::PWSTR;
-
-pub(super) fn resolve(request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
-    let ie_config = match current_user_ie_proxy_config() {
-        Ok(config) => config,
-        Err(failure) => {
-            return SystemProxyDecision::Unavailable { failure };
-        }
-    };
-
-    if let Some(pac_url) = ie_config.auto_config_url.as_deref() {
-        let decision = resolve_with_pac_url(request_url, origin, pac_url);
-        if !matches!(decision, SystemProxyDecision::Unavailable { .. }) {
-            return decision;
-        }
-    }
-
-    if ie_config.auto_detect {
-        let decision = resolve_with_auto_detect(request_url, origin);
-        if !matches!(decision, SystemProxyDecision::Unavailable { .. }) {
-            return decision;
-        }
-    }
-
-    if let Some(proxy) = ie_config.static_proxy.as_deref() {
-        if ie_config
-            .proxy_bypass
-            .as_deref()
-            .is_some_and(|bypass| proxy_bypass_matches_origin(bypass, origin))
-        {
-            return SystemProxyDecision::Direct;
-        }
-        return proxy_list_decision(proxy, origin);
-    }
-
-    if ie_config.auto_config_url.is_some() || ie_config.auto_detect {
-        SystemProxyDecision::Unavailable {
-            failure: RouteFailureClass::ProxyResolutionUnavailable,
-        }
-    } else {
-        SystemProxyDecision::Direct
-    }
-}
-
-fn resolve_with_pac_url(
-    request_url: &str,
-    origin: &RequestOrigin,
-    pac_url: &str,
-) -> SystemProxyDecision {
-    let pac_url = wide_null(pac_url);
-    let options = WINHTTP_AUTOPROXY_OPTIONS {
-        dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
-        dwAutoDetectFlags: 0,
-        lpszAutoConfigUrl: pac_url.as_ptr(),
-        lpvReserved: ptr::null_mut(),
-        dwReserved: 0,
-        fAutoLogonIfChallenged: TRUE,
-    };
-    resolve_with_winhttp_options(request_url, origin, options)
-}
-
-fn resolve_with_auto_detect(request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
-    let options = WINHTTP_AUTOPROXY_OPTIONS {
-        dwFlags: WINHTTP_AUTOPROXY_AUTO_DETECT,
-        dwAutoDetectFlags: WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A,
-        lpszAutoConfigUrl: ptr::null(),
-        lpvReserved: ptr::null_mut(),
-        dwReserved: 0,
-        fAutoLogonIfChallenged: FALSE,
-    };
-    resolve_with_winhttp_options(request_url, origin, options)
-}
 
 fn resolve_with_winhttp_options(
     request_url: &str,
@@ -195,10 +119,7 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
     if ok == FALSE {
         let error = last_error();
         if error == ERROR_FILE_NOT_FOUND {
-            return Ok(IeProxyConfig {
-                auto_detect: true,
-                ..Default::default()
-            });
+            return Ok(IeProxyConfig::default());
         }
         return Err(classify_winhttp_error(error));
     }
@@ -208,7 +129,6 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
     let proxy_bypass = GlobalWideString::from_raw(raw.lpszProxyBypass).into_string();
 
     Ok(IeProxyConfig {
-        auto_detect: raw.fAutoDetect != FALSE,
         auto_config_url,
         static_proxy,
         proxy_bypass,
@@ -217,7 +137,6 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
 
 #[derive(Debug, Default)]
 struct IeProxyConfig {
-    auto_detect: bool,
     auto_config_url: Option<String>,
     static_proxy: Option<String>,
     proxy_bypass: Option<String>,
