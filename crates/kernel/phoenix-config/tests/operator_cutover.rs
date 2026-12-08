@@ -31,6 +31,7 @@ upstream_name = "model-a-wire"
 display_name = "Test model A"
 context_window = 128000
 max_output_tokens = 8192
+cost_per_million = { input = 0.0, output = 0.0 }
 tags = ["chat"]
 enabled = true
 
@@ -41,6 +42,7 @@ upstream_name = "model-b-wire"
 display_name = "Test model B"
 context_window = 64000
 max_output_tokens = 4096
+cost_per_million = { input = 0.0, output = 0.0 }
 tags = ["chat"]
 enabled = true
 
@@ -153,13 +155,14 @@ fn operator_profile_default_bridges_into_the_legacy_shapes() {
 }
 
 #[test]
-fn explicit_legacy_default_survives_the_bundled_template() {
+fn an_invalid_operator_authority_leaves_the_legacy_shapes_untouched() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // Only the operator template is bundled when no operator file exists; the
-    // locator here finds REAL files via env, so this test exercises the other
-    // rule instead: an explicit, resolvable legacy default wins when the
-    // operator profile has no default_model of its own. The template fallback
-    // behavior itself is unit-tested in model_authority.rs.
+    // The operator schema requires the active profile to exist and to declare
+    // a default_model (phoenix-model-config validate.rs), so "a valid operator
+    // profile with no default" is unreachable. What remains is the documented
+    // last-good rule: an authority that cannot be loaded is ignored and the
+    // legacy shapes stay exactly as they were - no invented default and no
+    // half-bridged provider.
     let models = fixture_path("models-legacy.toml", MODELS);
     let providers = fixture_path("providers-legacy.toml", PROVIDERS);
     const OPERATOR_NO_DEFAULT: &str = r#"
@@ -182,15 +185,12 @@ default_provider = "test"
     })
     .expect("load");
 
-    // No operator default: the legacy default stays absent (never invented).
     assert_eq!(
         config.default_model, None,
         "the bridge must not invent a default the operator never chose"
     );
-    // But the authority facts are still bridged and resolvable.
-    assert!(config.providers.iter().any(|p| p.id == "test"));
-    assert_eq!(
-        config.resolve_model_id("model-a-alias").as_deref(),
-        Some("test/model-a")
+    assert!(
+        !config.providers.iter().any(|p| p.id == "test"),
+        "an unloadable authority must not be half-bridged into the legacy shapes"
     );
 }

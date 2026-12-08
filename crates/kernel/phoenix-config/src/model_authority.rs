@@ -181,6 +181,14 @@ pub(crate) fn apply_authority(config: &mut Config) {
         }
     }
 
+    // The operator's chosen default provider is constructible even when the
+    // active profile names no default model yet: the provider is a fact the
+    // operator declared, not a default model the bridge would invent.
+    let operator_default_provider = snapshot.operator.defaults.default_provider.as_str();
+    if !operator_default_provider.is_empty() {
+        wanted_providers.insert(operator_default_provider.to_string());
+    }
+
     match (operator_default.clone(), operator_is_real) {
         (Some(canonical), true) => {
             let overriding = config.default_model.as_deref().is_some_and(|current| {
