@@ -208,7 +208,6 @@ mod tests {
     #[test]
     fn toolchain_pins_agree() {
         use std::fs;
-        use std::path::Path;
 
         fn version_tuple(value: &str) -> Option<(u64, u64, u64)> {
             let mut parts = value.split('.');
@@ -222,10 +221,8 @@ mod tests {
         }
 
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace = crate_dir
-            .parent()
-            .and_then(Path::parent)
-            .expect("crate dir has two parents");
+        // crates/kernel/phoenix-config -> workspace root.
+        let workspace = crate_dir.join("../../..");
 
         let versions_text = fs::read_to_string(workspace.join("config/versions.json"))
             .expect("read config/versions.json");

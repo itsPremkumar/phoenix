@@ -237,8 +237,9 @@ mod tests {
     use std::path::PathBuf;
 
     fn checked_in_schema_path() -> PathBuf {
+        // crates/kernel/phoenix-config -> workspace root.
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
+            .join("../../..")
             .join("qa/config-schema.json")
     }
 

@@ -9,14 +9,12 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    let target = env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join("qa/config-schema.json")
-        });
+    let target = env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
+        // crates/kernel/phoenix-config -> workspace root.
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("qa/config-schema.json")
+    });
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).expect("create schema output directory");
     }
