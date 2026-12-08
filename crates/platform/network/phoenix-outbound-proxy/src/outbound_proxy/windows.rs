@@ -335,22 +335,16 @@ fn wide_null(value: &str) -> Vec<u16> {
 ///
 /// `ptr` must point to a null-terminated UTF-16 string that stays valid for the call.
 unsafe fn wide_ptr_to_string(ptr: PWSTR) -> String {
-    let mut len = 0;
-    loop {
-        // SAFETY: The caller guarantees `ptr` is a valid null-terminated UTF-16 string
-        // that stays valid for the call, so `len` is an in-bounds element offset until
-        // the terminator is reached.
-        let element = unsafe { ptr.add(len) };
-        // SAFETY: `element` is the in-bounds, properly aligned pointer just computed,
-        // so the UTF-16 element it points to is initialized and readable.
-        if unsafe { *element } == 0 {
-            break;
+    // SAFETY: The caller guarantees `ptr` is a valid null-terminated UTF-16 string
+    // that stays valid for the call, so the scan is in-bounds until the terminator,
+    // and the resulting slice covers exactly the initialized elements before it.
+    let slice = unsafe {
+        let mut len = 0;
+        while *ptr.add(len) != 0 {
+            len += 1;
         }
-        len += 1;
-    }
-    // SAFETY: The loop stopped at the terminator, proving `ptr` is valid for `len`
-    // initialized UTF-16 elements that are aligned and non-null for the call.
-    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+        std::slice::from_raw_parts(ptr, len)
+    };
     String::from_utf16_lossy(slice)
 }
 

@@ -37,26 +37,25 @@ type ProxyDictionary = CFDictionary<CFString, CFType>;
 type ProxyArray = CFArray<ProxyDictionary>;
 
 #[repr(C)]
-// SAFETY: C callback ABI: the function pointer fields are invoked by CFNetwork with
-// the exact signatures declared here, and each is either null or a valid C function
+// C callback ABI: the function pointer fields are invoked by CFNetwork with the
+// exact signatures declared here, and each is either null or a valid C function
 // pointer.
 struct CFStreamClientContext {
     version: CFIndex,
     info: *mut c_void,
-    retain: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    release: Option<unsafe extern "C" fn(*mut c_void)>,
-    copy_description: Option<unsafe extern "C" fn(*mut c_void) -> CFStringRef>,
+    retain: Option<extern "C" fn(*mut c_void) -> *mut c_void>,
+    release: Option<extern "C" fn(*mut c_void)>,
+    copy_description: Option<extern "C" fn(*mut c_void) -> CFStringRef>,
 }
 
-// SAFETY: C callback ABI: CFNetwork invokes this with a valid array or error object;
-// the callback must not unwind across the FFI boundary.
-type CFProxyAutoConfigurationResultCallback =
-    unsafe extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef);
+// C callback ABI: CFNetwork invokes this with a valid array or error object; the
+// callback must not unwind across the FFI boundary.
+type CFProxyAutoConfigurationResultCallback = extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef);
 
 #[link(name = "CFNetwork", kind = "framework")]
-// SAFETY: Every declaration matches the documented CFNetwork C ABI; the statics are
+// Every declaration matches the documented CFNetwork C ABI; the statics are
 // immutable globals and each function is called with valid CoreFoundation objects.
-unsafe extern "C" {
+extern "C" {
     static kCFProxyTypeKey: CFStringRef;
     static kCFProxyHostNameKey: CFStringRef;
     static kCFProxyPortNumberKey: CFStringRef;
@@ -209,20 +208,19 @@ fn copy_proxies_for_url(
     settings: &CFDictionary<CFString, CFType>,
 ) -> Option<ProxyArray> {
     // SAFETY: Both arguments are valid CoreFoundation objects borrowed for the call;
-    // the returned array follows the create rule and is adopted below.
+    // a non-null result follows the create rule, so the wrapper takes ownership of
+    // exactly that reference.
     let proxies = unsafe {
-        CFNetworkCopyProxiesForURL(
+        let proxies = CFNetworkCopyProxiesForURL(
             target_url.as_concrete_TypeRef(),
             settings.as_concrete_TypeRef(),
-        )
+        );
+        if proxies.is_null() {
+            return None;
+        }
+        ProxyArray::wrap_under_create_rule(proxies)
     };
-    if proxies.is_null() {
-        None
-    } else {
-        // SAFETY: The non-null array was returned under the create rule, so this value
-        // takes ownership of exactly that reference.
-        Some(unsafe { ProxyArray::wrap_under_create_rule(proxies) })
-    }
+    Some(proxies)
 }
 
 fn proxy_array_decision(
@@ -393,15 +391,9 @@ fn execute_pac(
         .unwrap_or(Err(RouteFailureClass::ConnectTimeout))
 }
 
-/// # Safety
-///
-/// `client` must be the `PacRunLoopState` pointer passed in `CFStreamClientContext`,
-/// which stays alive until the run loop stops.
-unsafe extern "C" fn pac_result_callback(
-    client: *mut c_void,
-    proxies: CFArrayRef,
-    error: CFErrorRef,
-) {
+// C callback ABI contract: `client` is the `PacRunLoopState` pointer passed in
+// `CFStreamClientContext`, which stays alive until the run loop stops.
+extern "C" fn pac_result_callback(client: *mut c_void, proxies: CFArrayRef, error: CFErrorRef) {
     // SAFETY: The callback contract guarantees `client` points to the live
     // `PacRunLoopState` created by `execute_pac` on this thread.
     let state = unsafe { &mut *client.cast::<PacRunLoopState>() };
@@ -475,22 +467,21 @@ fn cf_string_equals(value: &CFString, expected: CFStringRef) -> bool {
 
 fn cf_url(value: &str) -> Option<CFURL> {
     let value = CFString::new(value);
-    // SAFETY: The default allocator is valid, the CFString is borrowed for the call and
-    // the null base URL is allowed; the result is adopted under the create rule below.
+    // SAFETY: The default allocator is valid, the CFString is borrowed for the call
+    // and the null base URL is allowed; a non-null result follows the create rule,
+    // so the wrapper takes ownership of exactly that reference.
     let url = unsafe {
-        CFURLCreateWithString(
+        let url = CFURLCreateWithString(
             kCFAllocatorDefault,
             value.as_concrete_TypeRef(),
             ptr::null(),
-        )
+        );
+        if url.is_null() {
+            return None;
+        }
+        CFURL::wrap_under_create_rule(url)
     };
-    if url.is_null() {
-        None
-    } else {
-        // SAFETY: The non-null URL was returned under the create rule, so this wrapper
-        // takes ownership of exactly that reference.
-        Some(unsafe { CFURL::wrap_under_create_rule(url) })
-    }
+    Some(url)
 }
 
 enum ProxyEntryDecision {
