@@ -105,15 +105,21 @@ pub fn create_router_with_engine(
         .with_state(state)
 }
 
-#[allow(clippy::result_large_err)]
-fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, Response> {
-    state.engine.clone().ok_or_else(|| {
+/// The router was built without an engine handle attached.
+struct EngineUnavailable;
+
+impl IntoResponse for EngineUnavailable {
+    fn into_response(self) -> Response {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "the engine handle is not attached to this router" })),
         )
             .into_response()
-    })
+    }
+}
+
+fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, EngineUnavailable> {
+    state.engine.clone().ok_or(EngineUnavailable)
 }
 
 async fn list_inbox(State(state): State<ProactiveApiState>) -> Response {
@@ -240,7 +246,7 @@ async fn get_config(State(state): State<ProactiveApiState>) -> Response {
             let config = engine.config_handle().read().await.clone();
             Json(json!(config)).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -259,7 +265,7 @@ async fn put_config(
             drop(guard);
             Json(json!({ "status": "updated", "config": config })).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -273,7 +279,7 @@ async fn get_attention(State(state): State<ProactiveApiState>) -> Response {
             }))
             .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -294,7 +300,7 @@ async fn post_attention(
             Json(json!({ "state": parsed.as_str(), "focus_depth": req.focus_depth }))
                 .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -317,7 +323,7 @@ async fn post_feedback(
             engine.record_feedback(kind, decision, &req.title).await;
             Json(json!({ "recorded": true })).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -342,7 +348,7 @@ async fn get_insights(State(state): State<ProactiveApiState>) -> Response {
                 .collect();
             Json(json!({ "insights": insights, "count": insights.len() })).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -356,7 +362,7 @@ async fn get_trust(State(state): State<ProactiveApiState>) -> Response {
             }))
             .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -377,7 +383,7 @@ async fn get_prediction(
             }))
             .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -399,7 +405,7 @@ async fn post_brief(
                 .await;
             Json(json!(brief)).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -424,7 +430,7 @@ async fn post_eval_replay(
             }))
             .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -439,7 +445,7 @@ async fn get_status(State(state): State<ProactiveApiState>) -> Response {
             }))
             .into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -452,7 +458,7 @@ async fn post_kill_switch(
             engine.set_kill_switch(req.engaged);
             Json(json!({ "kill_switch_engaged": engine.kill_switch_engaged() })).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }
 
@@ -471,6 +477,6 @@ async fn post_tick(
                 .await;
             Json(json!(report)).into_response()
         }
-        Err(response) => response,
+        Err(response) => response.into_response(),
     }
 }

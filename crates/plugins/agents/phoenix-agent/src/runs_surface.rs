@@ -636,7 +636,7 @@ async fn run_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::{to_bytes, Body};
+    use axum::body::to_bytes;
     use phoenix_security::identity::{Role, UserId};
     use phoenix_storage_surrealdb::ToolInvocationStatus;
     use std::collections::BTreeSet;

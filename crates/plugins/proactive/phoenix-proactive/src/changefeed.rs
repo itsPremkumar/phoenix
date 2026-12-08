@@ -1,4 +1,3 @@
-use crate::envelope::PhoenixEventEnvelope;
 use crate::signal::{Severity, Signal, SignalKind};
 use serde_json::Value;
 

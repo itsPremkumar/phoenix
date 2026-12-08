@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::attention::{AttentionContext, AttentionLedger};
-use crate::evidence::EvidenceTrail;
 use crate::item::ReversibilityTier;
 use crate::judgment::{Judgment, Verdict};
 use crate::signal::{Severity, Signal};
@@ -157,6 +156,7 @@ pub fn arbitrate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::evidence::EvidenceTrail;
     use crate::item::{Proposal, ProposalKind, Proposals};
     use crate::judgment::Judge;
     use crate::signal::SignalKind;

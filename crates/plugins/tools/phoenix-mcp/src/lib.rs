@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, unused_variables, unused_mut, dead_code)]
 
 pub mod costs;
 pub mod guidance;

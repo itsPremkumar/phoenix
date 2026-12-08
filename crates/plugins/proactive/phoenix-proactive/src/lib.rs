@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(unused_imports, dead_code)]
 
 pub mod anomaly;
 pub mod arbitration;

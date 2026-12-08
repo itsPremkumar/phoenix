@@ -423,6 +423,45 @@ pub struct AgentRunner {
     cognition_dream: Option<phoenix_memory::cognition_engine::CognitionDreamCapability>,
 }
 
+/// The inputs of a mode-switch tool call.
+struct ModeSwitchRequest<'a> {
+    call: &'a ToolCall,
+    approval_allowed: bool,
+    run_id: RunId,
+    thread_id: ThreadId,
+    budget: &'a phoenix_core::BudgetTracker,
+    mode: &'a mut phoenix_tools::SessionMode,
+}
+
+/// The inputs of a general tool call.
+struct ToolCallRequest<'a> {
+    call: &'a ToolCall,
+    scope: &'a str,
+    approval_allowed: bool,
+    run_id: RunId,
+    thread_id: ThreadId,
+    model_id: &'a str,
+    budget: Arc<phoenix_core::BudgetTracker>,
+    cancellation: &'a CancellationToken,
+    delegation_targets: &'a HashMap<String, (BotRow, DelegationMode)>,
+    mode: &'a mut phoenix_tools::SessionMode,
+}
+
+/// The inputs of a tool call that needs operator approval.
+struct ApprovalRequest<'a> {
+    call: &'a ToolCall,
+    keys: &'a [ApprovalKey],
+    reason: String,
+    scope: &'a str,
+    approval_allowed: bool,
+    run_id: RunId,
+    thread_id: ThreadId,
+    model_id: &'a str,
+    budget: &'a phoenix_core::BudgetTracker,
+    cancellation: &'a CancellationToken,
+    mode: phoenix_tools::SessionMode,
+}
+
 impl AgentRunner {
     pub fn with_model_runtime(mut self, config: Config, models: ModelRouter) -> Self {
         self.config = config;
@@ -2566,16 +2605,15 @@ impl AgentRunner {
         phoenix_tools::SessionMode::parse(&raw).unwrap_or(phoenix_tools::SessionMode::Default)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn resolve_mode_switch(
-        &self,
-        call: &ToolCall,
-        approval_allowed: bool,
-        run_id: RunId,
-        thread_id: ThreadId,
-        budget: &phoenix_core::BudgetTracker,
-        mode: &mut phoenix_tools::SessionMode,
-    ) -> Result<CallResolution> {
+    async fn resolve_mode_switch(&self, request: ModeSwitchRequest<'_>) -> Result<CallResolution> {
+        let ModeSwitchRequest {
+            call,
+            approval_allowed,
+            run_id,
+            thread_id,
+            budget,
+            mode,
+        } = request;
         let Some(requested) = call
             .arguments
             .get("mode")
@@ -3937,20 +3975,19 @@ impl AgentRunner {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn resolve_tool_call(
-        &self,
-        call: &ToolCall,
-        scope: &str,
-        approval_allowed: bool,
-        run_id: RunId,
-        thread_id: ThreadId,
-        model_id: &str,
-        budget: Arc<phoenix_core::BudgetTracker>,
-        cancellation: &CancellationToken,
-        delegation_targets: &HashMap<String, (BotRow, DelegationMode)>,
-        mode: &mut phoenix_tools::SessionMode,
-    ) -> Result<CallResolution> {
+    async fn resolve_tool_call(&self, request: ToolCallRequest<'_>) -> Result<CallResolution> {
+        let ToolCallRequest {
+            call,
+            scope,
+            approval_allowed,
+            run_id,
+            thread_id,
+            model_id,
+            budget,
+            cancellation,
+            delegation_targets,
+            mode,
+        } = request;
         if !self.tools.is_registered(&call.name) {
             let spec = ToolSpec::new(
                 &call.name,
@@ -3987,7 +4024,14 @@ impl AgentRunner {
         }
         if call.name == SWITCH_MODE_TOOL {
             return self
-                .resolve_mode_switch(call, approval_allowed, run_id, thread_id, &budget, mode)
+                .resolve_mode_switch(ModeSwitchRequest {
+                    call,
+                    approval_allowed,
+                    run_id,
+                    thread_id,
+                    budget: &budget,
+                    mode,
+                })
                 .await;
         }
         if let Some(identity) = self
@@ -4173,19 +4217,20 @@ impl AgentRunner {
             && !self.approvals.is_granted(scope, &ApprovalKey::Escalation)
         {
             return self
-                .resolve_approval_needed(
+                .resolve_approval_needed(ApprovalRequest {
                     call,
-                    &keys,
-                    "the call requests escalated shell permissions for this session".to_string(),
+                    keys: &keys,
+                    reason: "the call requests escalated shell permissions for this session"
+                        .to_string(),
                     scope,
                     approval_allowed,
                     run_id,
                     thread_id,
                     model_id,
-                    &budget,
+                    budget: &budget,
                     cancellation,
-                    *mode,
-                )
+                    mode: *mode,
+                })
                 .await;
         }
         let approval = if covered {
@@ -4225,39 +4270,41 @@ impl AgentRunner {
             .await;
         if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
-                .resolve_approval_needed(
+                .resolve_approval_needed(ApprovalRequest {
                     call,
-                    &keys,
-                    reason.clone(),
+                    keys: &keys,
+                    reason: reason.clone(),
                     scope,
                     approval_allowed,
                     run_id,
                     thread_id,
                     model_id,
-                    &budget,
+                    budget: &budget,
                     cancellation,
-                    *mode,
-                )
+                    mode: *mode,
+                })
                 .await;
         }
         Ok(CallResolution::Outcome(outcome))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn resolve_approval_needed(
         &self,
-        call: &ToolCall,
-        keys: &[ApprovalKey],
-        reason: String,
-        scope: &str,
-        approval_allowed: bool,
-        run_id: RunId,
-        thread_id: ThreadId,
-        model_id: &str,
-        budget: &phoenix_core::BudgetTracker,
-        cancellation: &CancellationToken,
-        mode: phoenix_tools::SessionMode,
+        request: ApprovalRequest<'_>,
     ) -> Result<CallResolution> {
+        let ApprovalRequest {
+            call,
+            keys,
+            reason,
+            scope,
+            approval_allowed,
+            run_id,
+            thread_id,
+            model_id,
+            budget,
+            cancellation,
+            mode,
+        } = request;
         if !approval_allowed {
             return Ok(CallResolution::Outcome(ToolOutcome {
                 call_id: call.id.clone(),
@@ -7949,18 +7996,18 @@ impl AgentRunner {
                     }
                 } else {
                     match self
-                        .resolve_tool_call(
+                        .resolve_tool_call(ToolCallRequest {
                             call,
-                            &session_scope,
+                            scope: &session_scope,
                             approval_allowed,
                             run_id,
                             thread_id,
-                            &model_id,
-                            budget.clone(),
-                            &cancellation,
-                            &delegation_targets,
-                            &mut mode,
-                        )
+                            model_id: &model_id,
+                            budget: budget.clone(),
+                            cancellation: &cancellation,
+                            delegation_targets: &delegation_targets,
+                            mode: &mut mode,
+                        })
                         .await?
                     {
                         CallResolution::Outcome(outcome) => outcome,
@@ -10471,14 +10518,14 @@ mod tests {
 
         let call = ToolCall::new(SWITCH_MODE_TOOL, json!({"mode": "plan"}));
         let resolution = agent
-            .resolve_mode_switch(
-                &call,
-                true,
-                run,
-                thread,
-                &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
-                &mut mode,
-            )
+            .resolve_mode_switch(ModeSwitchRequest {
+                call: &call,
+                approval_allowed: true,
+                run_id: run,
+                thread_id: thread,
+                budget: &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
+                mode: &mut mode,
+            })
             .await
             .unwrap();
         assert!(matches!(resolution, CallResolution::Outcome(_)));
@@ -10490,14 +10537,14 @@ mod tests {
 
         let call = ToolCall::new(SWITCH_MODE_TOOL, json!({"mode": "default"}));
         let resolution = agent
-            .resolve_mode_switch(
-                &call,
-                true,
-                run,
-                thread,
-                &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
-                &mut mode,
-            )
+            .resolve_mode_switch(ModeSwitchRequest {
+                call: &call,
+                approval_allowed: true,
+                run_id: run,
+                thread_id: thread,
+                budget: &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
+                mode: &mut mode,
+            })
             .await
             .unwrap();
         assert!(
@@ -10520,14 +10567,14 @@ mod tests {
         let mut mode = phoenix_tools::SessionMode::Plan;
         let call = ToolCall::new(SWITCH_MODE_TOOL, json!({"mode": "bypassPermissions"}));
         let resolution = agent
-            .resolve_mode_switch(
-                &call,
-                false,
-                RunId::new(),
-                thread,
-                &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
-                &mut mode,
-            )
+            .resolve_mode_switch(ModeSwitchRequest {
+                call: &call,
+                approval_allowed: false,
+                run_id: RunId::new(),
+                thread_id: thread,
+                budget: &phoenix_core::BudgetTracker::new(phoenix_core::Budget::interactive()),
+                mode: &mut mode,
+            })
             .await
             .unwrap();
         match resolution {

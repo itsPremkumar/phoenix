@@ -287,8 +287,10 @@ impl ComputerControllerServer {
             os_instructions = os_specific_instructions,
         };
 
-        #[allow(unused_mut)]
+        #[cfg(target_os = "macos")]
         let mut tool_router = Self::tool_router();
+        #[cfg(not(target_os = "macos"))]
+        let tool_router = Self::tool_router();
         #[cfg(target_os = "macos")]
         {
             tool_router += Self::tool_router_macos();

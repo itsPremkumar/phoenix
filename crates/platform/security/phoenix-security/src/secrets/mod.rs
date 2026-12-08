@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code)]
-
 pub mod apply;
 pub mod plan;
 

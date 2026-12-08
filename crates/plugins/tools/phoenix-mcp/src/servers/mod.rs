@@ -89,17 +89,18 @@ macro_rules! builtin {
 }
 
 pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, SpawnServerFn>> = Lazy::new(|| {
-    #[allow(unused_mut)]
-    let mut extensions = HashMap::new();
-    #[cfg(feature = "autovisualiser")]
-    extensions.extend([builtin!(autovisualiser, AutoVisualiserRouter)]);
-    #[cfg(feature = "computer-controller")]
-    extensions.extend([builtin!(computercontroller, ComputerControllerServer)]);
-    #[cfg(feature = "memory-server")]
-    extensions.extend([builtin!(memory, MemoryServer)]);
-    #[cfg(feature = "memory-server")]
-    extensions.extend([builtin!(memory_substrate, SubstrateMemoryServer)]);
-    #[cfg(feature = "tutorial-server")]
-    extensions.extend([builtin!(tutorial, TutorialServer)]);
-    extensions
+    [
+        #[cfg(feature = "autovisualiser")]
+        builtin!(autovisualiser, AutoVisualiserRouter),
+        #[cfg(feature = "computer-controller")]
+        builtin!(computercontroller, ComputerControllerServer),
+        #[cfg(feature = "memory-server")]
+        builtin!(memory, MemoryServer),
+        #[cfg(feature = "memory-server")]
+        builtin!(memory_substrate, SubstrateMemoryServer),
+        #[cfg(feature = "tutorial-server")]
+        builtin!(tutorial, TutorialServer),
+    ]
+    .into_iter()
+    .collect::<HashMap<&'static str, SpawnServerFn>>()
 });

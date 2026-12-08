@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::feedback::{FeedbackDecision, SensitivityModel};
+use crate::feedback::SensitivityModel;
 use crate::mandate::AutonomyLevel;
 use crate::signal::SignalKind;
 

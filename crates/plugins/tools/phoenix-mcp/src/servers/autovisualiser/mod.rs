@@ -13,7 +13,6 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 const MCP_APPS_MIME_TYPE: &str = "text/html;profile=mcp-app";
 
@@ -504,8 +503,6 @@ pub struct RenderMermaidParams {
 #[derive(Clone)]
 pub struct AutoVisualiserRouter {
     tool_router: ToolRouter<Self>,
-    #[allow(dead_code)]
-    cache_dir: PathBuf,
     instructions: String,
 }
 
@@ -606,7 +603,6 @@ impl AutoVisualiserRouter {
 
         Self {
             tool_router: Self::tool_router(),
-            cache_dir,
             instructions,
         }
     }

@@ -520,13 +520,15 @@ mod tests {
 
         impl<T> NoDisplay for Probe<T> {}
 
-        #[allow(dead_code)]
         impl<T: std::fmt::Display> Probe<T> {
             fn prints(&self) -> bool {
                 true
             }
         }
 
+        // The probe must observe a real `Display` impl, and `Secret` must not
+        // have one.
+        assert!(Probe::<String>(std::marker::PhantomData).prints());
         assert!(!Probe::<Secret>(std::marker::PhantomData).prints());
     }
 

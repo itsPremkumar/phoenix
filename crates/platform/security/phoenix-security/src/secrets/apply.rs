@@ -169,14 +169,6 @@ pub fn apply(
         });
     }
 
-    if let Some(snapshot) = snapshots
-        .iter()
-        .find(|snapshot| snapshot.path == store_path)
-    {
-        if let Some(previous) = &snapshot.contents {
-            if std::fs::read_to_string(store_path).ok().as_ref() != Some(previous) {}
-        }
-    }
     if let Err(error) = write_store(store_path, &store_value) {
         restore(&snapshots);
         return Err(SecretPlanError::RolledBack(error.to_string()));

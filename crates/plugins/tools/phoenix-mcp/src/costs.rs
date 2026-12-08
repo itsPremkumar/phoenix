@@ -14,16 +14,6 @@ pub struct ToolCost {
     pub note: &'static str,
 }
 
-impl ToolCost {
-    fn scalar(amount: f64) -> Self {
-        Self {
-            low: amount,
-            high: amount,
-            note: "",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct CostPolicy {
     pub costs: HashMap<String, ToolCost>,

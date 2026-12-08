@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 
 use crate::attention::AttentionState;
 use crate::dispatch::CardDispatcher;
-use crate::engine::{MetricSnapshot, ProactiveEngine, TickInput};
+use crate::engine::{ProactiveEngine, TickInput};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
 use crate::inbox::{SuggestionInbox, SuggestionStatus};
 use crate::judgment::ModelCall;
@@ -44,9 +44,7 @@ impl Default for ProactivePluginSettings {
 
 struct ActiveProactive {
     engine: Arc<ProactiveEngine>,
-    #[allow(dead_code)]
     inbox: Arc<SuggestionInbox>,
-    #[allow(dead_code)]
     config: Arc<RwLock<ProactiveConfig>>,
 }
 

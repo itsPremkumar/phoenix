@@ -135,16 +135,15 @@ impl PathJail {
             report: CopyReport::default(),
             created: Vec::new(),
         };
-        let result = copy_entry(
-            &source_root,
-            &source_rel,
-            &destination_root,
-            &destination_rel,
-            0,
-            &mut state,
-            Path::new(&source_label),
-            Path::new(&destination_label),
-        );
+        let paths = CopyPaths {
+            source_parent: &source_root,
+            source_name: &source_rel,
+            source_label: Path::new(&source_label),
+            destination_parent: &destination_root,
+            destination_name: &destination_rel,
+            destination_label: Path::new(&destination_label),
+        };
+        let result = copy_entry(paths, 0, &mut state);
 
         if result.is_err() {
             state.remove_created();
@@ -201,17 +200,27 @@ impl CopyState {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn copy_entry(
-    source_parent: &Arc<Dir>,
-    source_name: &Path,
-    destination_parent: &Arc<Dir>,
-    destination_name: &Path,
-    depth: usize,
-    state: &mut CopyState,
-    source_label: &Path,
-    destination_label: &Path,
-) -> Result<(), JailError> {
+/// One entry being copied: both sides of the tree walk plus the user-facing
+/// labels used in error messages.
+#[derive(Clone, Copy)]
+struct CopyPaths<'a> {
+    source_parent: &'a Dir,
+    source_name: &'a Path,
+    source_label: &'a Path,
+    destination_parent: &'a Arc<Dir>,
+    destination_name: &'a Path,
+    destination_label: &'a Path,
+}
+
+fn copy_entry(paths: CopyPaths<'_>, depth: usize, state: &mut CopyState) -> Result<(), JailError> {
+    let CopyPaths {
+        source_parent,
+        source_name,
+        source_label,
+        destination_parent,
+        destination_name,
+        destination_label,
+    } = paths;
     let metadata = source_parent
         .symlink_metadata(source_name)
         .map_err(|error| io_error(source_label.display().to_string(), error))?;
@@ -260,14 +269,16 @@ fn copy_entry(
 
         for name in names {
             copy_entry(
-                &source_directory,
-                Path::new(&name),
-                &destination_directory,
-                Path::new(&name),
+                CopyPaths {
+                    source_parent: &source_directory,
+                    source_name: Path::new(&name),
+                    source_label: &source_label.join(&name),
+                    destination_parent: &destination_directory,
+                    destination_name: Path::new(&name),
+                    destination_label: &destination_label.join(&name),
+                },
                 depth + 1,
                 state,
-                &source_label.join(&name),
-                &destination_label.join(&name),
             )?;
         }
 
@@ -288,33 +299,25 @@ fn copy_entry(
     state.count_entry(source_label)?;
     state.reserve_bytes(bytes, source_label)?;
     state.report.files += 1;
-    copy_file(
-        source_parent,
-        source_name,
-        destination_parent,
-        destination_name,
-        bytes,
-        metadata.permissions(),
-        source_label,
-        destination_label,
-        state,
-    )?;
+    copy_file(paths, bytes, metadata.permissions(), state)?;
     state.report.bytes += bytes;
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn copy_file(
-    source_parent: &Dir,
-    source_name: &Path,
-    destination_parent: &Arc<Dir>,
-    destination_name: &Path,
+    paths: CopyPaths<'_>,
     expected_bytes: u64,
     permissions: cap_std::fs::Permissions,
-    source_label: &Path,
-    destination_label: &Path,
     state: &mut CopyState,
 ) -> Result<(), JailError> {
+    let CopyPaths {
+        source_parent,
+        source_name,
+        source_label,
+        destination_parent,
+        destination_name,
+        destination_label,
+    } = paths;
     let mut read_options = OpenOptions::new();
     read_options
         .read(true)
