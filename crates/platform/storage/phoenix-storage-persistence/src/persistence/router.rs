@@ -16,7 +16,7 @@ use crate::persistence::journal::ExecutionJournal;
 use crate::persistence::recovery::RecoveryCoordinator;
 use crate::persistence::supervisor::ServiceSupervisor;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct PersistenceApiState {
     pub checkpoints: Arc<CheckpointStore>,
     pub journal: Arc<ExecutionJournal>,
@@ -25,7 +25,7 @@ pub struct PersistenceApiState {
     pub supervisor: Arc<ServiceSupervisor>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct RecoveryEvalRequest {
     pub task_id: String,
     pub run_id: String,
@@ -33,7 +33,7 @@ pub struct RecoveryEvalRequest {
     pub idempotency_key: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct BackupRequest {
     pub tables: Vec<String>,
     pub artifacts_count: usize,
@@ -92,7 +92,7 @@ async fn save_checkpoint(
 
 /// Map a checkpoint save outcome to an HTTP response. The error is logged for
 /// operators but never echoed to the client, which could leak storage details.
-fn save_checkpoint_response(result: std::result::Result<(), String>) -> Response {
+fn save_checkpoint_response(result: Result<(), String>) -> Response {
     match result {
         Ok(()) => Json(json!({ "status": "saved" })).into_response(),
         Err(error) => {
@@ -182,7 +182,10 @@ mod tests {
             .await
             .expect("body is readable");
         let value: serde_json::Value = serde_json::from_slice(&body).expect("response is JSON");
-        assert_eq!(value["status"], "saved");
+        assert_eq!(
+            value.get("status").and_then(|status| status.as_str()),
+            Some("saved")
+        );
     }
 
     #[tokio::test]
@@ -193,7 +196,10 @@ mod tests {
             .await
             .expect("body is readable");
         let value: serde_json::Value = serde_json::from_slice(&body).expect("response is JSON");
-        assert_eq!(value["error"], "checkpoint could not be persisted");
+        assert_eq!(
+            value.get("error").and_then(|error| error.as_str()),
+            Some("checkpoint could not be persisted")
+        );
         let text = String::from_utf8_lossy(&body);
         assert!(
             !text.contains("secret owner::run detail"),

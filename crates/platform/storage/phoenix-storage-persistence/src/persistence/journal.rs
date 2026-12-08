@@ -32,12 +32,23 @@ struct JournalRow {
 }
 
 /// The in-memory entry list is a projection of `persistence_journal`.
+/// The optional `SurrealEngine` handle is not `Debug`, so `Debug` is
+/// implemented manually as a non-exhaustive summary.
 #[derive(Clone)]
 pub struct ExecutionJournal {
     durable: DurableProjection<JournalEntry>,
     entries: Arc<Mutex<Vec<JournalEntry>>>,
     #[cfg(test)]
     fail_persist: bool,
+}
+
+impl std::fmt::Debug for ExecutionJournal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExecutionJournal")
+            .field("owner_id", &self.durable.owner_id())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ExecutionJournal {
@@ -47,6 +58,7 @@ impl Default for ExecutionJournal {
 }
 
 impl ExecutionJournal {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_owner(None, LOCAL_OWNER_SCOPE)
     }
@@ -81,7 +93,12 @@ impl ExecutionJournal {
     }
 
     /// Rebuild the projection from durable rows, ordered by sequence.
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into a [`JournalEntry`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
@@ -130,7 +147,7 @@ impl ExecutionJournal {
         }
     }
 
-    async fn persist(&self, entry: &JournalEntry) -> std::result::Result<(), String> {
+    async fn persist(&self, entry: &JournalEntry) -> Result<(), String> {
         #[cfg(test)]
         {
             if self.fail_persist {
@@ -152,7 +169,7 @@ impl ExecutionJournal {
             record_id: self.row_id(&entry.run_id, entry.sequence_number),
             owner_id: self.durable.owner_id().to_string(),
             run_id: entry.run_id.clone(),
-            sequence_number: entry.sequence_number as i64,
+            sequence_number: i64::try_from(entry.sequence_number).unwrap_or(i64::MAX),
             payload,
             created_at,
         };
@@ -163,24 +180,31 @@ impl ExecutionJournal {
                 let mut row = row;
                 row.id = RecordId::new("persistence_journal", key.as_str());
                 row.record_id = key;
-                let _: Option<JournalRow> = engine
+                let persisted: Option<JournalRow> = engine
                     .db()
                     .upsert(row.id.clone())
                     .content(row)
                     .await
                     .map_err(|error| format!("cannot persist journal entry: {error}"))?;
+                drop(persisted);
                 Ok(())
             })
             .await
     }
 
+    /// Append an entry, persisting it before it enters the projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the entry cannot be encoded or the durable write
+    /// fails; the projection is left unchanged.
     pub async fn try_append(
         &self,
         run_id: &str,
         task_id: &str,
         transition_type: &str,
         details: Value,
-    ) -> std::result::Result<JournalEntry, String> {
+    ) -> Result<JournalEntry, String> {
         let mut list = self.entries.lock().await;
         let entry = Self::build_entry(&list, run_id, task_id, transition_type, details);
         self.persist(&entry).await?;
@@ -245,8 +269,11 @@ mod tests {
         assert_eq!(read.load().await.expect("load succeeds"), 2);
         let entries = read.read_run("run-1").await;
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].sequence_number, 1);
-        assert_eq!(entries[1].transition_type, "finished");
+        assert_eq!(entries.first().map(|entry| entry.sequence_number), Some(1));
+        assert_eq!(
+            entries.get(1).map(|entry| entry.transition_type.as_str()),
+            Some("finished")
+        );
     }
 
     #[tokio::test]
@@ -277,7 +304,8 @@ mod tests {
         let entries = journal.read_run("run-failed").await;
         assert_eq!(entries.len(), 1);
         assert_eq!(
-            entries[0].sequence_number, 1,
+            entries.first().map(|entry| entry.sequence_number),
+            Some(1),
             "the failed append must not consume a sequence number"
         );
     }

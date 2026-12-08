@@ -12,12 +12,14 @@ pub struct StaleTaskReport {
     pub reason: String,
 }
 
+#[derive(Debug)]
 pub struct RecoveryCoordinator {
     checkpoints: CheckpointStore,
     idempotency: IdempotencyLedger,
 }
 
 impl RecoveryCoordinator {
+    #[must_use]
     pub fn new(checkpoints: CheckpointStore, idempotency: IdempotencyLedger) -> Self {
         Self {
             checkpoints,

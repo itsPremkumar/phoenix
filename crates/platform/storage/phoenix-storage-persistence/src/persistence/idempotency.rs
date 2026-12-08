@@ -36,13 +36,23 @@ fn row_id(owner_id: &str, key: &str) -> String {
 }
 
 /// The in-memory ledger is a projection of `persistence_idempotency`.
-/// No `Debug` derive: the optional `SurrealEngine` handle is not `Debug`.
+/// The optional `SurrealEngine` handle is not `Debug`, so `Debug` is
+/// implemented manually as a non-exhaustive summary.
 #[derive(Clone)]
 pub struct IdempotencyLedger {
     durable: DurableProjection<IdempotencyRecord>,
     records: Arc<RwLock<HashMap<String, IdempotencyRecord>>>,
     #[cfg(test)]
     fail_persist: bool,
+}
+
+impl std::fmt::Debug for IdempotencyLedger {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("IdempotencyLedger")
+            .field("owner_id", &self.durable.owner_id())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for IdempotencyLedger {
@@ -52,6 +62,7 @@ impl Default for IdempotencyLedger {
 }
 
 impl IdempotencyLedger {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_owner(None, LOCAL_OWNER_SCOPE)
     }
@@ -79,7 +90,7 @@ impl IdempotencyLedger {
         row_id(self.durable.owner_id(), key)
     }
 
-    async fn persist(&self, record: &IdempotencyRecord) -> std::result::Result<(), String> {
+    async fn persist(&self, record: &IdempotencyRecord) -> Result<(), String> {
         #[cfg(test)]
         {
             if self.fail_persist {
@@ -111,18 +122,25 @@ impl IdempotencyLedger {
                 let mut row = row;
                 row.id = RecordId::new("persistence_idempotency", key.as_str());
                 row.record_id = key;
-                let _: Option<IdempotencyRow> = engine
+                let persisted: Option<IdempotencyRow> = engine
                     .db()
                     .upsert(row.id.clone())
                     .content(row)
                     .await
                     .map_err(|error| format!("cannot persist idempotency record: {error}"))?;
+                drop(persisted);
                 Ok(())
             })
             .await
     }
 
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    /// Rebuild the ledger projection from durable rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into an [`IdempotencyRecord`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
@@ -152,10 +170,15 @@ impl IdempotencyLedger {
 
     /// Durable variant of `check`, used by callers that cannot tolerate a
     /// stale projection after a restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or the stored payload
+    /// cannot be decoded.
     pub async fn check_durable(
         &self,
         idempotency_key: &str,
-    ) -> std::result::Result<Option<IdempotencyRecord>, String> {
+    ) -> Result<Option<IdempotencyRecord>, String> {
         // The caller may already hold the projection's write lock; never
         // re-enter it here. Callers without an engine use `check` directly.
         let Some(engine) = self.durable.engine() else {
@@ -186,12 +209,18 @@ impl IdempotencyLedger {
         }
     }
 
+    /// Register a new operation and persist it before it becomes visible.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the key is already registered or the durable
+    /// write fails.
     pub async fn record_start(
         &self,
         idempotency_key: &str,
         operation_kind: &str,
         external_target_ref: &str,
-    ) -> std::result::Result<(), String> {
+    ) -> Result<(), String> {
         let mut map = self.records.write().await;
         if map.contains_key(idempotency_key) {
             return Err(format!(
@@ -219,11 +248,17 @@ impl IdempotencyLedger {
         Ok(())
     }
 
+    /// Mark a registered operation committed and persist its response payload.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the key is unknown or the durable write fails; in
+    /// both cases the projection keeps the previous uncommitted record.
     pub async fn record_commit(
         &self,
         idempotency_key: &str,
         response_payload: Value,
-    ) -> std::result::Result<(), String> {
+    ) -> Result<(), String> {
         let mut map = self.records.write().await;
         // Work on a clone: the durable row must be written before the
         // projection is changed. If persist fails, the projection keeps the
@@ -327,6 +362,6 @@ mod tests {
         assert_eq!(owner_a.check("shared-key").await.unwrap().external_target_ref, "target-a");
         assert_eq!(owner_b.check("shared-key").await.unwrap().external_target_ref, "target-b");
         assert_eq!(owner_a.durable.derive_key(&owner_a.check("shared-key").await.unwrap()), "owner-a::shared-key");
-        let _ = engine;
+        drop(engine);
     }
 }

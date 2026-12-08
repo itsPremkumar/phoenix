@@ -29,6 +29,7 @@ impl Default for ServiceSupervisor {
 }
 
 impl ServiceSupervisor {
+    #[must_use]
     pub fn new(
         max_restarts_within_window: u32,
         window_duration_secs: i64,
@@ -44,6 +45,12 @@ impl ServiceSupervisor {
         }
     }
 
+    /// Record a crash and return the backoff before the next restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the component is quarantined, either from an
+    /// earlier crash or because this crash exceeds the restart budget.
     pub async fn handle_crash(&self, component_id: &str) -> Result<u64, String> {
         let mut map = self.states.write().await;
         let now = Utc::now();

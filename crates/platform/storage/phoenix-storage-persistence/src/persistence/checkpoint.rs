@@ -59,7 +59,7 @@ pub enum CheckpointKind {
 }
 
 /// Canonical, tagged checkpoint row DTO: `{key, owner_id, sequence, payload,
-/// at, kind}`. The SurrealDB storage row below keeps its historical field
+/// at, kind}`. The `SurrealDB` storage row below keeps its historical field
 /// names (`record_id`, `run_id`, `payload`, `created_at`); this DTO is the
 /// stable conversion surface shared by the two checkpoint families and does
 /// not change any query or write performed by the stores.
@@ -75,6 +75,7 @@ pub struct CheckpointRow {
 
 impl CheckpointRow {
     /// Owner-scoped key derivation shared with `WorkflowCheckpointStore`.
+    #[must_use]
     pub fn workflow_key(owner_id: &str, run_id: &str) -> String {
         format!("{owner_id}::{run_id}")
     }
@@ -135,7 +136,8 @@ impl TryFrom<&CheckpointRow> for WorkflowCheckpoint {
 }
 
 impl CheckpointKind {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             CheckpointKind::Git => "git",
             CheckpointKind::Workflow => "workflow",
@@ -230,12 +232,21 @@ impl<T> DurableProjection<T> {
 }
 
 /// In-memory checkpoints are a projection of `persistence_checkpoint` in
-/// SurrealDB. When no engine is supplied the store stays in-memory (the
+/// `SurrealDB`. When no engine is supplied the store stays in-memory (the
 /// historical behaviour); `load()` hydrates the projection at startup.
 #[derive(Clone)]
 pub struct CheckpointStore {
     durable: DurableProjection<WorkflowCheckpoint>,
     checkpoints: Arc<RwLock<HashMap<String, WorkflowCheckpoint>>>,
+}
+
+impl std::fmt::Debug for CheckpointStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CheckpointStore")
+            .field("owner_id", &self.durable.owner_id())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for CheckpointStore {
@@ -245,6 +256,7 @@ impl Default for CheckpointStore {
 }
 
 impl CheckpointStore {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_owner(None, LOCAL_OWNER_SCOPE)
     }
@@ -271,7 +283,12 @@ impl CheckpointStore {
     }
 
     /// Load every checkpoint owned by this store into the projection.
-    pub async fn load(&self) -> std::result::Result<usize, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the durable query fails or a persisted row cannot
+    /// be decoded into a [`WorkflowCheckpoint`].
+    pub async fn load(&self) -> Result<usize, String> {
         let Some(engine) = self.durable.engine() else {
             return Ok(0);
         };
@@ -295,10 +312,15 @@ impl CheckpointStore {
 
     /// Persist first; only then update the projection. An error is returned
     /// so callers that must not lose work can surface it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the checkpoint cannot be encoded, its timestamp is
+    /// invalid, or the durable write fails.
     pub async fn try_save_checkpoint(
         &self,
         checkpoint: WorkflowCheckpoint,
-    ) -> std::result::Result<(), String> {
+    ) -> Result<(), String> {
         let payload = serde_json::to_string(&checkpoint)
             .map_err(|error| format!("cannot encode checkpoint: {error}"))?;
         let created_at: Datetime = checkpoint
@@ -325,12 +347,13 @@ impl CheckpointStore {
                     async move {
                         row.id = RecordId::new("persistence_checkpoint", key.as_str());
                         row.record_id = key;
-                        let _: Option<WorkflowCheckpointRow> = engine
+                        let persisted: Option<WorkflowCheckpointRow> = engine
                             .db()
                             .upsert(row.id.clone())
                             .content(row)
                             .await
                             .map_err(|error| format!("cannot persist checkpoint: {error}"))?;
+                        drop(persisted);
                         Ok(())
                     }
                 },
@@ -423,7 +446,13 @@ mod tests {
         assert_eq!(row.sequence, 1, "cp-1 carries sequence 1");
         assert_eq!(row.at, cp.created_at.to_rfc3339());
 
-        assert_eq!(serde_json::to_value(&row).unwrap()["kind"], "workflow");
+        assert_eq!(
+            serde_json::to_value(&row)
+                .unwrap()
+                .get("kind")
+                .and_then(|kind| kind.as_str()),
+            Some("workflow")
+        );
         let restored = WorkflowCheckpoint::try_from(&row).expect("workflow row decodes");
         assert_eq!(restored.checkpoint_id, cp.checkpoint_id);
         assert_eq!(restored.run_id, cp.run_id);
@@ -441,7 +470,13 @@ mod tests {
             "{}".into(),
         ));
         assert_eq!(git.kind, CheckpointKind::Git);
-        assert_eq!(serde_json::to_value(&git).unwrap()["kind"], "git");
+        assert_eq!(
+            serde_json::to_value(&git)
+                .unwrap()
+                .get("kind")
+                .and_then(|kind| kind.as_str()),
+            Some("git")
+        );
         assert!(
             WorkflowCheckpoint::try_from(&git).is_err(),
             "a git row must not be read as a workflow checkpoint"
@@ -453,9 +488,11 @@ mod tests {
         // These assignments only typecheck when each alias resolves to exactly
         // the named concrete store type, not to a local stand-in.
         let git: Option<GitCheckpointStore> = None;
-        let _real_git: Option<phoenix_storage_artifacts::checkpoint::CheckpointStore> = git;
+        let real_git: Option<phoenix_storage_artifacts::checkpoint::CheckpointStore> = git;
+        assert!(real_git.is_none(), "placeholder resolves to the artifact store");
         let workflow: Option<WorkflowCheckpointStore> = None;
-        let _real_workflow: Option<CheckpointStore> = workflow;
+        let real_workflow: Option<CheckpointStore> = workflow;
+        assert!(real_workflow.is_none(), "placeholder resolves to the workflow store");
 
         assert_eq!(
             TypeId::of::<GitCheckpointStore>(),

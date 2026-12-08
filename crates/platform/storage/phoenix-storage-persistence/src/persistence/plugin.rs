@@ -8,6 +8,7 @@ use crate::persistence::{
     router, supervisor::ServiceSupervisor,
 };
 
+#[derive(Debug)]
 pub struct PersistencePlugin {
     enabled: bool,
     checkpoints: Arc<CheckpointStore>,
@@ -25,6 +26,7 @@ impl Default for PersistencePlugin {
 impl PersistencePlugin {
     pub const ID: &'static str = "phoenix.persistence.core";
 
+    #[must_use]
     pub fn new() -> Self {
         Self {
             enabled: true,
@@ -35,7 +37,7 @@ impl PersistencePlugin {
         }
     }
 
-    /// Durable construction. The three stores write to SurrealDB and hydrate
+    /// Durable construction. The three stores write to `SurrealDB` and hydrate
     /// their in-memory projections from it on activation.
     pub fn with_engine(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
         let owner_id = owner_id.into();

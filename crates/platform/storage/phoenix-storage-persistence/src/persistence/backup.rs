@@ -84,9 +84,11 @@ impl TryFrom<&CanonicalBackupManifest> for BackupManifest {
     }
 }
 
+#[derive(Debug)]
 pub struct BackupEngine;
 
 impl BackupEngine {
+    #[must_use]
     pub fn create_manifest(
         tables: Vec<String>,
         artifacts_count: usize,
@@ -104,6 +106,7 @@ impl BackupEngine {
     }
 
     /// The same manifest expressed in the canonical wire shape.
+    #[must_use]
     pub fn create_canonical_manifest(
         tables: Vec<String>,
         artifacts_count: usize,
@@ -141,10 +144,7 @@ mod tests {
     fn canonical_aliases_name_the_backup_crate_types() {
         let canonical: phoenix_storage_backup::backup::BackupManifest =
             CanonicalBackupManifest::from(&legacy_manifest());
-        let _alias_use: &CanonicalBackupManifest = &canonical;
-        let counts: phoenix_storage_backup::backup::BackupRowCounts =
-            CanonicalBackupRowCounts::default();
-        let _counts_alias_use: &CanonicalBackupRowCounts = &counts;
+        assert_eq!(canonical.version, CANONICAL_MANIFEST_VERSION);
 
         assert_eq!(
             TypeId::of::<CanonicalBackupManifest>(),
@@ -203,7 +203,6 @@ mod tests {
 
         let decoded: phoenix_storage_backup::backup::BackupManifest =
             serde_json::from_str(&encoded).expect("decode");
-        let _alias_use: &CanonicalBackupManifest = &decoded;
         assert_eq!(decoded, canonical, "canonical wire fields round-trip losslessly");
 
         let restored = BackupManifest::try_from(&decoded).expect("round trip");

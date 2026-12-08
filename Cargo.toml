@@ -195,6 +195,70 @@ license = "MIT"
 repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
 
+# Workspace lint policy: the single source of truth for lint levels. Crates opt
+# in one at a time with `[lints] workspace = true`; the strict matrix is
+# documented in AGENTS.md ("Strict compiler and Clippy matrix"). `warn` entries
+# are escalated to `deny` by the final `-D warnings` gate.
+#
+# Groups carry priority -1 so an explicit lint entry always wins over the group
+# it belongs to (clippy::lint_groups_priority). This changes no level: it only
+# fixes which entry applies when both set one.
+[workspace.lints.rust]
+# Deny (build failure).
+unsafe_op_in_unsafe_fn = "deny"
+unused = { level = "deny", priority = -1 }
+noop_method_call = "deny"
+non_ascii_idents = "deny"
+ffi_unwind_calls = "deny"
+future_incompatible = { level = "deny", priority = -1 }
+let_underscore_drop = "deny"
+# Warn (ratchet).
+unused_qualifications = "warn"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+macro_use_extern_crate = "warn"
+meta_variable_misuse = "warn"
+missing_abi = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+explicit_outlives_requirements = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+variant_size_differences = "warn"
+
+[workspace.lints.clippy]
+# Groups: warn at the table, escalated to deny by the final `-D warnings` gate.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Deny from day one.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+mem_forget = "deny"
+undocumented_unsafe_blocks = "deny"
+suspicious_operation_groupings = "deny"
+lossy_float_literal = "deny"
+multiple_unsafe_ops_per_block = "deny"
+# Ratchet lints: warn now, deny when the count is zero.
+as_conversions = "warn"
+cast_possible_truncation = "warn"
+cast_precision_loss = "warn"
+cast_sign_loss = "warn"
+wildcard_imports = "warn"
+else_if_without_else = "warn"
+cognitive_complexity = "warn"
+too_many_arguments = "warn"
+too_many_lines = "warn"
+indexing_slicing = "warn"
+integer_division = "warn"
+exit = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
 # TODO(PA-10/PA-11, lean build) - verified by source inspection, not by a build:
 # phoenix-tools keeps its heavy subsystems optional and enables none by default
 # (crates/plugins/tools/phoenix-tools/Cargo.toml). The interactive/desktop set is
