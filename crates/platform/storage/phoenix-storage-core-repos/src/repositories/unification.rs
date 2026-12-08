@@ -908,7 +908,7 @@ impl SurrealUnificationRepository {
 
     /// S-07: only the given owner's unification audit rows are readable.
     pub async fn list_audit_events(&self, owner: &str) -> Result<Vec<serde_json::Value>> {
-        let mut resp = self
+        let resp = self
             .engine
             .db()
             .query(UNIFICATION_AUDIT_BY_OWNER)

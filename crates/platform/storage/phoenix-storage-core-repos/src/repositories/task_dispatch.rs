@@ -6,11 +6,17 @@ use surrealdb::method::Transaction;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{value, Param};
+use crate::repositories::common::record_key_from_id;
 use crate::{
     GoalRecord, SurrealError, SurrealResult, SwarmBudget, TaskGoalBudgetState, TaskRecord,
 };
 
 const MAX_BUDGET_RUNS: usize = 10_000;
+
+/// Immutable identity of a run record used as a collection key.
+fn run_identity(id: &RecordId) -> String {
+    format!("{}:{}", id.table.as_str(), record_key_from_id(id))
+}
 
 #[derive(SurrealValue)]
 struct IdRow {
@@ -111,11 +117,12 @@ pub async fn budget_snapshot(
         ));
     }
     let mut pending: Vec<RecordId> = roots.into_iter().map(|row| row.id).collect();
-    let mut runs: BTreeMap<RecordId, BudgetRun> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut runs: BTreeMap<String, BudgetRun> = BTreeMap::new();
     while !pending.is_empty() {
-        let unique: BTreeSet<_> = pending
+        let unique: Vec<RecordId> = pending
             .drain(..)
-            .filter(|id| !runs.contains_key(id))
+            .filter(|id| seen.insert(run_identity(id)))
             .collect();
         if unique.is_empty() {
             break;
@@ -125,7 +132,7 @@ pub async fn budget_snapshot(
                 "goal/swarm run budget exceeds the 10000-run accounting bound".into(),
             ));
         }
-        let ids: Vec<RecordId> = unique.into_iter().collect();
+        let ids = unique;
         let rows: Vec<BudgetRun> = query(transaction,
             "SELECT id, owner_id, parent_run_id, tokens_in, tokens_out, cost_micros, steps, started_at FROM $runs;",
             vec![("runs", value(ids.clone()))],
@@ -136,7 +143,7 @@ pub async fn budget_snapshot(
             ));
         }
         for row in rows {
-            runs.insert(row.id.clone(), row);
+            runs.insert(run_identity(&row.id), row);
         }
         let children: Vec<IdRow> = query(
             transaction,
@@ -164,7 +171,7 @@ pub async fn budget_snapshot(
                     "persisted budget run ancestry contains a cycle".into(),
                 ));
             }
-            next = runs[&id].parent_run_id.clone();
+            next = runs[&id].parent_run_id.as_ref().map(run_identity);
         }
         completed.extend(chain);
     }
@@ -185,7 +192,7 @@ pub async fn budget_snapshot(
         if run
             .parent_run_id
             .as_ref()
-            .is_none_or(|parent| !runs.contains_key(parent))
+            .is_none_or(|parent| !runs.contains_key(&run_identity(parent)))
         {
             snapshot.input_tokens = checked_usage(snapshot.input_tokens, run.tokens_in)?;
             snapshot.output_tokens = checked_usage(snapshot.output_tokens, run.tokens_out)?;
@@ -196,7 +203,7 @@ pub async fn budget_snapshot(
             .as_ref()
             .is_none_or(|first| run.started_at < *first)
         {
-            first_started = Some(run.started_at.clone());
+            first_started = Some(run.started_at);
         }
     }
     snapshot

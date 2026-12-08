@@ -1141,7 +1141,7 @@ impl SurrealCoreStore {
                 let until = Datetime::from(chrono::Utc::now() + chrono::Duration::seconds(lease_seconds as i64));
                 let mut response = transaction.query(
                     "UPDATE $id SET lease_expires = $until, updated_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now() RETURN AFTER;"
-                ).bind(("id", value(task_id))).bind(("until", value(until.clone())))
+                ).bind(("id", value(task_id))).bind(("until", value(until)))
                     .bind(("owner", value(owner_id))).bind(("worker", value(worker_id)))
                     .await.map_err(|error| SurrealError::Query(format!("cannot renew task lease: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot renew task lease: {error}")))?;
@@ -1173,7 +1173,7 @@ impl SurrealCoreStore {
                         else if task.attempt < task.max_attempts { phoenix_core::TaskState::Retrying }
                         else { phoenix_core::TaskState::Failed };
                     from.transition_to(next).map_err(|error| SurrealError::Record(error.to_string()))?;
-                    let previous_bot = task.assigned_bot.as_ref().map(|id| crate::repositories::common::record_key_from_id(id));
+                    let previous_bot = task.assigned_bot.as_ref().map(crate::repositories::common::record_key_from_id);
                     let mut assignment_response = transaction.query("SELECT in.record_id AS swarm_id, assigned_bot FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;")
                         .bind(("task", value(task.id.clone()))).bind(("owner", value(owner_id.clone()))).await
                         .map_err(|error| SurrealError::Query(format!("cannot resolve recovered task swarm: {error}")))?
@@ -1922,9 +1922,9 @@ impl SurrealCoreStore {
                         error: None,
                         failure_class: None,
                         model: None,
-                        created_at: now.clone(),
+                        created_at: now,
                         updated_at: None,
-                        started_at: now.clone(),
+                        started_at: now,
                         ended_at: None,
                         finished_at: None,
                         steps: 0,
@@ -5000,7 +5000,7 @@ impl SurrealCoreStore {
             turns_used: 0,
             last_verdict: None,
             last_reason: None,
-            created_at: now.clone(),
+            created_at: now,
             updated_at: now,
         };
         self.upsert(record.id.clone(), record).await?;
@@ -5078,7 +5078,7 @@ impl SurrealCoreStore {
             verdict: judgement.verdict.as_str().to_string(),
             reason: Some(judgement.reason.clone()),
             raw_verdict: Some(judgement.raw.clone()),
-            created_at: now.clone(),
+            created_at: now,
         };
         self.upsert(turn_record.id.clone(), turn_record).await?;
 
