@@ -14,6 +14,10 @@ name = "backup_restore"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/backup.rs"
 
 [[test]]
+name = "bot_roster_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/bot_roster_repository.rs"
+
+[[test]]
 name = "storage_facade_regressions"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
 

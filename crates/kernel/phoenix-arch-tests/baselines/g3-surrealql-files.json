@@ -157,6 +157,7 @@
       "src/repositories/autopilot_repository.rs",
       "src/repositories/board_repository.rs",
       "src/repositories/bot_config_repository.rs",
+      "src/repositories/bot_roster_repository.rs",
       "src/repositories/capability_repository.rs",
       "src/repositories/effects_repository.rs",
       "src/repositories/expert_repository.rs",
