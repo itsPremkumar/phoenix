@@ -161,12 +161,13 @@ fn mapping_report_from_generated_catalog() -> serde_json::Value {
             "provider_model": wire,
             "canonical_model": id,
         });
-        all_mappings
+        if let Some(mappings) = all_mappings
             .entry(provider.to_string())
             .or_insert_with(|| serde_json::Value::Array(Vec::new()))
             .as_array_mut()
-            .expect("mapping array")
-            .push(entry);
+        {
+            mappings.push(entry);
+        }
     }
     serde_json::json!({
         "all_mappings": all_mappings,

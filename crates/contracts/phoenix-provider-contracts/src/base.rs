@@ -744,7 +744,7 @@ mod tests {
             _messages: &[Message],
             _tools: &[Tool],
         ) -> Result<MessageStream, ProviderError> {
-            unimplemented!()
+            Ok(Box::pin(futures::stream::empty()))
         }
 
         async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
