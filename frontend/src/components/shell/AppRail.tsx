@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Blocks,
   Building2,
@@ -18,6 +19,15 @@ import {
   type RailGroup,
   type WorkspaceView,
 } from "@/lib/workspace-view";
+import {
+  useIsomorphicLayoutEffect,
+  type FloatingMenuPanel,
+} from "@/lib/use-floating-menu";
+import {
+  PANEL_WIDTH,
+  TRIGGER_GAP,
+  placeFloatingPanel,
+} from "@/lib/workspace-menu-geometry";
 
 export interface AppRailProps {
   activeView: WorkspaceView;
@@ -72,6 +82,8 @@ export function AppRail({
   const railRef = useRef<HTMLElement>(null);
   const triggerRefs = useRef<Partial<Record<RailGroup, HTMLButtonElement | null>>>({});
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<FloatingMenuPanel | null>(null);
   const activeGroup = VIEW_REGISTRY.find((entry) => entry.id === activeView)?.group;
   const groups = railGroups();
 
@@ -81,6 +93,7 @@ export function AppRail({
   const closeMenu = (restoreFocus: boolean) => {
     const group = openGroup;
     setOpenGroup(null);
+    setPanel(null);
     if (restoreFocus && group) triggerRefs.current[group]?.focus();
   };
 
@@ -91,13 +104,64 @@ export function AppRail({
     itemRefs.current[0]?.focus();
   }, [openGroup]);
 
-  // A press anywhere outside the rail dismisses the open menu.
+  /**
+   * Place the portalled menu against the viewport.
+   *
+   * The rail lives inside the shell's `overflow-hidden` workspace row, so an
+   * in-place absolute popover is clipped there - worst for Platform, the 7th
+   * of 8 buttons with 17 rows. The panel is portalled and `fixed`, and the
+   * shared geometry caps its height to the measured room so a focused row can
+   * always scroll into view on a short viewport.
+   */
+  const placeMenu = useCallback(() => {
+    if (!openGroup) return;
+    const trigger = triggerRefs.current[openGroup];
+    const content = panelRef.current;
+    if (!trigger || !content) return;
+    const rect = trigger.getBoundingClientRect();
+    const box = placeFloatingPanel({
+      // The rail opens to the right of the button, so the horizontal anchor
+      // is the trigger's right edge, not its left.
+      trigger: { top: rect.top, bottom: rect.bottom, left: rect.right + TRIGGER_GAP },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      naturalHeight: content.scrollHeight,
+      panelWidth: PANEL_WIDTH,
+    });
+    setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
+  }, [openGroup]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!openGroup) return;
+    placeMenu();
+    // A scroll inside the menu must not re-place it: the panel is fixed and
+    // the browser is scrolling it to the focused row. Any other scroll moves
+    // the trigger under the panel, so the panel follows it.
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
+      placeMenu();
+    };
+    window.addEventListener("resize", placeMenu);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", placeMenu);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [openGroup, placeMenu]);
+
+  // A press anywhere outside the rail or its portalled menu dismisses it.
   useEffect(() => {
     if (!openGroup) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Node && railRef.current?.contains(target)) return;
+      if (
+        target instanceof Node &&
+        (railRef.current?.contains(target) || panelRef.current?.contains(target))
+      ) {
+        return;
+      }
       setOpenGroup(null);
+      setPanel(null);
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
@@ -110,6 +174,7 @@ export function AppRail({
     // Enter and Space already click the button; only ArrowDown needs opening.
     if (event.key !== "ArrowDown") return;
     event.preventDefault();
+    setPanel(null);
     setOpenGroup(group);
   };
 
@@ -135,11 +200,18 @@ export function AppRail({
     closeMenu(true);
   };
 
-  // Tabbing out of a group closes its menu; focus moving inside it does not.
+  // Tabbing out of a group closes its menu; focus moving inside it (including
+  // into the portalled panel) does not.
   const onGroupBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
-    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    if (
+      next instanceof Node &&
+      (event.currentTarget.contains(next) || panelRef.current?.contains(next))
+    ) {
+      return;
+    }
     setOpenGroup(null);
+    setPanel(null);
   };
 
   return (
@@ -169,7 +241,10 @@ export function AppRail({
               aria-expanded={expanded}
               aria-controls={expanded ? menuId(group.id) : undefined}
               aria-current={active ? "true" : undefined}
-              onClick={() => setOpenGroup((current) => (current === group.id ? null : group.id))}
+              onClick={() => {
+                setPanel(null);
+                setOpenGroup((current) => (current === group.id ? null : group.id));
+              }}
               onKeyDown={(event) => onTriggerKeyDown(event, group.id)}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors dur-fast ${FOCUS_RING} ${
                 active
@@ -191,47 +266,60 @@ export function AppRail({
               </span>
             )}
 
-            {expanded && (
-              <div
-                id={menuId(group.id)}
-                role="menu"
-                aria-label={`${group.label} views`}
-                onKeyDown={(event) => onMenuKeyDown(event, group.views.length)}
-                className="absolute left-full top-0 z-40 ml-1 max-h-[70vh] w-60 overflow-y-auto rounded-xl border border-agent-line-subtle bg-agent-surface-overlay p-1 elev-3"
-              >
-                {group.views.map((viewId, index) => {
-                  const entry = VIEW_REGISTRY.find((candidate) => candidate.id === viewId);
-                  if (!entry) return null;
-                  const Icon = entry.icon;
-                  const current = viewId === activeView;
-                  return (
-                    <button
-                      key={viewId}
-                      ref={(node) => {
-                        itemRefs.current[index] = node;
-                      }}
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      aria-current={current ? "page" : undefined}
-                      onClick={() => {
-                        onOpen(viewId);
-                        setOpenGroup(null);
-                        triggerRefs.current[group.id]?.focus();
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors dur-fast ${FOCUS_RING} ${
-                        current
-                          ? "bg-agent-surface-raised font-semibold text-agent-ink-primary"
-                          : "text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
-                      }`}
-                    >
-                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="truncate">{entry.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {expanded &&
+              createPortal(
+                <div
+                  ref={panelRef}
+                  id={menuId(group.id)}
+                  role="menu"
+                  aria-label={`${group.label} views`}
+                  onKeyDown={(event) => onMenuKeyDown(event, group.views.length)}
+                  style={{
+                    position: "fixed",
+                    top: panel?.top ?? 0,
+                    left: panel?.left ?? 0,
+                    width: PANEL_WIDTH,
+                    maxHeight: panel?.maxHeight ?? undefined,
+                    // Placed in a layout effect before paint, so never seen.
+                    visibility: panel ? undefined : "hidden",
+                  }}
+                  className="z-50 overflow-y-auto overscroll-contain rounded-xl border border-agent-line-subtle bg-agent-surface-overlay p-1 elev-3"
+                >
+                  {group.views.map((viewId, index) => {
+                    const entry = VIEW_REGISTRY.find((candidate) => candidate.id === viewId);
+                    if (!entry) return null;
+                    const Icon = entry.icon;
+                    const current = viewId === activeView;
+                    return (
+                      <button
+                        key={viewId}
+                        ref={(node) => {
+                          itemRefs.current[index] = node;
+                        }}
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        aria-current={current ? "page" : undefined}
+                        onClick={() => {
+                          onOpen(viewId);
+                          setOpenGroup(null);
+                          setPanel(null);
+                          triggerRefs.current[group.id]?.focus();
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors dur-fast ${FOCUS_RING} ${
+                          current
+                            ? "bg-agent-surface-raised font-semibold text-agent-ink-primary"
+                            : "text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+                        }`}
+                      >
+                        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span className="truncate">{entry.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body,
+              )}
           </div>
         );
       })}

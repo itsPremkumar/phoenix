@@ -138,6 +138,20 @@ test("AppRail is a keyboard-aware grouped rail menu", () => {
   assert.doesNotMatch(APP_RAIL_SRC, /\btitle=/, "tooltips must never be a native title");
 });
 
+test("the rail popover is portalled and placed against the viewport", () => {
+  // The rail sits inside the shell's `overflow-hidden` workspace row. An
+  // in-place absolute popover is clipped there: the Platform group is the 7th
+  // of 8 buttons and holds 17 views, so on a short laptop its lower rows fall
+  // off the row while still being arrow-focused. The panel must escape the
+  // clip (portal), be placed against the measured viewport with a height cap
+  // (the shared geometry), and scroll internally when the cap binds.
+  assert.match(APP_RAIL_SRC, /createPortal/);
+  assert.match(APP_RAIL_SRC, /placeFloatingPanel/);
+  assert.match(APP_RAIL_SRC, /position: "fixed"/);
+  assert.match(APP_RAIL_SRC, /maxHeight/);
+  assert.match(APP_RAIL_SRC, /overflow-y-auto/);
+});
+
 test("CommandPalette is a searchable listbox dialog with full key handling", () => {
   assert.match(COMMAND_PALETTE_SRC, /role="dialog"/);
   assert.match(COMMAND_PALETTE_SRC, /aria-modal/);
