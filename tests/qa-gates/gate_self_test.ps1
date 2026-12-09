@@ -137,6 +137,36 @@ try {
         $script:failures += 'SurrealQL gate failed without reporting the empty file set'
         Write-Output 'FAIL  SurrealQL gate empty-file diagnostic'
     }
+
+    # --- SurrealKit gate: a failing static check must fail, a clean one pass,
+    # and an empty schema dir is a failure (never a vacuous pass)
+    $skProject = Join-Path $tmp 'surrealkit-project'
+    $skSchema = Join-Path $skProject 'migrations'
+    New-Item -ItemType Directory -Force -Path $skSchema | Out-Null
+    Set-Content -LiteralPath (Join-Path $skSchema '0001_demo.surql') -Value 'DEFINE TABLE demo SCHEMAFULL;'
+    Set-Content -LiteralPath (Join-Path $skProject 'surrealkit.toml') -Value "[schema.phoenix]`npath = `"migrations`"`n`n[analyze]`nwarnings_as_errors = true`n"
+    $stubPass = Join-Path $tmp 'stub-surrealkit-pass.ps1'
+    Set-Content -LiteralPath $stubPass -Value @'
+if ($args -contains '--version') { 'surrealkit stub pass'; exit 0 }
+if ($args -contains 'check' -and $args -contains '--help') { exit 0 }
+exit 0
+'@
+    $stubFail = Join-Path $tmp 'stub-surrealkit-fail.ps1'
+    Set-Content -LiteralPath $stubFail -Value @'
+if ($args -contains '--version') { 'surrealkit stub fail'; exit 0 }
+if ($args -contains 'check' -and $args -contains '--help') { exit 0 }
+Write-Output 'error: E1001 unknown table'
+exit 1
+'@
+    $skGate = Join-Path $repo 'powershell/qa/gates/check-surrealkit.ps1'
+    & $skGate -SchemaProject $skProject -SurrealKitExe $stubFail | Out-Null
+    Assert-Exit 'SurrealKit gate rejects a failing check' 1 $LASTEXITCODE 'a failing check was accepted'
+    & $skGate -SchemaProject $skProject -SurrealKitExe $stubPass | Out-Null
+    Assert-Exit 'SurrealKit gate accepts a clean check' 0 $LASTEXITCODE 'a clean check was rejected'
+    $emptySkSchema = Join-Path $tmp 'empty-surrealkit-schema'
+    New-Item -ItemType Directory -Force -Path $emptySkSchema | Out-Null
+    & $skGate -SchemaProject $skProject -SchemaDir $emptySkSchema -SurrealKitExe $stubPass | Out-Null
+    Assert-Exit 'SurrealKit gate rejects an empty schema dir' 1 $LASTEXITCODE 'zero .surql files was accepted as a pass'
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

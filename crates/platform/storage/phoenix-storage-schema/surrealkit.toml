@@ -1,0 +1,12 @@
+# Static analysis only. SurrealKit is NOT a migration authority for Phoenix:
+# this file deliberately has no [target.*] sections, no seed or rollout
+# settings and no metadata-table setup. The schema ledger in
+# crates/platform/storage/phoenix-storage-schema/src/migrations.rs stays the
+# only authority; SurrealKit reads the existing migration files as the schema
+# module and reports contract violations without contacting a database.
+[schema.phoenix]
+path = "migrations"
+
+[analyze]
+# A warning is a finding too: the CI gate is blocking.
+warnings_as_errors = true
