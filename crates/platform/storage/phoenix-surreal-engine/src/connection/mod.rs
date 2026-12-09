@@ -1478,8 +1478,13 @@ impl SurrealEngine {
             ("ops_notification", event_window.as_str()),
         ] {
             // `window` is generated from a u64, so it cannot inject SQL.
+            // `created_at` is a datetime on most of these tables but a string
+            // on some (e.g. ops_notification), so compare through an explicit
+            // datetime cast; casting a datetime is the identity. SurrealDB
+            // 4.0.1 rejects LIMIT on a DELETE directly, so the bounded set is
+            // selected in a subquery.
             let statement = format!(
-                "DELETE FROM {table} WHERE owner_id = $owner AND created_at < time::now() - {window} LIMIT $limit RETURN BEFORE;"
+                "DELETE FROM {table} WHERE id IN (SELECT VALUE id FROM {table} WHERE owner_id = $owner AND type::datetime(created_at) < time::now() - {window} LIMIT $limit) RETURN BEFORE;"
             );
             let rows: Vec<serde_json::Value> = self
                 .query_with(

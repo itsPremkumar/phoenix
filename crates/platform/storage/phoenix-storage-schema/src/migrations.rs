@@ -974,7 +974,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 230 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 229 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -989,7 +989,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 230);
+        assert_eq!(migration_statements().len(), 229);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1221,14 +1221,20 @@ mod tests {
         let statements = typing.statements.join("\n");
         for marker in [
             "DEFINE FIELD OVERWRITE owner_id ON TABLE run TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE owner_id ON TABLE evolution_experiment TYPE string ASSERT",
             "DEFINE FIELD OVERWRITE state ON TABLE run TYPE string ASSERT",
             "DEFINE FIELD OVERWRITE state ON TABLE task TYPE string ASSERT",
             "DEFINE FIELD OVERWRITE state ON TABLE goal TYPE string ASSERT",
-            "DEFINE FIELD OVERWRITE created_at ON TABLE ops_notification TYPE datetime",
             "DEFINE TABLE OVERWRITE phoenix_project_decision SCHEMAFULL",
         ] {
             assert!(statements.contains(marker), "0110 is missing `{marker}`");
         }
+        // A datetime field change needs paired Rust changes (the row structs
+        // still use String), so 0110 must not normalize timestamps.
+        assert!(
+            !statements.contains("TYPE datetime MIGRATE"),
+            "0110 must not change a timestamp type without the code change"
+        );
     }
 
     #[test]

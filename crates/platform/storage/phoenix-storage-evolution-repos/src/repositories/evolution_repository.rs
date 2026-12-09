@@ -289,10 +289,15 @@ impl EvolutionRepository for SurrealEvolutionRepository {
             dataset_source: dataset_source.map(str::to_owned),
             baseline_score: None,
             best_score: None,
-            owner_id: self
-                .owner_id
-                .clone()
-                .or_else(|| owner_id.map(str::to_owned)),
+            owner_id: Some(
+                self.owner_id
+                    .clone()
+                    .or_else(|| owner_id.map(str::to_owned))
+                    // A created experiment always carries an owner: 0110 asserts
+                    // owner_id is a non-empty string. The configured local owner
+                    // is the documented fallback for unscoped plugin stores.
+                    .unwrap_or_else(phoenix_surreal_engine::configured_owner),
+            ),
             error: None,
             created_at: now.clone(),
             updated_at: now,
