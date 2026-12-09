@@ -252,12 +252,14 @@ async fn token_post_bounded(
     let fields =
         validate_token_response(&json, TokenFieldOptions::codex(), None).map_err(|_| missing())?;
     // A pre-epoch clock must not fabricate a never-expiring credential.
-    #[allow(clippy::cast_possible_truncation)]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64);
-    #[allow(clippy::cast_possible_truncation)]
-    let expires = now.saturating_add((fields.ttl_seconds * 1000.0) as i64);
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        });
+    let ttl_ms = std::time::Duration::try_from_secs_f64(fields.ttl_seconds)
+        .map_or(0, |ttl| i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX));
+    let expires = now.saturating_add(ttl_ms);
     Ok(TokenSuccess {
         access: fields.access,
         refresh: fields.refresh,

@@ -45,10 +45,12 @@ pub fn encode_private_frame(
     assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
     assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
     let mut frame = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + payload.len());
-    #[allow(clippy::cast_possible_truncation)]
-    let header_len = header_bytes.len() as u32;
-    #[allow(clippy::cast_possible_truncation)]
-    let payload_len = payload.len() as u32;
+    let Ok(header_len) = u32::try_from(header_bytes.len()) else {
+        return Err(anyhow!("Private frame header length exceeds u32::MAX"));
+    };
+    let Ok(payload_len) = u32::try_from(payload.len()) else {
+        return Err(anyhow!("Private frame payload length exceeds u32::MAX"));
+    };
     frame.extend_from_slice(&header_len.to_be_bytes());
     frame.extend_from_slice(&payload_len.to_be_bytes());
     frame.extend_from_slice(&header_bytes);
@@ -151,10 +153,12 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
     assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
     let mut prefix = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len());
-    #[allow(clippy::cast_possible_truncation)]
-    let header_len = header_bytes.len() as u32;
-    #[allow(clippy::cast_possible_truncation)]
-    let payload_len = payload.len() as u32;
+    let Ok(header_len) = u32::try_from(header_bytes.len()) else {
+        return Err(anyhow!("Private frame header length exceeds u32::MAX"));
+    };
+    let Ok(payload_len) = u32::try_from(payload.len()) else {
+        return Err(anyhow!("Private frame payload length exceeds u32::MAX"));
+    };
     prefix.extend_from_slice(&header_len.to_be_bytes());
     prefix.extend_from_slice(&payload_len.to_be_bytes());
     prefix.extend_from_slice(&header_bytes);
@@ -230,8 +234,9 @@ mod tests {
 
     #[tokio::test]
     async fn segments_write_the_same_stream_as_the_buffered_frame() {
-        #[allow(clippy::cast_sign_loss)]
-        let payload: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
+        let payload: Vec<u8> = (0..100_000u32)
+            .map(|i| u8::try_from(i % 251).unwrap_or_default())
+            .collect();
         let mut buffered = Vec::new();
         write_frame(
             &mut buffered,

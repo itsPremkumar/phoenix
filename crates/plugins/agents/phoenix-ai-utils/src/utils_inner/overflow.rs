@@ -1,7 +1,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use crate::types::{AssistantContent, AssistantMessage, StopReason};
+use crate::types::{AssistantMessage, StopReason};
 
 fn overflow_patterns() -> &'static Vec<Regex> {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
@@ -82,8 +82,9 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
 
         if message.stop_reason == StopReason::Length && message.usage.output == 0 {
             let input_tokens = message.usage.input + message.usage.cache_read;
-            #[allow(clippy::cast_precision_loss)]
-            if (input_tokens as f64) >= context_window as f64 * 0.99 {
+            // Integer form of the 99% threshold: `input >= context_window * 0.99`.
+            // Saturating multiplication keeps absurd values safe without floats.
+            if input_tokens.saturating_mul(100) >= context_window.saturating_mul(99) {
                 return true;
             }
         }
@@ -101,18 +102,6 @@ pub fn error_message_has_overflow(error_message: &str) -> bool {
         && overflow_patterns()
             .iter()
             .any(|p| p.is_match(error_message))
-}
-
-#[allow(dead_code)]
-fn content_text(message: &AssistantMessage) -> String {
-    message
-        .content
-        .iter()
-        .map(|block| match block {
-            AssistantContent::Text(text) => text.text.clone(),
-            _ => String::new(),
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -181,27 +181,29 @@ fn parse_authorization_input(input: &str) -> (Option<String>, Option<String>) {
 struct TokenResponse {
     access: String,
     refresh: String,
-    expires_in: i64,
+    expires_in: std::time::Duration,
 }
 
 fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
+    let expires_in_ms = i64::try_from(token.expires_in.as_millis()).unwrap_or(i64::MAX);
     AnthropicCredentials {
         access: token.access,
         refresh: token.refresh,
         expires: now_ms()
-            .saturating_add(token.expires_in.saturating_mul(1000))
+            .saturating_add(expires_in_ms)
             .saturating_sub(EXPIRY_SKEW_MS),
     }
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn now_ms() -> i64 {
     // A clock before the epoch cannot make a token immortal. Fall back to the
     // epoch (already expired) so refresh is attempted instead of trusting a
     // fabricated far-future expiry.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 async fn exchange_authorization_code(
@@ -262,12 +264,12 @@ async fn json_token_request(
     };
     let fields = validate_token_response(&json, TokenFieldOptions::anthropic(), None)
         .map_err(|_| missing())?;
-    #[allow(clippy::cast_possible_truncation)]
-    let expires_in_seconds = fields.ttl_seconds as i64;
+    let expires_in = std::time::Duration::try_from_secs_f64(fields.ttl_seconds)
+        .unwrap_or(std::time::Duration::ZERO);
     Ok(TokenResponse {
         access: fields.access,
         refresh: fields.refresh,
-        expires_in: expires_in_seconds,
+        expires_in,
     })
 }
 
@@ -512,11 +514,11 @@ mod tests {
         let credentials = login_on_a_free_port(&http, &ui).await.unwrap();
         assert_eq!(credentials.access, "the-access");
         assert_eq!(credentials.refresh, "the-refresh");
-        #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis() as i64;
+            .as_millis();
+        let now = i64::try_from(now).unwrap();
         let skew = (credentials.expires - now - (3600 * 1000 - EXPIRY_SKEW_MS)).abs();
         assert!(skew < 10_000, "the expiry arithmetic: {skew}");
         let body = http.first_body(TOKEN_URL);

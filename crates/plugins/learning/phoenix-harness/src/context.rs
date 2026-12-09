@@ -91,30 +91,34 @@ impl ContextTree {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Optional inputs for [`build`].
+pub struct ContextBuildOptions<'a> {
+    pub harness_dir: Option<&'a Path>,
+    pub library_dir: Option<&'a Path>,
+    pub pool: &'a [(String, PathBuf, Option<RunView>)],
+    pub decisions: &'a BTreeMap<String, String>,
+    pub obs_trunc: Option<usize>,
+}
+
 pub fn build(
     dest: impl AsRef<Path>,
     adapter: &dyn BenchmarkAdapter,
     task_id: &str,
     rollouts: &[RunView],
-    harness_dir: Option<&Path>,
-    library_dir: Option<&Path>,
-    pool: &[(String, PathBuf, Option<RunView>)],
-    decisions: &BTreeMap<String, String>,
-    obs_trunc: Option<usize>,
+    options: ContextBuildOptions<'_>,
 ) -> Result<ContextTree> {
     let dest = dest.as_ref();
     if dest.exists() {
         let _ = std::fs::remove_dir_all(dest);
     }
     std::fs::create_dir_all(dest)?;
-    let trunc = obs_trunc.unwrap_or(adapter.spec().obs_trunc);
+    let trunc = options.obs_trunc.unwrap_or(adapter.spec().obs_trunc);
 
     std::fs::write(dest.join("task.md"), adapter.task_prompt(task_id))?;
     let source_files = copy_source(adapter, task_id, dest)?;
 
-    if !decisions.is_empty() {
-        for (label, notes) in decisions {
+    if !options.decisions.is_empty() {
+        for (label, notes) in options.decisions {
             let path = dest.join("decisions").join(format!("{label}.md"));
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -155,17 +159,17 @@ pub fn build(
     }
 
     let mut harness_files = 0usize;
-    if let Some(harness_dir) = harness_dir {
+    if let Some(harness_dir) = options.harness_dir {
         if harness_dir.is_dir() {
             assert_no_leak_paths(harness_dir, &adapter.spec().leak_globs)?;
             harness_files = copy_tree(harness_dir, &dest.join("harness"))?;
         }
     }
 
-    let pool_labels = write_pool(dest, pool, adapter, trunc, names_only)?;
+    let pool_labels = write_pool(dest, options.pool, adapter, trunc, names_only)?;
 
     let mut library = false;
-    if let Some(library_dir) = library_dir {
+    if let Some(library_dir) = options.library_dir {
         if library_dir.is_dir() && std::fs::read_dir(library_dir)?.next().is_some() {
             assert_no_leak_paths(library_dir, &adapter.spec().leak_globs)?;
             copy_tree(library_dir, &dest.join("library"))?;
@@ -200,7 +204,7 @@ pub fn build(
         failed,
         deliverables_mode: if names_only { "names" } else { "contents" }.to_string(),
         source_files,
-        decisions: decisions.len(),
+        decisions: options.decisions.len(),
     })
 }
 

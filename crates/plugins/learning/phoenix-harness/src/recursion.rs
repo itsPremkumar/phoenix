@@ -155,11 +155,13 @@ async fn run_stage(
         adapter.as_ref(),
         &task_id,
         &rollouts,
-        harness_dir.as_deref(),
-        library_dir.as_deref(),
-        &pool,
-        &decisions,
-        None,
+        context::ContextBuildOptions {
+            harness_dir: harness_dir.as_deref(),
+            library_dir: library_dir.as_deref(),
+            pool: &pool,
+            decisions: &decisions,
+            obs_trunc: None,
+        },
     ) {
         Ok(tree) => tree,
         Err(error) => {

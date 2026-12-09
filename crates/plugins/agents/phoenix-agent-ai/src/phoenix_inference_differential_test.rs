@@ -35,7 +35,7 @@ fn glm_53_flash(base_url: &str) -> Model {
         featured: None,
         headers: None,
         compat: Some(crate::types::ModelCompat::from_kind(
-            crate::types::CompatKind::OpenAiCompletions(Box::new(
+            &crate::types::CompatKind::OpenAiCompletions(Box::new(
                 serde_json::from_value(compat_json).expect("compat parses"),
             )),
         )),

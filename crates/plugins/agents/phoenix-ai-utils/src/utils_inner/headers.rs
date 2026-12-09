@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 pub fn headers_to_record(
     headers: &std::collections::HashMap<String, String>,
 ) -> std::collections::HashMap<String, String> {

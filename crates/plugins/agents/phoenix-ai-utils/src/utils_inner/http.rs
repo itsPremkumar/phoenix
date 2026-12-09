@@ -275,7 +275,6 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
     })
 }
 
-#[allow(dead_code)]
 pub async fn post_json(
     url: &str,
     headers: Vec<(String, String)>,

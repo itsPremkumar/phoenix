@@ -376,7 +376,7 @@ pub fn parse_phoenix_inference_model_catalog(
 }
 
 fn default_compat() -> ModelCompat {
-    ModelCompat::from_kind(CompatKind::OpenAiCompletions(Box::new(
+    ModelCompat::from_kind(&CompatKind::OpenAiCompletions(Box::new(
         OpenAiCompletionsCompat {
             supports_store: Some(false),
             supports_developer_role: Some(false),
@@ -1020,7 +1020,7 @@ mod tests {
             max_tokens_explicit: false,
             featured: Some(true),
             headers: None,
-            compat: Some(ModelCompat::from_kind(CompatKind::OpenAiCompletions(
+            compat: Some(ModelCompat::from_kind(&CompatKind::OpenAiCompletions(
                 Box::new(OpenAiCompletionsCompat {
                     supports_developer_role: Some(false),
                     max_tokens_field: Some(phoenix_agent_types::ai::MaxTokensField::MaxTokens),

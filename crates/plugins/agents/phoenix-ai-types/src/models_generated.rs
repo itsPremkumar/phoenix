@@ -4378,7 +4378,7 @@ compat: Some(RawCompat {
     },];
 
 fn compat_from_raw(raw: &RawCompat) -> ModelCompat {
-    ModelCompat::from_kind(CompatKind::OpenAiCompletions(Box::new(
+    ModelCompat::from_kind(&CompatKind::OpenAiCompletions(Box::new(
         OpenAiCompletionsCompat {
             supports_store: raw.supports_store,
             supports_developer_role: raw.supports_developer_role,
