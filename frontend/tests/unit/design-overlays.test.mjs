@@ -1,0 +1,157 @@
+// Source-contract tests for the overlay primitives (design system, batch B).
+//
+// The overlays are additive and rendered by no page yet, so - like the batch A
+// primitives test - there is no surface to drive with a DOM test. What can be
+// pinned now is the contract that makes them safe to adopt later: they exist,
+// they speak only the semantic token vocabulary, they never suppress the type
+// checker or the linter, and the accessibility behaviour the brief requires is
+// wired in the source rather than merely promised in a comment.
+//
+// Escape handling and focus restore deliberately live in the shared
+// `useFocusTrap` hook (lib/a11y.ts) instead of being re-implemented per overlay,
+// so the assertions below check that each overlay delegates to it and that the
+// hook still owns those two behaviours.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const DIR = new URL("../../src/components/primitives/overlays/", import.meta.url);
+const A11Y = new URL("../../src/lib/a11y.ts", import.meta.url);
+const FILES = ["Dialog.tsx", "ConfirmDialog.tsx", "Sheet.tsx"];
+
+function read(name) {
+  return readFileSync(fileURLToPath(new URL(name, DIR)), "utf8");
+}
+
+/**
+ * Blank out comments before scanning for class names and banned constructs.
+ * A comment explaining a rule legitimately names the thing it forbids, and a
+ * sweep that read comments would fail on its own documentation.
+ */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}
+
+test("every overlay file exists and marks its root with data-slot", () => {
+  for (const name of FILES) {
+    assert.ok(read(name).trim().length > 0, `${name} must exist and not be empty`);
+    assert.match(read(name), /data-slot=/, `${name} must mark its root with data-slot`);
+  }
+  assert.match(read("Dialog.tsx"), /data-slot="dialog"/);
+  assert.match(read("Sheet.tsx"), /data-slot="sheet"/);
+});
+
+test("Dialog and Sheet are modal dialogs labelled by their title", () => {
+  for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
+    const source = read(name);
+    assert.match(source, /role="dialog"/, `${name} must declare the dialog role`);
+    assert.match(source, /aria-modal="true"/, `${name} must promise modality`);
+    assert.match(source, /aria-labelledby=\{titleId\}/, `${name} must be labelled by its title`);
+    assert.match(source, /if \(!open\) return null/, `${name} must render nothing when closed`);
+    // The backdrop is the container itself, so "inside the panel" is expressed
+    // as the target differing from the element that owns the click handler.
+    assert.match(source, /e\.target === e\.currentTarget/, `${name} must close only on a backdrop click`);
+    assert.match(source, /onClick=\{closeFromBackdrop\}/, `${name} must wire the backdrop click`);
+    assert.match(source, /aria-label="Close/, `${name}'s icon-only close control needs a name`);
+  }
+  assert.match(
+    read("Dialog.tsx"),
+    /aria-describedby=\{description \? descriptionId : undefined\}/,
+    "Dialog must describe itself with the description only when one exists",
+  );
+});
+
+test("Dialog and Sheet delegate Escape and focus return to the shared trap", () => {
+  for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
+    const source = read(name);
+    assert.match(
+      source,
+      /useFocusTrap\(panelRef,\s*open,\s*onClose\)/,
+      `${name} must pass onClose as the trap's Escape handler`,
+    );
+    assert.match(source, /useScrollLock\(open\)/, `${name} must lock body scroll while open`);
+  }
+  const a11y = readFileSync(fileURLToPath(A11Y), "utf8");
+  assert.match(a11y, /e\.key === "Escape"/, "useFocusTrap must handle Escape");
+  assert.match(a11y, /previouslyFocused\.focus\(\)/, "useFocusTrap must return focus to the opener");
+});
+
+test("ConfirmDialog focuses the safe action first for destructive confirms", () => {
+  const source = read("ConfirmDialog.tsx");
+  assert.match(
+    source,
+    /destructive\s*\?\s*cancelRef\.current\s*:\s*confirmRef\.current/,
+    "destructive confirms must focus Cancel, everything else must focus Confirm",
+  );
+  assert.match(source, /requestAnimationFrame/, "focus must be applied after the trap's own autofocus frame");
+});
+
+test("ConfirmDialog keeps a rejected onConfirm open and shows the error inline", () => {
+  const source = read("ConfirmDialog.tsx");
+  assert.match(source, /await onConfirm\(\)/, "onConfirm may be async");
+  assert.match(source, /catch \(cause\)/, "a rejection must be caught");
+  assert.match(source, /setError\(messageOf\(cause\)\)/, "the rejection reason must be surfaced");
+  assert.match(source, /role="alert"/, "the inline error must be announced");
+  assert.match(source, /open=\{open\}/, "visibility stays owned by the caller's open prop");
+  assert.match(source, /loading=\{pending\}/, "the confirm button must disable and show a busy label while pending");
+  assert.doesNotMatch(source, /window\.confirm/);
+});
+
+// The full Tailwind default palette, plus white/black, under every utility that
+// paints a colour. Agent tokens are not in this set (`agent` is not a family),
+// so any hit is a class that bypasses the semantic layer.
+const COLOUR_PREFIXES = [
+  "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
+  "stroke", "from", "via", "to", "placeholder", "accent", "caret", "decoration",
+  "shadow",
+];
+const COLOUR_FAMILIES = [
+  "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber",
+  "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
+  "indigo", "violet", "purple", "fuchsia", "pink", "rose",
+];
+const RAW_PALETTE = new RegExp(
+  `\\b(?:${COLOUR_PREFIXES.join("|")})-(?:${COLOUR_FAMILIES.join("|")})(?:-\\d{2,3})?\\b|` +
+    `\\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\\b`,
+  "g",
+);
+const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
+
+test("overlays use agent semantic tokens, never a raw palette value", () => {
+  const offenders = [];
+  for (const name of FILES) {
+    const source = stripComments(read(name));
+    for (const match of source.matchAll(RAW_PALETTE)) offenders.push(`${name}: ${match[0]}`);
+    for (const match of source.matchAll(HEX_COLOUR)) offenders.push(`${name}: ${match[0]}`);
+  }
+  assert.deepEqual(offenders, [], `raw palette values must not appear: ${offenders.join(", ")}`);
+});
+
+test("overlays never use the 10px type size", () => {
+  for (const name of FILES) {
+    assert.doesNotMatch(stripComments(read(name)), /text-\[10px\]/, `${name} must not use text-[10px]`);
+  }
+});
+
+test("overlays never suppress the type checker or the linter", () => {
+  const banned = [/@ts-ignore/, /@ts-expect-error/, /\bas\s+any\b/, /\bas\s+unknown\s+as\b/, /eslint-disable/];
+  for (const name of FILES) {
+    const source = read(name);
+    for (const pattern of banned) {
+      assert.doesNotMatch(source, pattern, `${name} must not suppress diagnostics (${pattern})`);
+    }
+  }
+});
+
+test("overlays never use a non-null assertion", () => {
+  // `x!` is banned; `!x` (negation) and `!==` are not what this looks for.
+  for (const name of FILES) {
+    assert.doesNotMatch(
+      stripComments(read(name)),
+      /[\w)\]]!(?!=)/,
+      `${name} must narrow instead of asserting non-null`,
+    );
+  }
+});
