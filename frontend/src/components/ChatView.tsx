@@ -78,7 +78,7 @@ import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
-import { LionPet, useLionPetActivity } from "@/components/lion-pet";
+import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
 import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 import { fetchBots, fetchBotsResult, touchBot } from "@/lib/bots";
 import type { MentionAgent } from "@/lib/agent-mentions";
@@ -4723,11 +4723,11 @@ export default function ChatView({
         </main>
       </div>
 
-      <LionPet
+      {LION_PET_ENABLED && <LionPet
         state={lionState}
         {...(lionMessage ? { message: lionMessage } : {})}
         onOpenChat={() => setView("chat")}
-      />
+      />}
 
       <BotDetailPanel
         bot={inspectedBot}
