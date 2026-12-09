@@ -36,15 +36,15 @@ export function RelatedPanel({
   })).filter((group) => group.items.length > 0);
 
   return (
-    <section className="rounded-lg border border-border bg-card p-3 text-card-foreground">
+    <section className="rounded-lg border border-agent-line-subtle bg-agent-surface-card p-3 text-agent-ink-primary">
       <h3 className="text-sm font-medium">{title}</h3>
       {groups.length === 0 ? (
-        <p className="mt-1 text-xs text-muted-foreground">{empty}</p>
+        <p className="mt-1 text-xs text-agent-ink-secondary">{empty}</p>
       ) : (
         <div className="mt-2 space-y-2">
           {groups.map(({ kind, items }) => (
             <div key={kind}>
-              <h4 className="text-xs font-medium text-muted-foreground">
+              <h4 className="text-xs font-medium text-agent-ink-secondary">
                 {GROUP_LABEL[kind]} <span className="tabular-nums">({items.length})</span>
               </h4>
               <ul className="mt-1 flex flex-wrap gap-1.5">

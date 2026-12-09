@@ -23,7 +23,7 @@ export function EntityChip({ ref, context, className }: EntityChipProps) {
       href={entityUrl(ref, context)}
       aria-label={`Open ${ref.kind} ${label}`}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border border-border/60 bg-card px-1.5 py-0.5 text-xs text-card-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        "inline-flex items-center gap-1 rounded-md border border-agent-line-subtle bg-agent-surface-card px-1.5 py-0.5 text-xs text-agent-ink-primary transition-colors hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas",
         className,
       )}
     >
