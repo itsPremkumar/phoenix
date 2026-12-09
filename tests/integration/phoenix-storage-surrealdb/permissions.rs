@@ -1,11 +1,13 @@
-//! Permission posture of the boot schema.
+//! Permission posture and cross-owner isolation of the boot schema.
 //!
 //! Phoenix has no SurrealDB record-access user: the application signs in as
 //! root, which bypasses table permissions, and `$auth.owner` is never bound.
-//! Provisioning a record user would mean inventing an access method, so the
-//! negative property is asserted from the schema metadata itself: after the
-//! real boot migrations run, every table must carry an explicit permission
-//! posture and none may keep SurrealDB's implicit or explicit FULL default.
+//! Isolation is enforced by the owner-scoped repositories, which bind the
+//! configured owner in their queries. These tests assert both properties:
+//!
+//! 1. the schema metadata carries no implicit or explicit FULL default;
+//! 2. a repository scoped to one owner never returns or mutates another
+//!    owner's rows.
 //!
 //! Requires the isolated external store: `PHOENIX_TEST_SURREAL_ENDPOINT`
 //! plus optional `PHOENIX_SURREAL_USERNAME`/`PHOENIX_SURREAL_PASSWORD`. Run it
@@ -14,8 +16,13 @@
 
 use std::error::Error;
 
-use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
-use serde_json::Value;
+use phoenix_core::{GoalId, MessageId, RunId, RunState, TaskId, TaskState, ThreadId};
+use phoenix_storage_surrealdb::{
+    AgentMessageRepository, AgentMessageRow, MemoryRecordFilter, MemoryRecordPatch, MemoryRow,
+    MessageRow, ProactiveCandidateDecision, ProactiveCandidateInput, ProjectRow, Store,
+    SurrealConfig, SurrealEndpoint, SurrealEngine, SurrealRepositories, TaskRow,
+};
+use serde_json::{json, Value};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -70,11 +77,10 @@ fn table_definition<'a>(
         .ok_or_else(|| format!("table `{table}` is missing from INFO FOR DB"))
 }
 
-#[tokio::test]
-async fn no_table_keeps_an_implicit_or_explicit_full_default() -> TestResult {
-    let config = isolated_config()?;
-    let engine = SurrealEngine::open(&config).await?;
-    let info = query_one(&engine, "INFO FOR DB;").await?;
+/// No table may keep SurrealDB's implicit default or an explicit FULL grant:
+/// each one is either deny-by-default or the reviewed owner predicate.
+async fn assert_permission_posture(engine: &SurrealEngine) -> TestResult {
+    let info = query_one(engine, "INFO FOR DB;").await?;
     let Some(tables) = info.get("tables").and_then(Value::as_object) else {
         return Err("INFO FOR DB returned no tables object".into());
     };
@@ -124,6 +130,424 @@ async fn no_table_keeps_an_implicit_or_explicit_full_default() -> TestResult {
         project.contains("CHANGEFEED 4w2d"),
         "project must keep the 30d changefeed 0099 dropped: {project}"
     );
+    Ok(())
+}
 
+#[tokio::test]
+async fn no_table_keeps_an_implicit_or_explicit_full_default() -> TestResult {
+    let config = isolated_config()?;
+    let engine = SurrealEngine::open(&config).await?;
+    assert_permission_posture(&engine).await?;
+    engine.remove_database(&config.database).await?;
+    Ok(())
+}
+
+fn message(thread: ThreadId, run: Option<RunId>, body: &str) -> MessageRow {
+    MessageRow {
+        id: MessageId::new().to_string(),
+        thread_id: thread.to_string(),
+        role: "user".into(),
+        parts: body.into(),
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        run_id: run.map(|run| run.to_string()),
+    }
+}
+
+async fn assert_thread_run_message_isolation(alice: &Store, bob: &Store) -> TestResult {
+    let thread = ThreadId::new();
+    alice
+        .create_thread(thread, Some("alice thread"), None)
+        .await?;
+    let run = RunId::new();
+    alice.create_run(run, thread, "alice input").await?;
+    alice
+        .insert_message(&message(thread, Some(run), "alice message"))
+        .await?;
+
+    assert!(
+        bob.list_threads(100)
+            .await?
+            .iter()
+            .all(|row| row.id != thread.to_string()),
+        "bob listed alice's thread"
+    );
+    assert!(
+        bob.list_messages(thread, 100).await?.is_empty(),
+        "bob read alice's messages"
+    );
+    assert!(bob.get_run(run).await?.is_none(), "bob read alice's run");
+    assert!(
+        bob.list_runs(100)
+            .await?
+            .iter()
+            .all(|row| row.id != run.to_string()),
+        "bob listed alice's run"
+    );
+
+    let forged = bob
+        .insert_message(&message(thread, Some(run), "bob forged"))
+        .await;
+    assert!(
+        forged.is_err(),
+        "bob appended a message to alice's thread: {forged:?}"
+    );
+    assert_eq!(
+        alice.list_messages(thread, 100).await?.len(),
+        1,
+        "alice's transcript changed"
+    );
+
+    let Some(before) = alice.get_run(run).await? else {
+        return Err("alice's run disappeared".into());
+    };
+    let mutation = bob.update_run_state(run, RunState::Cancelled).await;
+    let Some(after) = alice.get_run(run).await? else {
+        return Err("alice's run disappeared after bob's update".into());
+    };
+    assert_eq!(
+        after.state, before.state,
+        "bob mutated alice's run ({mutation:?})"
+    );
+    assert!(
+        !bob.delete_thread(thread).await?,
+        "bob deleted alice's thread"
+    );
+    assert!(
+        alice.get_thread(thread).await?.is_some(),
+        "alice's thread disappeared"
+    );
+
+    // The same holds in the other direction.
+    let bob_thread = ThreadId::new();
+    bob.create_thread(bob_thread, Some("bob thread"), None)
+        .await?;
+    bob.insert_message(&message(bob_thread, None, "bob message"))
+        .await?;
+    assert!(
+        alice.list_messages(bob_thread, 100).await?.is_empty(),
+        "alice read bob's messages"
+    );
+    assert!(
+        alice
+            .list_threads(100)
+            .await?
+            .iter()
+            .all(|row| row.id != bob_thread.to_string()),
+        "alice listed bob's thread"
+    );
+    assert!(
+        !alice.delete_thread(bob_thread).await?,
+        "alice deleted bob's thread"
+    );
+    Ok(())
+}
+
+fn task(id: TaskId, title: &str) -> TaskRow {
+    TaskRow {
+        id: id.to_string(),
+        goal_id: GoalId::new().to_string(),
+        title: title.into(),
+        state: TaskState::Pending.as_str().into(),
+        max_attempts: 1,
+        board_id: "default".into(),
+        column_id: "todo".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        ..TaskRow::default()
+    }
+}
+
+async fn assert_task_isolation(alice: &Store, bob: &Store) -> TestResult {
+    let id = TaskId::new();
+    alice.insert_task(&task(id, "alice task")).await?;
+    assert!(
+        bob.list_tasks(100)
+            .await?
+            .iter()
+            .all(|row| row.id != id.to_string()),
+        "bob listed alice's task"
+    );
+    assert!(bob.get_task(id).await?.is_none(), "bob read alice's task");
+
+    let mutation = bob.update_task_state(id, TaskState::Ready).await;
+    let Some(after) = alice.get_task(id).await? else {
+        return Err("alice's task disappeared".into());
+    };
+    assert_eq!(
+        after.state,
+        TaskState::Pending.as_str(),
+        "bob mutated alice's task ({mutation:?})"
+    );
+
+    let bob_id = TaskId::new();
+    bob.insert_task(&task(bob_id, "bob task")).await?;
+    assert!(
+        alice
+            .list_tasks(100)
+            .await?
+            .iter()
+            .all(|row| row.id != bob_id.to_string()),
+        "alice listed bob's task"
+    );
+    Ok(())
+}
+
+fn project(id: &str, name: &str) -> ProjectRow {
+    ProjectRow {
+        id: id.into(),
+        name: name.into(),
+        description: None,
+        constitution: String::new(),
+        phase: "discovery".into(),
+        state: "active".into(),
+        owner_id: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        archived_at: None,
+        company_id: None,
+        folder: None,
+        presentation: None,
+    }
+}
+
+async fn assert_project_isolation(alice: &Store, bob: &Store) -> TestResult {
+    let id = format!("project-{}", uuid::Uuid::new_v4().simple());
+    alice.insert_project(&project(&id, "alice project")).await?;
+    assert!(
+        bob.list_projects(100).await?.iter().all(|row| row.id != id),
+        "bob listed alice's project"
+    );
+    assert!(
+        bob.get_project(&id).await?.is_none(),
+        "bob read alice's project"
+    );
+    assert!(
+        !bob.update_project(&id, Some("bob was here"), None, None, None, None)
+            .await?,
+        "bob updated alice's project"
+    );
+    let Some(after) = alice.get_project(&id).await? else {
+        return Err("alice's project disappeared".into());
+    };
+    assert_eq!(after.name, "alice project", "bob renamed alice's project");
+
+    let bob_id = format!("project-{}", uuid::Uuid::new_v4().simple());
+    bob.insert_project(&project(&bob_id, "bob project")).await?;
+    assert!(
+        alice
+            .list_projects(100)
+            .await?
+            .iter()
+            .all(|row| row.id != bob_id),
+        "alice listed bob's project"
+    );
+    Ok(())
+}
+
+async fn assert_memory_record_isolation(alice: &Store, bob: &Store) -> TestResult {
+    let filter = MemoryRecordFilter::default();
+    let id = format!("mem-{}", uuid::Uuid::new_v4().simple());
+    alice
+        .insert_memory_record(
+            &MemoryRow::new(&id, "semantic", "workspace", "alice memory"),
+            "alice memory",
+        )
+        .await?;
+    assert!(
+        bob.list_memory_records(&filter, 100)
+            .await?
+            .iter()
+            .all(|row| row.id != id),
+        "bob listed alice's memory record"
+    );
+    assert!(
+        alice
+            .list_memory_records(&filter, 100)
+            .await?
+            .iter()
+            .any(|row| row.id == id),
+        "alice cannot read her own memory record"
+    );
+
+    let patch = MemoryRecordPatch {
+        content: Some("bob was here".into()),
+        ..Default::default()
+    };
+    assert!(
+        !bob.update_memory_record(&id, &patch).await?,
+        "bob updated alice's memory record"
+    );
+    let rows = alice.list_memory_records(&filter, 100).await?;
+    let Some(row) = rows.iter().find(|row| row.id == id) else {
+        return Err("alice's memory record disappeared".into());
+    };
+    assert_eq!(
+        row.content, "alice memory",
+        "bob changed alice's memory content"
+    );
+
+    let bob_id = format!("mem-{}", uuid::Uuid::new_v4().simple());
+    bob.insert_memory_record(
+        &MemoryRow::new(&bob_id, "semantic", "workspace", "bob memory"),
+        "bob memory",
+    )
+    .await?;
+    assert!(
+        alice
+            .list_memory_records(&filter, 100)
+            .await?
+            .iter()
+            .all(|row| row.id != bob_id),
+        "alice listed bob's memory record"
+    );
+    Ok(())
+}
+
+fn agent_message(content: &str) -> AgentMessageRow {
+    AgentMessageRow {
+        id: format!("agent-{}", uuid::Uuid::new_v4().simple()),
+        swarm_id: None,
+        topic: None,
+        from_bot: "phoenix-bot".into(),
+        to_bot: None,
+        kind: "note".into(),
+        content: content.into(),
+        payload: "{}".into(),
+        correlation_id: None,
+        group_id: None,
+        reply_to: None,
+        pinned: false,
+        status: "unread".into(),
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+async fn assert_agent_message_isolation(alice: &Store, bob: &Store) -> TestResult {
+    let sent = alice.insert_owner_message(&agent_message("alice")).await?;
+    assert!(
+        alice
+            .list_owner_messages(None, None, 100)
+            .await?
+            .iter()
+            .any(|row| row.id == sent.id),
+        "alice cannot read her own agent message"
+    );
+    assert!(
+        bob.list_owner_messages(None, None, 100)
+            .await?
+            .iter()
+            .all(|row| row.id != sent.id),
+        "bob listed alice's agent message"
+    );
+
+    let bob_sent = bob.insert_owner_message(&agent_message("bob")).await?;
+    assert!(
+        alice
+            .list_owner_messages(None, None, 100)
+            .await?
+            .iter()
+            .all(|row| row.id != bob_sent.id),
+        "alice listed bob's agent message"
+    );
+    Ok(())
+}
+
+async fn assert_proactive_candidate_isolation(repositories: &SurrealRepositories) -> TestResult {
+    let input = ProactiveCandidateInput {
+        owner_id: "alice".into(),
+        dedup_key: format!("dedup-{}", uuid::Uuid::new_v4().simple()),
+        source: "cross_owner_test".into(),
+        source_event_id: None,
+        title: "alice candidate".into(),
+        summary: "cross-owner isolation".into(),
+        evidence: json!([{"note": "cross-owner"}]),
+        confidence: 0.9,
+        urgency: 0.5,
+        impact: 0.5,
+        risk: 0.1,
+        goal_id: None,
+        expires_at: None,
+    };
+    let upsert = repositories.proactive_candidates.upsert(&input).await?;
+    let Some(candidate) = upsert.candidate else {
+        return Err("the proactive candidate was not stored".into());
+    };
+    assert!(
+        repositories
+            .proactive_candidates
+            .list("bob", None, 100)
+            .await?
+            .iter()
+            .all(|row| row.id != candidate.id),
+        "bob listed alice's proactive candidate"
+    );
+    assert!(
+        repositories
+            .proactive_candidates
+            .get("bob", &candidate.id)
+            .await?
+            .is_none(),
+        "bob read alice's proactive candidate"
+    );
+    assert!(
+        repositories
+            .proactive_candidates
+            .list("alice", None, 100)
+            .await?
+            .iter()
+            .any(|row| row.id == candidate.id),
+        "alice cannot list her own proactive candidate"
+    );
+
+    let decision = repositories
+        .proactive_candidates
+        .decide(
+            "bob",
+            &candidate.id,
+            ProactiveCandidateDecision::Dismiss,
+            Some("cross-owner"),
+            None,
+        )
+        .await?;
+    assert!(
+        decision.is_none(),
+        "bob decided alice's proactive candidate"
+    );
+    let still = repositories
+        .proactive_candidates
+        .get("alice", &candidate.id)
+        .await?;
+    assert!(
+        still.is_some_and(|row| row.status != "dismissed"),
+        "bob dismissed alice's proactive candidate"
+    );
+    Ok(())
+}
+
+/// Writes rows as two owners against one isolated store and proves that every
+/// owner-scoped read, list and update stays inside the requesting owner.
+#[tokio::test]
+async fn owner_scoped_repositories_never_expose_another_owners_rows() -> TestResult {
+    let config = isolated_config()?;
+    let repositories = SurrealRepositories::open(&config, "alice").await?;
+    let engine = repositories.engine.clone();
+    let alice = repositories.store_for_owner("alice");
+    let bob = repositories.store_for_owner("bob");
+
+    assert_thread_run_message_isolation(&alice, &bob).await?;
+    assert_task_isolation(&alice, &bob).await?;
+    assert_project_isolation(&alice, &bob).await?;
+    assert_memory_record_isolation(&alice, &bob).await?;
+    assert_agent_message_isolation(&alice, &bob).await?;
+    assert_proactive_candidate_isolation(&repositories).await?;
+
+    // Task 6a's permission posture must stay clean in the same boot.
+    assert_permission_posture(&engine).await?;
+
+    engine.remove_database(&config.database).await?;
     Ok(())
 }
