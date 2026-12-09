@@ -18,6 +18,10 @@ name = "search_features"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/search_features.rs"
 
 [[test]]
+name = "vector_quality"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/vector_quality.rs"
+
+[[test]]
 name = "storage_facade_regressions"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
 
