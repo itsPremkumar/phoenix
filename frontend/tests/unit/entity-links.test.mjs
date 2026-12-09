@@ -136,6 +136,48 @@ test("the entities index exports both renderers", () => {
   assert.match(INDEX, /RelatedPanel/);
 });
 
+test("entity URLs come from the canonical builders, not a re-spelled table", () => {
+  const SOURCE = read("../../src/lib/entity-ref.ts");
+  for (const builder of [
+    "projectViewUrl",
+    "boardViewUrl",
+    "roomViewUrl",
+    "companyViewUrl",
+    "botDetailUrl",
+  ]) {
+    assert.match(
+      SOURCE,
+      new RegExp(`\\b${builder}\\(`),
+      `entityUrl must resolve through ${builder}`,
+    );
+  }
+});
+
+test("the renderers use the agent semantic layer, not the legacy aliases", () => {
+  const LEGACY = [
+    "bg-card",
+    "text-card-foreground",
+    "border-border",
+    "bg-muted",
+    "text-muted-foreground",
+    "ring-ring",
+    "ring-offset-background",
+  ];
+  for (const [name, source] of [
+    ["EntityChip.tsx", CHIP],
+    ["RelatedPanel.tsx", PANEL],
+  ]) {
+    assert.match(source, /agent-(surface|ink|line)-/, `${name} must use agent-* tokens`);
+    for (const legacy of LEGACY) {
+      assert.doesNotMatch(
+        source,
+        new RegExp(`\\b${legacy}\\b`),
+        `${name} must not use the legacy ${legacy} alias`,
+      );
+    }
+  }
+});
+
 test("the renderers never use a raw palette, 10px text, or a suppressed check", () => {
   const COLOUR_PREFIXES = [
     "bg", "text", "border", "ring", "ring-offset", "divide", "outline", "fill",
