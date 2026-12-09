@@ -2825,6 +2825,14 @@ pub struct ServerConfig {
     pub port: u16,
     #[serde(default = "default_max_in_flight_runs")]
     pub max_in_flight_runs: usize,
+    /// Optional machine credential for the API.
+    ///
+    /// A non-empty value is accepted as a bearer token by the auth
+    /// middleware; when `[auth] enabled` is false it is also mandatory for
+    /// ordinary `/api/*` requests, loopback included (health probes and the
+    /// public auth/peer handshake routes excepted). `env:PHOENIX_API_TOKEN`
+    /// resolves from the environment at load time. `None` preserves the
+    /// loopback-only unauthenticated behavior.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

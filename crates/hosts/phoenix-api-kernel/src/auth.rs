@@ -210,6 +210,14 @@ impl AuthService {
         }
     }
 
+    /// Resolve the caller's principal from a bearer credential or session
+    /// cookie.
+    ///
+    /// Policy: with no API token configured and auth disabled, a caller that
+    /// presents no credential is the local operator. Configuring
+    /// `server.api_token` removes that fallback - the token is then mandatory
+    /// for every caller, loopback included; the loopback listener is not an
+    /// authentication bypass.
     pub async fn resolve(
         &self,
         headers: &HeaderMap,
@@ -284,10 +292,10 @@ impl AuthService {
         let Some(configured) = self.api_token.as_ref() else {
             return false;
         };
-        let expected = configured.expose().as_bytes();
-        let supplied = presented.as_bytes();
-        use subtle::ConstantTimeEq;
-        expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
+        phoenix_security::secret::constant_time_eq(
+            configured.expose().as_bytes(),
+            presented.as_bytes(),
+        )
     }
 
     pub async fn resolve_session(&self, token: &str) -> Result<Principal> {
@@ -499,13 +507,24 @@ fn roles_of(roles: &[String]) -> BTreeSet<Role> {
         .collect()
 }
 
+/// Extract the bearer credential from `Authorization`.
+///
+/// The scheme is matched case-insensitively (RFC 7235) and surrounding
+/// whitespace is trimmed; an empty credential is treated as absent.
 pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    let value = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    let (scheme, credential) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let credential = credential.trim();
+    if credential.is_empty() {
+        return None;
+    }
+    Some(credential.to_string())
 }
 
 #[cfg(test)]
@@ -515,12 +534,16 @@ mod tests {
     use tempfile::tempdir;
 
     async fn service(allow_registration: bool) -> (AuthService, tempfile::TempDir) {
+        service_with(|config| config.auth.allow_registration = allow_registration)
+    }
+
+    fn service_with(mutate: impl FnOnce(&mut Config)) -> (AuthService, tempfile::TempDir) {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("auth.db")).unwrap();
         let mut config = Config::default();
         config.auth.enabled = true;
-        config.auth.allow_registration = allow_registration;
         config.auth.secure_cookies = false;
+        mutate(&mut config);
         let service = AuthService::with_signing_key(store, &config, "test-signing-key").unwrap();
         (service, dir)
     }
@@ -701,5 +724,70 @@ mod tests {
             .login("owner@example.com", "another good password")
             .await
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn auth_requires_a_configured_api_token_for_every_caller() {
+        let (service, _dir) = service_with(|config| {
+            config.auth.enabled = false;
+            config.server.api_token = Some(phoenix_security::Secret::new("operator-token"));
+        });
+        let cookies = BTreeMap::new();
+
+        // No credential: the local-operator fallback must be gone.
+        let anonymous = service.resolve(&HeaderMap::new(), &cookies).await.unwrap();
+        assert_eq!(anonymous.kind, PrincipalKind::Anonymous);
+        assert!(!anonymous.is_authenticated());
+
+        let mut wrong = HeaderMap::new();
+        wrong.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer not-the-token"),
+        );
+        assert!(service.resolve(&wrong, &cookies).await.is_err());
+
+        let mut correct = HeaderMap::new();
+        correct.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer operator-token"),
+        );
+        let principal = service.resolve(&correct, &cookies).await.unwrap();
+        assert_eq!(principal.kind, PrincipalKind::Service);
+        assert!(principal.has_role(Role::Owner));
+        assert!(!principal.can_own_resources());
+    }
+
+    #[tokio::test]
+    async fn auth_off_without_an_api_token_keeps_the_local_operator() {
+        let (service, _dir) = service_with(|config| config.auth.enabled = false);
+        let principal = service
+            .resolve(&HeaderMap::new(), &BTreeMap::new())
+            .await
+            .unwrap();
+        assert_eq!(principal.kind, PrincipalKind::Service);
+        assert_eq!(principal.display_name.as_deref(), Some("local operator"));
+        assert!(principal.has_role(Role::Owner));
+    }
+
+    #[test]
+    fn auth_bearer_scheme_is_case_insensitive_and_empty_credentials_are_absent() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("bearer operator-token"),
+        );
+        assert_eq!(bearer_token(&headers).as_deref(), Some("operator-token"));
+
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Basic dXNlcjpwYXNz"),
+        );
+        assert_eq!(bearer_token(&headers), None);
+
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Bearer   "),
+        );
+        assert_eq!(bearer_token(&headers), None);
     }
 }

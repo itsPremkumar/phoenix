@@ -26,6 +26,12 @@ default_model = "default-chat"
 # bind = "127.0.0.1"
 # port = 8181
 
+# Optional API auth. A non-empty token is required from every /api caller,
+# loopback included (the health probes are excepted). Set to
+# "env:PHOENIX_API_TOKEN" for non-browser clients.
+# api_token = "env:PHOENIX_API_TOKEN"
+# Use a random high-entropy token (32+ random bytes); do not commit literal secrets.
+
 # The separate LLM configuration file. It owns providers, models, routing, auxiliary
 # slots and model budgets, leaving this file about the host. The recommended setup is
 # `llm.yaml` (copy `llm.example.yaml`) plus credentials in `.env`; the file is authoritative
@@ -54,10 +60,6 @@ require_env_keys = true
 #   workspace settings   default_model, [toolsets] and the [ui] defaults below
 # Every section above is reloadable without a restart; the admin API can
 # replace it per section and audit the change.
-
-# Optional API auth. Set to "env:PHOENIX_API_TOKEN" for non-browser clients.
-# api_token = "env:PHOENIX_API_TOKEN"
-# Use a random high-entropy token (32+ random bytes); do not commit literal secrets.
 
 # Identity and authorization.
 #

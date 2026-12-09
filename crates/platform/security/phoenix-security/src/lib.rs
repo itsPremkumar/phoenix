@@ -30,8 +30,8 @@ pub use policy::{PermissionPolicy, PolicyAction, Rule};
 pub use redact::{Redactor, REDACTED};
 pub use scan::{scan_json, scan_text, ScanReport, SecretFinding};
 pub use secret::{
-    auth_store_path, classify_reference, expand_env_placeholders, resolve_reference, Secret,
-    SecretError, SecretReference,
+    auth_store_path, classify_reference, constant_time_eq, expand_env_placeholders,
+    resolve_reference, Secret, SecretError, SecretReference,
 };
 pub use ssrf::{EgressError, EgressPolicy};
 pub use taint::{screen, TaintFinding, TaintReport};

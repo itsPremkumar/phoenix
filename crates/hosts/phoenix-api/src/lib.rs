@@ -1287,6 +1287,11 @@ async fn reject_unauthenticated_api_fallback(
     static_token: String,
 ) -> Response {
     let path = request.uri().path().to_owned();
+    let request_id = request
+        .extensions()
+        .get::<Correlation>()
+        .map(|correlation| correlation.request_id.clone())
+        .unwrap_or_default();
     let is_api = path == "/api" || path.starts_with("/api/");
     let response = next.run(request).await;
     if !is_api
@@ -1312,12 +1317,7 @@ async fn reject_unauthenticated_api_fallback(
     } else {
         "valid bearer token required"
     };
-    let mut error = api_error(StatusCode::UNAUTHORIZED, detail);
-    error.headers_mut().insert(
-        header::WWW_AUTHENTICATE,
-        axum::http::HeaderValue::from_static("Bearer"),
-    );
-    error
+    unauthorized(detail, &path, &request_id)
 }
 
 async fn authenticate(
@@ -1340,6 +1340,11 @@ async fn authenticate(
         .get::<axum::extract::OriginalUri>()
         .map(|uri| uri.0.path().to_owned())
         .unwrap_or_else(|| request.uri().path().to_owned());
+    let request_id = request
+        .extensions()
+        .get::<Correlation>()
+        .map(|correlation| correlation.request_id.clone())
+        .unwrap_or_default();
     let is_api = path.starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
     let is_probe = is_unauthenticated_probe_route(&path);
@@ -1385,12 +1390,7 @@ async fn authenticate(
                 if !is_api || is_preflight || is_probe || is_public_auth_route(&path) {
                     return next.run(request).await;
                 }
-                let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
-                response.headers_mut().insert(
-                    header::WWW_AUTHENTICATE,
-                    axum::http::HeaderValue::from_static("Bearer"),
-                );
-                return response;
+                return unauthorized(&error.public_message(), &path, &request_id);
             }
         }
     };
@@ -1399,21 +1399,10 @@ async fn authenticate(
         if !is_public_auth_route(&path) && !is_probe {
             let authenticated = principal.is_authenticated();
             if auth_enabled && !authenticated {
-                let mut response = api_error(StatusCode::UNAUTHORIZED, "authentication required");
-                response.headers_mut().insert(
-                    header::WWW_AUTHENTICATE,
-                    axum::http::HeaderValue::from_static("Bearer"),
-                );
-                return response;
+                return unauthorized("authentication required", &path, &request_id);
             }
             if !auth_enabled && !static_token.is_empty() && !authenticated {
-                let mut response =
-                    api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
-                response.headers_mut().insert(
-                    header::WWW_AUTHENTICATE,
-                    axum::http::HeaderValue::from_static("Bearer"),
-                );
-                return response;
+                return unauthorized("valid bearer token required", &path, &request_id);
             }
 
             match ownership::check(ownership_repository.as_ref(), &principal, &path).await {
@@ -1505,8 +1494,37 @@ async fn authenticate(
         }
     }
 
+    if principal.is_authenticated() {
+        tracing::debug!(
+            request_id = %request_id,
+            path = %path,
+            principal = %principal.id,
+            principal_kind = ?principal.kind,
+            outcome = "accepted",
+            "API authentication accepted the request"
+        );
+    }
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// Shared rejection for every credential path: the RFC 6750 challenge, a JSON
+/// detail that never echoes the credential, and a log line carrying the
+/// request id and the anonymous principal.
+fn unauthorized(detail: &str, path: &str, request_id: &str) -> Response {
+    tracing::warn!(
+        request_id = %request_id,
+        path = %path,
+        principal = "anonymous",
+        outcome = "rejected",
+        "API authentication rejected the request"
+    );
+    let mut response = api_error(StatusCode::UNAUTHORIZED, detail);
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        axum::http::HeaderValue::from_static("Bearer"),
+    );
+    response
 }
 
 /// Extract the room name from the `/api/groups/{name}...` route family.
@@ -1544,8 +1562,10 @@ fn is_public_auth_route(path: &str) -> bool {
     )
 }
 
+/// The only `/api/*` routes reachable without a credential even when one is
+/// configured: liveness, readiness and health. They expose no operator data.
 fn is_unauthenticated_probe_route(path: &str) -> bool {
-    matches!(path, "/api/live" | "/api/ready")
+    matches!(path, "/api/live" | "/api/ready" | "/api/health")
 }
 
 fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
@@ -6301,7 +6321,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_liveness_and_readiness_probes_answer_without_a_credential() {
+    async fn auth_probes_answer_without_a_credential() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
@@ -6323,12 +6343,49 @@ mod tests {
             );
         }
 
+        // Health is a probe too: it must stay reachable without a credential
+        // even when a token is configured, while data routes stay guarded.
+        let health = app
+            .clone()
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_ne!(health.status(), StatusCode::UNAUTHORIZED);
+
         let vitals = app
             .clone()
             .oneshot(Request::get("/api/vitals").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(vitals.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn auth_off_without_a_token_keeps_the_local_operator_principal() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        assert!(config.server.api_token.is_none());
+        assert!(!config.auth.enabled);
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        // A model detail requires models:read, which the operator principal
+        // holds; anonymous would answer 403 instead of reaching the handler.
+        let response = app
+            .oneshot(
+                Request::get("/api/models/not-configured")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "with no token configured the loopback caller is still the local operator"
+        );
     }
 
     #[tokio::test]
@@ -6444,7 +6501,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn configured_bearer_token_protects_api_and_rejects_invalid_credentials() {
+    async fn auth_bearer_token_protects_api_and_rejects_invalid_credentials() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
@@ -6462,7 +6519,7 @@ mod tests {
 
         let missing = app
             .clone()
-            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .oneshot(Request::get("/api/vitals").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
@@ -6470,11 +6527,18 @@ mod tests {
             missing.headers().get(header::WWW_AUTHENTICATE).unwrap(),
             "Bearer"
         );
+        let body = to_bytes(missing.into_body(), 4096).await.unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(envelope["detail"], "valid bearer token required");
+        assert!(
+            !String::from_utf8_lossy(&body).contains("phoenix-test-token-123456"),
+            "a rejection must never echo the configured token"
+        );
 
         let wrong = app
             .clone()
             .oneshot(
-                Request::get("/api/health")
+                Request::get("/api/vitals")
                     .header(header::AUTHORIZATION, "Bearer wrong-token")
                     .body(Body::empty())
                     .unwrap(),
@@ -6485,7 +6549,7 @@ mod tests {
 
         let valid = app
             .oneshot(
-                Request::get("/api/health")
+                Request::get("/api/vitals")
                     .header(header::AUTHORIZATION, "Bearer phoenix-test-token-123456")
                     .body(Body::empty())
                     .unwrap(),

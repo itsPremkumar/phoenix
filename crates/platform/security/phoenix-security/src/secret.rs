@@ -64,6 +64,21 @@ pub fn classify_reference(reference: &str) -> SecretReference {
     SecretReference::Literal(reference.to_string())
 }
 
+/// Compare two credential byte strings without leaking where they differ.
+///
+/// Both inputs are hashed to a fixed-size digest first, so the comparison is
+/// constant time with respect to content *and* length. Use this for operator
+/// tokens and other shared secrets; ordinary equality is fine for non-secret
+/// identifiers.
+#[must_use]
+pub fn constant_time_eq(expected: &[u8], provided: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    use subtle::ConstantTimeEq;
+    let expected = Sha256::digest(expected);
+    let provided = Sha256::digest(provided);
+    bool::from(expected.as_slice().ct_eq(provided.as_slice()))
+}
+
 /// Resolve a reference to its secret value using the canonical rules.
 pub fn resolve_reference(reference: &str) -> Result<String, SecretError> {
     match classify_reference(reference) {
@@ -282,6 +297,20 @@ mod tests {
     fn literal_values_pass_through() {
         let secret = Secret::resolve("sk-literal").unwrap();
         assert_eq!(secret.expose(), "sk-literal");
+    }
+
+    #[test]
+    fn constant_time_equality_accepts_only_identical_credentials() {
+        assert!(constant_time_eq(b"operator-token", b"operator-token"));
+        assert!(!constant_time_eq(b"operator-token", b"operator-tokeN"));
+        assert!(!constant_time_eq(b"operator-token", b"operator"));
+        assert!(!constant_time_eq(b"operator-token", b""));
+        assert!(constant_time_eq(b"", b""));
+        // A long shared prefix must not turn into an early match.
+        assert!(!constant_time_eq(
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaX",
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaY"
+        ));
     }
 }
 
