@@ -19,8 +19,9 @@ use std::error::Error;
 use phoenix_core::{GoalId, MessageId, RunId, RunState, TaskId, TaskState, ThreadId};
 use phoenix_storage_surrealdb::{
     AgentMessageRepository, AgentMessageRow, MemoryRecordFilter, MemoryRecordPatch, MemoryRow,
-    MessageRow, ProactiveCandidateDecision, ProactiveCandidateInput, ProjectRow, Store,
-    SurrealConfig, SurrealEndpoint, SurrealEngine, SurrealRepositories, TaskRow,
+    MessageRow, ProactiveCandidateDecision, ProactiveCandidateInput, ProjectRow, SessionMessageRow,
+    SessionPeerRow, Store, SurrealConfig, SurrealEndpoint, SurrealEngine, SurrealRepositories,
+    TaskRow,
 };
 use serde_json::{json, Value};
 
@@ -453,6 +454,138 @@ async fn assert_agent_message_isolation(alice: &Store, bob: &Store) -> TestResul
             .all(|row| row.id != bob_sent.id),
         "alice listed bob's agent message"
     );
+
+    // Mutations as the other owner: every one of them is owner-scoped, so
+    // none may reach alice's message.
+    assert!(
+        bob.get_owner_message(&sent.id).await?.is_none(),
+        "bob read alice's agent message by id"
+    );
+    let mut forged = sent.clone();
+    forged.content = "bob was here".into();
+    forged.status = "acked".into();
+    assert!(
+        !bob.replace_owner_message(&forged).await?,
+        "bob replaced alice's agent message"
+    );
+    let read = bob.mark_agent_message_read(&sent.id, "phoenix-bot").await;
+    assert!(
+        read.is_err(),
+        "bob marked alice's agent message read: {read:?}"
+    );
+    let acked = bob.ack_agent_message(&sent.id, "phoenix-bot").await;
+    assert!(acked.is_err(), "bob acked alice's agent message: {acked:?}");
+    assert!(
+        !bob.delete_owner_message(&sent.id).await?,
+        "bob deleted alice's agent message"
+    );
+
+    let Some(after) = alice.get_owner_message(&sent.id).await? else {
+        return Err("alice's agent message disappeared".into());
+    };
+    assert_eq!(after.content, "alice", "bob changed alice's message");
+    assert_eq!(after.status, "unread", "bob changed alice's message status");
+    assert!(after.read_at.is_none(), "bob marked alice's message read");
+    assert!(after.acked_at.is_none(), "bob acked alice's message");
+    Ok(())
+}
+
+fn session_peer(id: &str, session: &str) -> SessionPeerRow {
+    SessionPeerRow {
+        id: id.into(),
+        session_id: session.into(),
+        name: id.into(),
+        working_directory: None,
+        machine_id: "test-machine".into(),
+        mode: "default".into(),
+        status: "idle".into(),
+        inbox_bound: true,
+        last_seen_at: String::new(),
+        created_at: String::new(),
+    }
+}
+
+fn session_message(id: &str, to: &str, body: &str) -> SessionMessageRow {
+    SessionMessageRow {
+        id: id.into(),
+        from_session_id: "sender".into(),
+        to_session_id: to.into(),
+        from_name: "sender".into(),
+        to_name: "recipient".into(),
+        body: body.into(),
+        status: "delivered".into(),
+        reason: None,
+        sender_machine: "test-machine".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        expires_at: None,
+        read_at: None,
+    }
+}
+
+/// `Store::scoped_to` goes through `SurrealRepositories::scoped_to`, so a
+/// repository that is cloned instead of re-scoped keeps serving the original
+/// owner. Cross-session is exercised directly on that exact path.
+async fn assert_cross_session_isolation(repositories: &SurrealRepositories) -> TestResult {
+    let alice = repositories.scoped_to("alice").cross_session.clone();
+    let bob = repositories.scoped_to("bob").cross_session.clone();
+
+    bob.register_session_peer(&session_peer("bob-peer", "bob-session"))
+        .await?;
+    assert!(
+        alice
+            .list_session_peers(false)
+            .await?
+            .iter()
+            .all(|row| row.id != "bob-peer"),
+        "alice sees bob's session peer"
+    );
+    assert!(
+        bob.list_session_peers(false)
+            .await?
+            .iter()
+            .any(|row| row.id == "bob-peer"),
+        "bob cannot see his own session peer"
+    );
+
+    alice
+        .register_session_peer(&session_peer("alice-peer", "alice-session"))
+        .await?;
+    assert!(
+        bob.list_session_peers(false)
+            .await?
+            .iter()
+            .all(|row| row.id != "alice-peer"),
+        "bob sees alice's session peer"
+    );
+
+    bob.insert_session_message(&session_message("bob-message", "bob-inbox", "bob body"))
+        .await?;
+    assert!(
+        alice
+            .list_session_messages("bob-inbox", 50)
+            .await?
+            .is_empty(),
+        "alice reads bob's session messages"
+    );
+    assert_eq!(
+        bob.list_session_messages("bob-inbox", 50).await?.len(),
+        1,
+        "bob cannot read his own session message"
+    );
+
+    alice
+        .insert_session_message(&session_message(
+            "alice-message",
+            "alice-inbox",
+            "alice body",
+        ))
+        .await?;
+    assert!(
+        bob.list_session_messages("alice-inbox", 50)
+            .await?
+            .is_empty(),
+        "bob reads alice's session messages"
+    );
     Ok(())
 }
 
@@ -543,6 +676,7 @@ async fn owner_scoped_repositories_never_expose_another_owners_rows() -> TestRes
     assert_project_isolation(&alice, &bob).await?;
     assert_memory_record_isolation(&alice, &bob).await?;
     assert_agent_message_isolation(&alice, &bob).await?;
+    assert_cross_session_isolation(&repositories).await?;
     assert_proactive_candidate_isolation(&repositories).await?;
 
     // Task 6a's permission posture must stay clean in the same boot.
