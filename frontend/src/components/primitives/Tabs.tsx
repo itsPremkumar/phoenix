@@ -9,15 +9,26 @@ export interface TabItem {
   count?: number;
 }
 
-export interface TabsProps {
+interface TabsBaseProps {
   items: TabItem[];
   /** Id of the selected tab. When it matches nothing no tab claims selection. */
   value: string;
   onChange: (id: string) => void;
-  /** Accessible name for the tablist. Required in practice: a tablist with no name is noise. */
-  label?: string;
+  /**
+   * Panel id for a tab, when the consumer renders one per tab. Every tab then
+   * emits `aria-controls`, completing the APG relationship the tab ids open.
+   */
+  getPanelId?: (tabId: string) => string;
   className?: string;
 }
+
+/**
+ * The tablist must have a name: either `label` (rendered as `aria-label`) or
+ * `aria-labelledby` pointing at a visible heading. One of the two is required
+ * by the type, because an unnamed tablist is announced as a nameless group.
+ */
+export type TabsProps = TabsBaseProps &
+  ({ label: string; "aria-labelledby"?: string } | { label?: string; "aria-labelledby": string });
 
 /**
  * WAI-ARIA tabs with a roving tab stop.
@@ -26,9 +37,20 @@ export interface TabsProps {
  * other tab is `-1`, so Tab enters the strip once and the arrow keys move
  * inside it. Arrow keys wrap, Home/End jump, and focus follows selection
  * (automatic activation) because the panel is driven by the same `onChange`.
- * The consumer owns the `tabpanel`; this component renders the tablist only.
+ * Every tab carries a stable id; pass `getPanelId` to also emit
+ * `aria-controls`, and point the panel back with `aria-labelledby` at the tab
+ * id (`${baseId}-tab-${index}`). The consumer owns the `tabpanel` itself.
  */
-export function Tabs({ items, value, onChange, label, className }: TabsProps) {
+export function Tabs({
+  items,
+  value,
+  onChange,
+  getPanelId,
+  label,
+  "aria-labelledby": labelledBy,
+  className,
+}: TabsProps) {
+  const baseId = React.useId();
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = items.findIndex((item) => item.id === value);
   // A strip with no selection still needs exactly one tab stop, or it drops
@@ -70,6 +92,7 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
       data-slot="tabs"
       role="tablist"
       aria-label={label}
+      aria-labelledby={labelledBy}
       onKeyDown={handleKeyDown}
       className={cn(
         "inline-flex flex-wrap items-center gap-1 rounded-xl border border-agent-line-subtle bg-agent-surface-raised p-1",
@@ -86,6 +109,8 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
             }}
             type="button"
             role="tab"
+            id={`${baseId}-tab-${index}`}
+            aria-controls={getPanelId ? getPanelId(item.id) : undefined}
             aria-selected={selected}
             tabIndex={index === rovingIndex ? 0 : -1}
             onClick={() => onChange(item.id)}

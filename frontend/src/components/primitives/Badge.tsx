@@ -9,15 +9,18 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   title?: string;
 }
 
-// A shared raised surface with the tone in the text and border. The tone is
-// never the only signal: a badge always carries words.
+// The tone lives on the border, never on the label. At 12px/500 the label is
+// normal text, and in light mode the `paused` and `attention` status tones
+// measure 4.11:1 on the raised surface - below the 4.5:1 AA floor. The words
+// stay `ink-primary` (about 20:1 light, 17.5:1 dark); the border keeps the tone
+// visible without making the text depend on it.
 const TONE: Record<BadgeTone, string> = {
-  neutral: "border-agent-line-subtle text-agent-ink-secondary",
-  info: "border-agent-status-busy text-agent-status-busy",
-  success: "border-agent-status-online text-agent-status-online",
-  warn: "border-agent-status-paused text-agent-status-paused",
-  danger: "border-agent-status-error text-agent-status-error",
-  attention: "border-agent-status-attention text-agent-status-attention",
+  neutral: "border-agent-line-subtle",
+  info: "border-agent-status-busy",
+  success: "border-agent-status-online",
+  warn: "border-agent-status-paused",
+  danger: "border-agent-status-error",
+  attention: "border-agent-status-attention",
 };
 
 export function Badge({ tone = "neutral", title, className, children, ...rest }: BadgeProps) {
@@ -27,7 +30,7 @@ export function Badge({ tone = "neutral", title, className, children, ...rest }:
       data-tone={tone}
       title={title}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border bg-agent-surface-raised px-2 py-0.5 text-xs font-medium",
+        "inline-flex items-center gap-1 rounded-full border bg-agent-surface-raised px-2 py-0.5 text-xs font-medium text-agent-ink-primary",
         TONE[tone],
         className,
       )}

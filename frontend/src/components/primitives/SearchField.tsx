@@ -35,10 +35,14 @@ export type SearchFieldProps = SearchFieldBaseProps & ({ label: string } | { "ar
  * query state through `value`/`onChange`.
  */
 export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
-  { value, onChange, label, clearLabel = "Clear search", onClear, className, onKeyDown, ...rest },
+  { value, onChange, label, clearLabel = "Clear search", onClear, className, id: idProp, onKeyDown, ...rest },
   ref,
 ) {
-  const id = React.useId();
+  // A caller-supplied id must be the one the label points at; the generated id
+  // is only a fallback. Using the generated id for `htmlFor` while the input
+  // kept the caller's id left the label targeting nothing.
+  const generatedId = React.useId();
+  const inputId = idProp ?? generatedId;
 
   const clear = () => {
     onChange("");
@@ -48,7 +52,7 @@ export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
   return (
     <div data-slot="search-field" className={cn("flex flex-col gap-1", className)}>
       {label ? (
-        <label htmlFor={id} className="text-xs font-semibold text-agent-ink-secondary">
+        <label htmlFor={inputId} className="text-xs font-semibold text-agent-ink-secondary">
           {label}
         </label>
       ) : null}
@@ -59,7 +63,7 @@ export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
         />
         <input
           ref={ref}
-          id={id}
+          id={inputId}
           type="search"
           value={value}
           onChange={(event) => onChange(event.target.value)}
