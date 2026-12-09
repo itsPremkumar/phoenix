@@ -1,95 +1,247 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Section, StatCard, Badge, Btn, ErrorBox } from "@/components/ui";
-import { fetchOverview, type OverviewSnapshot, type OverviewDomainId } from "@/lib/overview";
-import { useAsyncRead } from "@/lib/use-async-read";
+import { useMemo, useState } from "react";
+import { Compass, RefreshCw, Search } from "lucide-react";
 
-import type { WorkspaceView } from "@/components/NavTabs";
+import { PageHeader } from "@/components/patterns";
+import { Badge, Btn, ErrorBox, StatCard } from "@/components/ui";
 import {
-  MessageSquare,
-  Bot,
-  Sparkles,
-  Network,
-  Factory,
-  FolderKanban,
-  SquareKanban,
-  Workflow,
-  Building2,
-  History,
-  Search,
-  FolderOpen,
-  CalendarClock,
-  Brain,
-  Blocks,
-  Hammer,
-  MessagesSquare,
-  LayoutDashboard,
-  ServerCog,
-  PlugZap,
-  Radar,
-  Users,
-  Plug,
-  Settings,
-  Compass,
-  RefreshCw,
-  Eye,
-} from "lucide-react";
+  fetchOverview,
+  type OverviewDomain,
+  type OverviewDomainId,
+  type OverviewSnapshot,
+} from "@/lib/overview";
+import { useAsyncRead } from "@/lib/use-async-read";
+import {
+  railGroups,
+  VIEW_REGISTRY,
+  workspaceViewUrl,
+  type RailGroup,
+  type WorkspaceView,
+} from "@/lib/workspace-view";
 
-interface AtlasCard {
+/**
+ * The Overview is a map of the workspace, not a second catalogue of it.
+ *
+ * Every card below is derived from the one rail registry
+ * (`lib/workspace-view.ts`): the id, label, blurb, icon and group all come from
+ * `VIEW_REGISTRY`, and the live count comes from the Overview domain the view
+ * measures. Before this file followed the registry it hand-maintained its own
+ * CARDS list, so a view added to the rail silently never appeared here and a
+ * renamed one showed two different names on two screens.
+ */
+export interface OverviewCard {
   view: WorkspaceView;
-  title: string;
+  label: string;
   blurb: string;
-  group: string;
-  icon: React.ReactNode;
-  domain?: OverviewDomainId;
-  youSee: string;
-  howTo: string;
+  icon: (typeof VIEW_REGISTRY)[number]["icon"];
+  group: RailGroup;
+  groupLabel: string;
+  /** The live Overview domain this view's count comes from, or null. */
+  domain: OverviewDomainId | null;
 }
 
-const CARDS: AtlasCard[] = [
-  // Talk & agents
-  { view: "chat", title: "Chat", blurb: "Talk to the lead agent", group: "Talk & agents", icon: <MessageSquare className="size-4" />, youSee: "Active thread, model, goal, usage, suggestions", howTo: "Pick a bot, set a goal, send a message. Attach files when needed." },
-  { view: "bots", title: "Bots", blurb: "Specialist profiles & presence", group: "Talk & agents", icon: <Bot className="size-4" />, domain: "bots", youSee: "Name, role, department, model, toolsets, reputation, last active", howTo: "Open a profile to chat, pause, or edit. Presence dot = active recently." },
-  { view: "agents", title: "Agents", blurb: "Custom personas", group: "Talk & agents", icon: <Sparkles className="size-4" />, domain: "agents", youSee: "Name, description, model, soul prompt", howTo: "Create a persona once, reuse it in any chat or project." },
-  { view: "subagents", title: "Subagents", blurb: "Helpers the agent spawns", group: "Talk & agents", icon: <Network className="size-4" />, youSee: "Task id, status, steps, result receipt", howTo: "They appear automatically during a run; open one to see what it did." },
-  { view: "workforce", title: "Workforce", blurb: "Inbox, presence, oversight", group: "Talk & agents", icon: <Factory className="size-4" />, youSee: "Per-bot queue, live project, approvals", howTo: "Select the project first — actions run against the selected project." },
-  // Projects & work
-  { view: "projects", title: "Projects", blurb: "Every project, solo and team crews", group: "Projects & work", icon: <FolderKanban className="size-4" />, domain: "projects", youSee: "Members, threads, crew type (solo / crew / unknown)", howTo: "Filter by crew type, expand a card, or View more for the full read." },
-  { view: "kanban", title: "Board", blurb: "Full project kanban", group: "Projects & work", icon: <SquareKanban className="size-4" />, youSee: "Columns, cards, assignee, due state", howTo: "Drag cards across columns; WIP limits are shown per column." },
-  { view: "workflows", title: "Workflows", blurb: "Dynamic flows, goals, checkpoints, jobs", group: "Projects & work", icon: <Workflow className="size-4" />, domain: "workflows", youSee: "Name, status, runs, last run, executors", howTo: "Open a workflow to see runs, checkpoints, and the event timeline." },
-  { view: "warroom", title: "War Room", blurb: "Autonomous delivery room", group: "Projects & work", icon: <Building2 className="size-4" />, youSee: "Mission, phases, live activity", howTo: "Start here for a big multi-step build; watch phases complete." },
-  { view: "runs", title: "Runs", blurb: "Run history per conversation", group: "Projects & work", icon: <History className="size-4" />, domain: "runs", youSee: "Status, model, tokens, thread link", howTo: "Click a thread title to jump back into that conversation." },
-  { view: "run-inspector", title: "Run inspector", blurb: "One run in full detail", group: "Projects & work", icon: <Search className="size-4" />, youSee: "Prompt, tool calls, events, files, tokens", howTo: "Pick a run from Runs; every tool call shows its result or its absence." },
-  { view: "scheduled", title: "Scheduled", blurb: "Recurring background work", group: "Projects & work", icon: <CalendarClock className="size-4" />, domain: "scheduled", youSee: "Title, cron/interval, timezone, next run, status", howTo: "Create with a cron string; pause instead of deleting to keep history." },
-  { view: "files", title: "Files", blurb: "Uploads & generated files", group: "Projects & work", icon: <FolderOpen className="size-4" />, youSee: "Name, size, thread, preview", howTo: "Uploads attach to the active thread; generated files list their run." },
-  // Knowledge
-  { view: "memory", title: "Memory", blurb: "What the agent remembers", group: "Knowledge", icon: <Brain className="size-4" />, domain: "memory", youSee: "Facts, working memory, episodic traces, semantic graph", howTo: "Delete a fact to forget it; recall shows why a fact was used." },
-  { view: "skills", title: "Skills", blurb: "Abilities you can toggle", group: "Knowledge", icon: <Blocks className="size-4" />, domain: "skills", youSee: "Name, description, version, source, on/off", howTo: "Toggle a skill off to remove it from the next run." },
-  { view: "forge", title: "Forge", blurb: "Skill workshop, evolution & benchmarks", group: "Knowledge", icon: <Hammer className="size-4" />, youSee: "Proposals, eval scores, policy state", howTo: "Propose a skill, watch its eval, then promote it." },
-  { view: "messages", title: "Messages", blurb: "Agent chats & group rooms", group: "Knowledge", icon: <MessagesSquare className="size-4" />, youSee: "Rooms, roster, relay receipts", howTo: "Group rooms show direct vs inherited members separately." },
-  // Platform
-  { view: "dashboard", title: "Usage", blurb: "Activity, tokens & cost", group: "Platform", icon: <LayoutDashboard className="size-4" />, youSee: "Runs, threads, agents, tokens, cost (or unpriced)", howTo: "Unpriced cost is not $0 — it means no pricing is configured." },
-  { view: "channels", title: "Channels", blurb: "Chat apps & integrations", group: "Platform", icon: <Plug className="size-4" />, domain: "channels", youSee: "Provider, enabled, connected, status reason", howTo: "A disabled provider is off by config — enable it before debugging." },
-  { view: "team", title: "Team Ops", blurb: "Groups, swarms & jobs", group: "Platform", icon: <Users className="size-4" />, youSee: "Group tree, depth, relay receipts", howTo: "Authority is at most one parent; visibility can fan out." },
-  { view: "company", title: "Companies", blurb: "Charter, workforce, board, budget", group: "Platform", icon: <Building2 className="size-4" />, youSee: "Charter, headcount, budget burn", howTo: "Start with the charter — every loop reports against it." },
-  { view: "peers", title: "Phoenix Network", blurb: "Other Phoenix installations", group: "Platform", icon: <Network className="size-4" />, youSee: "Provider, trust, delivery receipts", howTo: "Discovery is not access — pair with a code first." },
-  { view: "system", title: "System", blurb: "Live status, shortcuts, apps", group: "Platform", icon: <ServerCog className="size-4" />, youSee: "Version, uptime, vitals, network link", howTo: "Unknown internet is not offline — retry only when offered." },
-  { view: "integration", title: "Integration", blurb: "Wiring status & capabilities", group: "Platform", icon: <PlugZap className="size-4" />, youSee: "Tool, router, middleware, loop wiring + coverage", howTo: "A missing wire names its module — fix the registry, regen the manifest." },
-  { view: "supervisor", title: "Supervisor", blurb: "Autonomy loops & repairs", group: "Platform", icon: <Radar className="size-4" />, youSee: "Loop state (off looks off), signals, repairs", howTo: "A disabled loop shows its reason — it is not idle." },
-  { view: "protocols", title: "Protocols", blurb: "A2A, messages, deliveries, MoA", group: "Platform", icon: <Plug className="size-4" />, youSee: "Counterpart, envelope, receipt", howTo: "Queued is not failed — receipts say what was confirmed." },
-  { view: "settings", title: "Settings", blurb: "Models, theme, diagnostics", group: "Platform", icon: <Settings className="size-4" />, youSee: "Active model, reasoning ladder, update state", howTo: "Reasoning rungs come from the server — Default means send nothing." },
-];
+/** A rail group with its cards, in rail order. */
+export interface OverviewGroup {
+  id: RailGroup;
+  label: string;
+  cards: OverviewCard[];
+}
 
-const GROUPS = ["Talk & agents", "Projects & work", "Knowledge", "Platform"];
+/**
+ * Which live domain each view's count comes from.
+ *
+ * A view with no entry renders no count at all. That absence is deliberate:
+ * a fabricated zero would say "there are none" about something the snapshot
+ * never measured.
+ */
+const OVERVIEW_DOMAIN_BY_VIEW: Partial<Record<WorkspaceView, OverviewDomainId>> = {
+  bots: "bots",
+  projects: "projects",
+  workflows: "workflows",
+  skills: "skills",
+  memory: "memory",
+  scheduled: "scheduled",
+  channels: "channels",
+  agents: "agents",
+  runs: "runs",
+};
 
+/**
+ * Every view as a card, grouped in rail order.
+ *
+ * Exported for the unit test: the registry is the only catalogue, so the test
+ * asserts this derivation covers each view id exactly once instead of trusting
+ * a second hand-maintained list.
+ */
+export function overviewGroups(): OverviewGroup[] {
+  return railGroups().map((group) => ({
+    id: group.id,
+    label: group.label,
+    cards: group.views.flatMap((view) => {
+      const entry = VIEW_REGISTRY.find((candidate) => candidate.id === view);
+      if (!entry) return [];
+      return [
+        {
+          view: entry.id,
+          label: entry.label,
+          blurb: entry.blurb,
+          icon: entry.icon,
+          group: group.id,
+          groupLabel: group.label,
+          domain: OVERVIEW_DOMAIN_BY_VIEW[entry.id] ?? null,
+        },
+      ];
+    }),
+  }));
+}
+
+/**
+ * Filter the cards by label, blurb or group name.
+ *
+ * Groups left with no cards are dropped, so a search never renders an empty
+ * heading. Exported for the unit test, which drives it directly.
+ */
+export function filterOverviewGroups(groups: OverviewGroup[], query: string): OverviewGroup[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return groups;
+  const matches = (card: OverviewCard): boolean =>
+    card.label.toLowerCase().includes(needle) ||
+    card.blurb.toLowerCase().includes(needle) ||
+    card.groupLabel.toLowerCase().includes(needle);
+  return groups
+    .map((group) => ({ ...group, cards: group.cards.filter(matches) }))
+    .filter((group) => group.cards.length > 0);
+}
+
+export interface OverviewCountBadge {
+  text: string;
+  tone: "green" | "amber" | "gray" | "blue";
+}
+
+/**
+ * The one count badge for a card.
+ *
+ * `null` is "not reported" and never `0`: zero is a count the server measured,
+ * while null means it did not answer. A subsystem switched off in configuration
+ * is not a failed read either, so it says so instead of "did not answer".
+ */
+export function overviewCountBadge(
+  count: number | null,
+  error: string | null,
+  configuredOff: boolean,
+): OverviewCountBadge {
+  const tone = error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue";
+  const text = configuredOff ? "off by config" : count === null ? "— not reported" : `${count} live`;
+  return { text, tone };
+}
+
+/** One view card: a real link that also switches the in-app section. */
+function ViewCard(props: {
+  card: OverviewCard;
+  live: OverviewDomain | undefined;
+  onOpen: (view: WorkspaceView) => void;
+}) {
+  const { card, live } = props;
+  const count = live?.count ?? null;
+  const error = live?.error ?? null;
+  const configuredOff = live?.configuredOff ?? false;
+  const detail = live?.detail ?? null;
+  const preview = live?.preview ?? [];
+  const badge = overviewCountBadge(count, error, configuredOff);
+  const Icon = card.icon;
+  const open = () => props.onOpen(card.view);
+
+  return (
+    <a
+      href={workspaceViewUrl(card.view)}
+      aria-label={`Open ${card.label} (${card.groupLabel})`}
+      data-overview-view={card.view}
+      onClick={(event) => {
+        // Keep the href real: a modified click (new tab, download) must reach
+        // the browser untouched; only a plain left click is handled in-app.
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        open();
+      }}
+      onKeyDown={(event) => {
+        // Enter activates a link natively; Space does not.
+        if (event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      }}
+      className={`group flex h-full flex-col gap-2 rounded-2xl border bg-agent-surface-card p-3.5 text-left transition-colors dur-fast hover:border-agent-line-strong hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${
+        error ? "border-agent-status-attention" : "border-agent-line-subtle"
+      }`}
+    >
+      <span className="flex items-start gap-2">
+        <span
+          aria-hidden="true"
+          className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-agent-surface-raised text-agent-ink-primary"
+        >
+          <Icon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold leading-tight text-agent-ink-primary">{card.label}</h3>
+            {card.domain ? (
+              <Badge tone={badge.tone} title={error ?? detail ?? "Live count"}>
+                {badge.text}
+              </Badge>
+            ) : null}
+          </span>
+          <span className="mt-0.5 block text-xs text-agent-ink-secondary">{card.blurb}</span>
+        </span>
+      </span>
+      {error ? (
+        configuredOff ? (
+          <span className="rounded-lg bg-agent-surface-raised px-2.5 py-1.5 text-[11px] text-agent-ink-secondary">
+            Off by configuration — {error}
+          </span>
+        ) : (
+          <span className="rounded-lg bg-agent-surface-raised px-2.5 py-1.5 text-[11px] text-agent-status-attention">
+            Did not answer — {error}
+          </span>
+        )
+      ) : (
+        <>
+          {detail ? <span className="font-mono text-[11px] text-agent-ink-tertiary">{detail}</span> : null}
+          {preview.length > 0 ? (
+            <span className="block space-y-0.5 text-[11px] text-agent-ink-tertiary">
+              {preview.map((item, index) => (
+                <span key={index} className="block truncate">
+                  · {item}
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </>
+      )}
+      <span
+        aria-hidden="true"
+        className="mt-auto text-[11px] font-medium text-agent-ink-tertiary transition-colors group-hover:text-agent-ink-primary"
+      >
+        Open →
+      </span>
+    </a>
+  );
+}
 
 export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void }) {
   // The snapshot is retained through a reload and through a failed reload
   // (the card badges keep showing the last measured counts under the
   // error banner), while `loading` still drives the "reading live state…"
-  // text and grid placeholder — the derivations below keep both the
-  // legacy names and that lifecycle.
+  // text and grid placeholder.
   const { read: snapshotRead, reload } = useAsyncRead<OverviewSnapshot>({
     load: fetchOverview,
     keepPrevious: true,
@@ -107,182 +259,143 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
   const [query, setQuery] = useState("");
 
   const byDomain = useMemo(() => {
-    const map = new Map<OverviewDomainId, { count: number | null; error: string | null; configuredOff: boolean; detail: string | null; preview: string[] }>();
-    for (const d of snapshot?.domains ?? []) map.set(d.id, d);
+    const map = new Map<OverviewDomainId, OverviewDomain>();
+    for (const domain of snapshot?.domains ?? []) map.set(domain.id, domain);
     return map;
   }, [snapshot]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return CARDS;
-    return CARDS.filter(
-      (c) =>
-        c.title.toLowerCase().includes(q) ||
-        c.blurb.toLowerCase().includes(q) ||
-        c.youSee.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q),
-    );
-  }, [query]);
+  const groups = overviewGroups();
+  const filtered = filterOverviewGroups(groups, query);
+  const totalCards = groups.reduce((sum, group) => sum + group.cards.length, 0);
+  const shownCards = filtered.reduce((sum, group) => sum + group.cards.length, 0);
 
-  const liveCounts = (["bots", "projects", "workflows", "skills", "memory", "scheduled", "channels", "agents", "runs"] as OverviewDomainId[]).map(
-    (id) => byDomain.get(id)?.count ?? null,
-  );
-  const measured = liveCounts.filter((n): n is number => n !== null);
+  const measured = (
+    ["bots", "projects", "workflows", "skills", "memory", "scheduled", "channels", "agents", "runs"] as OverviewDomainId[]
+  )
+    .map((id) => byDomain.get(id)?.count ?? null)
+    .filter((count): count is number => count !== null);
   const failedNames = snapshot?.failed ?? [];
 
   return (
-    <Section
-      title="Overview — everything in this workspace"
-      hint="One organized map of every agent, project, run, memory, skill and system surface. Counts are measured live; a dash means the server did not answer, never zero. Open any card for the full detail."
-      actions={
-        <>
-          {snapshot ? <Badge tone={failedNames.length === 0 ? "green" : "amber"}>{failedNames.length === 0 ? "all live" : `${failedNames.length} unanswered`}</Badge> : null}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Overview"
+          description="Every agent, project, run, memory, skill and system surface in one map. Counts are read live; a dash means the server did not answer, never zero."
+          badge={
+            snapshot ? (
+              <Badge tone={failedNames.length === 0 ? "green" : "amber"}>
+                {failedNames.length === 0 ? "all live" : `${failedNames.length} unanswered`}
+              </Badge>
+            ) : undefined
+          }
+          actions={
+            <Btn variant="ghost" onClick={reload} title="Re-read every subsystem">
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+        />
 
-          <Btn variant="ghost" onClick={reload} title="Re-read every subsystem">
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-        </>
-      }
-    >
-     {loadError && <ErrorBox message={loadError} onRetry={reload} />}
-      {failedNames.length > 0 && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-muted-foreground">
-          {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did not answer: {failedNames.join(", ")}. Those cards show the
-          server&apos;s reason — the rest is live.
-        </div>
-      )}
-
-      <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Compass className="size-4 text-primary" />
-          <p className="text-xs font-semibold flex-1 min-w-40">Workspace at a glance</p>
-          <span className="text-xs text-muted-foreground">
-            {loading ? "reading live state…" : snapshot ? `read ${new Date(snapshot.fetchedAt).toLocaleTimeString()}` : "not read yet"}
-          </span>
-        </div>
-        {loading ? (
-          <p className="text-[11px] text-muted-foreground">Reading bots, projects, workflows, skills, memory, schedules, channels, agents and runs — each on its own request…</p>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {[
-              { label: "Bots", v: byDomain.get("bots")?.count ?? null },
-              { label: "Projects", v: byDomain.get("projects")?.count ?? null },
-              { label: "Workflows", v: byDomain.get("workflows")?.count ?? null },
-              { label: "Skills", v: byDomain.get("skills")?.count ?? null },
-              { label: "Agents", v: byDomain.get("agents")?.count ?? null },
-            ].map((s) => (
-              <StatCard key={s.label} label={s.label} value={s.v === null ? "—" : s.v.toLocaleString()} sub={s.v === null ? "not reported" : measured.length > 0 ? "live" : undefined} />
-            ))}
+        {loadError && <ErrorBox message={loadError} onRetry={reload} />}
+        {failedNames.length > 0 && (
+          <div className="rounded-xl border border-agent-status-attention bg-agent-surface-raised px-3 py-2.5 text-xs text-agent-ink-secondary">
+            <span className="font-medium text-agent-ink-primary">
+              {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did not answer:
+            </span>{" "}
+            {failedNames.join(", ")}. Those cards show the server&apos;s reason — the rest is live.
           </div>
         )}
-        <div className="flex items-center gap-2">
-          <Search className="size-3.5 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter everything — try 'memory', 'run', 'channel'…"
-            aria-label="Filter overview cards"
-            className="flex-1 bg-card border border-border/70 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground"
-          />
-          {query && (
-            <span className="text-xs text-muted-foreground">
-              {filtered.length}/{CARDS.length} shown
-            </span>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Legend: <strong>—</strong> = server did not report (not zero) · <strong>0</strong> = server measured zero ·{" "}
-          <strong>amber card</strong> = that subsystem did not answer, reason shown.
-        </p>
-      </div>
 
-      {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border/70 bg-card/50 px-6 py-10 text-center">
-          <p className="text-sm font-medium">No surface matches “{query}”</p>
-          <p className="text-xs text-muted-foreground mt-1">Try “bot”, “project”, “memory”, “run” or clear the filter.</p>
-          <div className="mt-3 flex justify-center">
-            <Btn variant="ghost" onClick={() => setQuery("")}>Clear filter</Btn>
+        <section className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Compass className="size-4 text-agent-ink-primary" />
+            <p className="min-w-40 flex-1 text-xs font-semibold text-agent-ink-primary">Workspace at a glance</p>
+            <span className="text-xs text-agent-ink-tertiary">
+              {loading ? "reading live state…" : snapshot ? `read ${new Date(snapshot.fetchedAt).toLocaleTimeString()}` : "not read yet"}
+            </span>
           </div>
-        </div>
-      ) : (
-        GROUPS.map((group) => {
-          const cards = filtered.filter((c) => c.group === group);
-          if (cards.length === 0) return null;
-          return (
-            <div key={group} className="space-y-2">
-              <div className="flex items-center gap-2 pt-1">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{group}</h3>
-                <span className="text-xs text-muted-foreground">· {cards.length}</span>
-                <div className="flex-1 h-px bg-border/60" />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                {cards.map((card) => {
-                  const live = card.domain ? byDomain.get(card.domain) : undefined;
-                  
-                  const count = live?.count ?? null;
-                  const detail = live?.detail ?? null;
-                  const preview = live?.preview ?? [];
-                  const error = live?.error ?? null;
-                  // A subsystem switched off in configuration answered; it just
-                  // said "off". Rendering that as "Did not answer" would report
-                  // a deliberate refusal as a broken read.
-                  const configuredOff = live?.configuredOff ?? false;
-                  return (
-                    <article
-                      key={card.view}
-                      className={`rounded-2xl border bg-card p-3.5 space-y-2 transition-colors hover:border-primary/40 ${error ? "border-amber-500/40" : "border-border/60"}`}
-                    >
-                      <div className="flex items-start gap-2">
-                        <span className="size-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">{card.icon}</span>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="text-[13px] font-semibold leading-tight">{card.title}</h4>
-                            {card.domain && (
-                              <Badge tone={error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue"} title={error ?? detail ?? "Live count"}>
-                                {configuredOff ? "off by config" : count === null ? "— not reported" : `${count} live`}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-muted-foreground">{card.blurb}</p>
-                        </div>
-                      </div>
-                      {error ? (
-                        configuredOff ? (
-                          <p className="text-[11px] text-muted-foreground rounded-lg bg-muted/50 px-2.5 py-1.5">
-                            Off by configuration — {error}
-                          </p>
-                        ) : (
-                          <p className="text-[11px] text-amber-700 dark:text-amber-300 rounded-lg bg-amber-500/10 px-2.5 py-1.5">
-                            Did not answer — {error}
-                          </p>
-                        )
-                      ) : (
-                        <>
-                          {detail && <p className="text-[11px] font-mono text-muted-foreground">{detail}</p>}
-                          {preview.length > 0 && (
-                            <ul className="text-[11px] text-muted-foreground space-y-0.5">
-                              {preview.map((p, i) => (
-                                <li key={i} className="truncate">· {p}</li>
-                              ))}
-                            </ul>
-                          )}
-                        </>
-                      )}
-                      <div className="rounded-xl bg-muted/40 px-2.5 py-2 space-y-1">
-                        <p className="text-xs"><span className="font-semibold">You see: </span><span className="text-muted-foreground">{card.youSee}</span></p>
-                        <p className="text-xs"><span className="font-semibold">How to: </span><span className="text-muted-foreground">{card.howTo}</span></p>
-                      </div>
-                      <Btn variant="ghost" onClick={() => props.onOpenView(card.view)} className="w-full" title={`Open ${card.title}`}>
-                        Open {card.title} →
-                      </Btn>
-                    </article>
-                  );
-                })}
-              </div>
+          {loading ? (
+            <p className="text-[11px] text-agent-ink-secondary">
+              Reading bots, projects, workflows, skills, memory, schedules, channels, agents and runs — each on its own request…
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {[
+                { label: "Bots", value: byDomain.get("bots")?.count ?? null },
+                { label: "Projects", value: byDomain.get("projects")?.count ?? null },
+                { label: "Workflows", value: byDomain.get("workflows")?.count ?? null },
+                { label: "Skills", value: byDomain.get("skills")?.count ?? null },
+                { label: "Agents", value: byDomain.get("agents")?.count ?? null },
+              ].map((stat) => (
+                <StatCard
+                  key={stat.label}
+                  label={stat.label}
+                  value={stat.value === null ? "—" : stat.value.toLocaleString()}
+                  sub={stat.value === null ? "not reported" : measured.length > 0 ? "live" : undefined}
+                />
+              ))}
             </div>
-          );
-        })
-      )}
-    </Section>
+          )}
+          <div className="flex items-center gap-2">
+            <Search className="size-3.5 text-agent-ink-tertiary" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Filter everything — try 'memory', 'run', 'channel'…"
+              aria-label="Filter overview cards"
+              className="flex-1 rounded-xl border border-agent-line-subtle bg-agent-surface-card px-3 py-2 text-xs text-agent-ink-primary placeholder:text-agent-ink-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+            />
+            {query ? (
+              <span className="text-xs text-agent-ink-tertiary">
+                {shownCards}/{totalCards} shown
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-agent-ink-secondary">
+            Legend: <strong>—</strong> = server did not report (not zero) · <strong>0</strong> = server measured zero ·{" "}
+            <strong>attention border</strong> = that subsystem did not answer, reason shown.
+          </p>
+        </section>
+
+        {filtered.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-agent-line-subtle bg-agent-surface-card px-6 py-10 text-center">
+            <p className="text-sm font-medium text-agent-ink-primary">No view matches “{query}”</p>
+            <p className="mt-1 text-xs text-agent-ink-secondary">
+              Try “bot”, “project”, “memory”, “run” or clear the filter.
+            </p>
+            <div className="mt-3 flex justify-center">
+              <Btn variant="ghost" onClick={() => setQuery("")}>
+                Clear filter
+              </Btn>
+            </div>
+          </div>
+        ) : (
+          filtered.map((group) => {
+            if (group.cards.length === 0) return null;
+            return (
+              <div key={group.id} className="space-y-2">
+                <div className="flex items-center gap-2 pt-1">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-agent-ink-tertiary">
+                    {group.label}
+                  </h2>
+                  <span className="text-xs text-agent-ink-tertiary">· {group.cards.length}</span>
+                  <div className="h-px flex-1 bg-agent-line-subtle" />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {group.cards.map((card) => (
+                    <ViewCard
+                      key={card.view}
+                      card={card}
+                      live={card.domain ? byDomain.get(card.domain) : undefined}
+                      onOpen={props.onOpenView}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
   );
 }
