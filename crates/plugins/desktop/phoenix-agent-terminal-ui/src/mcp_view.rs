@@ -202,12 +202,15 @@ impl McpView {
                     entries
                         .iter()
                         .filter_map(McpServiceRow::from_roster_entry)
-                        .map(McpRow::Service)
+                        .map(|service| McpRow::Service(Box::new(service)))
                         .collect()
                 })
                 .unwrap_or_default()
         } else {
-            services.into_iter().map(McpRow::Service).collect()
+            services
+                .into_iter()
+                .map(|service| McpRow::Service(Box::new(service)))
+                .collect()
         };
         rows.extend(credentials.into_iter().map(McpRow::Credential));
         let mut view = McpView {

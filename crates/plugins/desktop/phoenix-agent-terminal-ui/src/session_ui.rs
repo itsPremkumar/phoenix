@@ -106,6 +106,21 @@ pub(crate) struct CommandCatalogUpdate {
     pub skill_commands: Vec<crate::autocomplete::SlashCommandEntry>,
 }
 
+/// Channel endpoints [`SessionUi::open`] wires into a session.
+pub(crate) struct SessionUiChannels {
+    pub(crate) notes: mpsc::UnboundedSender<String>,
+    pub(crate) compaction_abort_notes: mpsc::UnboundedSender<CompactionAbortNote>,
+    pub(crate) prompt_notes: mpsc::UnboundedSender<PromptSubmitNote>,
+    pub(crate) share_notes: mpsc::UnboundedSender<ShareNote>,
+    pub(crate) reload_notes: mpsc::UnboundedSender<ReloadNote>,
+    pub(crate) update_notes: mpsc::UnboundedSender<UpdateNote>,
+    pub(crate) traces_upload_notes: mpsc::UnboundedSender<crate::traces::TraceUploadAllNote>,
+    pub(crate) catalog_updates: mpsc::UnboundedSender<ModelCatalogUpdate>,
+    pub(crate) auth_panel_notes: mpsc::UnboundedSender<crate::auth_panel::AuthPanelRequest>,
+    pub(crate) activity_updates: ActivityUpdates,
+    pub(crate) page_notes: mpsc::UnboundedSender<TranscriptPageNote>,
+}
+
 pub(crate) fn attach_capabilities() -> Vec<phoenix_agent_types::daemon::DaemonClientCapability> {
     vec![
         "attach_snapshot".to_string(),

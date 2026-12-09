@@ -527,7 +527,6 @@ mod tests {
 }
 
 #[test]
-#[allow(clippy::unicode_not_nfc)]
 fn str_width_matches_ts_golden_corpus() {
     let cases: Vec<(&str, usize)> = vec![
         ("你好世界，这是一段很长的中文文本", 32),

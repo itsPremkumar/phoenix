@@ -747,11 +747,6 @@ pub use routing::{
     DataCollection, NumOrString, OpenRouterMaxPrice, OpenRouterRouting, OpenRouterSort,
     OpenRouterThreshold, VercelGatewayRouting,
 };
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -770,7 +765,9 @@ pub struct Model {
     pub context_window: u64,
     #[serde(rename = "maxTokens")]
     pub max_tokens: u64,
-    #[serde(default, skip_serializing_if = "is_false")]
+    // `Not::not` is the by-ref `bool` predicate serde's `skip_serializing_if`
+    // requires; `false` is skipped, `true` is serialized.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub max_tokens_explicit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub featured: Option<bool>,

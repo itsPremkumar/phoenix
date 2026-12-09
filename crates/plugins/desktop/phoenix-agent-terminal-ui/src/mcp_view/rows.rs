@@ -263,9 +263,8 @@ impl McpCredentialRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::large_enum_variant)]
 pub(super) enum McpRow {
-    Service(McpServiceRow),
+    Service(Box<McpServiceRow>),
     Credential(McpCredentialRow),
 }
 

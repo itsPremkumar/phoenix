@@ -4,27 +4,29 @@ use super::{
     CompactionAbortNote, Context, DaemonClient, DaemonCommand, DockFold, Duration, GoalView,
     HashSet, InteractiveOptions, LoaderTokenTracker, Map, ModelCatalogUpdate, PromptOrder,
     PromptSubmitNote, ReattachOutcome, RebuildKind, RecoveryKind, ReloadNote, Result, ResyncBash,
-    SessionSelection, SessionUi, ShareNote, TranscriptPageNote, UpdateNote, Value,
-    EXIT_DETACH_TIMEOUT_MS, EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
+    SessionSelection, SessionUi, SessionUiChannels, ShareNote, TranscriptPageNote, UpdateNote,
+    Value, EXIT_DETACH_TIMEOUT_MS, EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
 };
 
 impl SessionUi {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn open(
         client: DaemonClient,
         options: &InteractiveOptions,
-        notes: mpsc::UnboundedSender<String>,
-        compaction_abort_notes: mpsc::UnboundedSender<CompactionAbortNote>,
-        prompt_notes: mpsc::UnboundedSender<PromptSubmitNote>,
-        share_notes: mpsc::UnboundedSender<ShareNote>,
-        reload_notes: mpsc::UnboundedSender<ReloadNote>,
-        update_notes: mpsc::UnboundedSender<UpdateNote>,
-        traces_upload_notes: mpsc::UnboundedSender<crate::traces::TraceUploadAllNote>,
-        catalog_updates: mpsc::UnboundedSender<ModelCatalogUpdate>,
-        auth_panel_notes: mpsc::UnboundedSender<crate::auth_panel::AuthPanelRequest>,
-        activity_updates: ActivityUpdates,
-        page_notes: mpsc::UnboundedSender<TranscriptPageNote>,
+        channels: SessionUiChannels,
     ) -> Result<SessionUi> {
+        let SessionUiChannels {
+            notes,
+            compaction_abort_notes,
+            prompt_notes,
+            share_notes,
+            reload_notes,
+            update_notes,
+            traces_upload_notes,
+            catalog_updates,
+            auth_panel_notes,
+            activity_updates,
+            page_notes,
+        } = channels;
         let active_session_id = match &options.session {
             SessionSelection::New => create_session(&client, options, None).await?,
             SessionSelection::NewChild { rlm_depth, .. } => {
@@ -693,22 +695,24 @@ mod backfill_tests {
         let session = SessionUi::open(
             client,
             &options,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            ActivityUpdates {
-                heartbeats: mpsc::unbounded_channel().0,
-                bash: mpsc::unbounded_channel().0,
-                factory: mpsc::unbounded_channel().0,
-                commands: mpsc::unbounded_channel().0,
+            SessionUiChannels {
+                notes: mpsc::unbounded_channel().0,
+                compaction_abort_notes: mpsc::unbounded_channel().0,
+                prompt_notes: mpsc::unbounded_channel().0,
+                share_notes: mpsc::unbounded_channel().0,
+                reload_notes: mpsc::unbounded_channel().0,
+                update_notes: mpsc::unbounded_channel().0,
+                traces_upload_notes: mpsc::unbounded_channel().0,
+                catalog_updates: mpsc::unbounded_channel().0,
+                auth_panel_notes: mpsc::unbounded_channel().0,
+                activity_updates: ActivityUpdates {
+                    heartbeats: mpsc::unbounded_channel().0,
+                    bash: mpsc::unbounded_channel().0,
+                    factory: mpsc::unbounded_channel().0,
+                    commands: mpsc::unbounded_channel().0,
+                },
+                page_notes: backfill_tx,
             },
-            backfill_tx,
         )
         .await
         .unwrap();
@@ -857,22 +861,24 @@ mod backfill_tests {
         let mut session = SessionUi::open(
             client,
             &options,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            ActivityUpdates {
-                heartbeats: mpsc::unbounded_channel().0,
-                bash: mpsc::unbounded_channel().0,
-                factory: mpsc::unbounded_channel().0,
-                commands: mpsc::unbounded_channel().0,
+            SessionUiChannels {
+                notes: mpsc::unbounded_channel().0,
+                compaction_abort_notes: mpsc::unbounded_channel().0,
+                prompt_notes: mpsc::unbounded_channel().0,
+                share_notes: mpsc::unbounded_channel().0,
+                reload_notes: mpsc::unbounded_channel().0,
+                update_notes: mpsc::unbounded_channel().0,
+                traces_upload_notes: mpsc::unbounded_channel().0,
+                catalog_updates: mpsc::unbounded_channel().0,
+                auth_panel_notes: mpsc::unbounded_channel().0,
+                activity_updates: ActivityUpdates {
+                    heartbeats: mpsc::unbounded_channel().0,
+                    bash: mpsc::unbounded_channel().0,
+                    factory: mpsc::unbounded_channel().0,
+                    commands: mpsc::unbounded_channel().0,
+                },
+                page_notes: mpsc::unbounded_channel().0,
             },
-            mpsc::unbounded_channel().0,
         )
         .await
         .unwrap();

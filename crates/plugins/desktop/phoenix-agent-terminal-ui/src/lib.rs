@@ -1,14 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-#![allow(clippy::too_many_lines)]
-#![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-#![allow(clippy::large_futures)]
-#![allow(clippy::unnecessary_wraps)]
 
 pub mod agents_view;
 pub mod agents_view_forest;

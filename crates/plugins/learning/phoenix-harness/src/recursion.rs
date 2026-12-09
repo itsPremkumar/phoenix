@@ -132,8 +132,7 @@ fn accept_tree(
     (kept, String::new())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_stage(
+struct StageRequest {
     label: String,
     dimension: String,
     job: String,
@@ -147,7 +146,24 @@ async fn run_stage(
     library_dir: Option<PathBuf>,
     pool: Vec<(String, PathBuf, Option<RunView>)>,
     decisions: BTreeMap<String, String>,
-) -> Stage {
+}
+
+async fn run_stage(request: StageRequest) -> Stage {
+    let StageRequest {
+        label,
+        dimension,
+        job,
+        fallback,
+        adapter,
+        proposer,
+        context_root,
+        task_id,
+        rollouts,
+        harness_dir,
+        library_dir,
+        pool,
+        decisions,
+    } = request;
     let surface = adapter.substrate().surface().clone();
 
     let tree = match context::build(
@@ -442,22 +458,39 @@ fn over_budget(ledger: &Ledger, max_usd: Option<f64>) -> bool {
     max_usd.map(|cap| ledger.usd() >= cap).unwrap_or(false)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Shared inputs for one recursion mode run.
+pub struct RunSettings<'a> {
+    pub task_id: &'a str,
+    pub k: usize,
+    pub base: &'a [RunView],
+    pub adapter: Arc<dyn BenchmarkAdapter>,
+    pub proposer: Arc<dyn Proposer>,
+    pub work_dir: &'a Path,
+    pub run_id_of: RunIdOf,
+    pub base_tree: &'a HarnessTree,
+    pub library_dir: Option<&'a Path>,
+    pub probes: usize,
+    pub max_usd: Option<f64>,
+}
+
 pub async fn run_parallel(
-    task_id: &str,
-    k: usize,
-    base: &[RunView],
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    work_dir: &Path,
-    run_id_of: RunIdOf,
-    base_tree: &HarnessTree,
-    library_dir: Option<&Path>,
+    settings: RunSettings<'_>,
     propose_workers: usize,
     rollout_workers: usize,
-    probes: usize,
-    max_usd: Option<f64>,
 ) -> Result<ModeResult> {
+    let RunSettings {
+        task_id,
+        k,
+        base,
+        adapter,
+        proposer,
+        work_dir,
+        run_id_of,
+        base_tree,
+        library_dir,
+        probes,
+        max_usd,
+    } = settings;
     let surface = adapter.substrate().surface().clone();
     let mut ledger = Ledger::new("agg", task_id, k).with_probes(probes);
     for view in base {
@@ -492,19 +525,21 @@ pub async fn run_parallel(
         .collect();
 
     let stages = run_stages(
-        &specs,
-        &adapter,
-        &proposer,
-        &context_root,
-        task_id,
-        base,
-        base_tree,
-        Some(base_dir.clone()),
-        library_dir,
-        Vec::new(),
-        BTreeMap::new(),
+        StageBatch {
+            specs: &specs,
+            adapter: &adapter,
+            proposer: &proposer,
+            context_root: &context_root,
+            task_id,
+            base,
+            fallback: base_tree,
+            base_dir: Some(base_dir.clone()),
+            library_dir,
+            pool: Vec::new(),
+            decisions: BTreeMap::new(),
+            width: propose_workers,
+        },
         |dimension, index| prompts::propose(&prompts_for_task, dimension, &surface, k, index, None),
-        propose_workers,
     )
     .await;
     record_sessions(&mut ledger, &stages);
@@ -566,19 +601,21 @@ pub async fn run_parallel(
         .map(|index| (format!("agg{index}"), "AGG".to_string(), index))
         .collect();
     let finals = run_stages(
-        &agg_specs,
-        &adapter,
-        &proposer,
-        &context_root,
-        task_id,
-        base,
-        base_tree,
-        Some(base_dir.clone()),
-        library_dir,
-        pool,
-        decisions,
+        StageBatch {
+            specs: &agg_specs,
+            adapter: &adapter,
+            proposer: &proposer,
+            context_root: &context_root,
+            task_id,
+            base,
+            fallback: base_tree,
+            base_dir: Some(base_dir.clone()),
+            library_dir,
+            pool,
+            decisions,
+            width: propose_workers,
+        },
         |_, index| prompts::aggregate(&prompts_for_task, &surface, k, index),
-        propose_workers,
     )
     .await;
     record_sessions(&mut ledger, &finals);
@@ -631,22 +668,24 @@ pub async fn run_parallel(
     Ok(result)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn run_sequential(
-    task_id: &str,
-    k: usize,
-    base: &[RunView],
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    work_dir: &Path,
-    run_id_of: RunIdOf,
-    base_tree: &HarnessTree,
-    library_dir: Option<&Path>,
+    settings: RunSettings<'_>,
     propose_workers: usize,
     rollout_workers: usize,
-    probes: usize,
-    max_usd: Option<f64>,
 ) -> Result<ModeResult> {
+    let RunSettings {
+        task_id,
+        k,
+        base,
+        adapter,
+        proposer,
+        work_dir,
+        run_id_of,
+        base_tree,
+        library_dir,
+        probes,
+        max_usd,
+    } = settings;
     let surface = adapter.substrate().surface().clone();
     let mut ledger = Ledger::new("seq", task_id, k).with_probes(probes);
     for view in base {
@@ -686,17 +725,20 @@ pub async fn run_sequential(
             (format!("dom{round}"), "DOM".to_string(), round),
         ];
         let stages = run_stages(
-            &specs,
-            &adapter,
-            &proposer,
-            &context_root,
-            task_id,
-            base,
-            &current_harness,
-            Some(current_dir.clone()),
-            library_dir,
-            history.clone(),
-            BTreeMap::new(),
+            StageBatch {
+                specs: &specs,
+                adapter: &adapter,
+                proposer: &proposer,
+                context_root: &context_root,
+                task_id,
+                base,
+                fallback: &current_harness,
+                base_dir: Some(current_dir.clone()),
+                library_dir,
+                pool: history.clone(),
+                decisions: BTreeMap::new(),
+                width: propose_workers,
+            },
             |dimension, index| {
                 prompts::propose(
                     &prompts_for_task,
@@ -707,7 +749,6 @@ pub async fn run_sequential(
                     Some(round),
                 )
             },
-            propose_workers,
         )
         .await;
         record_sessions(&mut ledger, &stages);
@@ -771,21 +812,21 @@ pub async fn run_sequential(
             prompts::compose_round(&prompts_for_task, &surface, round, k)
         };
         let checkpoint_label = format!("c{round}");
-        let composed = run_stage(
-            checkpoint_label.clone(),
-            "COMPOSE".to_string(),
-            compose_job,
-            current_harness.clone(),
-            adapter.clone(),
-            proposer.clone(),
-            context_root.clone(),
-            task_id.to_string(),
-            base.to_vec(),
-            Some(current_dir.clone()),
-            library_dir.map(Path::to_path_buf),
-            round_pool.clone(),
+        let composed = run_stage(StageRequest {
+            label: checkpoint_label.clone(),
+            dimension: "COMPOSE".to_string(),
+            job: compose_job,
+            fallback: current_harness.clone(),
+            adapter: adapter.clone(),
+            proposer: proposer.clone(),
+            context_root: context_root.clone(),
+            task_id: task_id.to_string(),
+            rollouts: base.to_vec(),
+            harness_dir: Some(current_dir.clone()),
+            library_dir: library_dir.map(Path::to_path_buf),
+            pool: round_pool.clone(),
             decisions,
-        )
+        })
         .await;
         record_sessions(&mut ledger, &[composed.clone()]);
         result.stages.push(composed.clone());
@@ -793,7 +834,7 @@ pub async fn run_sequential(
             .trees
             .insert(checkpoint_label.clone(), composed.tree.clone());
 
-        let mut checkpoint_view = if over_budget(&ledger, max_usd) {
+        let checkpoint_view = if over_budget(&ledger, max_usd) {
             result.capped = true;
             result
                 .errors
@@ -847,25 +888,39 @@ pub async fn run_sequential(
     Ok(result)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_stages<F>(
-    specs: &[(String, String, usize)],
-    adapter: &Arc<dyn BenchmarkAdapter>,
-    proposer: &Arc<dyn Proposer>,
-    context_root: &Path,
-    task_id: &str,
-    base: &[RunView],
-    fallback: &HarnessTree,
+struct StageBatch<'a> {
+    specs: &'a [(String, String, usize)],
+    adapter: &'a Arc<dyn BenchmarkAdapter>,
+    proposer: &'a Arc<dyn Proposer>,
+    context_root: &'a Path,
+    task_id: &'a str,
+    base: &'a [RunView],
+    fallback: &'a HarnessTree,
     base_dir: Option<PathBuf>,
-    library_dir: Option<&Path>,
+    library_dir: Option<&'a Path>,
     pool: Vec<(String, PathBuf, Option<RunView>)>,
     decisions: BTreeMap<String, String>,
-    job: F,
     width: usize,
-) -> Vec<Stage>
+}
+
+async fn run_stages<F>(batch: StageBatch<'_>, job: F) -> Vec<Stage>
 where
     F: Fn(&str, usize) -> String,
 {
+    let StageBatch {
+        specs,
+        adapter,
+        proposer,
+        context_root,
+        task_id,
+        base,
+        fallback,
+        base_dir,
+        library_dir,
+        pool,
+        decisions,
+        width,
+    } = batch;
     let width = width.max(1);
     let mut out: Vec<Stage> = Vec::new();
     for chunk in specs.chunks(width) {
@@ -885,7 +940,7 @@ where
             let dimension = dimension.clone();
             let job = job(dimension.as_str(), *index);
             set.spawn(async move {
-                run_stage(
+                run_stage(StageRequest {
                     label,
                     dimension,
                     job,
@@ -894,12 +949,12 @@ where
                     proposer,
                     context_root,
                     task_id,
-                    base,
-                    base_dir,
+                    rollouts: base,
+                    harness_dir: base_dir,
                     library_dir,
                     pool,
                     decisions,
-                )
+                })
                 .await
             });
         }
@@ -929,58 +984,10 @@ fn record_sessions(ledger: &mut Ledger, stages: &[Stage]) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn run_mode(
-    mode: &str,
-    task_id: &str,
-    k: usize,
-    base: &[RunView],
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    work_dir: &Path,
-    run_id_of: RunIdOf,
-    base_tree: &HarnessTree,
-    library_dir: Option<&Path>,
-    probes: usize,
-    max_usd: Option<f64>,
-) -> Result<ModeResult> {
+pub async fn run_mode(mode: &str, settings: RunSettings<'_>) -> Result<ModeResult> {
     match mode {
-        "agg" => {
-            run_parallel(
-                task_id,
-                k,
-                base,
-                adapter,
-                proposer,
-                work_dir,
-                run_id_of,
-                base_tree,
-                library_dir,
-                PHASE_WIDTH,
-                PHASE_WIDTH,
-                probes,
-                max_usd,
-            )
-            .await
-        }
-        "seq" => {
-            run_sequential(
-                task_id,
-                k,
-                base,
-                adapter,
-                proposer,
-                work_dir,
-                run_id_of,
-                base_tree,
-                library_dir,
-                2,
-                PHASE_WIDTH,
-                probes,
-                max_usd,
-            )
-            .await
-        }
+        "agg" => run_parallel(settings, PHASE_WIDTH, PHASE_WIDTH).await,
+        "seq" => run_sequential(settings, 2, PHASE_WIDTH).await,
         other => Err(HarnessError::Config(format!(
             "unknown mode {other:?}; the method has exactly two: 'agg' (parallel) and 'seq' \
              (sequential)"

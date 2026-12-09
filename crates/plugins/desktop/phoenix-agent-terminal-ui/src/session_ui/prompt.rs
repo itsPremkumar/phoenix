@@ -587,7 +587,6 @@ impl SessionUi {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn order_prompt_request(
         &mut self,
         text: String,

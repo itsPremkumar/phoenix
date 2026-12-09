@@ -299,7 +299,10 @@ struct Shared {
 
 impl Shared {
     fn push(&self, event: AssistantMessageEvent) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.done {
             return;
         }
@@ -316,7 +319,10 @@ impl Shared {
     }
 
     fn end(&self, result: Option<AssistantMessage>) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.done = true;
         if let Some(result) = result {
             state.resolve(result);
@@ -387,7 +393,11 @@ impl AssistantMessageEventStream {
         &mut self,
         cx: &mut TaskContext<'_>,
     ) -> Poll<Option<AssistantMessageEvent>> {
-        let mut state = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(event) = state.queue.pop_front() {
             return Poll::Ready(Some(event));
         }
@@ -405,7 +415,11 @@ impl AssistantMessageEventStream {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         {
-            let mut state = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(message) = &state.resolved {
                 return message.clone();
             }
@@ -446,17 +460,18 @@ impl Stream for AssistantMessageEventStream {
 }
 
 #[must_use]
-pub fn create_assistant_message_event_stream()
--> (AssistantMessageEventWriter, AssistantMessageEventStream) {
+pub fn create_assistant_message_event_stream(
+) -> (AssistantMessageEventWriter, AssistantMessageEventStream) {
     AssistantMessageEventStream::new()
 }
 
 #[must_use]
 pub fn initial_assistant_message(api: &str, provider: &str, model_id: &str) -> AssistantMessage {
-    #[allow(clippy::cast_possible_truncation)]
     let timestamp_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+        // Epoch-relative milliseconds saturate rather than wrap if a clock
+        // somehow exceeds u64 milliseconds (unreachable in practice).
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     AssistantMessage {
         content: Vec::new(),
         api: api.to_string(),

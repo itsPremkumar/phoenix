@@ -709,7 +709,6 @@ fn flush_streams_append_then_repaints_the_changed_tail() {
     });
     let repaint = flush_bytes(&mut long, 80, 10);
     assert!(repaint.starts_with(b"\x1b[2J\x1b[H"));
-    #[allow(clippy::naive_bytecount)]
     let newline_rows = repaint.iter().filter(|b| **b == b'\n').count();
     assert!(newline_rows <= 10);
     let joined = String::from_utf8_lossy(&repaint);

@@ -17,7 +17,9 @@ pub(crate) enum BashActivityUpdate {
         generation: u64,
         tail: String,
     },
-    Refresh { session: String },
+    Refresh {
+        session: String,
+    },
     Error {
         session: String,
         message: String,
@@ -39,6 +41,18 @@ pub(super) struct SideBashRun {
     pub(super) run_id: String,
     input: String,
     seed_transcript: bool,
+}
+
+/// The completion fields of one user bash run, grouped so `apply_bash_end`
+/// stays a small, readable call.
+pub(super) struct BashEnded {
+    pub(super) exit_code: Option<i64>,
+    pub(super) cancelled: bool,
+    pub(super) truncated: bool,
+    pub(super) full_output_path: Option<String>,
+    pub(super) error_message: Option<String>,
+    pub(super) transient: bool,
+    pub(super) run_id: Option<String>,
 }
 
 impl SessionUi {
@@ -361,7 +375,6 @@ impl SessionUi {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_bash_start(
         &mut self,
         command: &str,
@@ -440,18 +453,17 @@ impl SessionUi {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn apply_bash_end(
-        &mut self,
-        exit_code: Option<i64>,
-        cancelled: bool,
-        truncated: bool,
-        full_output_path: Option<String>,
-        error_message: Option<String>,
-        transient: bool,
-        run_id: Option<&str>,
-        view: &mut AgentView,
-    ) {
+    pub(super) fn apply_bash_end(&mut self, ended: BashEnded, view: &mut AgentView) {
+        let BashEnded {
+            exit_code,
+            cancelled,
+            truncated,
+            full_output_path,
+            error_message,
+            transient,
+            run_id,
+        } = ended;
+        let run_id = run_id.as_deref();
         self.user_bash_running = false;
         if let Some(discarded) = self.side_bash_discarded.clone() {
             if run_id == Some(discarded.as_str()) {
