@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(
             policy
                 .matches_for_command_with_options(
-                    &vec![declared.to_string(), "status".into()],
+                    &[declared.to_string(), "status".into()],
                     None,
                     &options
                 )
@@ -559,11 +559,7 @@ mod tests {
             1
         );
         assert!(policy
-            .matches_for_command_with_options(
-                &vec![other.to_string(), "status".into()],
-                None,
-                &options
-            )
+            .matches_for_command_with_options(&[other.to_string(), "status".into()], None, &options)
             .is_empty());
     }
 

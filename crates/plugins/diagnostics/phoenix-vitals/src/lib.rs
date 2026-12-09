@@ -321,7 +321,7 @@ impl Sampler {
             })
             .collect();
         if by_memory {
-            processes.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes));
+            processes.sort_by_key(|process| std::cmp::Reverse(process.memory_bytes));
         } else {
             processes.sort_by(|a, b| {
                 b.cpu_percent
@@ -676,10 +676,7 @@ impl Sampler {
 }
 
 fn thresholds(vitals: &Vitals, disk_percent: f32) -> Vec<SystemAlert> {
-    let timestamp = vitals
-        .epoch_seconds
-        .checked_mul(1000)
-        .map(|millis| millis as u64);
+    let timestamp = vitals.epoch_seconds.checked_mul(1000);
     let mut alerts = Vec::new();
     let ram = vitals.memory.used_percent;
     if ram >= 95.0 {
@@ -823,69 +820,19 @@ pub fn process_exists(pid: u32) -> bool {
 }
 
 pub fn process_name(pid: u32) -> Option<String> {
-    #[cfg(windows)]
-    {
-        windows::process_name(pid)
+    if pid == 0 {
+        return None;
     }
-    #[cfg(not(windows))]
-    {
-        if pid == 0 {
-            return None;
-        }
-        let mut system = System::new_with_specifics(RefreshKind::nothing());
-        let pids = [Pid::from_u32(pid)];
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            true,
-            ProcessRefreshKind::nothing(),
-        );
-        let process = system.process(Pid::from_u32(pid))?;
-        let name = process.name().to_string_lossy().trim().to_string();
-        (!name.is_empty()).then_some(name)
-    }
-}
-
-#[cfg(windows)]
-mod windows {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    pub(super) fn process_name(pid: u32) -> Option<String> {
-        if pid == 0 {
-            return None;
-        }
-        // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is null
-        // or an owned handle, checked below.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            return None;
-        }
-        let mut buffer = [0u16; 1024];
-        let mut size = buffer.len() as u32;
-        // SAFETY: `handle` is a live process handle, `buffer` is a valid 1024-element
-        // `u16` array, and `size` is initialized to its capacity.
-        let written =
-            unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
-        // SAFETY: `handle` is owned here and closed exactly once; it is not used after.
-        unsafe { CloseHandle(handle) };
-        if written == 0 {
-            return None;
-        }
-        let end = buffer[..(size as usize).min(buffer.len())]
-            .iter()
-            .position(|wide| *wide == 0)
-            .unwrap_or((size as usize).min(buffer.len()));
-        let path = String::from_utf16_lossy(&buffer[..end]);
-        let name = path
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(path.as_str())
-            .trim()
-            .to_string();
-        (!name.is_empty()).then_some(name)
-    }
+    let mut system = System::new_with_specifics(RefreshKind::nothing());
+    let pids = [Pid::from_u32(pid)];
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let process = system.process(Pid::from_u32(pid))?;
+    let name = process.name().to_string_lossy().trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 pub fn disk_space(path: &Path) -> Option<DiskSpace> {

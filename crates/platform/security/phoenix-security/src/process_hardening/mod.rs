@@ -35,15 +35,21 @@ const PTRACE_DENY_ATTACH_FAILED_EXIT_CODE: i32 = 6;
 const SET_RLIMIT_CORE_FAILED_EXIT_CODE: i32 = 7;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn pre_main_hardening_linux() {
+fn disable_dumping() -> std::io::Result<()> {
     // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` only changes process-wide kernel state; all
     // arguments are plain integers with no pointer or lifetime requirements.
     let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    if ret_code != 0 {
-        eprintln!(
-            "ERROR: prctl(PR_SET_DUMPABLE, 0) failed: {}",
-            std::io::Error::last_os_error()
-        );
+    if ret_code == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn pre_main_hardening_linux() {
+    if let Err(error) = disable_dumping() {
+        eprintln!("ERROR: prctl(PR_SET_DUMPABLE, 0) failed: {error}");
         std::process::exit(PRCTL_FAILED_EXIT_CODE);
     }
 
@@ -54,14 +60,7 @@ pub(crate) fn pre_main_hardening_linux() {
 
 #[cfg(target_os = "linux")]
 pub fn disable_process_dumping() -> std::io::Result<()> {
-    // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` only changes process-wide kernel state; all
-    // arguments are plain integers with no pointer or lifetime requirements.
-    let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    if ret_code == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    disable_dumping()
 }
 
 #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
@@ -109,8 +108,7 @@ fn set_core_file_size_limit_to_zero() {
 }
 
 #[cfg(windows)]
-pub(crate) fn pre_main_hardening_windows() {
-}
+pub(crate) fn pre_main_hardening_windows() {}
 
 #[cfg(unix)]
 fn remove_env_vars_with_prefix(prefix: &[u8]) {

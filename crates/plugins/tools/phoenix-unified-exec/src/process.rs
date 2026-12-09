@@ -63,54 +63,68 @@ struct JobHandle(std::os::windows::io::OwnedHandle);
 #[cfg(windows)]
 impl JobHandle {
     fn create_for(pid: u32) -> io::Result<Self> {
-        use std::mem::{size_of, zeroed};
+        use std::mem::size_of;
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            SetInformationJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
-        // SAFETY: Every handle returned by the Win32 calls below is checked before use.
-        // The job handle is adopted exactly once by `OwnedHandle`, which closes it on
-        // every later error path and on drop; the process handle is closed exactly once
-        // on every path; and the initialized `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` is
-        // passed with its exact size.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() || job == INVALID_HANDLE_VALUE {
-                return Err(io::Error::last_os_error());
-            }
-            let job = OwnedHandle::from_raw_handle(job);
+        // SAFETY: `CreateJobObjectW` has no pointer preconditions; null name and
+        // attributes request an unnamed job. The result is checked before use.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() || job == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `CreateJobObjectW` succeeded, so `job` is an owned job handle;
+        // `OwnedHandle` closes it exactly once on every later path and on drop.
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
 
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let configured = SetInformationJobObject(
+        let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: `job` owns a live job handle, `info` is a valid initialized
+        // struct, and the size matches the information class.
+        let configured = unsafe {
+            SetInformationJobObject(
                 job.as_raw_handle(),
                 JobObjectExtendedLimitInformation,
                 &info as *const _ as *const _,
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if configured == 0 {
-                return Err(io::Error::last_os_error());
-            }
-
-            let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid);
-            if process.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let assigned = AssignProcessToJobObject(job.as_raw_handle(), process);
-            let error = (assigned == 0).then(io::Error::last_os_error);
-            CloseHandle(process);
-            if let Some(error) = error {
-                return Err(error);
-            }
-            Ok(Self(job))
+            )
+        };
+        if configured == 0 {
+            return Err(io::Error::last_os_error());
         }
+
+        // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is
+        // null or an owned process handle, checked here.
+        let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `OpenProcess` succeeded, so `process` is an owned process
+        // handle; `OwnedHandle` closes it exactly once on every later path and on
+        // drop.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+
+        // SAFETY: both handles are live and owned by this frame; the call takes no
+        // pointers and has no memory-safety preconditions.
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) };
+        if assigned == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(job))
     }
 }
 

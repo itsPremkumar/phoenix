@@ -199,6 +199,29 @@ pub enum SecretError {
     EmptyFile(String),
 }
 
+pub fn auth_store_path() -> std::path::PathBuf {
+    if let Ok(home) = std::env::var("PHOENIX_HOME") {
+        return std::path::PathBuf::from(home).join("auth.json");
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return std::path::PathBuf::from(appdata)
+            .join("phoenix")
+            .join("auth.json");
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        return std::path::PathBuf::from(xdg)
+            .join("phoenix")
+            .join("auth.json");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return std::path::PathBuf::from(home)
+            .join(".config")
+            .join("phoenix")
+            .join("auth.json");
+    }
+    std::path::PathBuf::from("phoenix").join("auth.json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,27 +335,4 @@ mod tests {
             b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaY"
         ));
     }
-}
-
-pub fn auth_store_path() -> std::path::PathBuf {
-    if let Ok(home) = std::env::var("PHOENIX_HOME") {
-        return std::path::PathBuf::from(home).join("auth.json");
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return std::path::PathBuf::from(appdata)
-            .join("phoenix")
-            .join("auth.json");
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        return std::path::PathBuf::from(xdg)
-            .join("phoenix")
-            .join("auth.json");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return std::path::PathBuf::from(home)
-            .join(".config")
-            .join("phoenix")
-            .join("auth.json");
-    }
-    std::path::PathBuf::from("phoenix").join("auth.json")
 }
