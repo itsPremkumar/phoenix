@@ -34,10 +34,32 @@ const RAW_PALETTE =
   /\b(?:bg|text|border|ring|ring-offset|divide|outline|fill|stroke|from|via|to|placeholder|accent|caret|decoration|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b|\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/;
 
 /**
- * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`.
+ * A postfix non-null assertion: `bot!`, `rows![0]`, `value!;`, `value!()`.
  * The prefix logical NOT (`!bot`) and inequality (`!==`) do not match.
  */
-const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/;
+const NON_NULL_ASSERTION = /[A-Za-z0-9_)\]]!(?=[.;,)(\s\[]|$)/;
+
+/**
+ * Every banned construct in `source`, by label.
+ *
+ * Suppressions (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`) only take
+ * effect inside comments, so that check reads the RAW source - stripping the
+ * comments first would make the assertion unable to ever fail. The class-name
+ * and cast checks use the comment-stripped body, because a comment that
+ * explains a rule legitimately names the thing it forbids.
+ */
+function forbiddenFindings(source) {
+  const body = stripComments(source);
+  const findings = [
+    ["raw palette class", RAW_PALETTE.test(body)],
+    ["10px type", /text-\[10px\]/.test(body)],
+    ["window.confirm", /window\.confirm/.test(body)],
+    ["suppressed check", /@ts-ignore|@ts-expect-error|eslint-disable/.test(source)],
+    ["any cast", /\bas\s+any\b|\bas\s+unknown\s+as\b/.test(body)],
+    ["non-null assertion", NON_NULL_ASSERTION.test(body)],
+  ];
+  return findings.filter(([, hit]) => hit).map(([label]) => label);
+}
 
 /**
  * Evaluate WorkforceSection.tsx with every dependency stubbed. The queue
@@ -266,14 +288,53 @@ test("the selected queue row is the only one marked aria-current", () => {
   );
 });
 
+test("both project pickers disclose a failed list, retry it, and never keep a stale roster", () => {
+  const body = stripComments(WORKFORCE_SRC);
+  assert.doesNotMatch(body, /\.catch\(\(\) => \{\}\)/, "a failed project read must not be swallowed");
+  const warRoom = body.slice(body.indexOf("function WarRoomTab"), body.indexOf("function QueueDetail"));
+  assert.match(warRoom, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
+  assert.match(warRoom, /setProjectsError\(errMsg\(e\)\)/, "the server's reason is kept");
+  assert.match(
+    warRoom,
+    /setProjects\(p\.map\(\(x\) => \(\{ id: x\.id, name: x\.name \}\)\)\)/,
+    "the list is always published, including an empty answer",
+  );
+  assert.match(warRoom, /setSelectedProject\(""\)/, "an empty list clears the selection");
+  assert.match(warRoom, /onRetry=\{\(\) => setProjectsNonce/, "the failure is retryable");
+  assert.match(
+    warRoom,
+    /projectsError \? "Projects could not be listed" : "No projects exist yet"/,
+    "a failed read is not worded as an empty install",
+  );
+  // Both project-list effects re-run on the page-level Refresh.
+  assert.equal(
+    (body.match(/\[props\.focusedProjectId, props\.refreshToken, projectsNonce\]/g) || []).length,
+    2,
+    "presence and war room both refresh their project list",
+  );
+});
+
 /* ── Forbidden constructs ───────────────────────────────────────────────── */
 
 test("the migrated file uses semantic tokens and no suppressed or unsafe construct", () => {
-  const body = stripComments(WORKFORCE_SRC);
-  assert.doesNotMatch(body, RAW_PALETTE, "raw palette class");
-  assert.doesNotMatch(body, /text-\[10px\]/, "10px type");
-  assert.doesNotMatch(body, /window\.confirm/, "window.confirm");
-  assert.doesNotMatch(body, /@ts-ignore|@ts-expect-error|eslint-disable/, "suppressed check");
-  assert.doesNotMatch(body, /\bas\s+any\b|\bas\s+unknown\s+as\b/, "any cast");
-  assert.doesNotMatch(body, NON_NULL_ASSERTION, "non-null assertion");
+  assert.deepEqual(forbiddenFindings(WORKFORCE_SRC), []);
+});
+
+test("the forbidden-construct scan detects each construct it forbids", () => {
+  // Proves the scan bites instead of matching nothing: in particular, the
+  // suppression probe is a real comment, which is the only place a
+  // `@ts-ignore` can work - so this test fails if the scan ever goes back to
+  // reading the stripped source.
+  const probes = {
+    "raw palette class": '<div className="bg-rose-500" />',
+    "10px type": '<span className="text-[10px]" />',
+    "window.confirm": 'window.confirm("go?")',
+    "suppressed check": "// @ts-ignore\nconst value = 1;",
+    "any cast": "const value = payload as any;",
+    "non-null assertion": "const name = bot!.name; const run = value!();",
+  };
+  for (const [label, probe] of Object.entries(probes)) {
+    assert.ok(forbiddenFindings(probe).includes(label), `the scan must detect ${label}`);
+  }
+  assert.deepEqual(forbiddenFindings("const value = 1;"), [], "a clean source has no findings");
 });

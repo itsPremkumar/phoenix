@@ -286,6 +286,7 @@ function PresenceTab(props: {
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsNonce, setProjectsNonce] = useState(0);
   const [projectId, setProjectId] = useState("");
   useEffect(() => {
     let live = true;
@@ -307,7 +308,7 @@ function PresenceTab(props: {
       setProjectsError(errMsg(e));
     });
     return () => { live = false; };
-  }, [props.focusedProjectId]);
+  }, [props.focusedProjectId, props.refreshToken, projectsNonce]);
   const presence = useAsync<PresenceMember[]>(
     () => (projectId ? fetchPresence(projectId) : Promise.resolve([])),
     [projectId, props.refreshToken],
@@ -323,6 +324,7 @@ function PresenceTab(props: {
         <div className="md:col-span-2">
           <ErrorBox
             message={`Projects could not be listed — the empty picker below is not a claim that none exist. (${projectsError})`}
+            onRetry={() => setProjectsNonce((nonce) => nonce + 1)}
           />
         </div>
       )}
@@ -649,17 +651,33 @@ function WarRoomTab(props: {
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [canaryBusy, setCanaryBusy] = useState<boolean>(false);
 
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsNonce, setProjectsNonce] = useState(0);
+
   useEffect(() => {
+    let live = true;
     listProjects().then((p) => {
-      if (p && p.length > 0) {
-        setProjects(p.map((x) => ({ id: x.id, name: x.name })));
-        // Same rule as the presence tab: the focused project wins, but only if the
-        // server still lists it. Otherwise the first project is the honest default.
-        const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
+      if (!live) return;
+      // Always publish the server's answer, including an empty one: a retained
+      // list would let the picker fire reads at a project that no longer exists.
+      setProjects(p.map((x) => ({ id: x.id, name: x.name })));
+      // Same rule as the presence tab: the focused project wins, but only if the
+      // server still lists it. Otherwise the first project is the honest default.
+      const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
+      if (p.length > 0) {
         setSelectedProject(focused ? (props.focusedProjectId as string) : p[0].id);
+      } else {
+        setSelectedProject("");
       }
-    }).catch(() => {});
-  }, [props.focusedProjectId]);
+      setProjectsError(null);
+    }).catch((e) => {
+      if (!live) return;
+      // A failed list is disclosed, never rendered as "no projects exist".
+      setProjects([]);
+      setProjectsError(errMsg(e));
+    });
+    return () => { live = false; };
+  }, [props.focusedProjectId, props.refreshToken, projectsNonce]);
 
   const warRoom = useAsync(() => (selectedProject ? fetchWarRoomData(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
 
@@ -982,6 +1000,12 @@ function WarRoomTab(props: {
 
   return (
     <div className="space-y-3">
+      {projectsError && (
+        <ErrorBox
+          message={`Projects could not be listed — the picker below may be empty because the read failed, not because none exist. (${projectsError})`}
+          onRetry={() => setProjectsNonce((nonce) => nonce + 1)}
+        />
+      )}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           <label className="text-xs font-semibold text-muted-foreground">Project Workspace:</label>
@@ -1000,7 +1024,9 @@ function WarRoomTab(props: {
                 A disabled option cannot be chosen, so it cannot be a control that
                 looks actionable and cannot succeed. */}
             {projects.length === 0 && (
-              <option value="" disabled>No projects exist yet</option>
+              <option value="" disabled>
+                {projectsError ? "Projects could not be listed" : "No projects exist yet"}
+              </option>
             )}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
