@@ -27,7 +27,11 @@ Baseline and triage trail:
   adds `phoenix-computer` desktop-enumeration and capture-outcome tests,
   `phoenix-outbound-proxy` WinHTTP invalid-configuration and current-user IE
   configuration tests, and a `phoenix-sandbox` DACL-query error-path test; no
-  site or wrapper changed.
+  site or wrapper changed. A fifth round (working tree, uncommitted) adds
+  `phoenix-superagent` watchdog tests for the expired-job reap (a real child
+  process terminated through the safe `reap_expired_jobs` wrapper), the no-pid
+  and fresh-job paths, job completion across clones, and the tool-loop window;
+  no site or wrapper changed.
 
 **Current total: 100 sites in 11 crates at the `dfe044e4` baseline** (122 - 22 =
 100, reconciled below). `311ab777` later split multi-operation blocks into one
@@ -346,9 +350,14 @@ exercises the poll call.
 
 | Site | Justification | Unsafe operation / FFI call | SAFETY | Wrapper | Test |
 |---|---|---|---|---|---|
-| watchdog.rs:76 | OS signal | `libc::kill(pid, SIGKILL)` when reaping an expired background job | yes | yes | no |
+| watchdog.rs:76 | OS signal | `libc::kill(pid, SIGKILL)` when reaping an expired background job | yes | yes | yes |
 
-The crate's tests cover delegation, not the watchdog reap path.
+`engine/watchdog.rs` unit tests drive the safe `reap_expired_jobs` wrapper:
+an expired job with no pid is removed, a real child process is terminated
+(the portable reap test uses the Windows `taskkill` branch on Windows and
+`libc::kill` on Unix), a fresh job is retained, `job_completed` removes it
+across clones, and the loop guard's per-ticket two-minute window is exercised.
+No test was executed in this audit, so no branch is claimed as passing.
 
 ## 3. Per-crate summary
 
@@ -364,8 +373,8 @@ The crate's tests cover delegation, not the watchdog reap path.
 | phoenix-agent-types | 2 | yes | yes | yes |
 | phoenix-supervisor | 2 | yes | yes | yes |
 | phoenix-tui-palette | 1 | yes | yes | yes |
-| phoenix-superagent | 1 | yes | yes | **no** |
-| **Total** | **100** | **100/100 (100%)** | **92/93 non-test (98.9%)** | **54/93 non-test (58.1%)** |
+| phoenix-superagent | 1 | yes | yes | yes |
+| **Total** | **100** | **100/100 (100%)** | **92/93 non-test (98.9%)** | **55/93 non-test (59.1%)** |
 
 Seven register rows are test-only (3 in `process.rs`, 2 `cfg(test)` console
 declarations in `windows_console.rs`, 1 in `dirs.rs`, 1 in
@@ -373,7 +382,11 @@ declarations in `windows_console.rs`, 1 in `dirs.rs`, 1 in
 from the wrapper/test percentages. "All tested" treats `n/a` test-only rows as
 passing. The earlier `49/95` figure did not match the table's own `yes`/`n/a`
 counts (47 `yes`, 7 `n/a`); the count here is taken directly from the table:
-the corrected baseline was 47/93, and round 4 adds 7 tested sites.
+the corrected baseline was 47/93, round 4 adds 7 tested sites, and round 5
+adds the `phoenix-superagent` watchdog wrapper, for 55/93. The superagent row
+counts as tested because the portable reap test exercises the wrapper's kill
+branch on whichever host runs it (Windows `taskkill`, `libc::kill` on Unix);
+no test execution is claimed by this Windows audit.
 
 ## 4. End-state statement
 
@@ -498,8 +511,11 @@ root).
 4. **phoenix-supervisor Windows stop path - 1 site.** The invalid-group error
    mapping now has a Windows test; a successful CTRL_BREAK delivery still needs
    a real console process group.
-5. **phoenix-superagent watchdog - 1 site.** Cover the expired-job reap with a
-   short-lived child process and assert the job is removed and the child exits.
+5. **phoenix-superagent watchdog - 1 site.** Round 5 added the expired-job reap
+   test (a real child process is terminated, the job is removed and the child
+   exits), the no-pid path, fresh-job retention, completion across clones and
+   the loop window. The Unix `libc::kill` branch still needs a Unix host to
+   execute.
 6. **phoenix-agent-types-platform tty success path - 3 sites.** The calls are
    exercised on a non-tty descriptor; a pty-based test would need unsafe
    `libc` calls in the test itself.
@@ -524,13 +540,16 @@ root).
   needs a live controlling terminal; a pty test would require unsafe `libc`
   calls.
 - `phoenix-outbound-proxy` WinHTTP/CFNetwork OS paths (`windows.rs` 255, 269;
-  `macos.rs` 46-146, 213, 224, 298, 342, 375, 388, 407, 473, 480, 492): the
-  successful WinHTTP proxy query and the macOS proxy/PAC calls need a live
+  `macos.rs` 46-146, 213, 224, 298, 342, 375, 388, 400, 407, 413, 473, 480, 492):
+  the successful WinHTTP proxy query and the macOS proxy/PAC calls need a live
   system proxy or PAC endpoint plus network access; the WinHTTP-owned strings
   and the macOS CFNetwork globals/functions only exist on their real host, and
   the macOS PAC run loop needs a macOS host with configured proxies. The
   invalid-PAC failure path of `WinHttpGetProxyForUrl` (141) and the
-  current-user configuration read (194) are tested. `wide_ptr_to_string`
+  current-user configuration read (194) are tested. Untestable in CI: the PAC
+  result callback (400) and the callback array retained under the get rule
+  (413) are only reached from `CFNetworkExecuteProxyAutoConfigurationScript`/
+  `URL` inside a running CFRunLoop on macOS. `wide_ptr_to_string`
   (`windows.rs` 337, 341) is an `unsafe fn`: a test would need `unsafe` to
   fabricate a `GlobalAlloc`-owned wide string, and `GlobalFree` must only ever
   see `GlobalAlloc` memory.
