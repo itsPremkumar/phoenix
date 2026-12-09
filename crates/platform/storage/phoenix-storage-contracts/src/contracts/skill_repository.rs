@@ -8,6 +8,7 @@ use phoenix_core::Result;
 #[async_trait]
 pub trait SkillRepository: Send + Sync {
     async fn list_skills(&self) -> Result<Vec<SkillRow>>;
+    async fn get_skill(&self, name: &str) -> Result<Option<SkillRow>>;
     async fn register_skill(&self, name: &str, description: &str, path: Option<&str>)
         -> Result<()>;
     async fn update_skill_description(&self, name: &str, description: &str) -> Result<bool>;

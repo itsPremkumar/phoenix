@@ -44,7 +44,9 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/bots/{bot_id}/routines/{routine_name}",
-            delete(delete_bot_routine),
+            get(get_bot_routine)
+                .patch(update_bot_routine)
+                .delete(delete_bot_routine),
         )
         .route("/api/bots/{bot_id}/mode", get(bot_state))
         .route("/api/bots/{bot_id}/state", get(bot_state))
@@ -823,6 +825,62 @@ async fn create_bot_routine(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(routine_json(&routine))).into_response()
+}
+
+async fn get_bot_routine(
+    State(state): State<AppState>,
+    Path((bot_id, routine_name)): Path<(String, String)>,
+) -> Response {
+    match state.bot_config().get_routine(&bot_id, &routine_name).await {
+        Ok(Some(routine)) => Json(routine_json(&routine)).into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "routine not found"),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateRoutine {
+    #[serde(default)]
+    steps: Option<Vec<String>>,
+    #[serde(default)]
+    trigger: Option<Value>,
+    #[serde(default)]
+    state: Option<String>,
+}
+
+async fn update_bot_routine(
+    State(state): State<AppState>,
+    Path((bot_id, routine_name)): Path<(String, String)>,
+    Json(body): Json<UpdateRoutine>,
+) -> Response {
+    let mut routine = match state.bot_config().get_routine(&bot_id, &routine_name).await {
+        Ok(Some(routine)) => routine,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "routine not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    if let Some(steps) = body.steps {
+        routine.steps = serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into());
+    }
+    if let Some(trigger) = body.trigger {
+        routine.trigger = trigger.to_string();
+    }
+    if let Some(next_state) = body.state {
+        let next_state = next_state.trim();
+        if next_state.is_empty() || next_state.len() > 64 {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "routine state must contain 1 to 64 bytes",
+            );
+        }
+        routine.state = next_state.to_owned();
+    }
+    routine.updated_at = Some(chrono::Utc::now().to_rfc3339());
+    match state.bot_config().update_routine(&routine).await {
+        Ok(true) => Json(routine_json(&routine)).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "routine not found"),
+        Err(error) => phoenix_error(error),
+    }
 }
 
 async fn delete_bot_routine(

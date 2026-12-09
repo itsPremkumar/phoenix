@@ -188,6 +188,17 @@ impl SkillRepository for SurrealSkillRepository {
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::skill).collect())
     }
+    async fn get_skill(&self, name: &str) -> Result<Option<SkillRow>> {
+        let rows: Vec<SkillRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM skill WHERE name = $name LIMIT 1;",
+                vec![("name", value(name.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(Self::skill))
+    }
     async fn register_skill(
         &self,
         name: &str,

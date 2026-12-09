@@ -562,6 +562,13 @@ impl Store {
         self.repositories.skills.list_skills().await
     }
 
+    pub async fn get_skill(
+        &self,
+        name: &str,
+    ) -> phoenix_core::Result<Option<crate::skills::SkillRow>> {
+        self.repositories.skills.get_skill(name).await
+    }
+
     #[allow(unused_variables)]
     pub async fn register_skill(
         &self,
@@ -1124,6 +1131,9 @@ impl crate::ModRepository for Store {
 impl crate::SkillRepository for Store {
     async fn list_skills(&self) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
         self.repositories.skills.list_skills().await
+    }
+    async fn get_skill(&self, name: &str) -> phoenix_core::Result<Option<crate::skills::SkillRow>> {
+        self.repositories.skills.get_skill(name).await
     }
     async fn register_skill(
         &self,

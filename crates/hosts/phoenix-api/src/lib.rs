@@ -441,6 +441,14 @@ pub fn router_with_extras(
             "/api/approvals/{approval_id}/resume",
             axum::routing::post(resume_approval),
         )
+        .route(
+            "/api/approvals/{approval_id}/revoke",
+            axum::routing::post(revoke_approval),
+        )
+        .route(
+            "/api/approvals/{approval_id}/expire",
+            axum::routing::post(expire_approval),
+        )
         .route("/api/usage", get(list_usage))
         .route("/api/routing/decisions", get(list_routing_decisions))
         .route("/api/runs/{run_id}/tools", get(list_run_tool_invocations))
@@ -497,6 +505,10 @@ pub fn router_with_extras(
         .route(
             "/api/goals/{goal_id}/tasks/{task_id}/events",
             get(get_goal_task_events),
+        )
+        .route(
+            "/api/goals/{goal_id}/tasks/{task_id}",
+            axum::routing::delete(delete_goal_task),
         )
         .route("/api/tasks", get(list_tasks))
         .route("/api/workers/claim", axum::routing::post(claim_worker_task))
@@ -3234,6 +3246,93 @@ async fn decide_approval(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalRevokeInput {
+    reason: String,
+}
+
+async fn revoke_approval(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+    Json(input): Json<ApprovalRevokeInput>,
+) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Action::Write,
+    ) {
+        return response;
+    }
+    if ApprovalId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid approval id");
+    }
+    let reason = input.reason.trim();
+    if reason.is_empty() || reason.len() > 1024 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "revocation reason must contain 1 to 1024 bytes",
+        );
+    }
+    let repository = state
+        .approval_repository
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository.get_approval(&raw_id).await {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "approval not found"),
+        Ok(Some(row)) if row.state == "approved" => {}
+        Ok(Some(row)) => {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("approval is {} and cannot be revoked", row.state),
+            );
+        }
+        Err(error) => return phoenix_error(error),
+    }
+    match repository.revoke_tool_approval(&raw_id, reason).await {
+        Ok(()) => Json(json!({"id": raw_id, "revoked": true})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn expire_approval(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Action::Write,
+    ) {
+        return response;
+    }
+    if ApprovalId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid approval id");
+    }
+    let repository = state
+        .approval_repository
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository.get_approval(&raw_id).await {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "approval not found"),
+        Ok(Some(row)) if matches!(row.state.as_str(), "pending" | "approved") => {}
+        Ok(Some(row)) => {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("approval is {} and cannot expire", row.state),
+            );
+        }
+        Err(error) => return phoenix_error(error),
+    }
+    match repository.expire_tool_approval(&raw_id).await {
+        Ok(true) => Json(json!({"id": raw_id, "expired": true})).into_response(),
+        Ok(false) => api_error(StatusCode::CONFLICT, "approval is not past its expiry"),
+        Err(error) => phoenix_error(error),
+    }
+}
+
 async fn resume_approval(
     State(state): State<AppState>,
     principal: Principal,
@@ -4713,6 +4812,34 @@ async fn cancel_goal_task(
             Json(json!({"task_id":task_id,"status":"already_cancelled"})),
         )
             .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// Delete one task. This removes only the task row: child tasks keep their
+/// `parent_id` (detach) and the goal itself is untouched, which matches
+/// `TaskRepository::delete_task` rather than inventing a cascade in the API.
+async fn delete_goal_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
+) -> Response {
+    let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
+        Ok(ids) => ids,
+        Err(response) => return response,
+    };
+    let repository = state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository.get_task(task_id).await {
+        Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "task not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    match repository.delete_task(&task_id.to_string()).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "task not found"),
         Err(error) => phoenix_error(error),
     }
 }

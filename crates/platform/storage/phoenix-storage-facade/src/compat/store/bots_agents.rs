@@ -654,6 +654,19 @@ impl crate::BotConfigRepository for Store {
     ) -> phoenix_core::Result<Vec<crate::BotRoutineRow>> {
         self.repositories.bot_config.list_routines(bot_name).await
     }
+    async fn get_routine(
+        &self,
+        bot_name: &str,
+        name: &str,
+    ) -> phoenix_core::Result<Option<crate::BotRoutineRow>> {
+        self.repositories
+            .bot_config
+            .get_routine(bot_name, name)
+            .await
+    }
+    async fn update_routine(&self, row: &crate::BotRoutineRow) -> phoenix_core::Result<bool> {
+        self.repositories.bot_config.update_routine(row).await
+    }
     async fn delete_routine(&self, bot_name: &str, name: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .bot_config

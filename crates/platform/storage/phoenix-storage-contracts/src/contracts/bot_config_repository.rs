@@ -11,6 +11,8 @@ pub trait BotConfigRepository: Send + Sync {
     async fn delete_model_config(&self, bot_name: &str) -> Result<bool>;
     async fn insert_routine(&self, row: &BotRoutineRow) -> Result<()>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutineRow>>;
+    async fn get_routine(&self, bot_name: &str, name: &str) -> Result<Option<BotRoutineRow>>;
+    async fn update_routine(&self, row: &BotRoutineRow) -> Result<bool>;
     async fn delete_routine(&self, bot_name: &str, name: &str) -> Result<bool>;
     async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> Result<()>;
 

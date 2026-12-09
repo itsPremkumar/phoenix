@@ -117,6 +117,42 @@ impl BotConfigRepository for SurrealBotConfigRepository {
         let rows: Vec<RoutineRecord> = self.core.engine().query_with("SELECT * FROM bot_routine WHERE owner_id = $owner AND bot_name = $bot ORDER BY created_at ASC, record_id ASC;", vec![("owner", value(self.owner_id.clone())), ("bot", value(bot_name.to_owned()))]).await.map_err(Self::err)?;
         Ok(rows.into_iter().map(Self::routine).collect())
     }
+    async fn get_routine(&self, bot_name: &str, name: &str) -> Result<Option<BotRoutineRow>> {
+        let rows: Vec<RoutineRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM bot_routine WHERE owner_id = $owner AND bot_name = $bot AND name = $name LIMIT 1;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("bot", value(bot_name.to_owned())),
+                    ("name", value(name.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::err)?;
+        Ok(rows.into_iter().next().map(Self::routine))
+    }
+    async fn update_routine(&self, row: &BotRoutineRow) -> Result<bool> {
+        let rows: Vec<RoutineRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "UPDATE bot_routine SET steps = $steps, trigger = $trigger, state = $state, updated_at = $updated WHERE owner_id = $owner AND bot_name = $bot AND name = $name RETURN AFTER;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("bot", value(row.bot_name.clone())),
+                    ("name", value(row.name.clone())),
+                    ("steps", value(row.steps.clone())),
+                    ("trigger", value(row.trigger.clone())),
+                    ("state", value(row.state.clone())),
+                    ("updated", value(row.updated_at.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::err)?;
+        Ok(!rows.is_empty())
+    }
     async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> Result<()> {
         self.core
             .engine()
