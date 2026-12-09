@@ -66,6 +66,37 @@
        anything the user did not directly drive, such as a panel entering. */
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --ease-emphasised: cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* Agent workspace semantic layer (Bot Mode 2.0). All values are HSL
+       triplets like the theme tokens they extend; status and accent tones are
+       re-tuned under .dark to keep 4.5:1 on both modes. */
+    --agent-surface-canvas: var(--background);
+    --agent-surface-panel: var(--card);
+    --agent-surface-card: var(--card);
+    --agent-surface-raised: var(--popover);
+    --agent-surface-overlay: var(--popover);
+    --agent-ink-primary: var(--foreground);
+    --agent-ink-secondary: var(--muted-foreground);
+    --agent-ink-tertiary: var(--muted-foreground);
+    --agent-ink-disabled: var(--muted-foreground);
+    --agent-line-subtle: var(--border);
+    --agent-line-default: var(--border);
+    --agent-line-strong: var(--border);
+    --agent-line-focus: var(--ring);
+    --agent-status-online: 152 60% 32%;
+    --agent-status-busy: 217 91% 45%;
+    --agent-status-attention: 32 95% 38%;
+    --agent-status-error: 0 72% 45%;
+    --agent-status-offline: 220 9% 40%;
+    --agent-status-paused: 45 93% 32%;
+    --agent-accent-1: 221 83% 53%;
+    --agent-accent-2: 262 83% 58%;
+    --agent-accent-3: 330 81% 60%;
+    --agent-accent-4: 0 72% 51%;
+    --agent-accent-5: 25 95% 53%;
+    --agent-accent-6: 45 93% 47%;
+    --agent-accent-7: 152 60% 40%;
+    --agent-accent-8: 189 94% 43%;
   }
 
   .dark {
@@ -93,6 +124,21 @@
     /* Dark mode inverts which end of the ladder is "raised". --card is still
        the lighter surface, but it starts near the background's luminance instead
        of at pure white, so the same three steps keep reading as depth. */
+
+    --agent-status-online: 152 60% 55%;
+    --agent-status-busy: 217 91% 65%;
+    --agent-status-attention: 38 92% 60%;
+    --agent-status-error: 0 72% 65%;
+    --agent-status-offline: 220 9% 65%;
+    --agent-status-paused: 45 93% 58%;
+    --agent-accent-1: 217 91% 65%;
+    --agent-accent-2: 262 83% 70%;
+    --agent-accent-3: 330 81% 70%;
+    --agent-accent-4: 0 72% 65%;
+    --agent-accent-5: 25 95% 62%;
+    --agent-accent-6: 45 93% 58%;
+    --agent-accent-7: 152 60% 55%;
+    --agent-accent-8: 189 94% 55%;
   }
 
   html {
