@@ -125,12 +125,22 @@ if ($installerExitCode -ne 0) {
     throw "The SurrealDB installer failed with exit code $installerExitCode"
 }
 
-# The installer updates PATH for future shells. Look in both documented default
-# locations as well, so verification works in the shell that launched this file.
-$candidatePaths = @(
-    (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe'),
-    (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe')
-)
+# The installer updates PATH for future shells. Look in the pinned component
+# directory and both documented default locations as well, so verification
+# works in the shell that launched this file.
+$candidatePaths = @()
+$homeRoot = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } elseif (-not [string]::IsNullOrWhiteSpace($env:HOME)) { $env:HOME } else { $null }
+if ($homeRoot) {
+    $componentRoot = Join-Path $homeRoot ".surrealdb/components/db/$Version"
+    $candidatePaths += (Join-Path $componentRoot 'surreal-db.exe')
+    $candidatePaths += (Join-Path $componentRoot 'surreal.exe')
+}
+if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    $candidatePaths += (Join-Path $env:LOCALAPPDATA 'SurrealDB\surreal.exe')
+}
+if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+    $candidatePaths += (Join-Path $env:ProgramFiles 'SurrealDB\surreal.exe')
+}
 $candidates = @()
 foreach ($candidatePath in $candidatePaths) {
     if ($candidatePath -and (Test-Path -LiteralPath $candidatePath -PathType Leaf)) {
@@ -144,11 +154,20 @@ if (-not $surrealExe) {
     throw 'SurrealDB installation returned, but surreal.exe was not found in the documented install locations or PATH.'
 }
 
-$versionOutput = (& $surrealExe db --version 2>&1 | Out-String).Trim()
+# The pinned component binary takes bare `--version`; the umbrella launcher
+# nests the database under `db`. Probe by file name, matching the runtime's
+# command-prefix rule, instead of assuming one layout.
+$commandPrefix = @()
+if ([System.IO.Path]::GetFileName($surrealExe) -notlike 'surreal-db*') {
+    $commandPrefix = @('db')
+}
+$versionOutput = (& $surrealExe @commandPrefix --version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch [regex]::Escape($Version)) {
     throw "SurrealDB database component verification failed. Expected $Version; got: $versionOutput"
 }
 
 Write-Host "SurrealDB $Version is installed at $surrealExe" -ForegroundColor Green
 $surrealAuthority = ([Uri](Get-SurrealUrl)).Authority
-Write-Host "Phoenix-compatible server command: surreal start --bind $surrealAuthority --user root --pass <store-this-secret-securely> surrealkv://<data-directory>"
+Write-Host "Phoenix-compatible server command (keep the password in the environment, never in argv):"
+Write-Host "  `$env:SURREAL_PASS = '<store-this-secret-securely>'"
+Write-Host "  surreal db start --bind $surrealAuthority --user root surrealkv://<data-directory>"
