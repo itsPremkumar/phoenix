@@ -39,6 +39,7 @@ import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
 import { NavTabs } from "@/components/NavTabs";
+import { AppRail, CommandPaletteHost } from "@/components/shell";
 import {
   VIEW_REGISTRY,
   workspaceViewFromSearch,
@@ -664,6 +665,26 @@ export default function ChatView({
       "replace",
     );
   }, [initialView, applyView]);
+  /**
+   * `ui.shell_v2` - the opt-in grouped shell.
+   *
+   * Default off, and read after mount rather than during render: the server
+   * cannot see the stored preference, so a render-time read would make the
+   * first client paint disagree with the server tree and discard it (the same
+   * hydration failure the view seed above documents). A failed read keeps the
+   * classic shell; only a server-confirmed `enabled: true` turns it on.
+   */
+  const [shellV2, setShellV2] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readServerPreference<{ enabled?: boolean }>("ui.shell_v2").then((result) => {
+      if (cancelled || !result.ok) return;
+      if (result.value?.enabled === true) setShellV2(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   /**
    * Who is operating this workspace.
    *
@@ -3440,7 +3461,13 @@ export default function ChatView({
         onOpenSettings={() => setView("settings")}
       />
 
+      {/* ui.shell_v2: the command palette host; off leaves the classic shell. */}
+      {shellV2 && <CommandPaletteHost onOpenView={handleViewChange} />}
+
       <div className="flex flex-1 overflow-hidden min-h-0">
+        {shellV2 && (
+          <AppRail activeView={view} onOpen={handleViewChange} />
+        )}
         {view === "chat" && (
           <ThreadSidebar
             threads={

@@ -42,6 +42,35 @@ import {
 export type TabCategory = "core" | "collaboration" | "operations" | "system";
 
 /**
+ * The grouped rail's top-level sections (Phase 2B, `ui.shell_v2`).
+ *
+ * A rail group is a presentation seat, not a route: every view keeps its id,
+ * its URL and its section. The grouping is locked by the design plan and
+ * pinned id-for-id in `app-shell-rail.test.mjs`.
+ */
+export type RailGroup =
+  | "home"
+  | "agents"
+  | "work"
+  | "collaborate"
+  | "knowledge"
+  | "company"
+  | "platform"
+  | "settings";
+
+/** The rail's groups, in the order the rail renders them. */
+export const RAIL_GROUPS: ReadonlyArray<{ id: RailGroup; label: string }> = [
+  { id: "home", label: "Home" },
+  { id: "agents", label: "Agents" },
+  { id: "work", label: "Work" },
+  { id: "collaborate", label: "Collaborate" },
+  { id: "knowledge", label: "Knowledge" },
+  { id: "company", label: "Company" },
+  { id: "platform", label: "Platform" },
+  { id: "settings", label: "Settings" },
+];
+
+/**
  * The single workspace-view registry (Wave 7.1).
  *
  * This is the ONLY place a view id is hand-written. `VIEW_IDS`,
@@ -57,7 +86,10 @@ export type TabCategory = "core" | "collaboration" | "operations" | "system";
  * Display order in the nav is NOT this order: `tabOrder` on each entry is
  * the seat the tab occupied in `WORKSPACE_TABS`, and NavTabs sorts by it.
  * `load` is the section's on-demand loader, or `undefined` for the chat
- * shell itself, which ChatView renders directly.
+ * shell itself, which ChatView renders directly. `group` and `railOrder` are
+ * the view's seat in the grouped rail (`railGroups` below): the group it
+ * belongs to and its position inside that group. They are presentation
+ * metadata only - the ids, URLs and sections are unchanged.
  */
 export const VIEW_REGISTRY = [
   {
@@ -68,6 +100,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 0,
+    group: "home",
+    railOrder: 0,
     load: () => import("@/components/sections/OverviewSection").then((m) => ({ default: m.OverviewSection })),
   },
   {
@@ -78,6 +112,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 1,
+    group: "agents",
+    railOrder: 0,
     load: undefined,
   },
   {
@@ -88,6 +124,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 2,
+    group: "work",
+    railOrder: 7,
     load: () => import("@/components/sections/WarRoomSection").then((m) => ({ default: m.WarRoomSection })),
   },
   {
@@ -98,6 +136,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: false,
     tabOrder: 3,
+    group: "work",
+    railOrder: 8,
     load: () => import("@/components/sections/WarRoomRunsSection").then((m) => ({ default: m.WarRoomRunsSection })),
   },
   {
@@ -108,6 +148,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 4,
+    group: "agents",
+    railOrder: 1,
     load: () => import("@/components/sections/BotOpsSection").then((m) => ({ default: m.BotOpsSection })),
   },
   {
@@ -118,6 +160,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 6,
+    group: "company",
+    railOrder: 0,
     load: () => import("@/components/sections/CompanySection").then((m) => ({ default: m.CompanySection })),
   },
   {
@@ -128,6 +172,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: true,
     tabOrder: 8,
+    group: "collaborate",
+    railOrder: 0,
     load: () => import("@/components/sections/MessagesSection").then((m) => ({ default: m.MessagesSection })),
   },
   {
@@ -138,6 +184,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: false,
     tabOrder: 9,
+    group: "collaborate",
+    railOrder: 2,
     load: () => import("@/components/sections/PeerNetworkSection").then((m) => ({ default: m.PeerNetworkSection })),
   },
   {
@@ -148,6 +196,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: false,
     tabOrder: 10,
+    group: "collaborate",
+    railOrder: 3,
     load: () => import("@/components/sections/ExternalAlphaSection").then((m) => ({ default: m.ExternalAlphaSection })),
   },
   {
@@ -158,6 +208,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 7,
+    group: "work",
+    railOrder: 1,
     load: () => import("@/components/sections/KanbanSection").then((m) => ({ default: m.KanbanSection })),
   },
   {
@@ -168,6 +220,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 15,
+    group: "work",
+    railOrder: 3,
     load: () => import("@/components/sections/RunsSection").then((m) => ({ default: m.RunsSection })),
   },
   {
@@ -178,6 +232,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 16,
+    group: "work",
+    railOrder: 4,
     load: () => import("@/components/sections/RunInspectorSection").then((m) => ({ default: m.RunInspectorSection })),
   },
   {
@@ -188,6 +244,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 17,
+    group: "work",
+    railOrder: 5,
     load: () => import("@/components/sections/FilesSection").then((m) => ({ default: m.FilesSection })),
   },
   {
@@ -198,6 +256,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 18,
+    group: "work",
+    railOrder: 6,
     load: () => import("@/components/sections/ScheduledSection").then((m) => ({ default: m.ScheduledSection })),
   },
   {
@@ -208,6 +268,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 19,
+    group: "agents",
+    railOrder: 3,
     load: () => import("@/components/sections/SubagentsSection").then((m) => ({ default: m.SubagentsSection })),
   },
   {
@@ -218,6 +280,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 20,
+    group: "knowledge",
+    railOrder: 1,
     load: () => import("@/components/sections/SkillsSection").then((m) => ({ default: m.SkillsSection })),
   },
   {
@@ -228,6 +292,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 21,
+    group: "knowledge",
+    railOrder: 0,
     load: () => import("@/components/sections/MemorySection").then((m) => ({ default: m.MemorySection })),
   },
   {
@@ -238,6 +304,8 @@ export const VIEW_REGISTRY = [
     category: "core",
     isPrimary: true,
     tabOrder: 5,
+    group: "work",
+    railOrder: 0,
     load: () => import("@/components/sections/ProjectsSection").then((m) => ({ default: m.ProjectsSection })),
   },
   {
@@ -248,6 +316,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: true,
     tabOrder: 11,
+    group: "platform",
+    railOrder: 0,
     load: () => import("@/components/sections/DashboardSection").then((m) => ({ default: m.DashboardSection })),
   },
   {
@@ -258,6 +328,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 22,
+    group: "agents",
+    railOrder: 2,
     load: () => import("@/components/sections/AgentsSection").then((m) => ({ default: m.AgentsSection })),
   },
   {
@@ -268,6 +340,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 28,
+    group: "platform",
+    railOrder: 1,
     load: () => import("@/components/sections/VitalsSection").then((m) => ({ default: m.VitalsSection })),
   },
   {
@@ -278,6 +352,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: false,
     tabOrder: 12,
+    group: "collaborate",
+    railOrder: 1,
     load: () => import("@/components/sections/TeamOpsSection").then((m) => ({ default: m.TeamOpsSection })),
   },
   {
@@ -288,6 +364,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: false,
     tabOrder: 14,
+    group: "collaborate",
+    railOrder: 4,
     load: () => import("@/components/sections/ChannelsSection").then((m) => ({ default: m.ChannelsSection })),
   },
   {
@@ -298,6 +376,8 @@ export const VIEW_REGISTRY = [
     category: "collaboration",
     isPrimary: false,
     tabOrder: 13,
+    group: "agents",
+    railOrder: 4,
     load: () => import("@/components/sections/WorkforceSection").then((m) => ({ default: m.WorkforceSection })),
   },
   {
@@ -308,6 +388,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 29,
+    group: "platform",
+    railOrder: 2,
     load: () => import("@/components/sections/SystemSection").then((m) => ({ default: m.SystemSection })),
   },
   {
@@ -318,6 +400,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 30,
+    group: "platform",
+    railOrder: 3,
     load: () => import("@/components/sections/IntegrationSection").then((m) => ({ default: m.IntegrationSection })),
   },
   {
@@ -328,6 +412,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: true,
     tabOrder: 41,
+    group: "settings",
+    railOrder: 0,
     load: () => import("@/components/sections/SettingsSection").then((m) => ({ default: m.SettingsSection })),
   },
   {
@@ -338,6 +424,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 23,
+    group: "work",
+    railOrder: 2,
     load: () => import("@/components/sections/WorkflowsSection").then((m) => ({ default: m.WorkflowsSection })),
   },
   {
@@ -348,6 +436,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 27,
+    group: "knowledge",
+    railOrder: 2,
     load: () => import("@/components/sections/ForgeSection").then((m) => ({ default: m.ForgeSection })),
   },
   {
@@ -358,6 +448,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 31,
+    group: "platform",
+    railOrder: 4,
     load: () => import("@/components/sections/SupervisorSection").then((m) => ({ default: m.SupervisorSection })),
   },
   {
@@ -368,6 +460,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 32,
+    group: "platform",
+    railOrder: 5,
     load: () => import("@/components/sections/ProtocolsSection").then((m) => ({ default: m.ProtocolsSection })),
   },
   {
@@ -378,6 +472,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 33,
+    group: "company",
+    railOrder: 1,
     load: () => import("@/components/sections/ApexSection").then((m) => ({ default: m.ApexSection })),
   },
   {
@@ -388,6 +484,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 35,
+    group: "platform",
+    railOrder: 6,
     load: () => import("@/components/sections/IntelligenceSection").then((m) => ({ default: m.IntelligenceSection })),
   },
   {
@@ -398,6 +496,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 26,
+    group: "platform",
+    railOrder: 7,
     load: () => import("@/components/sections/ExecutionModesSection").then((m) => ({ default: m.ExecutionModesSection })),
   },
   {
@@ -408,6 +508,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 38,
+    group: "platform",
+    railOrder: 8,
     load: () => import("@/components/sections/HarnessLabSection").then((m) => ({ default: m.HarnessLabSection })),
   },
   {
@@ -418,6 +520,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 24,
+    group: "platform",
+    railOrder: 9,
     load: () => import("@/components/sections/ProactiveSection").then((m) => ({ default: m.ProactiveSection })),
   },
   {
@@ -428,6 +532,8 @@ export const VIEW_REGISTRY = [
     category: "operations",
     isPrimary: false,
     tabOrder: 25,
+    group: "platform",
+    railOrder: 10,
     load: () => import("@/components/sections/UtilitiesSection").then((m) => ({ default: m.UtilitiesSection })),
   },
   {
@@ -438,6 +544,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 42,
+    group: "platform",
+    railOrder: 11,
     load: () => import("@/components/sections/RuntimeConfigSection").then((m) => ({ default: m.RuntimeConfigSection })),
   },
   {
@@ -448,6 +556,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 39,
+    group: "platform",
+    railOrder: 12,
     load: () => import("@/components/sections/CompletionSection").then((m) => ({ default: m.CompletionSection })),
   },
   {
@@ -458,6 +568,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 40,
+    group: "platform",
+    railOrder: 13,
     load: () => import("@/components/sections/ModsSection").then((m) => ({ default: m.ModsSection })),
   },
   {
@@ -468,6 +580,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 36,
+    group: "platform",
+    railOrder: 14,
     load: () => import("@/components/sections/SentinelSection").then((m) => ({ default: m.SentinelSection })),
   },
   {
@@ -478,6 +592,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 37,
+    group: "platform",
+    railOrder: 15,
     load: () => import("@/components/sections/EffectsSection").then((m) => ({ default: m.EffectsSection })),
   },
   {
@@ -488,6 +604,8 @@ export const VIEW_REGISTRY = [
     category: "system",
     isPrimary: false,
     tabOrder: 34,
+    group: "platform",
+    railOrder: 16,
     load: () => import("@/components/sections/ReliabilitySection").then((m) => ({ default: m.ReliabilitySection })),
   },
 ] as const;
@@ -502,6 +620,28 @@ export const WORKSPACE_VIEW_IDS = VIEW_IDS;
 
 export function isWorkspaceView(value: unknown): value is WorkspaceView {
   return typeof value === "string" && (WORKSPACE_VIEW_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * The rail's groups with their views, in rail order.
+ *
+ * Derived from `RAIL_GROUPS` and each entry's `group`/`railOrder`, so the rail,
+ * the command palette and the tests all read one grouping. A group renders even
+ * when empty (the registry test asserts none is), because silently dropping a
+ * group would hide a mis-grouped view instead of failing.
+ */
+export function railGroups(): ReadonlyArray<{
+  id: RailGroup;
+  label: string;
+  views: readonly WorkspaceView[];
+}> {
+  return RAIL_GROUPS.map((group) => ({
+    id: group.id,
+    label: group.label,
+    views: VIEW_REGISTRY.filter((entry) => entry.group === group.id)
+      .sort((a, b) => a.railOrder - b.railOrder)
+      .map((entry) => entry.id),
+  }));
 }
 
 export function workspaceViewFromSearch(search: string): WorkspaceView {
