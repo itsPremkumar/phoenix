@@ -20,9 +20,13 @@ export interface SheetProps {
  * An edge-anchored modal panel.
  *
  * Same accessibility contract as `Dialog`: the shared `useFocusTrap` owns
- * Escape, Tab cycling and focus restore, `useScrollLock` freezes the page
- * behind the panel, and the backdrop click closes only when the click target is
- * the backdrop container itself - never a click inside the panel.
+ * Escape, Tab cycling and focus restore, and `useScrollLock` freezes the page
+ * behind the panel.
+ *
+ * Backdrop dismissal requires both the press and the click to land on the
+ * backdrop: a drag that starts inside the panel and releases outside dispatches
+ * its click on the nearest common ancestor - the backdrop container - and a
+ * click-only check would dismiss the sheet mid-selection.
  */
 export function Sheet({
   open,
@@ -33,6 +37,7 @@ export function Sheet({
   footer,
 }: SheetProps): React.ReactElement | null {
   const panelRef = React.useRef<HTMLDivElement>(null);
+  const pressedOnBackdrop = React.useRef(false);
   const titleId = React.useId();
 
   useFocusTrap(panelRef, open, onClose);
@@ -40,14 +45,19 @@ export function Sheet({
 
   if (!open) return null;
 
+  const trackPress = (e: React.PointerEvent<HTMLDivElement>) => {
+    pressedOnBackdrop.current = e.target === e.currentTarget;
+  };
+
   const closeFromBackdrop = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) onClose();
+    if (e.target === e.currentTarget && pressedOnBackdrop.current) onClose();
   };
 
   return createPortal(
     <div
       data-slot="sheet"
       data-side={side}
+      onPointerDown={trackPress}
       onClick={closeFromBackdrop}
       className="fixed inset-0 z-50 flex bg-agent-surface-canvas/80 backdrop-blur-sm animate-in fade-in"
     >

@@ -56,11 +56,38 @@ test("Dialog and Sheet are modal dialogs labelled by their title", () => {
     assert.match(source, /onClick=\{closeFromBackdrop\}/, `${name} must wire the backdrop click`);
     assert.match(source, /aria-label="Close/, `${name}'s icon-only close control needs a name`);
   }
+  const dialog = read("Dialog.tsx");
   assert.match(
-    read("Dialog.tsx"),
+    dialog,
     /aria-describedby=\{description \? descriptionId : undefined\}/,
     "Dialog must describe itself with the description only when one exists",
   );
+  // Without a height cap the centred panel grows past the viewport, and the
+  // body's `overflow-y-auto` never engages because the panel height is
+  // indefinite - long content is then clipped behind a locked page.
+  assert.match(dialog, /max-h-full/, "Dialog must cap its height to the viewport");
+  assert.match(dialog, /min-h-0/, "the scroll body must be allowed to shrink below its content");
+  assert.match(dialog, /shrink-0/, "header and footer must keep their size while the body scrolls");
+});
+
+test("overlays dismiss only when the press itself started on the backdrop", () => {
+  // A drag that starts inside the panel and ends on the backdrop dispatches
+  // its click on the nearest common ancestor - the backdrop container - so a
+  // click-only check would discard the user's work mid-selection.
+  for (const name of ["Dialog.tsx", "Sheet.tsx"]) {
+    const source = read(name);
+    assert.match(source, /onPointerDown=\{trackPress\}/, `${name} must record where the press started`);
+    assert.match(
+      source,
+      /pressedOnBackdrop\.current = e\.target === e\.currentTarget/,
+      `${name} must remember whether the press began on the backdrop`,
+    );
+    assert.match(
+      source,
+      /e\.target === e\.currentTarget && pressedOnBackdrop\.current/,
+      `${name} must require both the press and the click to be on the backdrop`,
+    );
+  }
 });
 
 test("Dialog and Sheet delegate Escape and focus return to the shared trap", () => {
