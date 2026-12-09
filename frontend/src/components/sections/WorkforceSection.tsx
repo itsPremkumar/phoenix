@@ -2,6 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
+import { SearchField } from "@/components/primitives";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { MasterDetail, PageHeader } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
@@ -13,7 +16,7 @@ import {
   runBenchmarkSuite, fetchConsoleInsights, fetchOpsAdvice, listCouncilCases, fetchPendingApprovals,
   decideApproval, localEndpointHealth, fetchWarRoomData, resolveApprovalRequest,
   createCheckpoint, restoreCheckpoint, probeCanary,
-  registerEpistemicClaim, addEpistemicEvidence, triggerRSICycle, replayTrajectory,
+  registerEpistemicClaim, triggerRSICycle, replayTrajectory,
   fetchSelfConfigStatus, inferSelfConfig, tuneSelfConfig,
   fetchMetaLineage, compileNextGenBlueprint, benchmarkBlueprint,
   fetchPerpetualStatus, startPerpetualDaemon, stopPerpetualDaemon, triggerPerpetualHeartbeat,
@@ -26,9 +29,9 @@ import {
 } from "@/lib/workforce";
 import {
   RefreshCw, Send, Inbox, Users, Wrench, CalendarClock, Scale, Activity, Radio, ShieldAlert,
-  Check, Ban, CheckCircle2, AlertTriangle, FileText, DollarSign, Layers, ChevronDown, ChevronRight,
+  Check, Ban, CheckCircle2, AlertTriangle, DollarSign, Layers, ChevronDown, ChevronLeft, ChevronRight,
   ShieldCheck, CheckSquare, Trophy, Eye, Save, RotateCcw,
-  Dna, Compass, Cpu, Play, Plus, GitFork, Zap, Sparkles, Repeat, SlidersHorizontal,
+  Dna, Compass, Play, Plus, Zap, Sparkles, Repeat, SlidersHorizontal,
   ExternalLink,
 } from "lucide-react";
 
@@ -39,28 +42,121 @@ export interface WorkforceBot {
 
 type TabId = "warroom" | "inbox" | "presence" | "curator" | "automation" | "oversight" | "insights";
 
-const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-  { id: "warroom", label: "War Room", icon: <Radio className="size-3.5 text-rose-500" /> },
-  { id: "inbox", label: "Bot Inbox", icon: <Inbox className="size-3.5" /> },
-  { id: "presence", label: "Presence", icon: <Users className="size-3.5" /> },
-  { id: "curator", label: "Curator", icon: <Wrench className="size-3.5" /> },
-  { id: "automation", label: "Automation", icon: <CalendarClock className="size-3.5" /> },
-  { id: "oversight", label: "Oversight", icon: <Scale className="size-3.5" /> },
-  { id: "insights", label: "Insights", icon: <Activity className="size-3.5" /> },
+/** One workspace queue: a roster row and the detail pane it opens. */
+interface WorkforceQueue {
+  id: TabId;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+/**
+ * The queue roster, in the order the old tab strip rendered it.
+ *
+ * The hints are the search vocabulary as well as the row subtitle: "cost"
+ * finds the war room, "skills" the curator, "council" the oversight queue,
+ * because the thing the operator remembers is often in the detail.
+ */
+const QUEUES: WorkforceQueue[] = [
+  { id: "warroom", label: "War Room", hint: "Approvals, standup, cost, contracts, presence, canary, checkpoints, lineage and daemon telemetry.", icon: Radio },
+  { id: "inbox", label: "Bot Inbox", hint: "Send a direct message to a bot and read its inbox.", icon: Inbox },
+  { id: "presence", label: "Presence", hint: "Who is on the selected project, and its canonical state snapshot.", icon: Users },
+  { id: "curator", label: "Curator", hint: "Skill lifecycle states and the usage telemetry feeding the curator.", icon: Wrench },
+  { id: "automation", label: "Automation", hint: "Schedule blueprints and run the evaluation suites.", icon: CalendarClock },
+  { id: "oversight", label: "Oversight", hint: "Pending human approvals and independent council cases.", icon: Scale },
+  { id: "insights", label: "Insights", hint: "Week digest, autonomy advice and local endpoint health.", icon: Activity },
 ];
+
+/**
+ * Filter the queue roster by a trimmed, case-insensitive match on the label or
+ * the hint. Exported for the unit test, which drives it directly.
+ */
+export function filterQueues(queues: WorkforceQueue[], query: string): WorkforceQueue[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return queues;
+  return queues.filter(
+    (queue) =>
+      queue.label.toLowerCase().includes(needle) || queue.hint.toLowerCase().includes(needle),
+  );
+}
 
 function Panel(props: { title: string; hint?: string; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border border-border/60 bg-card p-3.5">
+    <div className="rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-3.5">
       <div className="flex items-start justify-between gap-2 flex-wrap mb-2">
         <div>
-          <h3 className="text-sm font-semibold tracking-tight">{props.title}</h3>
-          {props.hint && <p className="text-[11px] text-muted-foreground mt-0.5">{props.hint}</p>}
+          <h3 className="text-sm font-semibold tracking-tight text-agent-ink-primary">{props.title}</h3>
+          {props.hint && <p className="text-[11px] text-agent-ink-secondary mt-0.5">{props.hint}</p>}
         </div>
         {props.actions && <div className="flex items-center gap-1.5">{props.actions}</div>}
       </div>
       {props.children}
     </div>
+  );
+}
+
+/**
+ * The master list: a search field and one real button per queue.
+ *
+ * A button - not a clickable row - is what gives Enter and Space activation
+ * for free, and `aria-current` tells assistive tech which queue owns the
+ * detail pane. The list is a `nav` with its own name because it is the page's
+ * queue navigation, not decoration.
+ */
+export function QueueList(props: {
+  queues: WorkforceQueue[];
+  query: string;
+  onQueryChange: (query: string) => void;
+  selected: TabId | null;
+  onSelect: (id: TabId) => void;
+}) {
+  return (
+    <nav aria-label="Workforce queues" className="flex flex-col gap-2">
+      <SearchField
+        value={props.query}
+        onChange={props.onQueryChange}
+        aria-label="Search workforce queues"
+        placeholder="Search queues…"
+        clearLabel="Clear queue search"
+      />
+      {props.queues.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-agent-line-subtle px-3 py-4 text-xs text-agent-ink-secondary">
+          No queue matches “{props.query}”. Try “war room”, “inbox”, “skills”, or clear the search.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {props.queues.map((queue) => {
+            const isSelected = queue.id === props.selected;
+            const Icon = queue.icon;
+            return (
+              <li key={queue.id}>
+                <button
+                  type="button"
+                  aria-current={isSelected ? "true" : undefined}
+                  onClick={() => props.onSelect(queue.id)}
+                  className={`group flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${
+                    isSelected
+                      ? "border-agent-line-strong bg-agent-surface-raised"
+                      : "border-agent-line-subtle hover:bg-agent-surface-raised"
+                  }`}
+                >
+                  <span aria-hidden="true" className="mt-0.5 text-agent-ink-tertiary group-hover:text-agent-ink-primary">
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-xs font-semibold ${isSelected ? "text-agent-ink-primary" : "text-agent-ink-secondary"}`}>
+                      {queue.label}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-agent-ink-tertiary">{queue.hint}</span>
+                  </span>
+                  <ChevronRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-agent-ink-tertiary" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </nav>
   );
 }
 
@@ -85,13 +181,13 @@ function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | null; l
   };
 }
 
-function InboxTab(props: { bots: WorkforceBot[] }) {
+function InboxTab(props: { bots: WorkforceBot[]; refreshToken: number }) {
   const [bot, setBot] = useState(props.bots[0]?.name || "");
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const inbox = useAsync(() => (bot ? fetchInbox(bot, false) : Promise.resolve({ messages: [], unread_count: 0 })), [bot]);
+  const inbox = useAsync(() => (bot ? fetchInbox(bot, false) : Promise.resolve({ messages: [], unread_count: 0 })), [bot, props.refreshToken]);
 
   const send = async () => {
     if (!bot || !target.trim() || !message.trim() || sending) return;
@@ -140,7 +236,7 @@ function InboxTab(props: { bots: WorkforceBot[] }) {
       </Panel>
       <Panel title={`Inbox — ${bot || "—"}`} hint="Newest first." actions={<Btn variant="ghost" onClick={inbox.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
         {inbox.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : inbox.error ? <ErrorBox message={inbox.error} />
+          : inbox.error ? <ErrorBox message={inbox.error} onRetry={inbox.reload} />
           : !inbox.data || inbox.data.messages.length === 0 ? <EmptyState title="Inbox empty" hint="No DMs yet for this bot." />
           : (
             <ul className="space-y-2">
@@ -154,7 +250,7 @@ function InboxTab(props: { bots: WorkforceBot[] }) {
                     <time
                       dateTime={absoluteStamp(m.created_at) ?? undefined}
                       title={absoluteStamp(m.created_at) ?? undefined}
-                      className="text-[10px] text-muted-foreground tabular-nums"
+                      className="text-[11px] text-agent-ink-secondary tabular-nums"
                     >
                       {relTime(m.created_at) ?? "no time recorded"}
                     </time>
@@ -186,6 +282,7 @@ function PresenceTab(props: {
   focusedProjectId: string | null;
   /** Open the selected project's full read (Projects → drill-down). */
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
+  refreshToken: number;
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [projectsError, setProjectsError] = useState<string | null>(null);
@@ -213,11 +310,11 @@ function PresenceTab(props: {
   }, [props.focusedProjectId]);
   const presence = useAsync<PresenceMember[]>(
     () => (projectId ? fetchPresence(projectId) : Promise.resolve([])),
-    [projectId],
+    [projectId, props.refreshToken],
   );
   const state = useAsync<ProjectStateSnapshot | null>(
     () => (projectId ? fetchProjectState(projectId) : Promise.resolve(null)),
-    [projectId],
+    [projectId, props.refreshToken],
   );
 
   return (
@@ -253,7 +350,7 @@ function PresenceTab(props: {
           </span>
         }>
         {presence.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : presence.error ? <ErrorBox message={presence.error} />
+          : presence.error ? <ErrorBox message={presence.error} onRetry={presence.reload} />
           : !presence.data || presence.data.length === 0 ? <EmptyState title="Nobody here" hint="Join a bot to this project to staff it." />
           : (
             <ul className="space-y-2">
@@ -265,7 +362,7 @@ function PresenceTab(props: {
                     <span className="text-muted-foreground">{m.role_in_project}</span>
                   </div>
                   {m.current_task_id && <p className="mt-1 text-muted-foreground">Task: {m.current_task_id}</p>}
-                  {m.blocked_reason && <p className="mt-1 text-amber-600">Blocked: {m.blocked_reason}</p>}
+                  {m.blocked_reason && <p className="mt-1 text-agent-status-attention">Blocked: {m.blocked_reason}</p>}
                 </li>
               ))}
             </ul>
@@ -273,7 +370,7 @@ function PresenceTab(props: {
       </Panel>
       <Panel title="Project state" hint="Canonical snapshot folded from the event bus.">
         {state.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : state.error ? <ErrorBox message={state.error} />
+          : state.error ? <ErrorBox message={state.error} onRetry={state.reload} />
           : !state.data ? <EmptyState title="No state" hint="Pick a project to inspect." />
           : (
             <dl className="grid grid-cols-2 gap-2 text-xs">
@@ -290,9 +387,9 @@ function PresenceTab(props: {
   );
 }
 
-function CuratorTab() {
-  const report = useAsync(() => fetchCuratorReport(), []);
-  const usage = useAsync(() => fetchSkillUsage(), []);
+function CuratorTab(props: { refreshToken: number }) {
+  const report = useAsync(() => fetchCuratorReport(), [props.refreshToken]);
+  const usage = useAsync(() => fetchSkillUsage(), [props.refreshToken]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const run = async () => {
@@ -315,7 +412,7 @@ function CuratorTab() {
       <Panel title="Skill curator" hint="Lifecycle states. Archives are recoverable; nothing is deleted."
         actions={<Btn variant="ghost" onClick={run} disabled={running}>{running ? "Running…" : "Dry-run pass"}</Btn>}>
         {report.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : report.error ? <ErrorBox message={report.error} />
+          : report.error ? <ErrorBox message={report.error} onRetry={report.reload} />
           : (
             <div className="text-xs space-y-1.5">
               {/* `?? 0` printed a measured-looking "runs: 0" for a build that did
@@ -337,7 +434,7 @@ function CuratorTab() {
       </Panel>
       <Panel title="Skill usage" hint="Telemetry feeding the curator.">
         {usage.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : usage.error ? <ErrorBox message={usage.error} />
+          : usage.error ? <ErrorBox message={usage.error} onRetry={usage.reload} />
           : !usage.data || usage.data.length === 0 ? <EmptyState title="No telemetry" hint="Use skills and counts appear here." />
           : (
             <ul className="space-y-1 text-xs">
@@ -355,9 +452,9 @@ function CuratorTab() {
   );
 }
 
-function AutomationTab() {
-  const blueprints = useAsync(() => fetchBlueprints(), []);
-  const suites = useAsync(() => fetchBenchmarkSuites(), []);
+function AutomationTab(props: { refreshToken: number }) {
+  const blueprints = useAsync(() => fetchBlueprints(), [props.refreshToken]);
+  const suites = useAsync(() => fetchBenchmarkSuites(), [props.refreshToken]);
   const [launching, setLaunching] = useState<string | null>(null);
   const [runningSuite, setRunningSuite] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -387,7 +484,7 @@ function AutomationTab() {
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Schedule blueprints" hint="One-click recurring work.">
         {blueprints.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : blueprints.error ? <ErrorBox message={blueprints.error} />
+          : blueprints.error ? <ErrorBox message={blueprints.error} onRetry={blueprints.reload} />
           : (
             <ul className="space-y-2">
               {(blueprints.data as Array<{ blueprint_id: string; title: string; description: string; cron_expression: string }>).map((b) => (
@@ -408,7 +505,7 @@ function AutomationTab() {
       </Panel>
       <Panel title="Eval suites" hint="Deterministic nightly-grade checks, runnable now.">
         {suites.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : suites.error ? <ErrorBox message={suites.error} />
+          : suites.error ? <ErrorBox message={suites.error} onRetry={suites.reload} />
           : (
             <ul className="space-y-2">
               {(suites.data as Array<{ name: string; version: string; cases: number }>).map((s) => (
@@ -430,9 +527,9 @@ function AutomationTab() {
   );
 }
 
-function OversightTab() {
-  const cases = useAsync(() => listCouncilCases(), []);
-  const approvals = useAsync(() => fetchPendingApprovals(), []);
+function OversightTab(props: { refreshToken: number }) {
+  const cases = useAsync(() => listCouncilCases(), [props.refreshToken]);
+  const approvals = useAsync(() => fetchPendingApprovals(), [props.refreshToken]);
   const decide = async (id: string, approved: boolean) => {
     try {
       await decideApproval(id, approved);
@@ -445,7 +542,7 @@ function OversightTab() {
       <Panel title="Pending approvals" hint="Human decisions for risky actions."
         actions={<Btn variant="ghost" onClick={approvals.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
         {approvals.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : approvals.error ? <ErrorBox message={approvals.error} />
+          : approvals.error ? <ErrorBox message={approvals.error} onRetry={approvals.reload} />
           : !approvals.data || approvals.data.length === 0 ? <EmptyState title="Nothing pending" hint="Approval requests appear here." />
           : (
             <ul className="space-y-2">
@@ -465,7 +562,7 @@ function OversightTab() {
       <Panel title="Council cases" hint="Independent quorum over tier-1 artifacts."
         actions={<Btn variant="ghost" onClick={cases.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
         {cases.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : cases.error ? <ErrorBox message={cases.error} />
+          : cases.error ? <ErrorBox message={cases.error} onRetry={cases.reload} />
           : !cases.data || cases.data.length === 0 ? <EmptyState title="No cases" hint="Open a case from the API when shipping risky artifacts." />
           : (
             <ul className="space-y-2">
@@ -484,21 +581,21 @@ function OversightTab() {
   );
 }
 
-function InsightsTab() {
-  const digest = useAsync(() => fetchConsoleInsights(7), []);
-  const advice = useAsync(() => fetchOpsAdvice(1), []);
-  const health = useAsync(() => localEndpointHealth(ollamaOriginUrl()), []);
+function InsightsTab(props: { refreshToken: number }) {
+  const digest = useAsync(() => fetchConsoleInsights(7), [props.refreshToken]);
+  const advice = useAsync(() => fetchOpsAdvice(1), [props.refreshToken]);
+  const health = useAsync(() => localEndpointHealth(ollamaOriginUrl()), [props.refreshToken]);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Week digest" hint="Runs, models, activity, top skills.">
         {digest.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : digest.error ? <ErrorBox message={digest.error} />
+          : digest.error ? <ErrorBox message={digest.error} onRetry={digest.reload} />
           : <pre className="whitespace-pre-wrap text-xs text-muted-foreground">{digest.data?.digest || "No activity."}</pre>}
       </Panel>
       <div className="grid gap-3">
         <Panel title="Autonomy advice" hint="What the resource monitor recommends.">
           {advice.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-            : advice.error ? <ErrorBox message={advice.error} />
+            : advice.error ? <ErrorBox message={advice.error} onRetry={advice.reload} />
             : advice.data && (
               <div className="text-xs space-y-1">
                 <p><Badge tone="blue">{advice.data.recommendation}</Badge> · max workers {advice.data.max_workers} · {advice.data.model_class} models</p>
@@ -508,7 +605,7 @@ function InsightsTab() {
         </Panel>
         <Panel title="Local endpoint" hint="Ollama default probe.">
           {health.loading ? <p className="text-xs text-muted-foreground">Probing…</p>
-            : health.error ? <ErrorBox message={health.error} />
+            : health.error ? <ErrorBox message={health.error} onRetry={health.reload} />
             : health.data && (
               <p className="text-xs">
                 <Badge tone={health.data.reachable ? "green" : "gray"}>{health.data.reachable ? "reachable" : "offline"}</Badge>
@@ -525,6 +622,7 @@ function WarRoomTab(props: {
   focusedProjectId: string | null;
   /** Open the selected project's full read (Projects → drill-down). */
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
+  refreshToken: number;
 }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   /* Empty means "no project chosen", and it is deliberately **not** the literal
@@ -548,6 +646,7 @@ function WarRoomTab(props: {
   const [expandedContractId, setExpandedContractId] = useState<string | null>(null);
   const [checkpointTag, setCheckpointTag] = useState<string>("v1.0.0-snapshot");
   const [checkpointBusy, setCheckpointBusy] = useState<boolean>(false);
+  const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [canaryBusy, setCanaryBusy] = useState<boolean>(false);
 
   useEffect(() => {
@@ -562,7 +661,7 @@ function WarRoomTab(props: {
     }).catch(() => {});
   }, [props.focusedProjectId]);
 
-  const warRoom = useAsync(() => (selectedProject ? fetchWarRoomData(selectedProject) : Promise.resolve(null)), [selectedProject]);
+  const warRoom = useAsync(() => (selectedProject ? fetchWarRoomData(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
 
   const handleApproval = async (requestId: string, approved: boolean) => {
     setApprovalBusy((prev) => ({ ...prev, [requestId]: true }));
@@ -600,6 +699,9 @@ function WarRoomTab(props: {
       warRoom.reload();
     } catch (e) {
       setApprovalNotice(`Failed to restore checkpoint: ${errMsg(e)}`);
+      // Rethrow so ConfirmDialog keeps itself open and shows the reason inline;
+      // a dismissed dialog over a failed restore would read as success.
+      throw e;
     } finally {
       setCheckpointBusy(false);
     }
@@ -702,7 +804,7 @@ function WarRoomTab(props: {
   };
 
   // Feature 1: Autonomous Self-Configuration Engine
-  const selfConfig = useAsync(() => (selectedProject ? fetchSelfConfigStatus(selectedProject) : Promise.resolve(null)), [selectedProject]);
+  const selfConfig = useAsync(() => (selectedProject ? fetchSelfConfigStatus(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
   const [inferGoalInput, setInferGoalInput] = useState("Build a self-configuring ASI harness with autonomous replication and continuous healing");
   const [inferringConfig, setInferringConfig] = useState(false);
   const [lastAnalysis, setLastAnalysis] = useState<GoalAnalysisResult | null>(null);
@@ -711,13 +813,13 @@ function WarRoomTab(props: {
   const [tuneBusy, setTuneBusy] = useState(false);
 
   // Feature 2: Recursive Agent Meta-Compiler
-  const metaLineage = useAsync(() => (selectedProject ? fetchMetaLineage(selectedProject) : Promise.resolve(null)), [selectedProject]);
+  const metaLineage = useAsync(() => (selectedProject ? fetchMetaLineage(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
   const [optimTarget, setOptimTarget] = useState("performance_and_reasoning");
   const [compilingGen, setCompilingGen] = useState(false);
   const [benchmarkingBp, setBenchmarkingBp] = useState<string | null>(null);
 
   // Feature 3: Perpetual Never-Ending Daemon
-  const perpetualStatus = useAsync(() => (selectedProject ? fetchPerpetualStatus(selectedProject) : Promise.resolve(null)), [selectedProject]);
+  const perpetualStatus = useAsync(() => (selectedProject ? fetchPerpetualStatus(selectedProject) : Promise.resolve(null)), [selectedProject, props.refreshToken]);
   const [perpetualBusy, setPerpetualBusy] = useState(false);
   const [newGoalTitle, setNewGoalTitle] = useState("");
 
@@ -935,16 +1037,16 @@ function WarRoomTab(props: {
       {warRoom.loading ? (
         <p className="text-xs text-muted-foreground">Connecting to War Room telemetry...</p>
       ) : warRoom.error ? (
-        <ErrorBox message={warRoom.error} />
+        <ErrorBox message={warRoom.error} onRetry={warRoom.reload} />
       ) : warRoom.data ? (
         <div className="space-y-3">
-          {selfConfig.error && <ErrorBox message={selfConfig.error} />}
-          {metaLineage.error && <ErrorBox message={metaLineage.error} />}
-          {perpetualStatus.error && <ErrorBox message={perpetualStatus.error} />}
+          {selfConfig.error && <ErrorBox message={selfConfig.error} onRetry={selfConfig.reload} />}
+          {metaLineage.error && <ErrorBox message={metaLineage.error} onRetry={metaLineage.reload} />}
+          {perpetualStatus.error && <ErrorBox message={perpetualStatus.error} onRetry={perpetualStatus.reload} />}
           {/* Top: Emergency Status Bar */}
           <div className="flex items-center justify-between p-3 rounded-xl border border-border/60 bg-muted/20">
             <div className="flex items-center gap-2">
-              <span className={`size-2.5 rounded-full ${warRoom.data.kill_switch?.active ? "bg-rose-500 animate-ping" : warRoom.data.kill_switch ? "bg-emerald-500" : "bg-muted-foreground/50"}`} />
+              <span className={`size-2.5 rounded-full ${warRoom.data.kill_switch?.active ? "bg-agent-status-error animate-ping" : warRoom.data.kill_switch ? "bg-agent-status-online" : "bg-muted-foreground/50"}`} />
               <span className="text-xs font-bold">
                 {warRoom.data.kill_switch?.active
                   ? "EMERGENCY STOP ENGAGED"
@@ -979,18 +1081,18 @@ function WarRoomTab(props: {
             ) : (
               <div className="space-y-2.5">
                 {pendingApprovals.map((req) => (
-                  <div key={req.request_id} className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2 text-xs">
+                  <div key={req.request_id} className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 p-3 space-y-2 text-xs">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <div className="flex items-center gap-2">
-                        <ShieldAlert className="size-4 text-amber-500 shrink-0" />
+                        <ShieldAlert className="size-4 text-agent-status-attention shrink-0" />
                         <span className="font-semibold text-foreground">@{req.bot_name}</span>
                         <span className="text-muted-foreground font-mono">[{req.action_type}]</span>
-                        <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                        <span className={`text-[11px] uppercase font-bold px-1.5 py-0.5 rounded ${
                           req.risk_level === "critical"
-                            ? "bg-rose-500/20 text-rose-500"
+                            ? "bg-agent-status-error/20 text-agent-status-error"
                             : req.risk_level === "high"
-                              ? "bg-amber-500/20 text-amber-500"
-                              : "bg-blue-500/20 text-blue-400"
+                              ? "bg-agent-status-attention/20 text-agent-status-attention"
+                              : "bg-agent-status-busy/15 text-agent-status-busy"
                         }`}>
                           {req.risk_level} risk
                         </span>
@@ -1042,8 +1144,8 @@ function WarRoomTab(props: {
                 </p>
 
                 {standup.blockers && standup.blockers.length > 0 && (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-1">
-                    <div className="flex items-center gap-1.5 font-semibold text-amber-500 text-xs">
+                  <div className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 p-2.5 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-agent-status-attention text-xs">
                       <AlertTriangle className="size-3.5" />
                       <span>Critical Path Blockers ({standup.blockers.length})</span>
                     </div>
@@ -1063,7 +1165,7 @@ function WarRoomTab(props: {
                         <div>
                           <span className="font-mono font-semibold text-primary">{stg.task_id}</span>
                           <span className="text-muted-foreground ml-1.5">by @{stg.assignee_bot} ({stg.minutes_inactive}m inactive)</span>
-                          <p className="text-[10px] text-muted-foreground mt-0.5">{stg.recommendation}</p>
+                          <p className="text-[11px] text-muted-foreground mt-0.5">{stg.recommendation}</p>
                         </div>
                         <Badge tone="amber">Stalled</Badge>
                       </div>
@@ -1083,7 +1185,7 @@ function WarRoomTab(props: {
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <DollarSign className="size-4 text-emerald-500" />
+                    <DollarSign className="size-4 text-agent-status-online" />
                     <span className="font-bold text-foreground">
                       ${costSummary.current_spend_24h.toFixed(2)} / ${costSummary.daily_budget_usd.toFixed(2)} USD (24h)
                     </span>
@@ -1097,10 +1199,10 @@ function WarRoomTab(props: {
                   <div
                     className={`h-full transition-all rounded-full ${
                       costSummary.budget_utilized_ratio > 0.9
-                        ? "bg-rose-500"
+                        ? "bg-agent-status-error"
                         : costSummary.budget_utilized_ratio > 0.7
-                          ? "bg-amber-500"
-                          : "bg-emerald-500"
+                          ? "bg-agent-status-attention"
+                          : "bg-agent-status-online"
                     }`}
                     style={{ width: `${Math.min(100, Math.max(0, costSummary.budget_utilized_ratio * 100))}%` }}
                   />
@@ -1112,9 +1214,9 @@ function WarRoomTab(props: {
                       <div key={bname} className="p-2 rounded-lg bg-muted/30 border border-border/50 text-[11px] font-mono">
                         <div className="flex items-center justify-between font-semibold text-foreground mb-0.5">
                           <span>@{bname}</span>
-                          <span className="text-emerald-500 font-sans">${bdata.cost_usd.toFixed(3)}</span>
+                          <span className="text-agent-status-online font-sans">${bdata.cost_usd.toFixed(3)}</span>
                         </div>
-                        <div className="text-[10px] text-muted-foreground">
+                        <div className="text-[11px] text-muted-foreground">
                           {bdata.input_tokens.toLocaleString()} in / {bdata.output_tokens.toLocaleString()} out
                         </div>
                       </div>
@@ -1143,9 +1245,9 @@ function WarRoomTab(props: {
                           <CheckSquare className="size-3.5 text-primary shrink-0" />
                           <span className="font-mono font-bold text-foreground">{c.task_id}</span>
                           <span className="font-medium text-foreground">{c.title}</span>
-                          <span className="text-[10px] text-muted-foreground">assignee: @{c.assignee_bot}</span>
+                          <span className="text-[11px] text-muted-foreground">assignee: @{c.assignee_bot}</span>
                           {c.verifier_bot && (
-                            <span className="text-[10px] text-muted-foreground">• verifier: @{c.verifier_bot}</span>
+                            <span className="text-[11px] text-muted-foreground">• verifier: @{c.verifier_bot}</span>
                           )}
                         </div>
                         <div className="flex items-center gap-2">
@@ -1170,11 +1272,11 @@ function WarRoomTab(props: {
                       </div>
 
                       {isExpanded && c.evidence_receipts && (
-                        <div className="pt-1.5 border-t border-border/50 space-y-1 font-mono text-[10px]">
+                        <div className="pt-1.5 border-t border-border/50 space-y-1 font-mono text-[11px]">
                           {c.evidence_receipts.map((rec, rIdx) => (
                             <div key={rIdx} className="p-1.5 rounded bg-muted/50 flex items-center justify-between text-muted-foreground">
                               <span><strong>[{rec.kind}]</strong> {rec.reference}</span>
-                              <span className="text-emerald-500 flex items-center gap-1">
+                              <span className="text-agent-status-online flex items-center gap-1">
                                 <ShieldCheck className="size-3" /> verified by @{rec.verified_by}
                               </span>
                             </div>
@@ -1207,7 +1309,7 @@ function WarRoomTab(props: {
                         <div className="flex items-center gap-2">
                           <Layers className="size-3.5 text-primary shrink-0" />
                           <span className="font-semibold text-foreground">{section.title || sKey}</span>
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-[11px] text-muted-foreground">
                             v{section.version} by @{section.last_author_bot}
                           </span>
                         </div>
@@ -1240,11 +1342,11 @@ function WarRoomTab(props: {
                     <div key={m.bot_name} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs">
                       <div>
                         <span className="font-semibold">{m.bot_name}</span>
-                        <span className="text-[10px] text-muted-foreground ml-1.5">({m.role_in_project})</span>
+                        <span className="text-[11px] text-muted-foreground ml-1.5">({m.role_in_project})</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         {m.current_task_id && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 font-mono">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-agent-status-busy/10 text-agent-status-busy font-mono">
                             {m.current_task_id}
                           </span>
                         )}
@@ -1270,7 +1372,7 @@ function WarRoomTab(props: {
                     <div key={lk.lock_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs font-mono">
                       <div>
                         <span className="font-semibold text-foreground">{lk.scope}:{lk.path}</span>
-                        <span className="text-[10px] text-muted-foreground ml-1.5">by @{lk.owner_bot}</span>
+                        <span className="text-[11px] text-muted-foreground ml-1.5">by @{lk.owner_bot}</span>
                       </div>
                       <Badge tone="amber">LOCKED</Badge>
                     </div>
@@ -1298,10 +1400,10 @@ function WarRoomTab(props: {
                   <div key={c.probe_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 font-mono">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-foreground">{c.probe_id}</span>
-                      <span className="text-[10px] text-muted-foreground">{c.target_url}</span>
+                      <span className="text-[11px] text-muted-foreground">{c.target_url}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted-foreground">{c.latency_ms}ms</span>
+                      <span className="text-[11px] text-muted-foreground">{c.latency_ms}ms</span>
                       <Badge tone={c.status === "healthy" ? "green" : "amber"}>{c.status}</Badge>
                     </div>
                   </div>
@@ -1320,7 +1422,8 @@ function WarRoomTab(props: {
                   value={checkpointTag}
                   onChange={(e) => setCheckpointTag(e.target.value)}
                   placeholder="tag (e.g. v1.0.0)"
-                  className="text-xs bg-muted/60 border border-border/60 rounded-lg px-2 py-1 font-mono w-32"
+                  aria-label="Checkpoint tag"
+                  className="w-32 rounded-lg border border-agent-line-default bg-agent-surface-raised px-2 py-1 font-mono text-xs text-agent-ink-primary placeholder:text-agent-ink-tertiary"
                 />
                 <Btn variant="primary" disabled={checkpointBusy || !checkpointTag.trim()} onClick={handleCreateCheckpoint}>
                   <Save className="size-3 mr-1" /> Snapshot
@@ -1333,19 +1436,32 @@ function WarRoomTab(props: {
             ) : (
               <div className="space-y-1.5 text-xs">
                 {checkpoints.map((ck) => (
-                  <div key={ck.checkpoint_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 font-mono">
+                  <div key={ck.checkpoint_id} className="flex items-center justify-between p-2 rounded-lg bg-agent-surface-raised font-mono">
                     <div>
-                      <span className="font-semibold text-foreground">{ck.checkpoint_id}</span>
-                      <span className="text-[10px] text-muted-foreground ml-2">[{ck.tag}]</span>
-                      <span className="text-[10px] text-muted-foreground ml-2">({ck.timestamp_iso || "recent"})</span>
+                      <span className="font-semibold text-agent-ink-primary">{ck.checkpoint_id}</span>
+                      <span className="text-[11px] text-agent-ink-secondary ml-2">[{ck.tag}]</span>
+                      <span className="text-[11px] text-agent-ink-secondary ml-2">({ck.timestamp_iso || "recent"})</span>
                     </div>
-                    <Btn variant="ghost" disabled={checkpointBusy} onClick={() => handleRestoreCheckpoint(ck.checkpoint_id)}>
+                    <Btn variant="ghost" disabled={checkpointBusy} onClick={() => setPendingRestore(ck.checkpoint_id)}>
                       <RotateCcw className="size-3 mr-1" /> Restore
                     </Btn>
                   </div>
                 ))}
               </div>
             )}
+            <ConfirmDialog
+              open={pendingRestore !== null}
+              onCancel={() => setPendingRestore(null)}
+              onConfirm={async () => {
+                if (pendingRestore === null) return;
+                await handleRestoreCheckpoint(pendingRestore);
+                setPendingRestore(null);
+              }}
+              title="Restore this checkpoint?"
+              description={`The current workspace state is replaced by checkpoint ${pendingRestore ?? ""}. It is not backed up automatically.`}
+              confirmLabel="Restore checkpoint"
+              destructive
+            />
           </Panel>
 
           {/* 9. SWE-Bench Bot Arena Leaderboard */}
@@ -1355,7 +1471,7 @@ function WarRoomTab(props: {
               hint="Empirical performance benchmarks calibrating task auction reputation scores"
             >
               <div className="space-y-1 text-xs font-mono">
-                <div className="grid grid-cols-5 p-1.5 text-muted-foreground font-semibold border-b border-border/50 text-[10px] uppercase">
+                <div className="grid grid-cols-5 p-1.5 text-muted-foreground font-semibold border-b border-border/50 text-[11px] uppercase">
                   <span>Rank</span>
                   <span>Bot Persona</span>
                   <span>Pass Rate</span>
@@ -1365,12 +1481,12 @@ function WarRoomTab(props: {
                 {leaderboard.map((lb) => (
                   <div key={lb.bot_name} className="grid grid-cols-5 p-1.5 rounded hover:bg-muted/30 items-center">
                     <span className="flex items-center gap-1 font-bold text-foreground">
-                      {lb.rank === 1 ? <Trophy className="size-3 text-amber-500" /> : `#${lb.rank}`}
+                      {lb.rank === 1 ? <Trophy className="size-3 text-agent-status-attention" /> : `#${lb.rank}`}
                     </span>
                     <span className="font-semibold text-primary">@{lb.bot_name}</span>
                     <span>{lb.pass_rate == null ? "no measured data" : `${lb.pass_rate}%`}</span>
                     <span>{lb.avg_duration_seconds == null ? "no measured data" : `${lb.avg_duration_seconds}s`}</span>
-                    <span className="font-bold text-emerald-500">{lb.reputation_score == null ? "no measured data" : `${lb.reputation_score} pts`}</span>
+                    <span className="font-bold text-agent-status-online">{lb.reputation_score == null ? "no measured data" : `${lb.reputation_score} pts`}</span>
                   </div>
                 ))}
               </div>
@@ -1389,10 +1505,10 @@ function WarRoomTab(props: {
                     <div className="flex items-center gap-2">
                       <Eye className="size-3.5 text-primary" />
                       <span className="font-semibold text-foreground">{v.receipt_id}</span>
-                      <span className="text-[10px] text-muted-foreground truncate max-w-xs">{v.url}</span>
+                      <span className="text-[11px] text-muted-foreground truncate max-w-xs">{v.url}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted-foreground">Stability: {Math.round(v.visual_stability_score * 100)}%</span>
+                      <span className="text-[11px] text-muted-foreground">Stability: {Math.round(v.visual_stability_score * 100)}%</span>
                       <Badge tone={v.passed ? "green" : "amber"}>{v.passed ? "PASSED" : "FAILED"}</Badge>
                     </div>
                   </div>
@@ -1443,11 +1559,11 @@ function WarRoomTab(props: {
                     <div key={v.version_id} className="p-2 rounded-lg bg-muted/30 border border-border/50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 truncate">
                         <span className="font-bold text-foreground">{v.version_id}</span>
-                        {v.parent_id && <span className="text-[10px] text-muted-foreground">↳ parent: {v.parent_id}</span>}
+                        {v.parent_id && <span className="text-[11px] text-muted-foreground">↳ parent: {v.parent_id}</span>}
                         <span className="text-[11px] text-muted-foreground truncate max-w-sm font-sans">{v.hypothesis}</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-muted-foreground">Score: {Math.round(v.composite_score * 100)}%</span>
+                        <span className="text-[11px] text-muted-foreground">Score: {Math.round(v.composite_score * 100)}%</span>
                         <Badge tone={v.correctness ? "green" : "amber"}>{v.correctness ? "CORRECT" : "REJECTED"}</Badge>
                       </div>
                     </div>
@@ -1502,17 +1618,17 @@ function WarRoomTab(props: {
                             <span className="font-semibold text-foreground font-sans text-xs">{c.text}</span>
                           </div>
                           {c.falsification_test && (
-                            <p className="text-[10px] text-muted-foreground">Falsification test: {c.falsification_test}</p>
+                            <p className="text-[11px] text-muted-foreground">Falsification test: {c.falsification_test}</p>
                           )}
                           {c.supporting_evidence.length > 0 && (
-                            <p className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            <p className="text-[11px] text-agent-status-online">
                               Support ({c.supporting_evidence.length}): {c.supporting_evidence[c.supporting_evidence.length - 1]}
                             </p>
                           )}
                         </div>
                         <div className="text-right shrink-0">
                           <span className="font-bold text-primary">{Math.round(c.confidence * 100)}%</span>
-                          <p className="text-[9px] text-muted-foreground">posterior conf</p>
+                          <p className="text-[11px] text-muted-foreground">posterior conf</p>
                         </div>
                       </div>
                     );
@@ -1540,19 +1656,19 @@ function WarRoomTab(props: {
             <div className="space-y-2 text-xs font-mono">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[10px] text-muted-foreground uppercase">Current Stage</span>
+                  <span className="text-[11px] text-muted-foreground uppercase">Current Stage</span>
                   <p className="font-bold text-foreground mt-0.5">{rsiStatus?.stage || "idle"}</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[10px] text-muted-foreground uppercase">Safety Kernel</span>
-                  <p className="font-bold text-emerald-500 mt-0.5">Not verified</p>
+                  <span className="text-[11px] text-muted-foreground uppercase">Safety Kernel</span>
+                  <p className="font-bold text-agent-status-attention mt-0.5">Not verified</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[10px] text-muted-foreground uppercase">Holdout Gate</span>
+                  <span className="text-[11px] text-muted-foreground uppercase">Holdout Gate</span>
                   <p className="font-bold text-primary mt-0.5">No measured evidence</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[10px] text-muted-foreground uppercase">Active Configs</span>
+                  <span className="text-[11px] text-muted-foreground uppercase">Active Configs</span>
                   <p className="font-bold text-foreground mt-0.5">
                     {rsiStatus ? Object.keys(rsiStatus.active_configurations || {}).length : 0} components
                   </p>
@@ -1610,7 +1726,7 @@ function WarRoomTab(props: {
                               <span className="text-[11px] text-foreground font-sans truncate">{st.thought}</span>
                             </div>
                             {st.tool_output && (
-                              <p className="text-[10px] text-muted-foreground truncate max-w-lg">
+                              <p className="text-[11px] text-muted-foreground truncate max-w-lg">
                                 Output: {st.tool_output}
                               </p>
                             )}
@@ -1690,7 +1806,7 @@ function WarRoomTab(props: {
                     <div className="flex items-center gap-1 flex-wrap pt-1">
                       <span className="text-muted-foreground font-semibold">Auto-Discovered Tools:</span>
                       {lastAnalysis.tool_whitelist.map((tool) => (
-                        <span key={tool} className="px-1.5 py-0.5 rounded bg-muted/60 text-[10px] text-foreground">
+                        <span key={tool} className="px-1.5 py-0.5 rounded bg-muted/60 text-[11px] text-foreground">
                           {tool}
                         </span>
                       ))}
@@ -1814,7 +1930,7 @@ function WarRoomTab(props: {
                             <Badge tone="gray">{bp.reasoning_strategy}</Badge>
                             {isHead && <Badge tone="green">PREVIEW HEAD</Badge>}
                           </div>
-                          <p className="text-[10px] text-muted-foreground truncate max-w-md font-sans">
+                          <p className="text-[11px] text-muted-foreground truncate max-w-md font-sans">
                             {bp.mutation_notes}
                           </p>
                         </div>
@@ -1886,20 +2002,20 @@ function WarRoomTab(props: {
               {perpetualStatus.data?.telemetry && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[10px] text-muted-foreground uppercase">Daemon Uptime</span>
+                    <span className="text-[11px] text-muted-foreground uppercase">Daemon Uptime</span>
                     <p className="font-bold text-foreground mt-0.5">{perpetualStatus.data.telemetry.uptime_seconds}s</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[10px] text-muted-foreground uppercase">Tasks Discovered</span>
+                    <span className="text-[11px] text-muted-foreground uppercase">Tasks Discovered</span>
                     <p className="font-bold text-primary mt-0.5">{perpetualStatus.data.telemetry.total_tasks_discovered}</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[10px] text-muted-foreground uppercase">Tasks Completed</span>
-                    <p className="font-bold text-emerald-500 mt-0.5">{perpetualStatus.data.telemetry.tasks_completed_count}</p>
+                    <span className="text-[11px] text-muted-foreground uppercase">Tasks Completed</span>
+                    <p className="font-bold text-agent-status-online mt-0.5">{perpetualStatus.data.telemetry.tasks_completed_count}</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[10px] text-muted-foreground uppercase">Deadlocks Resolved</span>
-                    <p className="font-bold text-purple-400 mt-0.5">{perpetualStatus.data.telemetry.stagnation_incidents_recovered}</p>
+                    <span className="text-[11px] text-muted-foreground uppercase">Deadlocks Resolved</span>
+                    <p className="font-bold text-agent-accent-2 mt-0.5">{perpetualStatus.data.telemetry.stagnation_incidents_recovered}</p>
                   </div>
                 </div>
               )}
@@ -1967,7 +2083,7 @@ function WarRoomTab(props: {
                         <Badge tone="gray">{task.source}</Badge>
                         <span className="text-foreground font-sans truncate">{task.title}</span>
                       </div>
-                      <span className="text-[10px] text-muted-foreground whitespace-nowrap">Priority: {task.priority}</span>
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">Priority: {task.priority}</span>
                     </div>
                   ))}
                 </div>
@@ -1975,8 +2091,8 @@ function WarRoomTab(props: {
 
               {/* Stagnation Watchdog Incidents */}
               {perpetualStatus.data?.stagnation_incidents && perpetualStatus.data.stagnation_incidents.length > 0 && (
-                <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-1 font-mono text-[11px]">
-                  <span className="font-bold text-amber-500 flex items-center gap-1">
+                <div className="p-2.5 rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 space-y-1 font-mono text-[11px]">
+                  <span className="font-bold text-agent-status-attention flex items-center gap-1">
                     <ShieldAlert className="size-3" /> Keel Stagnation Watchdog Interventions:
                   </span>
                   {perpetualStatus.data.stagnation_incidents.map((inc) => (
@@ -2003,7 +2119,7 @@ function WarRoomTab(props: {
                     <span className="text-muted-foreground">#{ev.seq}</span>
                     <span className="font-semibold text-primary">{ev.type}</span>
                     <span className="text-muted-foreground">by @{ev.actor}</span>
-                    <span className="text-[10px] text-muted-foreground/80 ml-auto truncate max-w-xs">
+                    <span className="text-[11px] text-muted-foreground/80 ml-auto truncate max-w-xs">
                       {JSON.stringify(ev.payload || {})}
                     </span>
                   </div>
@@ -2017,45 +2133,117 @@ function WarRoomTab(props: {
   );
 }
 
+/** The detail pane for one queue: exactly the content the old tab rendered. */
+function QueueDetail(props: {
+  queue: TabId;
+  bots: WorkforceBot[];
+  focusedProjectId: string | null;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
+  refreshToken: number;
+}) {
+  switch (props.queue) {
+    case "warroom":
+      return (
+        <WarRoomTab
+          focusedProjectId={props.focusedProjectId}
+          onOpenProjectDetails={props.onOpenProjectDetails}
+          refreshToken={props.refreshToken}
+        />
+      );
+    case "inbox":
+      return <InboxTab bots={props.bots} refreshToken={props.refreshToken} />;
+    case "presence":
+      return (
+        <PresenceTab
+          focusedProjectId={props.focusedProjectId}
+          onOpenProjectDetails={props.onOpenProjectDetails}
+          refreshToken={props.refreshToken}
+        />
+      );
+    case "curator":
+      return <CuratorTab refreshToken={props.refreshToken} />;
+    case "automation":
+      return <AutomationTab refreshToken={props.refreshToken} />;
+    case "oversight":
+      return <OversightTab refreshToken={props.refreshToken} />;
+    case "insights":
+      return <InsightsTab refreshToken={props.refreshToken} />;
+  }
+}
+
+/**
+ * The Workforce page: a queue roster on the left, the selected queue's panels
+ * on the right.
+ *
+ * The roster is the old seven-tab strip, searchable and rendered as real
+ * buttons; the detail is the old tab body, unchanged. Selection starts on the
+ * war room because that was the section's opening tab, and the empty slot is a
+ * real state: clearing the selection (or narrowing the search to nothing while
+ * on a narrow screen) says so instead of leaving a blank pane.
+ */
 export function WorkforceSection(props: {
   bots: WorkforceBot[];
   focusedProjectId: string | null;
   /** Open the project these controls act on, in full, without leaving the tab. */
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
-  const [tab, setTab] = useState<TabId>("warroom");
+  const [selected, setSelected] = useState<TabId | null>("warroom");
+  const [query, setQuery] = useState("");
+  const [refreshToken, setRefreshToken] = useState(0);
+
+  const queues = filterQueues(QUEUES, query);
+  const selectedQueue = selected === null ? null : (QUEUES.find((queue) => queue.id === selected) ?? null);
+
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 w-full">
-      <div className="max-w-6xl mx-auto space-y-3">
-        <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold ${tab === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Workforce"
+          description="Seven queues over one autonomous workforce, from war-room telemetry to oversight and insights."
+          actions={
+            <Btn
+              variant="ghost"
+              onClick={() => setRefreshToken((token) => token + 1)}
+              title="Re-read the selected queue's data"
             >
-              {t.icon}{t.label}
-            </button>
-          ))}
-        </div>
-        {tab === "warroom" && (
-          <WarRoomTab
-            focusedProjectId={props.focusedProjectId}
-            onOpenProjectDetails={props.onOpenProjectDetails}
-          />
-        )}
-        {tab === "inbox" && <InboxTab bots={props.bots} />}
-        {tab === "presence" && (
-          <PresenceTab
-            focusedProjectId={props.focusedProjectId}
-            onOpenProjectDetails={props.onOpenProjectDetails}
-          />
-        )}
-        {tab === "curator" && <CuratorTab />}
-        {tab === "automation" && <AutomationTab />}
-        {tab === "oversight" && <OversightTab />}
-        {tab === "insights" && <InsightsTab />}
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+        />
+        <MasterDetail
+          listLabel="Workforce queues"
+          listWidth={300}
+          list={
+            <QueueList
+              queues={queues}
+              query={query}
+              onQueryChange={setQuery}
+              selected={selected}
+              onSelect={(id) => setSelected(id)}
+            />
+          }
+          detail={
+            selectedQueue === null ? null : (
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelected(null)}
+                  className="inline-flex w-fit items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-[11px] font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary lg:hidden"
+                >
+                  <ChevronLeft aria-hidden="true" className="size-3.5" /> All queues
+                </button>
+                <QueueDetail
+                  queue={selectedQueue.id}
+                  bots={props.bots}
+                  focusedProjectId={props.focusedProjectId}
+                  onOpenProjectDetails={props.onOpenProjectDetails}
+                  refreshToken={refreshToken}
+                />
+              </div>
+            )
+          }
+          empty={<EmptyState title="No queue selected" hint="Choose a queue from the list to open its panels." />}
+        />
       </div>
     </div>
   );
