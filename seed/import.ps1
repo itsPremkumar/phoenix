@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'powershell/shared/Phoenix.Config.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'powershell/shared/Phoenix.Surreal.ps1')
 
 $seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
@@ -146,68 +147,64 @@ if ([string]::IsNullOrWhiteSpace($PassFile)) {
     $PassFile = Join-Path $HOME ".config\phoenix\store.pass"
   }
 }
-if ([string]::IsNullOrWhiteSpace($Cli)) {
-  if ($env:SURREAL_CLI) {
-    $Cli = $env:SURREAL_CLI
-  } else {
-    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db"
-    if (Test-Path $dbRoot) {
-      $found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName "surreal-db.exe" } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-      if ($found) { $Cli = $found }
-    }
-    if (-not $Cli) { $Cli = "surreal" }
-  }
-}
+# Resolve the pinned component, never the newest directory or whatever is on
+# PATH: seeds written by a different SurrealDB version may not import cleanly.
+if ([string]::IsNullOrWhiteSpace($Cli)) { $Cli = $env:SURREAL_CLI }
+$Cli = Assert-SurrealExe -SurrealExe $Cli
 if ([string]::IsNullOrWhiteSpace($PassFile) -or -not (Test-Path -LiteralPath $PassFile)) {
   throw "SurrealDB credentials file was not found at $PassFile."
 }
 $pass = (Get-Content -LiteralPath $PassFile -Raw).Trim()
 
-Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
-  Write-Host "Importing $($_.Name)"
-  $sourceText = Get-Content -LiteralPath $_.FullName -Raw
-  # The CLI import endpoint requires OPTION IMPORT as the first statement.
-  # Seed files contain UPSERTs only, so suppressing live side effects is safe.
-  $resolvedText = "OPTION IMPORT;`n" + $sourceText.Replace("'local-user'", "'$localOwner'").Replace("'__legacy__'", "'$legacyOwner'")
-  $tempSeed = Join-Path $env:TEMP "phoenix-seed-$($_.Name)"
-  try {
-    [System.IO.File]::WriteAllText($tempSeed, $resolvedText, [System.Text.UTF8Encoding]::new($false))
-    $attempt = 0
-    $retryDelayMs = 250
-    $retryDeadline = [DateTime]::UtcNow.AddSeconds([Math]::Min($StartupTimeoutSeconds, 120))
-    while ($true) {
-      $attempt++
-      $importOutput = & $Cli import --endpoint $importEndpoint --namespace $Namespace --database $Database --username $User --password $pass $tempSeed 2>&1
-      $exitCode = $LASTEXITCODE
-      if ($exitCode -eq 0) {
-        $importOutput | ForEach-Object { Write-Output $_ }
-        break
-      }
+# The import credential reaches the child through SURREAL_PASS, never argv:
+# the process command line is readable by every local user.
+$savedSurrealPass = [Environment]::GetEnvironmentVariable('SURREAL_PASS')
+[Environment]::SetEnvironmentVariable('SURREAL_PASS', $pass)
+try {
+  Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
+    Write-Host "Importing $($_.Name)"
+    $sourceText = Get-Content -LiteralPath $_.FullName -Raw
+    # The CLI import endpoint requires OPTION IMPORT as the first statement.
+    # Seed files contain UPSERTs only, so suppressing live side effects is safe.
+    $resolvedText = "OPTION IMPORT;`n" + $sourceText.Replace("'local-user'", "'$localOwner'").Replace("'__legacy__'", "'$legacyOwner'")
+    $tempSeed = Join-Path $env:TEMP "phoenix-seed-$($_.Name)"
+    try {
+      [System.IO.File]::WriteAllText($tempSeed, $resolvedText, [System.Text.UTF8Encoding]::new($false))
+      $attempt = 0
+      $retryDelayMs = 250
+      $retryDeadline = [DateTime]::UtcNow.AddSeconds([Math]::Min($StartupTimeoutSeconds, 120))
+      while ($true) {
+        $attempt++
+        $importOutput = & $Cli import --endpoint $importEndpoint --namespace $Namespace --database $Database --username $User $tempSeed 2>&1
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -eq 0) {
+          $importOutput | ForEach-Object { Write-Output $_ }
+          break
+        }
 
-      $diagnostic = ($importOutput | ForEach-Object { [string]$_ }) -join "`n"
-      $transientConnectionFailure = $diagnostic -match '(?i)(10061|actively refused|connection refused|connection reset|timed out|websocket.*(?:connect|error)|could not connect)'
-      if (-not $transientConnectionFailure) {
-        $safeDiagnostic = $diagnostic.Replace($pass, '<redacted>')
-        throw "Failed to import $($_.Name) (exit code $exitCode): $safeDiagnostic"
-      }
-      if ([DateTime]::UtcNow -ge $retryDeadline) {
-        throw "Failed to import $($_.Name) after $attempt attempts because SurrealDB kept refusing or closing the connection. Health endpoint: $healthUrl."
-      }
+        $diagnostic = ($importOutput | ForEach-Object { [string]$_ }) -join "`n"
+        $transientConnectionFailure = $diagnostic -match '(?i)(10061|actively refused|connection refused|connection reset|timed out|websocket.*(?:connect|error)|could not connect)'
+        if (-not $transientConnectionFailure) {
+          $safeDiagnostic = $diagnostic.Replace($pass, '<redacted>')
+          throw "Failed to import $($_.Name) (exit code $exitCode): $safeDiagnostic"
+        }
+        if ([DateTime]::UtcNow -ge $retryDeadline) {
+          throw "Failed to import $($_.Name) after $attempt attempts because SurrealDB kept refusing or closing the connection. Health endpoint: $healthUrl."
+        }
 
-      Write-Warning "SurrealDB connection dropped while importing $($_.Name); waiting for health and retrying (attempt $attempt)."
-      Start-Sleep -Milliseconds $retryDelayMs
-      if (-not (Wait-ForSurrealHealth -Url $healthUrl -Deadline $retryDeadline)) {
-        throw "SurrealDB health endpoint $healthUrl did not recover while importing $($_.Name); no completion marker was written."
+        Write-Warning "SurrealDB connection dropped while importing $($_.Name); waiting for health and retrying (attempt $attempt)."
+        Start-Sleep -Milliseconds $retryDelayMs
+        if (-not (Wait-ForSurrealHealth -Url $healthUrl -Deadline $retryDeadline)) {
+          throw "SurrealDB health endpoint $healthUrl did not recover while importing $($_.Name); no completion marker was written."
+        }
+        $retryDelayMs = [Math]::Min(2000, [int]($retryDelayMs * 1.5))
       }
-      $retryDelayMs = [Math]::Min(2000, [int]($retryDelayMs * 1.5))
+    } finally {
+      if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }
     }
-  } finally {
-    if (Test-Path -LiteralPath $tempSeed) { Remove-Item -LiteralPath $tempSeed -Force }
   }
+} finally {
+  [Environment]::SetEnvironmentVariable('SURREAL_PASS', $savedSurrealPass)
 }
 
 [System.IO.Directory]::CreateDirectory($seedStateDir) | Out-Null

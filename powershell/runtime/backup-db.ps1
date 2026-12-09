@@ -50,6 +50,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Surreal.ps1')
 
 # An omitted endpoint uses the shared SurrealDB URL from config/endpoints.json.
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
@@ -62,22 +63,11 @@ if ([string]::IsNullOrWhiteSpace($PassFile)) {
   }
 }
 
-if ([string]::IsNullOrWhiteSpace($Cli)) {
-  if ($env:SURREAL_CLI) {
-    $Cli = $env:SURREAL_CLI
-  } else {
-    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db"
-    if (Test-Path $dbRoot) {
-      $found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName "surreal-db.exe" } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-      if ($found) { $Cli = $found }
-    }
-    if (-not $Cli) { $Cli = "surreal" }  # fall back to a binary on PATH
-  }
-}
+# Resolve the pinned component, never the newest directory or whatever is on
+# PATH: exporting from the live store with a different SurrealDB version can
+# silently produce a dump the pinned server cannot read back.
+if ([string]::IsNullOrWhiteSpace($Cli)) { $Cli = $env:SURREAL_CLI }
+$Cli = Assert-SurrealExe -SurrealExe $Cli
 
 if (-not (Test-Path $PassFile)) {
   throw "Password file not found: $PassFile"

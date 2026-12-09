@@ -44,21 +44,8 @@ function Get-TestStoreDataDirectory {
     return Join-Path (Join-Path $tempRoot 'phoenix-test-store') ([string]$Port)
 }
 
-# Start-Process joins -ArgumentList with spaces and does not quote entries.
-# Quote any argument that contains whitespace (the %TEMP% path can contain a
-# space), so the datastore URI stays one argument.
-function ConvertTo-NativeArgumentString {
-    param([string[]]$Arguments)
-    $quoted = foreach ($argument in $Arguments) {
-        if ($argument -match '[\s"]') {
-            '"' + ($argument -replace '"', '\"') + '"'
-        }
-        else {
-            $argument
-        }
-    }
-    return ($quoted -join ' ')
-}
+# ConvertTo-NativeArgumentString (quotes arguments for Start-Process) comes
+# from powershell/shared/Phoenix.Surreal.ps1, dot-sourced before this file.
 
 # Test-only credentials are optional. Both or neither: with neither, the store
 # runs unauthenticated on loopback (it is never bound to a non-loopback host).
@@ -97,6 +84,28 @@ function Wait-TestStoreHealth {
         Start-Sleep -Milliseconds 500
     }
     return $false
+}
+
+# A /health 200 only proves that *something* is listening. The test data is
+# written by the pinned CLI and storage format, so verify that the listener
+# identifies itself as SurrealDB at the pinned version before reusing it.
+function Assert-TestStoreServerIdentity {
+    param([int]$Port = 0)
+    $versionUrl = "http://$(Get-TestStoreAuthority -Port $Port)/version"
+    $reported = $null
+    try {
+        $response = Invoke-WebRequest -Uri $versionUrl -UseBasicParsing -TimeoutSec 2
+        $reported = ConvertFrom-SurrealVersionText -Text ([string]$response.Content)
+    }
+    catch {
+        $reported = $null
+    }
+    if ($null -eq $reported) {
+        throw "Port $Port is in use but $versionUrl did not identify a SurrealDB server; refusing to reuse it as the test store."
+    }
+    if ($reported -ne $script:SurrealVersion) {
+        throw "Port $Port is served by SurrealDB $reported, but Phoenix is pinned to $($script:SurrealVersion); stop that server or set PHOENIX_TEST_SURREAL_PORT to a free port."
+    }
 }
 
 # The environment the test command must see. A $null value means "remove this
@@ -190,6 +199,7 @@ function Start-TestStore {
         if (-not (Wait-TestStoreHealth -Port $Port -TimeoutSeconds 10)) {
             throw "Port $Port is in use but $(Get-TestStoreHealthUrl -Port $Port) does not answer; refusing to reuse it as the test store."
         }
+        Assert-TestStoreServerIdentity -Port $Port
         Write-Info "Reusing the SurrealDB test store already listening on $authority."
         return [pscustomobject]@{
             Port          = $Port

@@ -250,12 +250,6 @@
     {
       "rule": "silently-continue",
       "file": "powershell/runtime/backup-db.ps1",
-      "text": "$found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |",
-      "reason": "Optional SurrealDB CLI discovery with a validated fallback to surreal on PATH."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/runtime/backup-db.ps1",
       "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
     },
@@ -306,12 +300,6 @@
       "file": "powershell/shared/Phoenix.Process.ps1",
       "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/shared/Phoenix.Surreal.ps1",
-      "text": "$command = Get-Command $name -ErrorAction SilentlyContinue",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
     },
     {
       "rule": "silently-continue",
