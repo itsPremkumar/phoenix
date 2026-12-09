@@ -36,6 +36,6 @@ mod tests {
     #[test]
     fn phoenix_home_honors_the_override() {
         let path = phoenix_home();
-        assert!(path.is_absolute() || path == PathBuf::from(".phoenix"));
+        assert!(path.is_absolute() || path.as_path() == std::path::Path::new(".phoenix"));
     }
 }

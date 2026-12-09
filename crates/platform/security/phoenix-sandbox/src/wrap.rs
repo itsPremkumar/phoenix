@@ -59,11 +59,11 @@ pub fn wrap_command(
         wrapped.push(program.to_string());
         wrapped.extend(args.iter().cloned());
         env.push((SANDBOX_POLICY_ENV.to_string(), payload));
-        return Ok(SandboxCommand {
+        Ok(SandboxCommand {
             program: helper,
             args: wrapped,
             env,
-        });
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -75,11 +75,11 @@ pub fn wrap_command(
                     .into(),
             )
         })?;
-        return Ok(SandboxCommand {
+        Ok(SandboxCommand {
             program: bwrap,
             args: crate::linux::bwrap_args(policy, program, args)?,
             env,
-        });
+        })
     }
 
     #[cfg(target_os = "macos")]
@@ -90,11 +90,11 @@ pub fn wrap_command(
                 "/usr/bin/sandbox-exec is not present on this macOS system".into(),
             ));
         }
-        return Ok(SandboxCommand {
+        Ok(SandboxCommand {
             program: sandbox_exec,
             args: crate::macos::seatbelt_args(policy, program, args),
             env,
-        });
+        })
     }
 
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
