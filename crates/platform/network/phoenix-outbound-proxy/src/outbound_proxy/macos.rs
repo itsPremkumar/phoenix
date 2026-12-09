@@ -54,19 +54,20 @@ type CFProxyAutoConfigurationResultCallback = extern "C" fn(*mut c_void, CFArray
 
 #[link(name = "CFNetwork", kind = "framework")]
 // Every declaration matches the documented CFNetwork C ABI; the statics are
-// immutable globals and each function is called with valid CoreFoundation objects.
-extern "C" {
-    static kCFProxyTypeKey: CFStringRef;
-    static kCFProxyHostNameKey: CFStringRef;
-    static kCFProxyPortNumberKey: CFStringRef;
-    static kCFProxyAutoConfigurationURLKey: CFStringRef;
-    static kCFProxyAutoConfigurationJavaScriptKey: CFStringRef;
-    static kCFProxyTypeNone: CFStringRef;
-    static kCFProxyTypeHTTP: CFStringRef;
-    static kCFProxyTypeHTTPS: CFStringRef;
-    static kCFProxyTypeSOCKS: CFStringRef;
-    static kCFProxyTypeAutoConfigurationURL: CFStringRef;
-    static kCFProxyTypeAutoConfigurationJavaScript: CFStringRef;
+// immutable globals that are safe to read, and each function is called with
+// valid CoreFoundation objects.
+unsafe extern "C" {
+    safe static kCFProxyTypeKey: CFStringRef;
+    safe static kCFProxyHostNameKey: CFStringRef;
+    safe static kCFProxyPortNumberKey: CFStringRef;
+    safe static kCFProxyAutoConfigurationURLKey: CFStringRef;
+    safe static kCFProxyAutoConfigurationJavaScriptKey: CFStringRef;
+    safe static kCFProxyTypeNone: CFStringRef;
+    safe static kCFProxyTypeHTTP: CFStringRef;
+    safe static kCFProxyTypeHTTPS: CFStringRef;
+    safe static kCFProxyTypeSOCKS: CFStringRef;
+    safe static kCFProxyTypeAutoConfigurationURL: CFStringRef;
+    safe static kCFProxyTypeAutoConfigurationJavaScript: CFStringRef;
 
     fn CFNetworkCopyProxiesForURL(url: CFURLRef, proxy_settings: CFDictionaryRef) -> CFArrayRef;
     fn CFNetworkExecuteProxyAutoConfigurationURL(
@@ -84,60 +85,49 @@ extern "C" {
 }
 
 // The CFNetwork proxy dictionary uses these exported constants as immutable keys.
-// Each accessor is the single reviewed unsafe read of its global; callers stay safe.
+// The extern declarations mark them safe to read, so callers stay safe.
 fn proxy_type_key() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeKey }
+    kCFProxyTypeKey
 }
 
 fn proxy_host_name_key() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyHostNameKey }
+    kCFProxyHostNameKey
 }
 
 fn proxy_port_number_key() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyPortNumberKey }
+    kCFProxyPortNumberKey
 }
 
 fn proxy_auto_config_url_key() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyAutoConfigurationURLKey }
+    kCFProxyAutoConfigurationURLKey
 }
 
 fn proxy_auto_config_script_key() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyAutoConfigurationJavaScriptKey }
+    kCFProxyAutoConfigurationJavaScriptKey
 }
 
 fn proxy_type_none() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeNone }
+    kCFProxyTypeNone
 }
 
 fn proxy_type_http() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeHTTP }
+    kCFProxyTypeHTTP
 }
 
 fn proxy_type_https() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeHTTPS }
+    kCFProxyTypeHTTPS
 }
 
 fn proxy_type_socks() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeSOCKS }
+    kCFProxyTypeSOCKS
 }
 
 fn proxy_type_auto_config_url() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeAutoConfigurationURL }
+    kCFProxyTypeAutoConfigurationURL
 }
 
 fn proxy_type_auto_config_script() -> CFStringRef {
-    // SAFETY: CFNetwork exports this immutable global constant for the process lifetime.
-    unsafe { kCFProxyTypeAutoConfigurationJavaScript }
+    kCFProxyTypeAutoConfigurationJavaScript
 }
 
 fn run_loop_default_mode() -> CFStringRef {

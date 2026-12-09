@@ -169,9 +169,19 @@ impl GlobalWideString {
         if self.0.is_null() {
             return None;
         }
-        // SAFETY: `self.0` is a non-null, null-terminated wide string owned by this
-        // value (allocated by the WinHTTP API) and lives until the read completes.
-        let string = unsafe { wide_ptr_to_string(self.0) };
+        // SAFETY: `GlobalWideString` is only constructed from a pointer that a WinHTTP
+        // API allocated as a null-terminated UTF-16 string, and this value owns that
+        // allocation until it is dropped after the read: the scan stays in bounds
+        // until the terminator and the slice covers exactly the initialized elements
+        // before it.
+        let slice = unsafe {
+            let mut len = 0;
+            while *self.0.add(len) != 0 {
+                len += 1;
+            }
+            std::slice::from_raw_parts(self.0, len)
+        };
+        let string = String::from_utf16_lossy(slice);
         if string.is_empty() {
             None
         } else {
@@ -248,23 +258,6 @@ mod tests;
 
 fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/// # Safety
-///
-/// `ptr` must point to a null-terminated UTF-16 string that stays valid for the call.
-unsafe fn wide_ptr_to_string(ptr: PWSTR) -> String {
-    // SAFETY: The caller guarantees `ptr` is a valid null-terminated UTF-16 string
-    // that stays valid for the call, so the scan is in-bounds until the terminator,
-    // and the resulting slice covers exactly the initialized elements before it.
-    let slice = unsafe {
-        let mut len = 0;
-        while *ptr.add(len) != 0 {
-            len += 1;
-        }
-        std::slice::from_raw_parts(ptr, len)
-    };
-    String::from_utf16_lossy(slice)
 }
 
 fn last_error() -> u32 {
