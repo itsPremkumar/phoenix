@@ -331,6 +331,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 110, name: "0110_schema_typing", content: include_str!("../migrations/0110_schema_typing.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -973,11 +974,12 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 225 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 230 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
-    /// additions, the 0107 index cleanup and the 0108 gap fill) plus one
+    /// additions, the 0107 index cleanup, the 0108 gap fill and the 0110
+    /// schema typing groups) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -987,7 +989,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 225);
+        assert_eq!(migration_statements().len(), 230);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1058,7 +1060,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 107, 108])
+                .chain([99, 100, 101, 102, 103, 104, 107, 108, 110])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1201,6 +1203,31 @@ mod tests {
                 statements.contains(index),
                 "0108 is missing the proven index {index}"
             );
+        }
+    }
+
+    #[test]
+    fn schema_typing_migration_is_embedded() {
+        // 0110 hardens owner fields, pins the Rust state enums, normalizes the
+        // mixed timestamps and makes the phoenix_project_* family SCHEMAFULL.
+        let all = migrations(OwnerConfig::defaults());
+        let typing = all
+            .iter()
+            .find(|migration| migration.version == 110)
+            .expect("0110 schema typing migration is embedded");
+        assert_eq!(typing.name, "0110_schema_typing");
+        assert_eq!(typing.checksum.len(), 64);
+        assert!(typing.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let statements = typing.statements.join("\n");
+        for marker in [
+            "DEFINE FIELD OVERWRITE owner_id ON TABLE run TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE run TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE task TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE goal TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE created_at ON TABLE ops_notification TYPE datetime",
+            "DEFINE TABLE OVERWRITE phoenix_project_decision SCHEMAFULL",
+        ] {
+            assert!(statements.contains(marker), "0110 is missing `{marker}`");
         }
     }
 
