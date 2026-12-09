@@ -9,14 +9,14 @@
 //! present in the fixture. Recall@10 is measured against exact cosine distance
 //! computed in this process, so every number is reproducible.
 //!
-//! Measured recall@10 (isolated store, SurrealDB 4.0.1, printed by the test):
-//! HNSW EF=40 ~1.000, EF=17 ~0.990-0.995; DISKANN EF=40 ~1.000, EF=17 ~1.000.
-//! The same fixture drawn uniformly at random instead of clustered is the
-//! adversarial worst case: HNSW EF=40 ~0.84, EF=17 ~0.59; DISKANN EF=40 ~0.995,
-//! EF=17 ~0.97. Uniform random vectors in 384 dimensions are all nearly
-//! equidistant, which is not what embedding models produce, so the clustered
-//! fixture is the quality gate and the uniform numbers are the documented
-//! stress bound.
+//! Measured recall@10 (isolated store, SurrealDB 4.0.1, printed by the tests):
+//! clustered fixture - HNSW EF=40 ~1.000, EF=17 ~0.995; DISKANN EF=40 ~1.000,
+//! EF=17 ~1.000. The same generator drawn uniformly at random instead of
+//! clustered is the adversarial worst case and is committed as a second test
+//! with documented lower bounds: uniform random vectors in 384 dimensions are
+//! all nearly equidistant, which is not what embedding models produce, so the
+//! clustered fixture is the quality gate and the uniform test is the stress
+//! bound.
 //!
 //! HNSW vs DISKANN in the schema: HNSW is used for hot, moderately sized,
 //! frequently queried tables kept in memory (`memory_item.embedding`,
@@ -193,11 +193,17 @@ fn exact_top_k(stored: &[(i64, Vec<f64>)], query: &[f64]) -> Vec<i64> {
     scored.into_iter().take(K).map(|(_, id)| id).collect()
 }
 
-async fn ann_neighbors(engine: &SurrealEngine, field: &str, query: &[f64], ef: usize) -> Vec<i64> {
+async fn ann_neighbors(
+    engine: &SurrealEngine,
+    table: &str,
+    field: &str,
+    query: &[f64],
+    ef: usize,
+) -> Vec<i64> {
     let rows: Vec<Neighbor> = engine
         .query_with(
             &format!(
-                "SELECT n FROM ann_quality WHERE {field} <|{K},{ef}|> $query \
+                "SELECT n FROM {table} WHERE {field} <|{K},{ef}|> $query \
                  ORDER BY vector::distance::knn() LIMIT {K};"
             ),
             vec![("query", value(query.to_vec()))],
@@ -238,7 +244,8 @@ async fn recall_at_10_meets_the_ef_budget() {
         for (ef, required) in [(40_usize, 0.95_f64), (17, 0.85)] {
             let mut total = 0.0;
             for (index, expected) in exact.iter().enumerate() {
-                let approximate = ann_neighbors(&engine, field, &query_vector(index), ef).await;
+                let approximate =
+                    ann_neighbors(&engine, "ann_quality", field, &query_vector(index), ef).await;
                 assert_eq!(
                     approximate.len(),
                     K,
@@ -251,6 +258,85 @@ async fn recall_at_10_meets_the_ef_budget() {
             assert!(
                 recall >= required,
                 "{field}: recall@10 at EF={ef} was {recall:.3}, below the required {required}"
+            );
+        }
+    }
+}
+
+/// The adversarial bound, reproducible from the repo: uniform random unit
+/// vectors in 384 dimensions are all nearly equidistant, so graph recall drops
+/// sharply as EF shrinks. The measured values are printed; the assertions are
+/// documented lower bounds, not the product quality bar (that is the clustered
+/// gate above). DISKANN still clears the product bar on this fixture.
+#[tokio::test]
+async fn uniform_random_vectors_are_the_adversarial_bound() {
+    let engine = isolated_engine("adversarial").await;
+    engine
+        .execute(
+            "DEFINE TABLE IF NOT EXISTS ann_stress SCHEMALESS; \
+             DEFINE INDEX IF NOT EXISTS ann_stress_hnsw ON ann_stress FIELDS embedding_hnsw \
+                 HNSW DIMENSION 384 DIST COSINE; \
+             DEFINE INDEX IF NOT EXISTS ann_stress_diskann ON ann_stress FIELDS embedding_diskann \
+                 DISKANN DIMENSION 384 DIST COSINE TYPE F32;",
+        )
+        .await
+        .expect("the stress fixture table and indexes are defined");
+
+    let rows: Vec<QualitySeed> = (0..FIXTURE_ROWS)
+        .map(|index| {
+            let vector = unit_vector(u64::try_from(index).expect("index fits"));
+            QualitySeed {
+                n: i64::try_from(index).expect("index fits"),
+                embedding_hnsw: vector.clone(),
+                embedding_diskann: vector,
+            }
+        })
+        .collect();
+    for chunk in rows.chunks(100) {
+        engine
+            .execute_with(
+                "INSERT INTO ann_stress $rows;",
+                vec![("rows", value(chunk.to_vec()))],
+            )
+            .await
+            .expect("the stress fixture rows are inserted");
+    }
+
+    let stored_rows: Vec<QualityRow> = engine
+        .query("SELECT n, embedding_hnsw FROM ann_stress;")
+        .await
+        .expect("the stress fixture is readable");
+    let stored: Vec<(i64, Vec<f64>)> = stored_rows
+        .into_iter()
+        .map(|row| (row.n, row.embedding_hnsw))
+        .collect();
+    assert_eq!(stored.len(), FIXTURE_ROWS, "the whole fixture is indexed");
+
+    let queries: Vec<Vec<f64>> = (0..QUERIES)
+        .map(|index| unit_vector(1_000_000 + u64::try_from(index).expect("index fits")))
+        .collect();
+    let exact: Vec<Vec<i64>> = queries
+        .iter()
+        .map(|query| exact_top_k(&stored, query))
+        .collect();
+
+    for (field, bounds) in [
+        ("embedding_hnsw", [(40_usize, 0.80_f64), (17, 0.55)]),
+        ("embedding_diskann", [(40, 0.95), (17, 0.85)]),
+    ] {
+        for (ef, required) in bounds {
+            let mut total = 0.0;
+            for (index, expected) in exact.iter().enumerate() {
+                let approximate =
+                    ann_neighbors(&engine, "ann_stress", field, &queries[index], ef).await;
+                total += recall_at_10(expected, &approximate);
+            }
+            let recall = total / QUERIES as f64;
+            println!("{field} (uniform) recall@10 at EF={ef}: {recall:.3}");
+            assert!(
+                recall >= required,
+                "{field}: adversarial recall@10 at EF={ef} was {recall:.3}, \
+                 below the documented bound {required}"
             );
         }
     }
@@ -369,32 +455,40 @@ async fn owner_filter_is_applied_inside_the_ann_scan_and_residuals_shrink_the_po
         "a non-selective residual predicate keeps the whole pool"
     );
 
-    // A selective residual predicate can only reduce the count; over-fetching
-    // the candidates is what protects the final pool size.
-    let selective: Vec<AnnRow> = engine
+    // A residual predicate is planned as a Filter above the KnnScan, so it can
+    // only shrink the ANN pool after the scan; it is not a pre-filter and a
+    // LIMIT of K can therefore return fewer than K rows. The plan is the proof:
+    // a bare count assertion would hold whether the predicate ran before or
+    // after the scan.
+    let plan: String = engine
         .query_with(
-            "SELECT record_id FROM memory_vector \
+            "EXPLAIN SELECT record_id FROM memory_vector \
              WHERE owner_id = $owner AND record_id IN $wanted \
                AND embedding <|10,40|> $query \
              ORDER BY vector::distance::knn() LIMIT 10;",
             vec![
                 ("owner", value("owner-b")),
                 ("query", value(near)),
-                (
-                    "wanted",
-                    value(vec![
-                        "small-0".to_string(),
-                        "small-1".to_string(),
-                        "small-2".to_string(),
-                    ]),
-                ),
+                ("wanted", value(vec!["small-0".to_string()])),
             ],
         )
         .await
-        .expect("the selective residual query answers");
+        .expect("EXPLAIN answers")
+        .into_iter()
+        .next()
+        .expect("EXPLAIN returns one plan");
+    let filter_at = plan
+        .find("Filter")
+        .expect("the residual query has a filter node");
+    let knn_at = plan
+        .find("KnnScan")
+        .expect("the residual query has a KNN scan");
     assert!(
-        selective.len() < K,
-        "the documented bound: a residual filter can return fewer than K rows, got {}",
-        selective.len()
+        filter_at < knn_at,
+        "the residual predicate must be applied by a Filter above the KnnScan: {plan}"
+    );
+    assert!(
+        plan[filter_at..knn_at].contains("record_id"),
+        "the residual predicate must be the one in the filter above the scan: {plan}"
     );
 }

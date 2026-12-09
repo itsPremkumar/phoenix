@@ -340,7 +340,7 @@ async fn the_two_memory_full_text_indexes_serve_distinct_capabilities() {
 
     assert_eq!(
         matching_ids(&engine, "search_text", "kumquat").await,
-        [summarized.clone()],
+        [summarized.as_str()],
         "search_text (content + summary + tags) must match a summary-only term"
     );
     assert!(
@@ -350,7 +350,7 @@ async fn the_two_memory_full_text_indexes_serve_distinct_capabilities() {
 
     assert_eq!(
         matching_ids(&engine, "content", "jump").await,
-        [inflected.clone()],
+        [inflected.as_str()],
         "content uses the snowball analyzer, so `jump` matches `jumping`"
     );
     assert!(
@@ -358,5 +358,14 @@ async fn the_two_memory_full_text_indexes_serve_distinct_capabilities() {
             .await
             .is_empty(),
         "search_text uses phoenix_prose without stemming, so `jump` misses `jumping`"
+    );
+
+    // 0111: a missing summary must not be indexed as the literal token NONE.
+    // The row above has no summary; before 0111 `@0@ 'none'` matched it.
+    assert!(
+        matching_ids(&engine, "search_text", "none")
+            .await
+            .is_empty(),
+        "a summary-less row must not be indexed with the NONE sentinel"
     );
 }

@@ -329,6 +329,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -971,11 +972,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 221 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 223 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
-    /// table, the 0103 runtime configuration tables and the 0104 index
-    /// additions) plus one
+    /// table, the 0103 runtime configuration tables, the 0104 index
+    /// additions and the 0111 search_text redefinition plus backfill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -985,7 +986,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 221);
+        assert_eq!(migration_statements().len(), 223);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1056,7 +1057,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104])
+                .chain([99, 100, 101, 102, 103, 104, 111])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1088,6 +1089,42 @@ mod tests {
             .iter()
             .any(|group| group.contains("DEFINE TABLE IF NOT EXISTS side_effect")));
         assert!(statements_for_version(u32::MAX).is_empty());
+    }
+
+    #[test]
+    fn search_text_defaults_migration_is_embedded_and_pinned() {
+        // 0111 redefines memory_item.search_text (a missing summary used to be
+        // indexed as the literal token NONE) and backfills the polluted rows.
+        // The checksum pin makes any later edit to the applied file a failure:
+        // a schema change belongs in a new migration, not in this one.
+        let all = migrations(OwnerConfig::defaults());
+        let migration = all
+            .iter()
+            .find(|migration| migration.version == 111)
+            .expect("the search_text defaults migration exists");
+        assert_eq!(migration.name, "0111_search_text_defaults");
+        assert_eq!(migration.statements.len(), 2);
+        assert!(
+            migration.statements[0]
+                .contains("DEFINE FIELD OVERWRITE search_text ON TABLE memory_item"),
+            "{}",
+            migration.statements[0]
+        );
+        assert!(
+            migration.statements[0].contains("summary ?? ''"),
+            "{}",
+            migration.statements[0]
+        );
+        assert!(
+            migration.statements[1].contains("UPDATE memory_item")
+                && migration.statements[1].contains("WHERE search_text CONTAINS 'NONE'"),
+            "{}",
+            migration.statements[1]
+        );
+        assert_eq!(
+            migration.checksum,
+            "ac9dd3da59153f382412e58c326479f57f9639066aed1aeeda6e7125aca2d7b1"
+        );
     }
 
     #[test]
