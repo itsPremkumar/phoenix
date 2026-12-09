@@ -190,7 +190,7 @@ edition = "2021"
 # CI, which is pinned in rust-toolchain.toml from config/versions.json.
 # Keep it as a floor; do not raise it to the pinned version without an explicit
 # policy decision to drop older compilers.
-rust-version = "1.82"
+rust-version = "1.87"
 license = "MIT"
 repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
