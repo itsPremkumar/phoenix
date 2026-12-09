@@ -46,12 +46,7 @@ pub fn capture(
             if text.trim().is_empty() {
                 return 1;
             }
-            let mut rect = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
+            let mut rect = RECT::default();
             // SAFETY: `rect` is a writable `RECT` and `window` is valid.
             if unsafe { GetWindowRect(window, &mut rect) } == 0 {
                 return 1;
@@ -248,12 +243,7 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
         return Err("paste through the model is not enabled".into());
     }
     let window: HWND = handle as *mut core::ffi::c_void;
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
+    let mut rect = RECT::default();
     // SAFETY: `handle` is an HWND produced by `capture` from a live top-level window
     // and `rect` is a valid out-parameter.
     if unsafe { GetWindowRect(window, &mut rect) } == 0 {
@@ -359,26 +349,24 @@ fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
 
 #[cfg(windows)]
 fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
+    let input = INPUT {
+        type_: INPUT_KEYBOARD,
+        anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                w_vk: virtual_key,
+                w_scan: 0,
+                dw_flags: if down { 0 } else { KEYEVENTF_KEYUP },
+                time: 0,
+                dw_extra_info: 0,
+            },
+        },
+    };
     // SAFETY: The `INPUT` is fully initialized on this stack frame; the pointer/length
     // pair passed to `SendInput` describes exactly that one element.
-    unsafe {
-        let input = INPUT {
-            type_: INPUT_KEYBOARD,
-            anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    w_vk: virtual_key,
-                    w_scan: 0,
-                    dw_flags: if down { 0 } else { KEYEVENTF_KEYUP },
-                    time: 0,
-                    dw_extra_info: 0,
-                },
-            },
-        };
-        if SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) != 1 {
-            return Err("the keystroke was not delivered".into());
-        }
-        Ok(())
+    if unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) } != 1 {
+        return Err("the keystroke was not delivered".into());
     }
+    Ok(())
 }
 
 #[cfg(windows)]

@@ -24,7 +24,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, ResumeThread,
-    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE, IO_COUNTERS,
+    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE,
     PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 
@@ -651,11 +651,11 @@ fn spawn_restricted_inner(
                 )));
             }
         };
-        // SAFETY: both handles are live pipe handles for this call and the flags are
-        // plain values; the return value is intentionally ignored as before.
-        unsafe { SetHandleInformation(reader.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };
-        // SAFETY: both handles are live pipe handles for this call and the flags are
-        // plain values; the return value is intentionally ignored as before.
+        // The read end stays in this process. `std::io::pipe` creates both handles
+        // non-inheritable (`CreatePipe` without a security descriptor), so only the
+        // write end is marked inheritable for the child's stdout.
+        // SAFETY: `writer` is a live pipe handle and the flags are plain values; the
+        // return value is intentionally ignored as before.
         unsafe {
             SetHandleInformation(
                 writer.as_raw_handle(),
@@ -741,28 +741,10 @@ fn spawn_restricted_inner(
     if let Some(job) = &job {
         let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
             BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                PerProcessUserTimeLimit: 0,
-                PerJobUserTimeLimit: 0,
                 LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                MinimumWorkingSetSize: 0,
-                MaximumWorkingSetSize: 0,
-                ActiveProcessLimit: 0,
-                Affinity: 0,
-                PriorityClass: 0,
-                SchedulingClass: 0,
+                ..JOBOBJECT_BASIC_LIMIT_INFORMATION::default()
             },
-            IoInfo: IO_COUNTERS {
-                ReadOperationCount: 0,
-                WriteOperationCount: 0,
-                OtherOperationCount: 0,
-                ReadTransferCount: 0,
-                WriteTransferCount: 0,
-                OtherTransferCount: 0,
-            },
-            ProcessMemoryLimit: 0,
-            JobMemoryLimit: 0,
-            PeakProcessMemoryUsed: 0,
-            PeakJobMemoryUsed: 0,
+            ..JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default()
         };
         // SAFETY: `job` owns a live job handle, `limits` is a valid initialized
         // struct, and the size matches the information class.
@@ -884,11 +866,7 @@ impl Dacl {
                 root.display()
             )));
         }
-        let mut size = ACL_SIZE_INFORMATION {
-            AceCount: 0,
-            AclBytesInUse: 0,
-            AclBytesFree: 0,
-        };
+        let mut size = ACL_SIZE_INFORMATION::default();
         // SAFETY: `acl` is the live ACL returned above; `size` is a writable
         // out-parameter of exactly the size passed, and `AclSizeInformation`
         // selects its layout.
