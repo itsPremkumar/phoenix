@@ -391,12 +391,16 @@ pub fn classify_incident_entry(
         });
     }
 
-    classify_supervisor_section(entry, msg)
+    classify_supervisor_section(entry, msg, worker_id)
         .or_else(|| classify_recovery_section(entry, msg))
         .or_else(|| classify_worker_section(entry, msg, worker_id))
 }
 
-fn classify_supervisor_section(entry: &IncidentLogEntry, msg: &str) -> Option<IncidentEvent> {
+fn classify_supervisor_section(
+    entry: &IncidentLogEntry,
+    msg: &str,
+    worker_id: Option<&str>,
+) -> Option<IncidentEvent> {
     if SUPERVISOR_LISTENING.is_match(msg) {
         return Some(event(
             entry,
