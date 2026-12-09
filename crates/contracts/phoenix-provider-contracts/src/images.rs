@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 use crate::errors::ProviderError;
 
-const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_IMAGE_MIB: u64 = 20;
+const MAX_IMAGE_BYTES: u64 = MAX_IMAGE_MIB * 1024 * 1024;
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub enum ImageFormat {
@@ -15,6 +16,7 @@ pub enum ImageFormat {
     Anthropic,
 }
 
+#[must_use]
 pub fn convert_image(image: &ImageContent, image_format: &ImageFormat) -> Value {
     match image_format {
         ImageFormat::OpenAi => json!({
@@ -166,10 +168,12 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
         return None;
     }
     (from..=hb.len() - nb.len()).find(|&i| {
-        hb[i..i + nb.len()]
-            .iter()
-            .zip(nb)
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        hb.get(i..i + nb.len()).is_some_and(|window| {
+            window
+                .iter()
+                .zip(nb)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        })
     })
 }
 
@@ -186,9 +190,8 @@ fn is_image_file(path: &Path) -> bool {
 fn has_image_magic(bytes: &[u8]) -> bool {
     matches!(
         bytes.get(..4),
-        Some([0x89, 0x50, 0x4E, 0x47])
-            | Some([0xFF, 0xD8, 0xFF, _])
-            | Some([0x47, 0x49, 0x46, 0x38])
+        Some([0x89, 0x50, 0x4E, 0x47] | [0xFF, 0xD8, 0xFF, _] |
+[0x47, 0x49, 0x46, 0x38])
     )
 }
 
@@ -198,6 +201,11 @@ fn read_bounded(reader: impl std::io::Read, max_bytes: u64) -> std::io::Result<V
     Ok(bytes)
 }
 
+/// # Errors
+///
+/// Returns [`ProviderError::RequestFailed`] when the extension is unsupported
+/// or unknown, the file cannot be read, it exceeds the size limit, or the
+/// bytes are not a recognized image.
 pub fn load_image_file(path: &str) -> Result<ImageContent, ProviderError> {
     let path = Path::new(path);
 
@@ -226,8 +234,7 @@ pub fn load_image_file(path: &str) -> Result<ImageContent, ProviderError> {
         .len();
     if file_size > MAX_IMAGE_BYTES {
         return Err(ProviderError::RequestFailed(format!(
-            "Image file exceeds the {} MiB limit",
-            MAX_IMAGE_BYTES / (1024 * 1024)
+            "Image file exceeds the {MAX_IMAGE_MIB} MiB limit"
         )));
     }
 
@@ -235,8 +242,7 @@ pub fn load_image_file(path: &str) -> Result<ImageContent, ProviderError> {
         .map_err(|e| ProviderError::RequestFailed(format!("Failed to read image file: {e}")))?;
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(ProviderError::RequestFailed(format!(
-            "Image file exceeds the {} MiB limit",
-            MAX_IMAGE_BYTES / (1024 * 1024)
+            "Image file exceeds the {MAX_IMAGE_MIB} MiB limit"
         )));
     }
     if !has_image_magic(&bytes) {
@@ -271,7 +277,7 @@ mod tests {
         let fake_png_path = temp_dir.path().join("fake.png");
         std::fs::write(&fake_png_path, b"not a real png").unwrap();
 
-        let text = format!("Here is an image {}", png_path_str);
+        let text = format!("Here is an image {png_path_str}");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
         let text = format!("Here is a fake image {}", fake_png_path.to_str().unwrap());
@@ -295,25 +301,25 @@ mod tests {
         std::fs::write(&png_path, png_data).unwrap();
         let png_path_str = png_path.to_str().unwrap();
 
-        let text = format!("please describe {} for me", png_path_str);
+        let text = format!("please describe {png_path_str} for me");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
         let upper = temp_dir.path().join("Another Shot.PNG");
         std::fs::write(&upper, png_data).unwrap();
         let upper_str = upper.to_str().unwrap();
-        let text = format!("see {}", upper_str);
+        let text = format!("see {upper_str}");
         assert_eq!(detect_image_path(&text).as_deref(), Some(upper_str));
 
-        let text = format!("describe \"{}\" please", png_path_str);
+        let text = format!("describe \"{png_path_str}\" please");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
-        let text = format!("describe '{}'", png_path_str);
+        let text = format!("describe '{png_path_str}'");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
-        let text = format!("describe “{}” please", png_path_str);
+        let text = format!("describe “{png_path_str}” please");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
-        let text = format!("describe «{}» please", png_path_str);
+        let text = format!("describe «{png_path_str}» please");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
-        let text = format!("here {}\" trailing", png_path_str);
+        let text = format!("here {png_path_str}\" trailing");
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
         let edited = temp_dir.path().join("Screen Shot.png edited.jpg");
@@ -321,7 +327,7 @@ mod tests {
         let edited_str = edited.to_str().unwrap();
         let prefix = temp_dir.path().join("Screen Shot.png");
         std::fs::write(&prefix, png_data).unwrap();
-        let text = format!("look at {}", edited_str);
+        let text = format!("look at {edited_str}");
         assert_eq!(detect_image_path(&text).as_deref(), Some(edited_str));
 
         let a = temp_dir.path().join("a.png");
@@ -358,7 +364,7 @@ mod tests {
             .replace('\'', "\\'")
             .replace('[', "\\[")
             .replace(']', "\\]");
-        let text = format!("please describe {}", escaped_path);
+        let text = format!("please describe {escaped_path}");
 
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
     }
@@ -370,7 +376,7 @@ mod tests {
         let png_path = temp_dir.path().join("literal\\&name.png");
         std::fs::write(&png_path, png_data).unwrap();
         let png_path_str = png_path.to_str().unwrap();
-        let text = format!("please describe {}", png_path_str);
+        let text = format!("please describe {png_path_str}");
 
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
     }
@@ -430,7 +436,7 @@ mod tests {
         let dir = temp_dir.path().to_str().unwrap().trim_start_matches('/');
         let png_path = temp_dir.path().join("photo.png");
         std::fs::write(&png_path, png_data).unwrap();
-        let url = format!("https:/{}/photo.png", dir);
+        let url = format!("https:/{dir}/photo.png");
         assert_eq!(detect_image_path(&url).as_deref(), None);
 
         let real = temp_dir.path().join("shot.png");

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const GEMINI_THOUGHT_SIGNATURE_KEY: &str = "thoughtSignature";
 const MAX_BUFFERED_THINK_TAG_BYTES: usize = 8 * 1024;
 
+#[must_use]
 pub fn split_think_blocks(text: &str) -> (String, String) {
     let mut filter = ThinkFilter::new();
     let mut out = filter.push(text);
@@ -47,6 +48,7 @@ enum BufferEvent {
 }
 
 impl ThinkFilter {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             buffer: String::new(),
@@ -60,6 +62,7 @@ impl ThinkFilter {
         self.process_buffer()
     }
 
+    #[must_use]
     pub fn finish(mut self) -> FilterOut {
         let mut out = self.process_buffer();
         if !self.buffer.is_empty() {
@@ -177,6 +180,8 @@ fn next_buffer_event(buffer: &str, inside_think: bool) -> Option<BufferEvent> {
             }
         } else if !contains_unquoted_gt(suffix) && is_possible_partial_think_tag(suffix) {
             return Some(BufferEvent::Partial(pos));
+        } else {
+            // Not a think tag: keep scanning after this '<'.
         }
 
         search_from = pos + 1;
@@ -265,18 +270,21 @@ fn parse_think_tag(buffer: &str, start: usize) -> Option<(ThinkTag, usize)> {
 }
 
 fn is_possible_partial_think_tag(suffix: &str) -> bool {
+    // The patterns are compile-time constants; a rejection can only mean a
+    // broken build, in which case we conservatively treat the text as final.
+    static OPEN_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"(?is)^<(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)(?:\s.*|/)?$").ok()
+    });
+    static CLOSE_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"(?is)^</(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)(?:\s*)?$").ok()
+    });
+
     if contains_unquoted_gt(suffix) {
         return false;
     }
 
-    static OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?is)^<(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)(?:\s.*|/)?$").unwrap()
-    });
-    static CLOSE_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?is)^</(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)(?:\s*)?$").unwrap()
-    });
-
-    OPEN_RE.is_match(suffix) || CLOSE_RE.is_match(suffix)
+    OPEN_RE.as_ref().is_some_and(|re| re.is_match(suffix))
+        || CLOSE_RE.as_ref().is_some_and(|re| re.is_match(suffix))
 }
 
 fn contains_unquoted_gt(text: &str) -> bool {
@@ -454,7 +462,7 @@ mod tests {
         out.thinking.push_str(&final_out.thinking);
 
         assert_eq!(out.content, "<table>");
-        assert!(out.thinking.is_empty());
+        assert_eq!(out.thinking, "");
     }
 
     #[test]
@@ -465,14 +473,14 @@ mod tests {
         out.content.push_str(&final_out.content);
         out.thinking.push_str(&final_out.thinking);
 
-        assert!(out.content.is_empty());
+        assert_eq!(out.content, "");
         assert_eq!(out.thinking, "unfinished");
     }
 
     #[test]
     fn test_think_filter_tracks_generation_prompt_open_block() {
         let mut filter = ThinkFilter::new();
-        let _ = filter.push("<|assistant|><think>\n");
+        drop(filter.push("<|assistant|><think>\n"));
         let mut out = filter.push("hidden reasoning</think>visible answer");
         let final_out = filter.finish();
         out.content.push_str(&final_out.content);
@@ -554,7 +562,7 @@ mod tests {
         out.thinking.push_str(&tail_out.thinking);
 
         assert_eq!(out.content, "visible chunk 1visible chunk 2");
-        assert!(out.thinking.is_empty());
+        assert_eq!(out.thinking, "");
     }
 
     #[test]
@@ -590,8 +598,8 @@ mod tests {
     fn test_think_filter_streaming_across_quoted_attribute_boundary() {
         let mut filter = ThinkFilter::new();
         let mut out = filter.push(r#"<think data="a>b"#);
-        assert!(out.content.is_empty());
-        assert!(out.thinking.is_empty());
+        assert_eq!(out.content, "");
+        assert_eq!(out.thinking, "");
 
         let second = filter.push(r#""/>Visible"#);
         let final_out = filter.finish();
@@ -601,7 +609,7 @@ mod tests {
         out.thinking.push_str(&final_out.thinking);
 
         assert_eq!(out.content, "Visible");
-        assert!(out.thinking.is_empty());
+        assert_eq!(out.thinking, "");
     }
 
     #[test]
@@ -663,8 +671,8 @@ mod tests {
         let out = filter.push(&payload);
 
         assert_eq!(out.content, payload);
-        assert!(out.thinking.is_empty());
-        assert!(filter.buffer.is_empty());
+        assert_eq!(out.thinking, "");
+        assert_eq!(filter.buffer, "");
         assert_eq!(filter.buffer.capacity(), 0);
     }
 
@@ -678,8 +686,8 @@ mod tests {
         let out = filter.push(&payload);
 
         assert_eq!(out.content, payload);
-        assert!(out.thinking.is_empty());
-        assert!(filter.buffer.is_empty());
+        assert_eq!(out.thinking, "");
+        assert_eq!(filter.buffer, "");
         assert_eq!(filter.buffer.capacity(), 0);
     }
 
@@ -691,7 +699,7 @@ mod tests {
         let out = filter.push(&payload);
 
         assert_eq!(out.content, prefix);
-        assert!(out.thinking.is_empty());
+        assert_eq!(out.thinking, "");
         assert_eq!(filter.buffer, "<thi");
         assert!(filter.buffer.capacity() <= MAX_BUFFERED_THINK_TAG_BYTES);
     }
@@ -703,8 +711,8 @@ mod tests {
         let mut filter = ThinkFilter::new();
         let first = filter.push(&format!("{prefix}{attribute}"));
 
-        assert!(first.content.is_empty());
-        assert!(first.thinking.is_empty());
+        assert_eq!(first.content, "");
+        assert_eq!(first.thinking, "");
         assert_eq!(filter.buffer.len(), MAX_BUFFERED_THINK_TAG_BYTES - 2);
 
         let second = filter.push("\">hidden</think>visible");

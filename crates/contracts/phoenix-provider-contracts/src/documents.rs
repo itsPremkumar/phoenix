@@ -10,10 +10,12 @@ pub enum DocumentFormat {
 
 pub const SUPPORTED_DOCUMENT_MEDIA_TYPES: [&str; 1] = ["application/pdf"];
 
+#[must_use]
 pub fn document_media_type_is_supported(mime_type: &str) -> bool {
     SUPPORTED_DOCUMENT_MEDIA_TYPES.contains(&mime_type)
 }
 
+#[must_use]
 pub fn convert_document(document: &DocumentContent, format: &DocumentFormat) -> Value {
     match format {
         DocumentFormat::OpenAi => json!({
@@ -33,20 +35,23 @@ pub fn convert_document(document: &DocumentContent, format: &DocumentFormat) -> 
                 }
             });
             if let Some(name) = &document.name {
-                block["title"] = json!(name);
+                if let Some(object) = block.as_object_mut() {
+                    object.insert("title".to_string(), json!(name));
+                }
             }
             block
         }
     }
 }
 
+#[must_use]
 pub fn unsupported_document_text(document: &DocumentContent, reason: &str) -> String {
     match &document.name {
         Some(name) => format!(
             "[document \"{}\" ({}) not sent: {}]",
             name, document.mime_type, reason
         ),
-        None => format!("[document ({}) not sent: {}]", document.mime_type, reason),
+        None => format!("[document ({}) not sent: {reason}]", document.mime_type),
     }
 }
 

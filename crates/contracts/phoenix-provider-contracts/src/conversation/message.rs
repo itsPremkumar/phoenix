@@ -47,7 +47,7 @@ where
 
     let mut content: Vec<MessageContentBlock> =
         serde_json::from_value(serde_json::Value::Array(migrated))
-            .map_err(|e| Error::custom(format!("Failed to deserialize MessageContent: {}", e)))?;
+            .map_err(|e| Error::custom(format!("Failed to deserialize MessageContent: {e}")))?;
 
     for message_content in &mut content {
         match message_content {
@@ -286,6 +286,7 @@ impl DocumentContent {
         }
     }
 
+    #[must_use]
     pub fn with_name<S: Into<String>>(mut self, name: S) -> Self {
         self.name = Some(name.into());
         self
@@ -335,16 +336,16 @@ impl fmt::Display for MessageContentBlock {
             }
             MessageContentBlock::ActionRequired(a) => match &a.data {
                 ActionRequiredData::ToolConfirmation { tool_name, .. } => {
-                    write!(f, "[ActionRequired: ToolConfirmation for {}]", tool_name)
+                    write!(f, "[ActionRequired: ToolConfirmation for {tool_name}]")
                 }
                 ActionRequiredData::Elicitation { message, .. } => {
-                    write!(f, "[ActionRequired: Elicitation - {}]", message)
+                    write!(f, "[ActionRequired: Elicitation - {message}]")
                 }
                 ActionRequiredData::ElicitationResponse { id, .. } => {
-                    write!(f, "[ActionRequired: ElicitationResponse for {}]", id)
+                    write!(f, "[ActionRequired: ElicitationResponse for {id}]")
                 }
                 ActionRequiredData::ToolConfirmationResponse { id, .. } => {
-                    write!(f, "[ActionRequired: ToolConfirmationResponse for {}]", id)
+                    write!(f, "[ActionRequired: ToolConfirmationResponse for {id}]")
                 }
             },
             MessageContentBlock::Thinking(t) => write!(f, "[Thinking: {}]", t.thinking),
@@ -373,15 +374,15 @@ impl MessageContentBlock {
         MessageContentBlock::Text(TextContent::new(text))
     }
 
-    pub fn filter_for_audience(&self, audience: Role) -> Option<MessageContentBlock> {
+    #[must_use]
+    pub fn filter_for_audience(&self, audience: &Role) -> Option<MessageContentBlock> {
         match self {
             MessageContentBlock::Text(text) => {
                 if text
                     .annotations
                     .as_ref()
                     .and_then(|a| a.audience.as_ref())
-                    .map(|roles| roles.contains(&audience))
-                    .unwrap_or(true)
+                    .is_none_or(|roles| roles.contains(audience))
                 {
                     Some(self.clone())
                 } else {
@@ -393,8 +394,7 @@ impl MessageContentBlock {
                     .annotations
                     .as_ref()
                     .and_then(|a| a.audience.as_ref())
-                    .map(|roles| roles.contains(&audience))
-                    .unwrap_or(true)
+                    .is_none_or(|roles| roles.contains(audience))
                 {
                     Some(self.clone())
                 } else {
@@ -411,8 +411,7 @@ impl MessageContentBlock {
                     .iter()
                     .filter(|c| {
                         content_audience(c)
-                            .map(|roles| roles.contains(&audience))
-                            .unwrap_or(true)
+                            .is_none_or(|roles| roles.contains(audience))
                     })
                     .cloned()
                     .collect();
@@ -426,7 +425,7 @@ impl MessageContentBlock {
                 }))
             }
             MessageContentBlock::Thinking(_) | MessageContentBlock::RedactedThinking(_) => {
-                if audience == Role::Assistant {
+                if *audience == Role::Assistant {
                     Some(self.clone())
                 } else {
                     None
@@ -436,11 +435,12 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn user_visible_content(&self) -> Option<MessageContent> {
         match self {
             MessageContentBlock::Text(_)
             | MessageContentBlock::Image(_)
-            | MessageContentBlock::ToolResponse(_) => self.filter_for_audience(Role::User),
+            | MessageContentBlock::ToolResponse(_) => self.filter_for_audience(&Role::User),
             _ => Some(self.clone()),
         }
     }
@@ -619,6 +619,7 @@ impl MessageContentBlock {
         })
     }
 
+    #[must_use]
     pub fn as_error(&self) -> Option<&ErrorContent> {
         if let MessageContentBlock::Error(error) = self {
             Some(error)
@@ -627,6 +628,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_system_notification(&self) -> Option<&SystemNotificationContent> {
         if let MessageContentBlock::SystemNotification(ref notification) = self {
             Some(notification)
@@ -635,6 +637,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_tool_request(&self) -> Option<&ToolRequest> {
         if let MessageContentBlock::ToolRequest(ref tool_request) = self {
             Some(tool_request)
@@ -643,6 +646,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_tool_response(&self) -> Option<&ToolResponse> {
         if let MessageContentBlock::ToolResponse(ref tool_response) = self {
             Some(tool_response)
@@ -651,6 +655,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_action_required(&self) -> Option<&ActionRequired> {
         if let MessageContentBlock::ActionRequired(ref action_required) = self {
             Some(action_required)
@@ -659,13 +664,14 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_tool_response_text(&self) -> Option<String> {
         if let Some(tool_response) = self.as_tool_response() {
             if let Ok(result) = &tool_response.tool_result {
                 let texts: Vec<String> = result
                     .content
                     .iter()
-                    .filter_map(|content| content.as_text().map(|t| t.text.to_string()))
+                    .filter_map(|content| content.as_text().map(|t| t.text.clone()))
                     .collect();
                 if !texts.is_empty() {
                     return Some(texts.join("\n"));
@@ -675,6 +681,7 @@ impl MessageContentBlock {
         None
     }
 
+    #[must_use]
     pub fn as_text(&self) -> Option<&str> {
         match self {
             MessageContentBlock::Text(text) => Some(&text.text),
@@ -682,6 +689,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_thinking(&self) -> Option<&ThinkingContentBlock> {
         match self {
             MessageContentBlock::Thinking(thinking) => Some(thinking),
@@ -689,6 +697,7 @@ impl MessageContentBlock {
         }
     }
 
+    #[must_use]
     pub fn as_redacted_thinking(&self) -> Option<&RedactedThinkingContentBlock> {
         match self {
             MessageContentBlock::RedactedThinking(redacted) => Some(redacted),
@@ -774,6 +783,7 @@ pub struct MessageUsage {
 }
 
 impl MessageUsage {
+    #[must_use]
     pub fn from_provider_usage(usage: &ProviderUsage, is_compaction: bool) -> Self {
         let stats = usage.stats.as_ref();
         MessageUsage {
@@ -832,6 +842,7 @@ impl Default for MessageMetadata {
 }
 
 impl MessageMetadata {
+    #[must_use]
     pub fn operation_note(&self, operation: &str, key: &str) -> Option<&serde_json::Value> {
         self.operations.as_ref()?.get(operation)?.get(key)
     }
@@ -844,6 +855,7 @@ impl MessageMetadata {
             .insert(key.to_string(), value);
     }
 
+    #[must_use]
     pub fn agent_only() -> Self {
         MessageMetadata {
             user_visible: false,
@@ -852,6 +864,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn user_only() -> Self {
         MessageMetadata {
             user_visible: true,
@@ -860,6 +873,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn invisible() -> Self {
         MessageMetadata {
             user_visible: false,
@@ -868,6 +882,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_agent_invisible(self) -> Self {
         Self {
             agent_visible: false,
@@ -875,6 +890,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_user_invisible(self) -> Self {
         Self {
             user_visible: false,
@@ -882,6 +898,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_agent_visible(self) -> Self {
         Self {
             agent_visible: true,
@@ -889,6 +906,7 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_user_visible(self) -> Self {
         Self {
             user_visible: true,
@@ -896,16 +914,19 @@ impl MessageMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_inference(mut self, inference: InferenceMetadata) -> Self {
         self.inference = Some(inference);
         self
     }
 
+    #[must_use]
     pub fn with_steer(mut self) -> Self {
         self.steer = true;
         self
     }
 
+    #[must_use]
     pub fn with_turn_context(mut self) -> Self {
         self.turn_context = true;
         self
@@ -924,6 +945,7 @@ pub struct Message {
 }
 
 impl Message {
+    #[must_use]
     pub fn new(role: Role, created: i64, content: Vec<MessageContentBlock>) -> Self {
         Message {
             id: None,
@@ -933,15 +955,17 @@ impl Message {
             metadata: MessageMetadata::default(),
         }
     }
+    #[must_use]
     pub fn debug(&self) -> String {
-        format!("{:?}", self)
+        format!("{self:?}")
     }
 
+    #[must_use]
     pub fn agent_visible_content(&self) -> Message {
         let filtered_content = self
             .content
             .iter()
-            .filter_map(|c| c.filter_for_audience(Role::Assistant))
+            .filter_map(|c| c.filter_for_audience(&Role::Assistant))
             .collect();
 
         Message {
@@ -950,6 +974,7 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn user_visible_content(&self) -> Message {
         let mut filtered_content: Vec<MessageContent> = Vec::new();
         for content in self
@@ -982,6 +1007,7 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn user() -> Self {
         Message {
             id: None,
@@ -992,6 +1018,7 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn assistant() -> Self {
         Message {
             id: None,
@@ -1002,15 +1029,18 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn with_id<S: Into<String>>(mut self, id: S) -> Self {
         self.id = Some(id.into());
         self
     }
 
+    #[must_use]
     pub fn with_generated_id(self) -> Self {
         self.with_id(format!("msg_{}", Uuid::new_v4()))
     }
 
+    #[must_use]
     pub fn with_generated_id_if_missing(self) -> Self {
         if self.id.is_some() {
             self
@@ -1019,11 +1049,13 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn with_content(mut self, content: MessageContentBlock) -> Self {
         self.content.push(content);
         self
     }
 
+    #[must_use]
     pub fn with_text<S: Into<String>>(self, text: S) -> Self {
         let raw_text = text.into();
         let sanitized_text = sanitize_unicode_tags(&raw_text);
@@ -1031,10 +1063,12 @@ impl Message {
         self.with_content(MessageContentBlock::Text(TextContent::new(sanitized_text)))
     }
 
+    #[must_use]
     pub fn with_image<S: Into<String>, T: Into<String>>(self, data: S, mime_type: T) -> Self {
         self.with_content(MessageContentBlock::image(data, mime_type))
     }
 
+    #[must_use]
     pub fn with_document<S: Into<String>, T: Into<String>>(
         self,
         data: S,
@@ -1044,6 +1078,7 @@ impl Message {
         self.with_content(MessageContentBlock::document(data, mime_type, name))
     }
 
+    #[must_use]
     pub fn with_tool_request<S: Into<String>>(
         self,
         id: S,
@@ -1052,6 +1087,7 @@ impl Message {
         self.with_content(MessageContentBlock::tool_request(id, tool_call))
     }
 
+    #[must_use]
     pub fn with_tool_request_with_metadata<S: Into<String>>(
         self,
         id: S,
@@ -1067,6 +1103,7 @@ impl Message {
         }))
     }
 
+    #[must_use]
     pub fn with_tool_response<S: Into<String>>(
         self,
         id: S,
@@ -1087,6 +1124,7 @@ impl Message {
             ));
     }
 
+    #[must_use]
     pub fn with_action_required<S: Into<String>>(
         self,
         id: S,
@@ -1099,6 +1137,7 @@ impl Message {
         ))
     }
 
+    #[must_use]
     pub fn with_thinking<S1: Into<String>, S2: Into<String>>(
         self,
         thinking: S1,
@@ -1107,10 +1146,12 @@ impl Message {
         self.with_content(MessageContentBlock::thinking(thinking, signature))
     }
 
+    #[must_use]
     pub fn with_redacted_thinking<S: Into<String>>(self, data: S) -> Self {
         self.with_content(MessageContentBlock::redacted_thinking(data))
     }
 
+    #[must_use]
     pub fn as_concat_text(&self) -> String {
         self.content
             .iter()
@@ -1119,18 +1160,21 @@ impl Message {
             .join("\n")
     }
 
+    #[must_use]
     pub fn is_tool_call(&self) -> bool {
         self.content
             .iter()
             .any(|c| matches!(c, MessageContentBlock::ToolRequest(_)))
     }
 
+    #[must_use]
     pub fn is_tool_response(&self) -> bool {
         self.content
             .iter()
             .any(|c| matches!(c, MessageContentBlock::ToolResponse(_)))
     }
 
+    #[must_use]
     pub fn get_tool_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1142,6 +1186,7 @@ impl Message {
             .collect()
     }
 
+    #[must_use]
     pub fn get_tool_request_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1155,6 +1200,7 @@ impl Message {
             .collect()
     }
 
+    #[must_use]
     pub fn get_tool_response_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1168,12 +1214,14 @@ impl Message {
             .collect()
     }
 
+    #[must_use]
     pub fn has_only_text_content(&self) -> bool {
         self.content
             .iter()
             .all(|c| matches!(c, MessageContentBlock::Text(_)))
     }
 
+    #[must_use]
     pub fn with_system_notification<S: Into<String>>(
         self,
         notification_type: SystemNotificationType,
@@ -1186,6 +1234,7 @@ impl Message {
         .with_metadata(MessageMetadata::user_only())
     }
 
+    #[must_use]
     pub fn with_system_notification_with_data<S: Into<String>>(
         self,
         notification_type: SystemNotificationType,
@@ -1200,11 +1249,13 @@ impl Message {
         .with_metadata(MessageMetadata::user_only())
     }
 
+    #[must_use]
     pub fn with_error<S: Into<String>>(self, kind: MessageErrorKind, message: S) -> Self {
         self.with_content(MessageContentBlock::error(kind, message))
             .with_metadata(MessageMetadata::user_only())
     }
 
+    #[must_use]
     pub fn from_provider_error(err: &crate::errors::ProviderError) -> Self {
         use crate::errors::ProviderError;
         if let ProviderError::CreditsExhausted { top_up_url, .. } = err {
@@ -1246,6 +1297,7 @@ impl Message {
         Message::assistant().with_error(MessageErrorKind::from(err), text)
     }
 
+    #[must_use]
     pub fn error_kind(&self) -> Option<MessageErrorKind> {
         self.content.iter().find_map(|content| match content {
             MessageContentBlock::Error(error) => Some(error.kind),
@@ -1258,27 +1310,32 @@ impl Message {
         })
     }
 
+    #[must_use]
     pub fn with_visibility(mut self, user_visible: bool, agent_visible: bool) -> Self {
         self.metadata.user_visible = user_visible;
         self.metadata.agent_visible = agent_visible;
         self
     }
 
+    #[must_use]
     pub fn with_metadata(mut self, metadata: MessageMetadata) -> Self {
         self.metadata = metadata;
         self
     }
 
+    #[must_use]
     pub fn with_inference(mut self, inference: InferenceMetadata) -> Self {
         self.metadata = self.metadata.with_inference(inference);
         self
     }
 
+    #[must_use]
     pub fn with_steer(mut self) -> Self {
         self.metadata.steer = true;
         self
     }
 
+    #[must_use]
     pub fn with_inference_if_assistant(self, inference: InferenceMetadata) -> Self {
         if self.role == Role::Assistant && self.metadata.inference.is_none() {
             self.with_inference(inference)
@@ -1287,26 +1344,31 @@ impl Message {
         }
     }
 
+    #[must_use]
     pub fn user_only(mut self) -> Self {
         self.metadata.user_visible = true;
         self.metadata.agent_visible = false;
         self
     }
 
+    #[must_use]
     pub fn agent_only(mut self) -> Self {
         self.metadata.user_visible = false;
         self.metadata.agent_visible = true;
         self
     }
 
+    #[must_use]
     pub fn is_user_visible(&self) -> bool {
         self.metadata.user_visible
     }
 
+    #[must_use]
     pub fn is_agent_visible(&self) -> bool {
         self.metadata.agent_visible
     }
 
+    #[must_use]
     pub fn is_turn_context(&self) -> bool {
         self.metadata.turn_context
     }
@@ -1344,14 +1406,14 @@ mod document_tests {
             Some("q3-report.pdf".to_string()),
         );
 
-        let MessageContent::Document(document) = &message.content[0] else {
+        let MessageContent::Document(document) = &message.content.first().unwrap() else {
             panic!("expected document content");
         };
         assert_eq!(document.data, "cGRmLWJ5dGVz");
         assert_eq!(document.mime_type, "application/pdf");
         assert_eq!(document.name.as_deref(), Some("q3-report.pdf"));
         assert_eq!(
-            message.content[0].to_string(),
+            message.content.first().unwrap().to_string(),
             "[Document: q3-report.pdf (application/pdf)]"
         );
     }
@@ -1373,9 +1435,9 @@ mod document_tests {
         );
 
         let json = serde_json::to_value(&message).unwrap();
-        assert_eq!(json["content"][0]["type"], "document");
-        assert_eq!(json["content"][0]["mimeType"], "application/pdf");
-        assert_eq!(json["content"][0]["name"], "q3-report.pdf");
+        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("type").unwrap(), "document");
+        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("mimeType").unwrap(), "application/pdf");
+        assert_eq!(json.get("content").unwrap().get(0).unwrap().get("name").unwrap(), "q3-report.pdf");
 
         let restored: Message = serde_json::from_value(json).unwrap();
         assert_eq!(restored, message);
@@ -1420,7 +1482,7 @@ mod tests {
             message.error_kind(),
             Some(MessageErrorKind::CreditsExhausted)
         );
-        let notification = message.content[0].as_system_notification().unwrap();
+        let notification = message.content.first().unwrap().as_system_notification().unwrap();
         assert_eq!(
             notification.notification_type,
             SystemNotificationType::CreditsExhausted
@@ -1458,7 +1520,7 @@ mod tests {
             panic!("expected tool response");
         };
         let result = response.tool_result.unwrap();
-        let ContentBlock::Text(text) = &result.content[0] else {
+        let ContentBlock::Text(text) = &result.content.first().unwrap() else {
             panic!("expected text content");
         };
         assert_eq!(text.text, "visibletext");
@@ -1480,12 +1542,12 @@ mod tests {
             Some(&metadata),
         );
 
-        let MessageContentBlock::ToolResponse(response) = &message.content[0] else {
+        let MessageContentBlock::ToolResponse(response) = &message.content.first().unwrap() else {
             panic!("expected tool response");
         };
         assert_eq!(response.metadata.as_ref(), Some(&metadata));
         let result = response.tool_result.as_ref().unwrap();
-        let text = &result.content[0];
+        let text = &result.content.first().unwrap();
         let ContentBlock::Text(text) = text else {
             panic!("expected text content");
         };
@@ -1538,7 +1600,7 @@ mod tests {
             panic!("expected tool response");
         };
         let result = response.tool_result.unwrap();
-        let ContentBlock::Resource(resource) = &result.content[0] else {
+        let ContentBlock::Resource(resource) = &result.content.first().unwrap() else {
             panic!("expected resource content");
         };
         let ResourceContents::TextResourceContents {
@@ -1577,7 +1639,7 @@ mod tests {
             panic!("expected tool response");
         };
         let result = response.tool_result.unwrap();
-        let ContentBlock::Resource(resource) = &result.content[0] else {
+        let ContentBlock::Resource(resource) = &result.content.first().unwrap() else {
             panic!("expected resource content");
         };
         let ResourceContents::BlobResourceContents { blob, .. } = &resource.resource else {
@@ -1610,7 +1672,7 @@ mod tests {
             panic!("expected tool response");
         };
         let result = response.tool_result.unwrap();
-        let ContentBlock::Resource(resource) = &result.content[0] else {
+        let ContentBlock::Resource(resource) = &result.content.first().unwrap() else {
             panic!("expected resource content");
         };
         let ResourceContents::BlobResourceContents { blob, .. } = &resource.resource else {
@@ -1635,11 +1697,11 @@ mod tests {
 
         let json = serde_json::to_string(&message).unwrap();
         let deserialized: Message = serde_json::from_str(&json).unwrap();
-        let MessageContentBlock::ToolResponse(response) = &deserialized.content[0] else {
+        let MessageContentBlock::ToolResponse(response) = &deserialized.content.first().unwrap() else {
             panic!("expected tool response");
         };
         let result = response.tool_result.as_ref().unwrap();
-        let ContentBlock::Text(text) = &result.content[0] else {
+        let ContentBlock::Text(text) = &result.content.first().unwrap() else {
             panic!("expected text content");
         };
         assert_eq!(text.text, "persistedtext");
@@ -1657,11 +1719,11 @@ mod tests {
 
         let json = serde_json::to_string(&content).unwrap();
         let deserialized: Vec<MessageContentBlock> = serde_json::from_str(&json).unwrap();
-        let MessageContentBlock::ToolResponse(response) = &deserialized[0] else {
+        let MessageContentBlock::ToolResponse(response) = &deserialized.first().unwrap() else {
             panic!("expected tool response");
         };
         let result = response.tool_result.as_ref().unwrap();
-        let ContentBlock::Text(text) = &result.content[0] else {
+        let ContentBlock::Text(text) = &result.content.first().unwrap() else {
             panic!("expected text content");
         };
         assert_eq!(text.text, "persistedtext");
@@ -1701,26 +1763,26 @@ mod tests {
             );
 
         let json_str = serde_json::to_string_pretty(&message).unwrap();
-        println!("Serialized message: {}", json_str);
+        println!("Serialized message: {json_str}");
 
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        assert_eq!(value["role"], "assistant");
-        assert!(value["created"].is_i64());
-        assert!(value["content"].is_array());
+        assert_eq!(value.get("role").unwrap(), "assistant");
+        assert!(value.get("created").unwrap().is_i64());
+        assert!(value.get("content").unwrap().is_array());
 
-        let content = &value["content"];
+        let content = &value.get("content").unwrap();
 
-        assert_eq!(content[0]["type"], "text");
-        assert_eq!(content[0]["text"], "Hello, I'll help you with that.");
+        assert_eq!(content.get(0).unwrap().get("type").unwrap(), "text");
+        assert_eq!(content.get(0).unwrap().get("text").unwrap(), "Hello, I'll help you with that.");
 
-        assert_eq!(content[1]["type"], "toolRequest");
-        assert_eq!(content[1]["id"], "tool123");
+        assert_eq!(content.get(1).unwrap().get("type").unwrap(), "toolRequest");
+        assert_eq!(content.get(1).unwrap().get("id").unwrap(), "tool123");
 
-        assert_eq!(content[1]["toolCall"]["status"], "success");
-        assert_eq!(content[1]["toolCall"]["value"]["name"], "test_tool");
+        assert_eq!(content.get(1).unwrap().get("toolCall").unwrap().get("status").unwrap(), "success");
+        assert_eq!(content.get(1).unwrap().get("toolCall").unwrap().get("value").unwrap().get("name").unwrap(), "test_tool");
         assert_eq!(
-            content[1]["toolCall"]["value"]["arguments"]["param"],
+            content.get(1).unwrap().get("toolCall").unwrap().get("value").unwrap().get("arguments").unwrap().get("param").unwrap(),
             "value"
         );
     }
@@ -1737,11 +1799,11 @@ mod tests {
         );
 
         let json_str = serde_json::to_string_pretty(&message).unwrap();
-        println!("Serialized error: {}", json_str);
+        println!("Serialized error: {json_str}");
 
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        let tool_call = &value["content"][0]["toolCall"];
+        let tool_call = &value.get("content").unwrap().get(0).unwrap().get("toolCall").unwrap();
         assert_eq!(tool_call["status"], "error");
         assert_eq!(tool_call["error"], "-32603: Something went wrong");
     }
@@ -1774,20 +1836,20 @@ mod tests {
         let message: Message = serde_json::from_str(json_str).unwrap();
 
         assert_eq!(message.role, Role::Assistant);
-        assert_eq!(message.created, 1740171566);
+        assert_eq!(message.created, 1_740_171_566);
         assert_eq!(message.content.len(), 2);
 
-        if let MessageContentBlock::Text(text) = &message.content[0] {
+        if let MessageContentBlock::Text(text) = &message.content.first().unwrap() {
             assert_eq!(text.text, "I'll help you with that.");
         } else {
             panic!("Expected Text content");
         }
 
-        if let MessageContentBlock::ToolRequest(req) = &message.content[1] {
+        if let MessageContentBlock::ToolRequest(req) = &message.content.get(1).unwrap() {
             assert_eq!(req.id, "tool123");
             if let Ok(tool_call) = &req.tool_call {
                 assert_eq!(tool_call.name, "test_tool");
-                assert_eq!(tool_call.arguments, Some(object!({"param": "value"})))
+                assert_eq!(tool_call.arguments, Some(object!({"param": "value"})));
             } else {
                 panic!("Expected successful tool call");
             }
@@ -1800,7 +1862,7 @@ mod tests {
     fn test_deserialization_migrates_reasoning_to_thinking() {
         let json = serde_json::json!({
             "role": "assistant",
-            "created": 1740171566,
+            "created": 1_740_171_566,
             "content": [
                 { "type": "reasoning", "text": "step by step" },
                 { "type": "text", "text": "final answer" }
@@ -1811,11 +1873,11 @@ mod tests {
         let message: Message = serde_json::from_value(json).unwrap();
         assert_eq!(message.content.len(), 2);
 
-        let MessageContentBlock::Thinking(thinking) = &message.content[0] else {
+        let MessageContentBlock::Thinking(thinking) = &message.content.first().unwrap() else {
             panic!("Expected Thinking content");
         };
         assert_eq!(thinking.thinking, "step by step");
-        assert!(thinking.signature.is_empty());
+        assert_eq!(thinking.signature, "");
     }
 
     #[test]
@@ -1851,11 +1913,11 @@ mod tests {
         let provider_message = message.agent_visible_content();
         assert_eq!(provider_message.content.len(), 3);
         assert!(matches!(
-            provider_message.content[0],
+            provider_message.content.first().unwrap(),
             MessageContentBlock::Thinking(_)
         ));
         assert!(matches!(
-            provider_message.content[1],
+            provider_message.content.get(1).unwrap(),
             MessageContentBlock::RedactedThinking(_)
         ));
     }
@@ -1912,7 +1974,7 @@ mod tests {
             .expect("tool result should be valid");
         assert_eq!(result.content.len(), 1);
         assert_eq!(
-            result.content[0].as_text().unwrap().text,
+            result.content.first().unwrap().as_text().unwrap().text,
             "user tool result"
         );
     }
@@ -1942,7 +2004,7 @@ mod tests {
     fn test_deserialization_drops_invalid_reasoning_blocks() {
         let json = serde_json::json!({
             "role": "assistant",
-            "created": 1740171566,
+            "created": 1_740_171_566,
             "content": [
                 { "type": "reasoning" },
                 { "type": "reasoning", "text": 42 },
@@ -1954,7 +2016,7 @@ mod tests {
         let message: Message = serde_json::from_value(json).unwrap();
         assert_eq!(message.content.len(), 1);
 
-        let MessageContentBlock::Text(text) = &message.content[0] else {
+        let MessageContentBlock::Text(text) = &message.content.first().unwrap() else {
             panic!("Expected Text content");
         };
         assert_eq!(text.text, "still here");
@@ -1968,7 +2030,7 @@ mod tests {
 
         let message = Message::from(prompt_message);
 
-        if let MessageContentBlock::Text(text_content) = &message.content[0] {
+        if let MessageContentBlock::Text(text_content) = &message.content.first().unwrap() {
             assert_eq!(text_content.text, "Hello, world!");
         } else {
             panic!("Expected MessageContentBlock::Text");
@@ -2004,7 +2066,7 @@ mod tests {
 
         let message = Message::from(prompt_message);
 
-        if let MessageContentBlock::Image(image_content) = &message.content[0] {
+        if let MessageContentBlock::Image(image_content) = &message.content.first().unwrap() {
             assert_eq!(image_content.data, "base64data");
             assert_eq!(image_content.mime_type, "image/jpeg");
         } else {
@@ -2027,7 +2089,7 @@ mod tests {
 
         let message = Message::from(prompt_message);
 
-        if let MessageContentBlock::Text(text_content) = &message.content[0] {
+        if let MessageContentBlock::Text(text_content) = &message.content.first().unwrap() {
             assert_eq!(text_content.text, "Resource content");
         } else {
             panic!("Expected MessageContentBlock::Text");
@@ -2082,7 +2144,7 @@ mod tests {
             "content": [
                 {{
                     "type": "text",
-                    "text": "{}"
+                    "text": "{malicious_text}"
                 }},
                 {{
                     "type": "image",
@@ -2091,15 +2153,14 @@ mod tests {
                 }}
             ],
             "metadata": {{ "agentVisible": true, "userVisible": true }}
-        }}"#,
-            malicious_text
+        }}"#
         );
 
         let message: Message = serde_json::from_str(&malicious_json).unwrap();
 
         assert_eq!(message.as_concat_text(), "Helloworld");
 
-        if let MessageContentBlock::Image(img) = &message.content[1] {
+        if let MessageContentBlock::Image(img) = &message.content.get(1).unwrap() {
             assert_eq!(img.data, "base64data");
             assert_eq!(img.mime_type, "image/png");
         } else {
@@ -2160,9 +2221,9 @@ mod tests {
         let json_str = serde_json::to_string(&message).unwrap();
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        assert_eq!(value["metadata"]["userVisible"], false);
-        assert_eq!(value["metadata"]["agentVisible"], true);
-        assert_eq!(value["metadata"]["outputTokenLimitReached"], true);
+        assert_eq!(value.get("metadata").unwrap().get("userVisible").unwrap(), false);
+        assert_eq!(value.get("metadata").unwrap().get("agentVisible").unwrap(), true);
+        assert_eq!(value.get("metadata").unwrap().get("outputTokenLimitReached").unwrap(), true);
     }
 
     #[test]
@@ -2268,12 +2329,12 @@ mod tests {
         let message: Message = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(message.content.len(), 1);
 
-        if let MessageContentBlock::ToolResponse(response) = &message.content[0] {
+        if let MessageContentBlock::ToolResponse(response) = &message.content.first().unwrap() {
             assert_eq!(response.id, "tool123");
             if let Ok(result) = &response.tool_result {
                 assert_eq!(result.content.len(), 1);
                 assert_eq!(
-                    result.content[0].as_text().unwrap().text,
+                    result.content.first().unwrap().as_text().unwrap().text,
                     "Tool output text"
                 );
             } else {
@@ -2311,12 +2372,12 @@ mod tests {
         let message: Message = serde_json::from_str(new_json).unwrap();
         assert_eq!(message.content.len(), 1);
 
-        if let MessageContentBlock::ToolResponse(response) = &message.content[0] {
+        if let MessageContentBlock::ToolResponse(response) = &message.content.first().unwrap() {
             assert_eq!(response.id, "tool456");
             if let Ok(result) = &response.tool_result {
                 assert_eq!(result.content.len(), 1);
                 assert_eq!(
-                    result.content[0].as_text().unwrap().text,
+                    result.content.first().unwrap().as_text().unwrap().text,
                     "New format output"
                 );
             } else {
@@ -2387,7 +2448,7 @@ mod tests {
             let message: Message = serde_json::from_str(&json)
                 .unwrap_or_else(|e| panic!("{}: parse failed: {}", tc.name, e));
 
-            let MessageContentBlock::ToolRequest(request) = &message.content[0] else {
+            let MessageContentBlock::ToolRequest(request) = &message.content.first().unwrap() else {
                 panic!("{}: expected ToolRequest content", tc.name);
             };
 

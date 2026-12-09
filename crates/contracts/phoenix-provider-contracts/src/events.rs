@@ -284,7 +284,9 @@ impl SharedState {
             let waiters = std::mem::take(&mut self.waiters);
             for sender in waiters {
                 if let Some(message) = &self.resolved {
-                    let _ = sender.send(message.clone());
+                    // The receiver may already be gone (the stream was dropped);
+                    // delivery is best effort.
+                    drop(sender.send(message.clone()));
                 }
             }
         }
@@ -297,7 +299,7 @@ struct Shared {
 
 impl Shared {
     fn push(&self, event: AssistantMessageEvent) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.done {
             return;
         }
@@ -314,7 +316,7 @@ impl Shared {
     }
 
     fn end(&self, result: Option<AssistantMessage>) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.done = true;
         if let Some(result) = result {
             state.resolve(result);
@@ -340,11 +342,12 @@ impl AssistantMessageEventWriter {
         self.shared.end(result);
     }
 
+    #[must_use]
     pub fn is_done(&self) -> bool {
         self.shared
             .state
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .done
     }
 }
@@ -384,7 +387,7 @@ impl AssistantMessageEventStream {
         &mut self,
         cx: &mut TaskContext<'_>,
     ) -> Poll<Option<AssistantMessageEvent>> {
-        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(event) = state.queue.pop_front() {
             return Poll::Ready(Some(event));
         }
@@ -402,7 +405,7 @@ impl AssistantMessageEventStream {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         {
-            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(message) = &state.resolved {
                 return message.clone();
             }
@@ -410,9 +413,11 @@ impl AssistantMessageEventStream {
         }
         match rx.await {
             Ok(message) => message,
+            // All senders are dropped when the writer ends without a result;
+            // surface an empty assistant message instead of panicking.
             Err(_) => self
                 .try_result()
-                .expect("event stream resolved without a final message"),
+                .unwrap_or_else(|| initial_assistant_message("", "", "")),
         }
     }
 
@@ -420,7 +425,7 @@ impl AssistantMessageEventStream {
         self.shared
             .state
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .resolved
             .clone()
     }

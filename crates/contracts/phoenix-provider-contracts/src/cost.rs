@@ -1,7 +1,7 @@
 //! Cost math primitives extracted from the A provider stack (master plan §8.3).
 //!
 //! Ports `phoenix-ai-types::models::calculate_cost_values`, the Anthropic
-//! 5m/1h cache-write blend from `cache_pricing.rs`, and the BYOK/ OpenRouter
+//! 5m/1h cache-write blend from `cache_pricing.rs`, and the BYOK/ `OpenRouter`
 //! reported-cost scaling from `openai_completions::convert.rs`.  Plain f64 plus
 //! a local `JsNumber` newtype keeps this dependency-free beyond `serde`.
 
@@ -208,6 +208,7 @@ pub fn calculate_cost_values(
 }
 
 /// Alias preserving the source module's mutating helper name.
+#[must_use]
 pub fn calculate_cost(
     rates: CostRates,
     tokens: TokenCounts,
@@ -407,7 +408,7 @@ mod tests {
 
     /// Audit R-03: a scale that overflows (huge report against a tiny
     /// estimate) must keep the estimate, not write Inf/NaN components that
-    /// serde_json refuses to serialize.
+    /// `serde_json` refuses to serialize.
     #[test]
     fn scale_to_reported_cost_keeps_the_estimate_when_the_scale_is_not_finite() {
         let breakdown = calculate_cost_values(

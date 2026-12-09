@@ -24,15 +24,30 @@ impl Display for LoggerAlreadyInstalled {
 
 impl Error for LoggerAlreadyInstalled {}
 
+/// Installs the process-wide logger.
+///
+/// # Errors
+///
+/// Returns [`LoggerAlreadyInstalled`] when a logger was installed before.
 pub fn install_logger<R: RequestLogger + 'static>(r: R) -> Result<(), LoggerAlreadyInstalled> {
     LOGGER.set(Arc::new(r)).map_err(|_| LoggerAlreadyInstalled)
 }
 
 pub trait RequestLogger: Send + Sync {
+    /// Opens a new log sink for one request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sink cannot be created.
     fn start(&self) -> Result<Box<dyn RequestLogHandle>, RequestLogError>;
 }
 
 pub trait RequestLogHandle: Send {
+    /// Appends one line to the log sink.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sink write fails.
     fn write(&mut self, s: &str) -> Result<(), RequestLogError>;
 }
 
@@ -45,8 +60,8 @@ pub enum LogError {
 impl Display for LogError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LogError::LoggerError(msg) => write!(f, "{}", msg),
-            LogError::SerializeError(error) => write!(f, "serialize error: {}", error),
+            LogError::LoggerError(msg) => write!(f, "{msg}"),
+            LogError::SerializeError(error) => write!(f, "serialize error: {error}"),
         }
     }
 }
@@ -63,6 +78,12 @@ fn serialize(v: &serde_json::Value) -> Result<String, LogError> {
     serde_json::to_string(v).map_err(LogError::SerializeError)
 }
 
+/// Starts a request log entry, if a logger is installed.
+///
+/// # Errors
+///
+/// Returns [`LogError`] when the logger cannot start a sink, or when the
+/// payload cannot be serialized or written.
 pub fn start_log<M, P>(
     model_config: M,
     payload: P,
@@ -71,9 +92,7 @@ where
     M: Serialize,
     P: Serialize,
 {
-    let logger = if let Some(logger) = LOGGER.get() {
-        logger
-    } else {
+    let Some(logger) = LOGGER.get() else {
         return Ok(None);
     };
 
@@ -88,9 +107,20 @@ where
 }
 
 pub trait LoggerHandleExt {
+    /// Writes a data record with its optional usage, if logging is active.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LogError`] when serialization or the sink write fails.
     fn write<Payload>(&mut self, data: &Payload, usage: Option<&Usage>) -> Result<(), LogError>
     where
         Payload: Serialize;
+
+    /// Writes an error record, if logging is active.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LogError`] when serialization or the sink write fails.
     fn error<E>(&mut self, error: E) -> Result<(), LogError>
     where
         E: Display;
@@ -101,9 +131,7 @@ impl LoggerHandleExt for Option<Box<dyn RequestLogHandle>> {
     where
         Payload: Serialize,
     {
-        let log = if let Some(log) = self {
-            log
-        } else {
+        let Some(log) = self else {
             return Ok(());
         };
 
@@ -119,14 +147,12 @@ impl LoggerHandleExt for Option<Box<dyn RequestLogHandle>> {
     where
         E: Display,
     {
-        let log = if let Some(log) = self {
-            log
-        } else {
+        let Some(log) = self else {
             return Ok(());
         };
 
         let line = serialize(&json!({
-            "error": format!("{}", error),
+            "error": format!("{error}"),
         }))?;
 
         Ok(log.write(line.as_str())?)

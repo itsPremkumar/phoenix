@@ -11,6 +11,7 @@ pub enum CacheSemantics {
 }
 
 impl CacheSemantics {
+    #[must_use]
     pub fn for_model(provider_name: &str, model_name: &str) -> Self {
         match provider_name {
             "anthropic" | "minimax" | "zai" | "kimi_code" => {
@@ -36,6 +37,7 @@ impl CacheSemantics {
         }
     }
 
+    #[must_use]
     pub fn uses_explicit_breakpoints(self) -> bool {
         matches!(self, CacheSemantics::ExplicitBreakpoints { .. })
     }
@@ -49,17 +51,37 @@ pub fn apply_chat_payload_breakpoints(payload: &mut Value) {
         .and_then(|messages| messages.as_array_mut())
     {
         let offsets = cumulative_block_offsets(messages);
-        if let Some(primary) = (0..messages.len())
+        if let Some(primary) = messages
+            .iter()
+            .enumerate()
             .rev()
-            .find(|&index| has_cacheable_content(&messages[index]))
+            .find(|(_, message)| has_cacheable_content(message))
+            .map(|(index, _)| index)
         {
-            mark_last_content_block(&mut messages[primary]);
-            let target = offsets[primary].saturating_sub(LOOKBACK_BLOCKS);
-            if let Some(secondary) = (0..primary)
-                .rev()
-                .find(|&index| offsets[index] <= target && has_cacheable_content(&messages[index]))
+            if let Some(message) = messages.get_mut(primary) {
+                mark_last_content_block(message);
+            }
+            if let Some(target) = offsets
+                .get(primary)
+                .map(|offset| offset.saturating_sub(LOOKBACK_BLOCKS))
             {
-                mark_last_content_block(&mut messages[secondary]);
+                if let Some(secondary) = offsets
+                    .iter()
+                    .enumerate()
+                    .take(primary)
+                    .rev()
+                    .find(|(index, offset)| {
+                        **offset <= target
+                            && messages
+                                .get(*index)
+                                .is_some_and(|message| has_cacheable_content(message))
+                    })
+                    .map(|(index, _)| index)
+                {
+                    if let Some(message) = messages.get_mut(secondary) {
+                        mark_last_content_block(message);
+                    }
+                }
             }
         }
 
@@ -241,20 +263,20 @@ mod tests {
         });
         apply_chat_payload_breakpoints(&mut payload);
 
-        let messages = payload["messages"].as_array().unwrap();
+        let messages = payload.get("messages").unwrap().as_array().unwrap();
         assert_eq!(
-            messages[0]["content"][0]["cache_control"]["type"],
+            messages.first().unwrap().get("content").unwrap().get(0).unwrap().get("cache_control").unwrap().get("type").unwrap(),
             "ephemeral"
         );
-        assert!(messages[1]["content"].is_string());
-        assert!(messages[3]["content"].is_string());
+        assert!(messages.get(1).unwrap().get("content").unwrap().is_string());
+        assert!(messages.get(3).unwrap().get("content").unwrap().is_string());
         assert_eq!(
-            messages[5]["content"][0]["cache_control"]["type"],
+            messages.get(5).unwrap().get("content").unwrap().get(0).unwrap().get("cache_control").unwrap().get("type").unwrap(),
             "ephemeral"
         );
-        let tools = payload["tools"].as_array().unwrap();
-        assert!(tools[0]["function"].get("cache_control").is_none());
-        assert_eq!(tools[1]["function"]["cache_control"]["type"], "ephemeral");
+        let tools = payload.get("tools").unwrap().as_array().unwrap();
+        assert!(tools.first().unwrap().get("function").unwrap().get("cache_control").is_none());
+        assert_eq!(tools.get(1).unwrap().get("function").unwrap().get("cache_control").unwrap().get("type").unwrap(), "ephemeral");
     }
 
     #[test]
@@ -272,8 +294,8 @@ mod tests {
         });
         apply_chat_payload_breakpoints(&mut payload);
 
-        let messages = payload["messages"].as_array().unwrap();
-        assert_eq!(messages[2]["content"], json!(""));
+        let messages = payload.get("messages").unwrap().as_array().unwrap();
+        assert_eq!(messages.get(2).unwrap().get("content").unwrap(), &json!(""));
         assert_eq!(marked_message_indices(&payload), vec![0]);
     }
 
@@ -302,8 +324,8 @@ mod tests {
             ]
         });
         apply_chat_payload_breakpoints(&mut payload);
-        let blocks = payload["messages"][0]["content"].as_array().unwrap();
-        assert!(blocks[0].get("cache_control").is_none());
-        assert_eq!(blocks[1]["cache_control"]["type"], "ephemeral");
+        let blocks = payload.get("messages").unwrap().get(0).unwrap().get("content").unwrap().as_array().unwrap();
+        assert!(blocks.first().unwrap().get("cache_control").is_none());
+        assert_eq!(blocks.get(1).unwrap().get("cache_control").unwrap().get("type").unwrap(), "ephemeral");
     }
 }

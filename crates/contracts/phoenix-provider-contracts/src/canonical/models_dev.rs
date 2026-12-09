@@ -31,17 +31,18 @@ fn get_thinking_mode(canonical_id: &str, value: &Value) -> Option<ThinkingMode> 
 
 fn inferred_thinking_mode(canonical_id: &str) -> Option<ThinkingMode> {
     match canonical_id {
-        "anthropic/claude-fable-5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-fable-5.1" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-opus-5" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-opus-4.6" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-4.7" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-opus-4.8" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-4.6" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-5" => Some(ThinkingMode::Adaptive),
-        "anthropic/claude-sonnet-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
-        "anthropic/claude-haiku-5.5" => Some(ThinkingMode::AlwaysOnAdaptive),
+        "anthropic/claude-fable-5" | "anthropic/claude-fable-5.1" => {
+            Some(ThinkingMode::AlwaysOnAdaptive)
+        }
+        "anthropic/claude-opus-5.5" | "anthropic/claude-sonnet-5.5" | "anthropic/claude-haiku-5.5" => {
+            Some(ThinkingMode::AlwaysOnAdaptive)
+        }
+        "anthropic/claude-opus-5"
+        | "anthropic/claude-opus-4.6"
+        | "anthropic/claude-opus-4.7"
+        | "anthropic/claude-opus-4.8"
+        | "anthropic/claude-sonnet-4.6"
+        | "anthropic/claude-sonnet-5" => Some(ThinkingMode::Adaptive),
         _ => None,
     }
 }
@@ -50,16 +51,14 @@ fn parse_modalities(model_data: &Value, field: &str) -> Vec<Modality> {
     model_data
         .get("modalities")
         .and_then(|m| m.get(field))
-        .and_then(|v| v.as_array())
-        .map(|arr| {
+        .and_then(|v| v.as_array()).map_or_else(|| vec![Modality::Text], |arr| {
             arr.iter()
                 .filter_map(|v| v.as_str())
                 .filter_map(|s| {
-                    serde_json::from_value(serde_json::Value::String(s.to_string())).ok()
+                    serde_json::from_value(Value::String(s.to_string())).ok()
                 })
                 .collect()
         })
-        .unwrap_or_else(|| vec![Modality::Text])
 }
 
 fn parse_context_tiers(cost: &Value) -> Vec<PricingTier> {
@@ -68,14 +67,14 @@ fn parse_context_tiers(cost: &Value) -> Vec<PricingTier> {
     };
     tiers
         .iter()
-        .filter(|t| t["tier"]["type"] == "context")
+        .filter(|t| t.pointer("/tier/type").and_then(Value::as_str) == Some("context"))
         .filter_map(|t| {
             Some(PricingTier {
-                above_input_tokens: t["tier"]["size"].as_u64()?,
-                input: t.get("input").and_then(|v| v.as_f64()),
-                output: t.get("output").and_then(|v| v.as_f64()),
-                cache_read: t.get("cache_read").and_then(|v| v.as_f64()),
-                cache_write: t.get("cache_write").and_then(|v| v.as_f64()),
+                above_input_tokens: t.pointer("/tier/size")?.as_u64()?,
+                input: t.get("input").and_then(Value::as_f64),
+                output: t.get("output").and_then(Value::as_f64),
+                cache_read: t.get("cache_read").and_then(Value::as_f64),
+                cache_write: t.get("cache_write").and_then(Value::as_f64),
             })
         })
         .collect()
@@ -88,7 +87,7 @@ fn process_model(
 ) -> Result<(String, CanonicalModel)> {
     let name = model_data["name"]
         .as_str()
-        .with_context(|| format!("Model {} missing name", model_id))?;
+        .with_context(|| format!("Model {model_id} missing name"))?;
 
     let canonical_id = canonical_name(normalized_provider, model_id);
 
@@ -99,10 +98,10 @@ fn process_model(
 
     let cost = match model_data.get("cost") {
         Some(c) if !c.is_null() => Pricing {
-            input: c.get("input").and_then(|v| v.as_f64()),
-            output: c.get("output").and_then(|v| v.as_f64()),
-            cache_read: c.get("cache_read").and_then(|v| v.as_f64()),
-            cache_write: c.get("cache_write").and_then(|v| v.as_f64()),
+            input: c.get("input").and_then(Value::as_f64),
+            output: c.get("output").and_then(Value::as_f64),
+            cache_read: c.get("cache_read").and_then(Value::as_f64),
+            cache_write: c.get("cache_write").and_then(Value::as_f64),
             tiers: parse_context_tiers(c),
         },
         _ => Pricing::default(),
@@ -112,12 +111,12 @@ fn process_model(
         context: model_data
             .get("limit")
             .and_then(|l| l.get("context"))
-            .and_then(|v| v.as_u64())
+            .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_CONTEXT_LIMIT as u64) as usize,
         output: model_data
             .get("limit")
             .and_then(|l| l.get("output"))
-            .and_then(|v| v.as_u64())
+            .and_then(Value::as_u64)
             .map(|v| v as usize),
     };
 
@@ -125,8 +124,8 @@ fn process_model(
         id: canonical_id.clone(),
         name: name.to_string(),
         family: get_string(model_data, "family"),
-        attachment: model_data.get("attachment").and_then(|v| v.as_bool()),
-        reasoning: model_data.get("reasoning").and_then(|v| v.as_bool()),
+        attachment: model_data.get("attachment").and_then(Value::as_bool),
+        reasoning: model_data.get("reasoning").and_then(Value::as_bool),
         reasoning_efforts: model_data
             .get("reasoning_options")
             .and_then(|v| v.as_array())
@@ -147,20 +146,20 @@ fn process_model(
         thinking_mode: get_thinking_mode(&canonical_id, model_data),
         tool_call: model_data
             .get("tool_call")
-            .and_then(|v| v.as_bool())
+            .and_then(Value::as_bool)
             .unwrap_or(false),
-        temperature: model_data.get("temperature").and_then(|v| v.as_bool()),
+        temperature: model_data.get("temperature").and_then(Value::as_bool),
         knowledge: get_string(model_data, "knowledge"),
         release_date: get_string(model_data, "release_date"),
         last_updated: get_string(model_data, "last_updated"),
         modalities,
-        open_weights: model_data.get("open_weights").and_then(|v| v.as_bool()),
+        open_weights: model_data.get("open_weights").and_then(Value::as_bool),
         cost,
         limit,
     };
 
     let model_name = canonical_id
-        .strip_prefix(&format!("{}/", normalized_provider))
+        .strip_prefix(&format!("{normalized_provider}/"))
         .unwrap_or(model_id)
         .to_string();
 
@@ -178,10 +177,15 @@ fn pick_winning_variant(variants: &[(String, CanonicalModel)]) -> usize {
                 .then_with(|| b.release_date.cmp(&a.release_date))
                 .then_with(|| id_a.cmp(id_b))
         })
-        .map(|(idx, _)| idx)
-        .unwrap_or(0)
+        .map_or(0, |(idx, _)| idx)
 }
 
+/// Builds a registry from a models.dev JSON catalog.
+///
+/// # Errors
+///
+/// Returns an error when `content` is not valid models.dev JSON, when a model
+/// entry lacks a name, or when the catalog contains no models.
 pub fn from_models_dev(content: &str) -> Result<CanonicalModelRegistry> {
     let json: Value = serde_json::from_str(content)?;
     let providers = json
@@ -189,9 +193,8 @@ pub fn from_models_dev(content: &str) -> Result<CanonicalModelRegistry> {
         .context("Expected object in models.dev response")?;
     let mut registry = CanonicalModelRegistry::new();
     for (provider_key, provider_data) in providers {
-        let models = match provider_data.get("models").and_then(Value::as_object) {
-            Some(models) => models,
-            None => continue,
+        let Some(models) = provider_data.get("models").and_then(Value::as_object) else {
+            continue;
         };
         let provider = normalize_provider_name(provider_key);
         let mut candidates: BTreeMap<String, Vec<(String, CanonicalModel)>> = BTreeMap::new();
@@ -204,7 +207,9 @@ pub fn from_models_dev(content: &str) -> Result<CanonicalModelRegistry> {
         }
         for (name, variants) in candidates {
             let winner = pick_winning_variant(&variants);
-            registry.register(provider, &name, variants[winner].1.clone());
+            if let Some((_, model)) = variants.get(winner) {
+                registry.register(provider, &name, model.clone());
+            }
         }
     }
     if registry.count() == 0 {
@@ -249,7 +254,7 @@ mod tests {
             variant("gpt-4o-2024-11-20", Some("2024-11-20"), Some("2024-11-20")),
             variant("gpt-4o-2024-05-13", Some("2024-05-13"), Some("2024-05-13")),
         ];
-        assert_eq!(variants[pick_winning_variant(&variants)].0, "gpt-4o");
+        assert_eq!(variants.get(pick_winning_variant(&variants)).unwrap().0, "gpt-4o");
 
         let variants = vec![
             variant(
@@ -260,7 +265,7 @@ mod tests {
             variant("claude-haiku-4-5", Some("2025-10-16"), Some("2025-10-16")),
         ];
         assert_eq!(
-            variants[pick_winning_variant(&variants)].0,
+            variants.get(pick_winning_variant(&variants)).unwrap().0,
             "claude-haiku-4-5"
         );
     }
@@ -281,7 +286,7 @@ mod tests {
         let registry = from_models_dev(json).unwrap();
         let model = registry.get("openai", "gpt-4o").unwrap();
         assert_eq!(model.id, "openai/gpt-4o");
-        assert_eq!(model.limit.context, 128000);
+        assert_eq!(model.limit.context, 128_000);
         assert_eq!(model.cost.input, Some(2.5));
         assert!(from_models_dev("{}").is_err());
     }

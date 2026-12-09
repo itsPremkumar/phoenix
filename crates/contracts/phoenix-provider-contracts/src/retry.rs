@@ -37,6 +37,7 @@ impl Default for RetryConfig {
 }
 
 impl RetryConfig {
+    #[must_use]
     pub fn new(
         max_retries: usize,
         initial_interval_ms: u64,
@@ -52,15 +53,18 @@ impl RetryConfig {
         }
     }
 
+    #[must_use]
     pub fn transient_only(mut self) -> Self {
         self.transient_only = true;
         self
     }
 
+    #[must_use]
     pub fn max_retries(&self) -> usize {
         self.max_retries
     }
 
+    #[must_use]
     pub fn delay_for_attempt(&self, attempt: usize) -> Duration {
         if attempt == 0 {
             return Duration::from_millis(0);
@@ -97,6 +101,7 @@ fn is_permanent_request_failure(message: &str) -> bool {
         || crate::model_helpers::is_thinking_signature_error(message)
 }
 
+#[must_use]
 pub fn should_retry(error: &ProviderError, config: &RetryConfig) -> bool {
     match error {
         ProviderError::RateLimitExceeded { .. }
@@ -108,6 +113,12 @@ pub fn should_retry(error: &ProviderError, config: &RetryConfig) -> bool {
     }
 }
 
+/// Runs `operation` with retries according to `config`.
+///
+/// # Errors
+///
+/// Returns the last [`ProviderError`] when the operation fails and is either
+/// not retryable or exhausts the configured retry budget.
 pub async fn retry_operation<F, Fut, T>(
     config: &RetryConfig,
     operation: F,
@@ -262,7 +273,7 @@ mod tests {
     use super::*;
 
     /// Regression (logic audit L3): jitter applied AFTER the cap pushed the
-    /// sleep to max_interval_ms * 1.2 — the cap must be an upper bound.
+    /// sleep to `max_interval_ms` * 1.2 — the cap must be an upper bound.
     #[test]
     fn delay_for_attempt_never_exceeds_max_interval() {
         let config = RetryConfig {

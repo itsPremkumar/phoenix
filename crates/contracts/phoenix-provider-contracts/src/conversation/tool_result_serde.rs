@@ -4,7 +4,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 
-pub fn serialize<T, S>(value: &ToolResult<T>, serializer: S) -> Result<S::Ok, S::Error>
+pub(super) fn serialize<T, S>(value: &ToolResult<T>, serializer: S) -> Result<S::Ok, S::Error>
 where
     T: Serialize,
     S: Serializer,
@@ -52,7 +52,7 @@ impl ToolCallWithValueArguments {
     }
 }
 
-pub fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolRequestParams>, D::Error>
+pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolRequestParams>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -81,8 +81,7 @@ where
                 Ok(Ok(value))
             } else {
                 Err(serde::de::Error::custom(format!(
-                    "Expected status 'success', got '{}'",
-                    status
+                    "Expected status 'success', got '{status}'"
                 )))
             }
         }
@@ -91,8 +90,7 @@ where
                 Ok(Ok(value.into_call_tool_request_param()))
             } else {
                 Err(serde::de::Error::custom(format!(
-                    "Expected status 'success', got '{}'",
-                    status
+                    "Expected status 'success', got '{status}'"
                 )))
             }
         }
@@ -105,20 +103,19 @@ where
                 }))
             } else {
                 Err(serde::de::Error::custom(format!(
-                    "Expected status 'error', got '{}'",
-                    status
+                    "Expected status 'error', got '{status}'"
                 )))
             }
         }
     }
 }
 
-pub mod call_tool_result {
-    use super::*;
+pub(super) mod call_tool_result {
+    use super::{Deserialize, Serializer, ToolResult, Deserializer, ErrorData, ErrorCode, Cow};
     use crate::conversation::message::sanitize_tool_result_in_place;
     use rmcp::model::{CallToolResult, ContentBlock};
 
-    pub fn serialize<S>(
+    pub(crate) fn serialize<S>(
         value: &ToolResult<CallToolResult>,
         serializer: S,
     ) -> Result<S::Ok, S::Error>
@@ -128,7 +125,7 @@ pub mod call_tool_result {
         super::serialize(value, serializer)
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolResult>, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<ToolResult<CallToolResult>, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -157,8 +154,7 @@ pub mod call_tool_result {
                     Ok(value)
                 } else {
                     return Err(serde::de::Error::custom(format!(
-                        "Expected status 'success', got '{}'",
-                        status
+                        "Expected status 'success', got '{status}'"
                     )));
                 }
             }
@@ -167,8 +163,7 @@ pub mod call_tool_result {
                     Ok(CallToolResult::success(value))
                 } else {
                     return Err(serde::de::Error::custom(format!(
-                        "Expected status 'success', got '{}'",
-                        status
+                        "Expected status 'success', got '{status}'"
                     )));
                 }
             }
@@ -181,8 +176,7 @@ pub mod call_tool_result {
                     })
                 } else {
                     return Err(serde::de::Error::custom(format!(
-                        "Expected status 'error', got '{}'",
-                        status
+                        "Expected status 'error', got '{status}'"
                     )));
                 }
             }

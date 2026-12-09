@@ -19,6 +19,7 @@ impl ContextLimitResolver {
         }
     }
 
+    #[must_use]
     pub fn with_configured_limits(
         mut self,
         configured_limits: impl IntoIterator<Item = (String, usize)>,
@@ -41,6 +42,7 @@ impl ContextLimitResolver {
         })
     }
 
+    #[must_use]
     pub fn resolve_local(&self, model: &str, override_limit: Option<usize>) -> usize {
         override_limit
             .or_else(|| self.configured_limit(model))
@@ -81,8 +83,7 @@ impl ContextLimitResolver {
         }
 
         maybe_get_canonical_model(&self.provider_name, model)
-            .map(|canonical| canonical.limit.context)
-            .unwrap_or(DEFAULT_CONTEXT_LIMIT)
+            .map_or(DEFAULT_CONTEXT_LIMIT, |canonical| canonical.limit.context)
     }
 }
 

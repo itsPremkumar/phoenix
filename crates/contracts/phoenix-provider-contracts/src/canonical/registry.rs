@@ -1,7 +1,7 @@
 use super::CanonicalModel;
 use anyhow::{bail, Context, Result};
 use futures::StreamExt;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
@@ -48,7 +48,7 @@ pub fn runtime_catalog_path() -> Option<PathBuf> {
 /// first read) installs the generated `model-catalog.json` when it exists.
 /// Reads that happen before activation, or when the file is absent, get a
 /// descriptive `Err` instead of a stale embedded snapshot.
-static ACTIVE_REGISTRY: Lazy<RwLock<Result<CanonicalModelRegistry>>> = Lazy::new(|| {
+static ACTIVE_REGISTRY: LazyLock<RwLock<Result<CanonicalModelRegistry>>> = LazyLock::new(|| {
     RwLock::new(Err(anyhow::anyhow!(
         "no runtime model catalog installed; call `canonical::activate_default()` or place \
          config/generated/model-catalog.json on disk"
@@ -71,7 +71,16 @@ impl Deref for CanonicalModelRegistryGuard {
     type Target = CanonicalModelRegistry;
 
     fn deref(&self) -> &Self::Target {
-        self.0.as_ref().expect("validated registry")
+        // `bundled()` only hands out this guard after validating the `Ok`
+        // registry, and activation never stores an `Err`, so the empty
+        // fallback below is unreachable; it keeps the deref total without a
+        // panic in the guard's hot path.
+        static EMPTY: LazyLock<CanonicalModelRegistry> =
+            LazyLock::new(CanonicalModelRegistry::new);
+        match self.0.as_ref() {
+            Ok(registry) => registry,
+            Err(_) => &EMPTY,
+        }
     }
 }
 
@@ -81,12 +90,19 @@ pub struct CanonicalModelRegistry {
 }
 
 impl CanonicalModelRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             models: HashMap::new(),
         }
     }
 
+    /// Returns the active canonical model registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the registry lock is poisoned or no runtime
+    /// catalog has been installed.
     pub fn bundled() -> Result<CanonicalModelRegistryGuard> {
         // Automatic startup hook: install the generated catalog before the
         // first read. `OnceLock` keeps this to one attempt per process and a
@@ -101,6 +117,12 @@ impl CanonicalModelRegistry {
         Ok(CanonicalModelRegistryGuard(guard))
     }
 
+    /// Parses a registry from canonical model JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the JSON is invalid or empty, when a model id is
+    /// duplicated or lacks a `provider/model` form.
     pub fn from_json(content: &str) -> Result<Self> {
         let models: Vec<CanonicalModel> =
             serde_json::from_str(content).context("Failed to parse canonical models JSON")?;
@@ -123,12 +145,23 @@ impl CanonicalModelRegistry {
         Ok(registry)
     }
 
+    /// Reads a registry from a canonical model JSON file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be read or [`Self::from_json`]
+    /// rejects its content.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
         let content = std::fs::read_to_string(path.as_ref())
             .context("Failed to read canonical models file")?;
         Self::from_json(&content)
     }
 
+    /// Writes every model as sorted, pretty-printed JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when serialization or the file write fails.
     pub fn to_file(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut models: Vec<&CanonicalModel> = self.models.values().collect();
         models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -143,10 +176,12 @@ impl CanonicalModelRegistry {
             .insert((provider.to_string(), model.to_string()), canonical_model);
     }
 
+    #[must_use]
     pub fn get(&self, provider: &str, model: &str) -> Option<&CanonicalModel> {
         self.models.get(&(provider.to_string(), model.to_string()))
     }
 
+    #[must_use]
     pub fn get_all_models_for_provider(&self, provider: &str) -> Vec<CanonicalModel> {
         self.models
             .iter()
@@ -155,10 +190,12 @@ impl CanonicalModelRegistry {
             .collect()
     }
 
+    #[must_use]
     pub fn all_models(&self) -> Vec<&CanonicalModel> {
         self.models.values().collect()
     }
 
+    #[must_use]
     pub fn count(&self) -> usize {
         self.models.len()
     }
@@ -196,6 +233,11 @@ fn activate(registry: CanonicalModelRegistry) -> Result<()> {
 /// do not add a second `CanonicalModel` definition here. The V2 flag
 /// (`PHOENIX_MODEL_CONFIG_V2`) is owned by the caller/service; this primitive
 /// is intentionally unconditional so composition can choose when to install.
+///
+/// # Errors
+///
+/// Returns an error when `catalog_json` is not a valid catalog snapshot or the
+/// registry lock is poisoned; the previously active registry is left intact.
 pub fn activate_from_runtime(catalog_json: &str) -> Result<()> {
     let registry = runtime_registry_from_json(catalog_json)?;
     activate(registry)
@@ -208,6 +250,11 @@ pub fn activate_from_runtime(catalog_json: &str) -> Result<()> {
 /// exists but cannot be parsed — in which case the previously active
 /// (last-good) registry is left untouched by [`activate_from_runtime`]'s
 /// all-or-nothing install.
+///
+/// # Errors
+///
+/// Returns an error when the file exists but cannot be read, or its content is
+/// rejected by [`activate_from_runtime`]; the last-good registry stays active.
 pub fn activate_from_generated_file(path: impl AsRef<Path>) -> Result<bool> {
     let path = path.as_ref();
     if !path.is_file() {
@@ -298,6 +345,14 @@ fn normalize_runtime_models(models: &mut serde_json::Value) {
     }
 }
 
+/// Activates a registry from a cached models.dev catalog file.
+///
+/// Returns `Ok(false)` when the cache file is absent.
+///
+/// # Errors
+///
+/// Returns an error when the cached file cannot be read or parsed, or the
+/// registry lock is poisoned.
 pub fn load_cached_catalog(cache_dir: &Path) -> Result<bool> {
     let path = cache_dir.join(CATALOG_FILENAME);
     if !path.exists() {
@@ -313,6 +368,14 @@ pub struct RemoteCatalog {
     etag: Option<String>,
 }
 
+/// Downloads the remote catalog, honouring a cached `ETag`.
+///
+/// Returns `Ok(None)` when the server answers `304 Not Modified`.
+///
+/// # Errors
+///
+/// Returns an error when the HTTP request fails or the catalog exceeds the
+/// size limit.
 pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<RemoteCatalog>> {
     let client = reqwest::Client::builder().build()?;
     let etag_path = cache_dir.join(ETAG_FILENAME);
@@ -352,25 +415,33 @@ pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<
 }
 
 impl RemoteCatalog {
+    /// Parses, caches and activates the downloaded catalog.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is not UTF-8 or a valid catalog, when the
+    /// cache write fails, or the registry lock is poisoned.
     pub fn install(self, cache_dir: &Path) -> Result<()> {
         let content =
             std::str::from_utf8(&self.body).context("canonical model catalog is not UTF-8")?;
         let registry = super::models_dev::from_models_dev(content)?;
 
         std::fs::create_dir_all(cache_dir)?;
-        atomic_write(cache_dir.join(CATALOG_FILENAME), &self.body)?;
+        atomic_write(&cache_dir.join(CATALOG_FILENAME), &self.body)?;
         if let Some(etag) = self.etag {
-            atomic_write(cache_dir.join(ETAG_FILENAME), etag.as_bytes())?;
+            atomic_write(&cache_dir.join(ETAG_FILENAME), etag.as_bytes())?;
         }
         activate(registry)
     }
 }
 
-fn atomic_write(destination: PathBuf, content: &[u8]) -> Result<()> {
+fn atomic_write(destination: &Path, content: &[u8]) -> Result<()> {
     let temporary = destination.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
     std::fs::write(&temporary, content)?;
-    if let Err(error) = std::fs::rename(&temporary, &destination) {
-        let _ = std::fs::remove_file(&temporary);
+    if let Err(error) = std::fs::rename(&temporary, destination) {
+        if let Err(cleanup) = std::fs::remove_file(&temporary) {
+            tracing::debug!(%cleanup, "failed to remove temporary catalog file");
+        }
         return Err(error.into());
     }
     Ok(())
@@ -386,7 +457,7 @@ mod tests {
     fn registry_test_guard() -> std::sync::MutexGuard<'static, ()> {
         REGISTRY_TEST_LOCK
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]

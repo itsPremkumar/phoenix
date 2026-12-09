@@ -50,6 +50,7 @@ pub struct DraftStats {
 }
 
 impl ProviderUsage {
+    #[must_use]
     pub fn new(model: String, usage: Usage) -> Self {
         Self {
             model,
@@ -64,27 +65,32 @@ impl ProviderUsage {
         }
     }
 
+    #[must_use]
     pub fn with_stats(mut self, stats: ProviderStats) -> Self {
         self.stats = Some(stats);
         self
     }
 
+    #[must_use]
     pub fn with_cost(mut self, cost: f64, source: CostSource) -> Self {
         self.cost = Some(cost);
         self.cost_source = Some(source);
         self
     }
 
+    #[must_use]
     pub fn with_finish_reasons(mut self, reasons: Vec<String>) -> Self {
         self.finish_reasons = Some(reasons);
         self
     }
 
+    #[must_use]
     pub fn with_response_id(mut self, id: String) -> Self {
         self.response_id = Some(id);
         self
     }
 
+    #[must_use]
     pub fn with_request_id(mut self, id: String) -> Self {
         self.request_id = Some(id);
         self
@@ -138,6 +144,7 @@ impl AddAssign for Usage {
 }
 
 impl Usage {
+    #[must_use]
     pub fn new(
         input_tokens: Option<i32>,
         output_tokens: Option<i32>,
@@ -164,6 +171,7 @@ impl Usage {
         }
     }
 
+    #[must_use]
     pub fn with_cache_tokens(
         mut self,
         cache_read_input_tokens: Option<i32>,
@@ -174,6 +182,7 @@ impl Usage {
         self
     }
 
+    #[must_use]
     pub fn from_cache_exclusive_input(
         input_tokens: Option<i32>,
         output_tokens: Option<i32>,
@@ -209,10 +218,10 @@ mod tests {
         assert_eq!(usage.output_tokens, deserialized.output_tokens);
         assert_eq!(usage.total_tokens, deserialized.total_tokens);
 
-        let json_value: serde_json::Value = serde_json::from_str(&serialized)?;
-        assert_eq!(json_value["input_tokens"], json!(10));
-        assert_eq!(json_value["output_tokens"], json!(20));
-        assert_eq!(json_value["total_tokens"], json!(30));
+        let json_value: Value = serde_json::from_str(&serialized)?;
+        assert_eq!(json_value.get("input_tokens").unwrap(), &json!(10));
+        assert_eq!(json_value.get("output_tokens").unwrap(), &json!(20));
+        assert_eq!(json_value.get("total_tokens").unwrap(), &json!(30));
 
         Ok(())
     }
@@ -250,8 +259,8 @@ mod tests {
             .with_response_id("resp-abc".to_string());
 
         let json = serde_json::to_value(&usage)?;
-        assert_eq!(json["finish_reasons"], json!(["stop"]));
-        assert_eq!(json["response_id"], json!("resp-abc"));
+        assert_eq!(json.get("finish_reasons").unwrap(), &json!(["stop"]));
+        assert_eq!(json.get("response_id").unwrap(), &json!("resp-abc"));
 
         let roundtripped: ProviderUsage = serde_json::from_value(json)?;
         assert_eq!(

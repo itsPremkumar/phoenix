@@ -1,35 +1,40 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 
-static NORMALIZE_VERSION_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"-(\d)-(\d)(-|@|$)").unwrap());
+static NORMALIZE_VERSION_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"-(\d)-(\d)(-|@|$)").ok());
 
-static STRIP_PATTERNS: Lazy<Vec<Regex>> = Lazy::new(|| {
-    vec![
-        Regex::new(r"-latest$").unwrap(),
-        Regex::new(r"-\d{8}$").unwrap(),
-        Regex::new(r"@\d{8}$").unwrap(),
-        Regex::new(r"-\d{4}$").unwrap(),
-        Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap(),
-        Regex::new(r"-bedrock$").unwrap(),
+static STRIP_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r"-latest$",
+        r"-\d{8}$",
+        r"@\d{8}$",
+        r"-\d{4}$",
+        r"-\d{4}-\d{2}-\d{2}$",
+        r"-bedrock$",
     ]
+    .into_iter()
+    .filter_map(|pattern| Regex::new(pattern).ok())
+    .collect()
 });
 
-static CLAUDE_PATTERNS: Lazy<Vec<(Regex, Regex, &'static str)>> = Lazy::new(|| {
+static CLAUDE_PATTERNS: LazyLock<Vec<(Regex, Regex, &'static str)>> = LazyLock::new(|| {
     ["sonnet", "opus", "haiku", "fable"]
-        .iter()
-        .map(|&size| {
-            (
-                Regex::new(&format!("claude-([0-9.-]+)-{}", size)).unwrap(),
-                Regex::new(&format!("claude-{}-([0-9.-]+)", size)).unwrap(),
+        .into_iter()
+        .filter_map(|size| {
+            Some((
+                Regex::new(&format!("claude-([0-9.-]+)-{size}")).ok()?,
+                Regex::new(&format!("claude-{size}-([0-9.-]+)")).ok()?,
                 size,
-            )
+            ))
         })
         .collect()
 });
 
+#[must_use]
 pub fn canonical_name(provider: &str, model: &str) -> String {
     let model_base = strip_version_suffix(model);
-    format!("{}/{}", provider, model_base)
+    format!("{provider}/{model_base}")
 }
 
 pub(crate) fn is_meta_provider(provider: &str) -> bool {
@@ -39,6 +44,7 @@ pub(crate) fn is_meta_provider(provider: &str) -> bool {
     )
 }
 
+#[must_use]
 pub fn map_provider_name(provider: &str) -> &str {
     match provider {
         "xai" | "xai_oauth" => "x-ai",
@@ -61,11 +67,13 @@ pub fn map_provider_name(provider: &str) -> &str {
     }
 }
 
+#[must_use]
 pub fn strip_openrouter_variant(model: &str) -> Option<&str> {
     let (base, tag) = model.rsplit_once(':')?;
     (!tag.is_empty() && tag.bytes().all(|byte| byte.is_ascii_lowercase())).then_some(base)
 }
 
+#[must_use]
 pub fn map_to_canonical_model(
     provider: &str,
     model: &str,
@@ -149,12 +157,12 @@ fn swap_claude_word_order(model: &str) -> Option<String> {
     for (forward_re, reverse_re, size) in CLAUDE_PATTERNS.iter() {
         if let Some(captures) = forward_re.captures(model) {
             let version = &captures[1];
-            return Some(format!("claude-{}-{}", size, version));
+            return Some(format!("claude-{size}-{version}"));
         }
 
         if let Some(captures) = reverse_re.captures(model) {
             let version = &captures[1];
-            return Some(format!("claude-{}-{}", version, size));
+            return Some(format!("claude-{version}-{size}"));
         }
     }
 
@@ -254,7 +262,7 @@ fn strip_common_prefixes(model: &str) -> String {
 
     for pattern in &model_patterns {
         if let Some(pos) = model.to_lowercase().find(pattern) {
-            if earliest_pos.is_none() || pos < earliest_pos.unwrap() {
+            if earliest_pos.is_none_or(|earliest| pos < earliest) {
                 earliest_pos = Some(pos);
             }
         }
@@ -286,7 +294,7 @@ fn extract_provider_prefix(model: &str) -> Option<(&'static str, &str)> {
     ];
 
     for provider in &known_providers {
-        let prefix = format!("{}-", provider);
+        let prefix = format!("{provider}-");
         if model.starts_with(&prefix) {
             if let Some(model_part) = model.strip_prefix(&prefix) {
                 return Some((provider, model_part));
@@ -299,8 +307,8 @@ fn extract_provider_prefix(model: &str) -> Option<(&'static str, &str)> {
 
 pub fn strip_version_suffix(model: &str) -> String {
     let mut result = NORMALIZE_VERSION_RE
-        .replace_all(model, "-$1.$2$3")
-        .to_string();
+        .as_ref()
+        .map_or_else(|| model.to_string(), |re| re.replace_all(model, "-$1.$2$3").to_string());
 
     let mut changed = true;
     while changed {

@@ -63,6 +63,7 @@ impl ProviderError {
         ProviderError::NetworkError(format!("Stream decode error: {error}"))
     }
 
+    #[must_use]
     pub fn telemetry_type(&self) -> &'static str {
         match self {
             ProviderError::NotConfigured => "not_configured",
@@ -94,13 +95,14 @@ impl ProviderError {
             | ProviderError::ExecutionError(details)
             | ProviderError::UsageError(details)
             | ProviderError::NotImplemented(details)
-            | ProviderError::EndpointNotFound(details) => Some(details),
-            ProviderError::RateLimitExceeded { details, .. }
+            | ProviderError::EndpointNotFound(details)
+            | ProviderError::RateLimitExceeded { details, .. }
             | ProviderError::CreditsExhausted { details, .. }
             | ProviderError::Refusal { details, .. } => Some(details),
         }
     }
 
+    #[must_use]
     pub fn is_endpoint_not_found(&self) -> bool {
         matches!(self, ProviderError::EndpointNotFound(_))
     }
@@ -158,10 +160,9 @@ fn provider_error_from_reqwest(error: &reqwest::Error) -> ProviderError {
         } else if is_connect_error(error) {
             if let Some(url) = error.url() {
                 if let Some(host) = url.host_str() {
-                    let port_info = url.port().map(|p| format!(":{}", p)).unwrap_or_default();
+                    let port_info = url.port().map(|p| format!(":{p}")).unwrap_or_default();
                     format!(
-                        "Could not connect to {}{} — check your network connection and try again.",
-                        host, port_info
+                        "Could not connect to {host}{port_info} — check your network connection and try again."
                     )
                 } else {
                     "Could not connect to the provider — check your network connection and try again.".to_string()
@@ -178,7 +179,7 @@ fn provider_error_from_reqwest(error: &reqwest::Error) -> ProviderError {
 
     let mut details = Vec::new();
     if let Some(status) = error.status() {
-        details.push(format!("status: {}", status));
+        details.push(format!("status: {status}"));
     }
     if let Some(url) = sanitized_reqwest_url(error) {
         details.push(format!("url: {url}"));
@@ -306,6 +307,7 @@ pub enum GoogleErrorCode {
 }
 
 impl GoogleErrorCode {
+    #[must_use]
     pub fn to_status_code(&self) -> StatusCode {
         match self {
             Self::BadRequest => StatusCode::BAD_REQUEST,
@@ -318,16 +320,16 @@ impl GoogleErrorCode {
         }
     }
 
-    pub fn from_code(code: u64) -> Option<Self> {
+    #[must_use]
+    pub fn from_code(code: u64) -> Self {
         match code {
-            400 => Some(Self::BadRequest),
-            401 => Some(Self::Unauthorized),
-            403 => Some(Self::Forbidden),
-            404 => Some(Self::NotFound),
-            429 => Some(Self::TooManyRequests),
-            500 => Some(Self::InternalServerError),
-            503 => Some(Self::ServiceUnavailable),
-            _ => Some(Self::InternalServerError),
+            400 => Self::BadRequest,
+            401 => Self::Unauthorized,
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            429 => Self::TooManyRequests,
+            503 => Self::ServiceUnavailable,
+            _ => Self::InternalServerError,
         }
     }
 }
