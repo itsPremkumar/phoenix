@@ -138,14 +138,48 @@ foreach ($candidatePath in $candidatePaths) {
     }
 }
 
+# Prefer the pinned component under the user profile: verifying a launcher on
+# PATH can silently check a different version than the one Phoenix will run.
+$pinnedExe = $null
+if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    $componentRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db\$Version"
+    foreach ($name in @('surreal-db.exe', 'surreal.exe')) {
+        $componentExe = Join-Path $componentRoot $name
+        if (Test-Path -LiteralPath $componentExe -PathType Leaf) { $pinnedExe = $componentExe; break }
+    }
+}
+
 $surrealCommand = Get-Command surreal.exe -ErrorAction SilentlyContinue
-$surrealExe = if ($candidates.Count -gt 0) { $candidates[0] } elseif ($surrealCommand) { $surrealCommand.Source } else { $null }
+$surrealExe = if ($pinnedExe) { $pinnedExe } elseif ($candidates.Count -gt 0) { $candidates[0] } elseif ($surrealCommand) { $surrealCommand.Source } else { $null }
 if (-not $surrealExe) {
     throw 'SurrealDB installation returned, but surreal.exe was not found in the documented install locations or PATH.'
 }
 
-$versionOutput = (& $surrealExe db --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch [regex]::Escape($Version)) {
+# The umbrella launcher reports the database version from `db --version`, while
+# the dedicated database binary answers `--version` directly. Probe both, then
+# require the exact version token: a substring match would accept 4.0.10 for
+# 4.0.1.
+function Get-SurrealDatabaseVersion([string]$Exe) {
+    try {
+        $output = (& $Exe db --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $output -match '\d+\.\d+\.\d+') { return $output }
+    }
+    catch {
+        # Dedicated database binaries have no `db` subcommand; try `--version`.
+    }
+    try {
+        $output = (& $Exe --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0) { return $output }
+    }
+    catch {
+        return $_.Exception.Message
+    }
+    return ''
+}
+
+$versionOutput = Get-SurrealDatabaseVersion -Exe $surrealExe
+$versionPattern = '(?<![\d.])' + [regex]::Escape($Version) + '(?![\d.])'
+if ($versionOutput -notmatch $versionPattern) {
     throw "SurrealDB database component verification failed. Expected $Version; got: $versionOutput"
 }
 
