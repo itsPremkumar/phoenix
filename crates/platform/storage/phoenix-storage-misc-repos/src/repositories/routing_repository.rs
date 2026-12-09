@@ -10,20 +10,20 @@ fn storage(error: impl std::fmt::Display) -> PhoenixError {
 }
 
 fn row_to_decision(record: RoutingDecisionRecord) -> RoutingDecisionRow {
-    let run_id = record.run_id.as_ref().and_then(|rid| match &rid.key {
-        surrealdb::types::RecordIdKey::String(value) => Some(value.clone()),
-        surrealdb::types::RecordIdKey::Uuid(value) => Some(value.to_string()),
-        surrealdb::types::RecordIdKey::Number(value) => Some(value.to_string()),
-        other => Some(serde_json::to_string(other).unwrap_or_default()),
+    let run_id = record.run_id.as_ref().map(|rid| match &rid.key {
+        surrealdb::types::RecordIdKey::String(value) => value.clone(),
+        surrealdb::types::RecordIdKey::Uuid(value) => value.to_string(),
+        surrealdb::types::RecordIdKey::Number(value) => value.to_string(),
+        other => serde_json::to_string(other).unwrap_or_default(),
     });
     let parent_run_id = record
         .parent_run_id
         .as_ref()
-        .and_then(|rid| match &rid.key {
-            surrealdb::types::RecordIdKey::String(value) => Some(value.clone()),
-            surrealdb::types::RecordIdKey::Uuid(value) => Some(value.to_string()),
-            surrealdb::types::RecordIdKey::Number(value) => Some(value.to_string()),
-            other => Some(serde_json::to_string(other).unwrap_or_default()),
+        .map(|rid| match &rid.key {
+            surrealdb::types::RecordIdKey::String(value) => value.clone(),
+            surrealdb::types::RecordIdKey::Uuid(value) => value.to_string(),
+            surrealdb::types::RecordIdKey::Number(value) => value.to_string(),
+            other => serde_json::to_string(other).unwrap_or_default(),
         });
     RoutingDecisionRow {
         id: record.record_id,

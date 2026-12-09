@@ -4,7 +4,6 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
-use phoenix_core::Budget;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ThreadRecord {
@@ -1059,7 +1058,7 @@ impl SurrealCoreStore {
                         "UPDATE $id SET state = 'running', lease_owner = $worker, lease_expires = $until, attempt += 1, started_at = time::now(), ended_at = NONE, error = NONE, cancel_requested = false, updated_at = time::now() WHERE owner_id = $owner AND state = $from AND attempt < max_attempts RETURN AFTER;"
                     ).bind(("id", value(candidate.id.clone())))
                         .bind(("worker", value(worker_id.clone())))
-                        .bind(("until", value(lease_until.clone())))
+                        .bind(("until", value(lease_until)))
                         .bind(("owner", value(owner_id.clone())))
                         .bind(("from", value(from.clone())))
                         .await.map_err(|error| SurrealError::Query(format!("cannot claim task: {error}")))?
@@ -3176,7 +3175,7 @@ impl SurrealCoreStore {
             ));
         }
         let goal_record = Self::id("goal", goal_id);
-        let mut response = self.engine.query_with(
+        let response = self.engine.query_with(
             "SELECT * FROM $id WHERE owner_id = $owner AND state IN ['draft','planning'] LIMIT 1;",
             vec![("id", value(goal_record.clone())), ("owner", value(owner_id))],
         ).await?;

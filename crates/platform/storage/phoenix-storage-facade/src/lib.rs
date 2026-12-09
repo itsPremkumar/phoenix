@@ -1,25 +1,15 @@
 #![forbid(unsafe_code)]
 //! Composition root extracted from phoenix-storage-surrealdb.
 
-#![allow(unused_imports, unused_mut, unused_variables, dead_code, ambiguous_glob_reexports)]
-
 pub use phoenix_storage_contracts::*;
 pub use phoenix_storage_core_repos::*;
-pub use phoenix_storage_memory_graph::*;
 pub use phoenix_storage_company_repos::*;
-pub use phoenix_storage_evolution_repos::*;
-pub use phoenix_storage_governance_repos::*;
-pub use phoenix_storage_swarm_repos::*;
-pub use phoenix_storage_work_repos::*;
 pub use phoenix_storage_memory_records::*;
-pub use phoenix_storage_misc_repos::*;
 pub use phoenix_storage_continuity::*;
 pub use phoenix_storage_persistence::*;
 pub use phoenix_storage_artifacts::*;
 pub use phoenix_storage_attachments::*;
-pub use phoenix_storage_live::*;
 pub use phoenix_storage_backup::*;
-pub use phoenix_surreal_engine::*;
 pub use phoenix_storage_records::records;
 pub use phoenix_storage_schema::schema;
 

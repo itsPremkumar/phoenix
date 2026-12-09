@@ -2,8 +2,6 @@
 // `super::*` re-exposes the parent's items: Store, parse_key, unavailable,
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
-use crate::*;
-use phoenix_core::PhoenixError;
 
 impl Store {
 
@@ -1099,7 +1097,6 @@ impl crate::GroupGraphRepository for Store {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::runtime::SurrealRepositories;
 
     fn group_row(id: &str, name: &str, owner: &str, parent: Option<&str>) -> crate::groups::GroupRow {
