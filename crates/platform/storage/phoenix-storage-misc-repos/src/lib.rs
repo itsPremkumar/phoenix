@@ -28,6 +28,7 @@ pub mod repositories {
     pub mod goal_repository;
     pub mod managed_subagent_repository;
     pub mod bot_config_repository;
+    pub mod bot_roster_repository;
     pub mod expert_repository;
     pub mod routing_repository;
     pub mod runtime_config_repository;

@@ -17,6 +17,7 @@ pub use self::board_repository::BoardRepository;
 pub mod bot_config_repository;
 pub use crate::records::bot_led;
 pub mod bot_repository;
+pub mod bot_roster_repository;
 pub use crate::records::brain;
 pub use crate::records::browser_runs;
 pub use crate::records::capability;
@@ -121,6 +122,7 @@ pub use self::automations::{
 pub use self::board::BoardMessage;
 pub use self::bot_config_repository::BotConfigRepository;
 pub use self::bot_repository::{BotRepository, BotSpec, SwarmRepository, SwarmSpec};
+pub use self::bot_roster_repository::BotRosterRepository;
 pub use self::brain::NewBrainProposal;
 pub use self::capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use self::capability_ledger::{
@@ -285,7 +287,8 @@ pub use self::workforce::{
     WorkforceEventRow, MAX_SWARM_MEMBERS,
 };
 pub use self::workforce_surface::{
-    BotModelConfigRow, BotRoutineRow, BotSettingsRow, ManagedSubagentRow, SwarmIncidentRow,
+    BotModelConfigRow, BotRosterRow, BotRoutineRow, BotSectionRow, BotSettingsRow,
+    ManagedSubagentRow, SwarmIncidentRow,
 };
 
 pub use self::assessment::{

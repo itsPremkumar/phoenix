@@ -329,6 +329,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 105, name: "0105_agent_workspace", content: include_str!("../migrations/0105_agent_workspace.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -971,11 +972,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 221 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 223 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
-    /// table, the 0103 runtime configuration tables and the 0104 index
-    /// additions) plus one
+    /// table, the 0103 runtime configuration tables, the 0104 index
+    /// additions and the 0105 agent workspace tables) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -985,7 +986,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 221);
+        assert_eq!(migration_statements().len(), 223);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1056,7 +1057,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104])
+                .chain([99, 100, 101, 102, 103, 104, 105])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {

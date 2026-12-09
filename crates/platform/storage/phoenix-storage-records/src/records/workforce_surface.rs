@@ -20,6 +20,28 @@ pub struct BotModelConfigRow {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotSectionRow {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotRosterRow {
+    pub bot_name: String,
+    pub section_id: Option<String>,
+    pub hidden: bool,
+    pub pinned: bool,
+    pub sort_order: i64,
+    pub is_default: bool,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BotSettingsRow {
     pub bot_name: String,
