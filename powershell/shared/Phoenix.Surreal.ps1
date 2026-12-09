@@ -17,6 +17,27 @@ function Get-EndpointAuthority {
     return $authority.Split('/')[0]
 }
 
+# SurrealDB's CLI import/export speak HTTP; a ws(s):// endpoint selects an RPC
+# path that refuses those operations. Convert it to http(s) and clear any path,
+# query or fragment so the caller gets a bare origin.
+function ConvertTo-SurrealHttpEndpoint {
+    param([string]$Endpoint)
+    $uri = $null
+    if (-not [Uri]::TryCreate($Endpoint, [UriKind]::Absolute, [ref]$uri)) {
+        throw "SurrealDB endpoint '$Endpoint' is not an absolute URI."
+    }
+    $builder = [UriBuilder]$uri
+    $builder.Scheme = switch ($uri.Scheme) {
+        'ws' { 'http' }
+        'wss' { 'https' }
+        default { $uri.Scheme }
+    }
+    $builder.Path = ''
+    $builder.Query = ''
+    $builder.Fragment = ''
+    return $builder.Uri.AbsoluteUri.TrimEnd('/')
+}
+
 # True when the endpoint names this machine. Only a loopback endpoint can be
 # served by a server this script starts; a remote one is somebody else's job.
 function Test-LoopbackEndpoint {

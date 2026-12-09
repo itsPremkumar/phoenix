@@ -23,6 +23,14 @@ function Assert-False($Value, $Label) {
 Assert-Equal (Get-EndpointAuthority -Endpoint 'ws://127.0.0.1:8000/some/path') '127.0.0.1:8000' "scheme and path stripped"
 Assert-Equal (Get-EndpointAuthority -Endpoint 'http://localhost:8181') 'localhost:8181' "scheme stripped without path"
 
+# The CLI import/export speak HTTP even when the store endpoint is ws(s).
+Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'ws://127.0.0.1:8000') 'http://127.0.0.1:8000' 'ws endpoint becomes http'
+Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'wss://db.example.com:8443') 'https://db.example.com:8443' 'wss endpoint becomes https'
+Assert-Equal (ConvertTo-SurrealHttpEndpoint -Endpoint 'http://127.0.0.1:8000/some/path?q=1#frag') 'http://127.0.0.1:8000' 'path, query and fragment are cleared'
+$badEndpoint = $null
+try { ConvertTo-SurrealHttpEndpoint -Endpoint 'not a uri' } catch { $badEndpoint = $_.Exception.Message }
+Assert-True ($badEndpoint -match 'absolute URI') 'a relative endpoint is rejected'
+
 # Test-LoopbackEndpoint accepts loopback names and rejects a remote host.
 # The remote literal is built by concatenation on purpose (see plan step 4).
 Assert-True (Test-LoopbackEndpoint -Endpoint 'ws://127.0.0.1:8000') 'loopback IP is loopback'

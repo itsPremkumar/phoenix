@@ -119,16 +119,7 @@ function Wait-ForSurrealHealth([string]$Url, [DateTime]$Deadline) {
 # SurrealDB's CLI `import` operation uses the HTTP `/import` endpoint. Phoenix
 # storage clients use ws(s):// for RPC, but passing that scheme to `surreal
 # import` selects an RPC path that cannot run imports against SurrealKV.
-$importUriBuilder = [UriBuilder]$endpointUri
-$importUriBuilder.Scheme = switch ($endpointUri.Scheme) {
-  'ws' { 'http' }
-  'wss' { 'https' }
-  default { $endpointUri.Scheme }
-}
-$importUriBuilder.Path = ''
-$importUriBuilder.Query = ''
-$importUriBuilder.Fragment = ''
-$importEndpoint = $importUriBuilder.Uri.AbsoluteUri.TrimEnd('/')
+$importEndpoint = ConvertTo-SurrealHttpEndpoint -Endpoint $Endpoint
 $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
 if (-not (Wait-ForSurrealHealth -Url $healthUrl -Deadline $deadline)) {
   throw "SurrealDB health endpoint $healthUrl did not become ready within $StartupTimeoutSeconds seconds; no seed files were imported."
