@@ -3,13 +3,18 @@ import { cn } from "@/lib/utils";
 import type { AttentionKind } from "./types";
 
 /** Wording used in the accessible name, one per attention kind. */
-const KIND_LABELS: Record<AttentionKind, string> = {
+export const ATTENTION_KIND_LABELS: Record<AttentionKind, string> = {
   approval: "approval needed",
   input: "input needed",
   failure: "failure",
   running: "running",
   unread: "unread",
 };
+
+/** The single place that decides how a count is abbreviated. */
+export function formatAttentionCount(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
 
 /**
  * Text colour per kind.
@@ -42,15 +47,16 @@ export function AttentionBadge(props: {
 }): JSX.Element | null {
   if (!Number.isFinite(props.count) || props.count <= 0) return null;
   const kind = props.kind ?? "unread";
-  const shown = props.count > 99 ? "99+" : String(props.count);
+  const shown = formatAttentionCount(props.count);
+  const kindLabel = ATTENTION_KIND_LABELS[kind];
   return (
     <span
-      aria-label={`${shown} ${KIND_LABELS[kind]}`}
-      title={`${shown} ${KIND_LABELS[kind]}`}
+      aria-label={`${shown} ${kindLabel}`}
+      title={`${shown} ${kindLabel}`}
       data-kind={kind}
       className={cn(
         "inline-flex min-w-5 items-center justify-center rounded-full border px-1.5 py-0.5",
-        "border-agent-line-subtle bg-agent-surface-raised text-[10px] font-semibold tabular-nums",
+        "border-agent-line-subtle bg-agent-surface-raised text-xs font-semibold tabular-nums",
         KIND_TEXT_CLASSES[kind],
         props.className,
       )}

@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 /** Sizes for the avatar tile, written as whole class strings for Tailwind. */
 const SIZE_CLASSES = {
-  sm: "size-7 text-[10px]",
+  sm: "size-7 text-xs",
   md: "size-9 text-xs",
   lg: "size-12 text-sm",
 } as const;
