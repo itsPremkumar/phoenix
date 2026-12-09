@@ -178,3 +178,31 @@ test("SearchField has a named clear control and Escape clears", () => {
   assert.match(source, /aria-label=\{clearLabel\}/);
   assert.match(source, /onChange\(""\)/);
 });
+
+// Review finding 1: at 12px/500 the badge label is normal text, and the
+// paused/attention tones measure 4.11:1 on the light raised surface. The tone
+// may colour the border, never the words.
+test("Badge keeps the tone off the label so its text clears AA", () => {
+  const source = read("Badge.tsx");
+  assert.match(source, /text-agent-ink-primary/, "the label must use a text contrast token");
+  assert.doesNotMatch(source, /text-agent-status-/, "a status tone as text fails AA in light mode");
+});
+
+// Review finding 2: a consumer id must be the id the visible label points at.
+test("SearchField wires a consumer-supplied id into its label", () => {
+  const source = read("SearchField.tsx");
+  assert.match(source, /idProp \?\?/, "the caller's id must win over the generated one");
+  assert.match(source, /htmlFor=\{inputId\}/);
+  assert.match(source, /id=\{inputId\}/);
+});
+
+// Review finding 3: tabs need ids so a consumer can complete the APG
+// tab<->panel relationship from outside the component.
+test("Tabs gives every tab an id and can complete the panel relationship", () => {
+  const source = read("Tabs.tsx");
+  assert.match(source, /useId/, "tab ids must be generated from a stable base");
+  assert.match(source, /id=\{/, "every tab must carry an id");
+  assert.match(source, /aria-controls=/, "tabs must be able to reference their panel");
+  assert.match(source, /getPanelId/, "the panel id must be supplied by the consumer");
+  assert.match(source, /aria-labelledby/, "the tablist must accept a labelledby name");
+});
