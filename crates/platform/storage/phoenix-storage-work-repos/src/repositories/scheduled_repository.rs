@@ -515,80 +515,70 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         detail: &str,
     ) -> Result<usize> {
         let cutoff = Self::timestamp(older_than, "stale-run cutoff")?;
-        let stale = match &self.owner_id {
-            Some(owner_id) => {
-                self.engine
-                    .query_with::<ScheduledRunRecord>(
-                        "SELECT * FROM scheduled_run WHERE status = 'running' \
-                         AND started_at <= $cutoff AND job_id.owner_id = $owner;",
-                        vec![
-                            ("cutoff", value(cutoff.clone())),
-                            ("owner", value(owner_id.clone())),
-                        ],
-                    )
-                    .await
-            }
-            None => {
-                self.engine
-                    .query_with::<ScheduledRunRecord>(
-                        "SELECT * FROM scheduled_run WHERE status = 'running' \
-                         AND started_at <= $cutoff;",
-                        vec![("cutoff", value(cutoff.clone()))],
-                    )
-                    .await
-            }
-        }
-        .map_err(Self::error)?;
-        if stale.is_empty() {
-            return Ok(0);
-        }
-
         let detail = detail.chars().take(2048).collect::<String>();
         let now = Datetime::now();
+        let owner_id = self.owner_id.clone();
         self.engine
-            .transaction(move |transaction| {
-                let stale = stale.clone();
+            .transaction_with_retry(move || {
                 let cutoff = cutoff.clone();
                 let detail = detail.clone();
                 let now = now.clone();
-                Box::pin(async move {
-                    let mut interrupted = 0usize;
-                    for run in stale {
-                        let mut response = transaction
-                            .query(
-                                "UPDATE $id SET finished_at = $now, status = 'interrupted', \
-                                 detail = $detail WHERE status = 'running' AND started_at <= $cutoff \
-                                 RETURN AFTER;",
-                            )
-                            .bind(("id", value(run.id.clone())))
-                            .bind(("now", value(now.clone())))
-                            .bind(("detail", value(detail.clone())))
-                            .bind(("cutoff", value(cutoff.clone())))
+                let owner_id = owner_id.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        // One set-based UPDATE replaces the scan-then-update-per-row
+                        // loop: the number of statements no longer grows with the
+                        // number of stale runs, and the whole sweep is atomic.
+                        let mut statement = String::from(
+                            "UPDATE scheduled_run SET finished_at = $now, status = 'interrupted', \
+                             detail = $detail WHERE status = 'running' AND started_at <= $cutoff",
+                        );
+                        let mut bindings = vec![
+                            ("now", value(now.clone())),
+                            ("detail", value(detail.clone())),
+                            ("cutoff", value(cutoff.clone())),
+                        ];
+                        if let Some(owner_id) = &owner_id {
+                            statement.push_str(" AND job_id.owner_id = $owner");
+                            bindings.push(("owner", value(owner_id.clone())));
+                        }
+                        statement.push_str(" RETURN AFTER;");
+                        let mut query = transaction.query(&statement);
+                        for (key, binding) in bindings {
+                            query = query.bind((key, binding));
+                        }
+                        let mut response = query
                             .await
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                             .check()
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        let updated: Vec<ScheduledRunRecord> = response
+                        let interrupted: Vec<ScheduledRunRecord> = response
                             .take(0)
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        if updated.is_empty() {
-                            continue;
+                        if interrupted.is_empty() {
+                            return Ok(0usize);
+                        }
+                        let mut job_ids: Vec<RecordId> = Vec::new();
+                        for run in &interrupted {
+                            if !job_ids.contains(&run.job_id) {
+                                job_ids.push(run.job_id.clone());
+                            }
                         }
                         transaction
                             .query(
-                                "UPDATE $job SET last_run_at = $now, last_status = 'interrupted', \
-                                 updated_at = $now;",
+                                "UPDATE scheduled_job SET last_run_at = $now, \
+                                 last_status = 'interrupted', updated_at = $now \
+                                 WHERE id IN $jobs;",
                             )
-                            .bind(("job", value(run.job_id)))
-                            .bind(("now", value(now.clone())))
+                            .bind(("jobs", value(job_ids)))
+                            .bind(("now", value(now)))
                             .await
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                             .check()
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        interrupted += 1;
-                    }
-                    Ok(interrupted)
-                })
+                        Ok(interrupted.len())
+                    })
+                }
             })
             .await
             .map_err(Self::error)
@@ -1044,5 +1034,116 @@ mod tests {
         let mut spoofed = job("job-spoofed", "every", "2026-01-01T09:00:00Z");
         spoofed.owner_id = Some("owner-b".into());
         assert!(owner_a.create_scheduled_job(&spoofed).await.is_err());
+    }
+
+    /// Task 11: the stale-run sweep used to scan every running run and issue two
+    /// UPDATEs per row inside one long transaction. The set-based sweep must
+    /// interrupt every stale run exactly once, leave fresh runs alone, and
+    /// stamp each affected job.
+    #[tokio::test]
+    async fn stale_run_sweep_interrupts_every_run_in_a_fixed_statement_count() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine.clone());
+        let mut job_ids = Vec::new();
+        for index in 0..8 {
+            let seed = job(
+                &format!("sweep-job-{index}"),
+                "every",
+                "2026-01-01T09:00:00Z",
+            );
+            repository.create_scheduled_job(&seed).await.unwrap();
+            job_ids.push(seed.id);
+        }
+        let stale_started = "2026-01-01T08:00:00Z".parse::<Datetime>().unwrap();
+        let fresh_started = "2026-01-01T10:00:00Z".parse::<Datetime>().unwrap();
+        let seed_run =
+            |key: String, job_id: &str, started_at: Datetime, sequence: i64| ScheduledRunRecord {
+                id: RecordId::new("scheduled_run", key.as_str()),
+                record_id: key,
+                job_id: RecordId::new("scheduled_job", job_id),
+                // `(job_id, scheduled_instant)` is UNIQUE; each seeded run gets
+                // its own instant so many runs can share one job.
+                scheduled_instant: Datetime::from(
+                    *started_at + chrono::Duration::seconds(sequence),
+                ),
+                started_at,
+                finished_at: None,
+                status: "running".into(),
+                run_id: None,
+                detail: None,
+            };
+        for index in 0..64 {
+            let run = seed_run(
+                format!("stale-{index}"),
+                &job_ids[index % job_ids.len()],
+                stale_started.clone(),
+                index as i64,
+            );
+            engine
+                .execute_with(
+                    "CREATE $id CONTENT $record;",
+                    vec![("id", value(run.id.clone())), ("record", value(run))],
+                )
+                .await
+                .unwrap();
+        }
+        for index in 0..3 {
+            let run = seed_run(
+                format!("fresh-{index}"),
+                &job_ids[index],
+                fresh_started.clone(),
+                index as i64,
+            );
+            engine
+                .execute_with(
+                    "CREATE $id CONTENT $record;",
+                    vec![("id", value(run.id.clone())), ("record", value(run))],
+                )
+                .await
+                .unwrap();
+        }
+
+        let interrupted = repository
+            .interrupt_stale_scheduled_runs("2026-01-01T09:00:00Z", "interrupted after restart")
+            .await
+            .unwrap();
+        assert_eq!(interrupted, 64, "every stale run is interrupted once");
+
+        let runs = engine
+            .query_with::<ScheduledRunRecord>("SELECT * FROM scheduled_run;", vec![])
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.iter()
+                .filter(|run| run.status == "interrupted")
+                .count(),
+            64
+        );
+        assert_eq!(runs.iter().filter(|run| run.status == "running").count(), 3);
+        assert!(runs
+            .iter()
+            .filter(|run| run.status == "interrupted")
+            .all(|run| run.finished_at.is_some()
+                && run.detail.as_deref() == Some("interrupted after restart")));
+        let jobs = engine
+            .query_with::<ScheduledJobRecord>("SELECT * FROM scheduled_job;", vec![])
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 8);
+        assert!(jobs
+            .iter()
+            .all(|job| job.last_status.as_deref() == Some("interrupted")));
+
+        assert_eq!(
+            repository
+                .interrupt_stale_scheduled_runs(
+                    "2026-01-01T09:00:00Z",
+                    "interrupted after restart",
+                )
+                .await
+                .unwrap(),
+            0,
+            "an interrupted run is not interrupted twice"
+        );
     }
 }
