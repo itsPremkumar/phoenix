@@ -25,6 +25,8 @@ import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
 import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
+import { SwarmPreflight } from "@/components/chat/swarm/SwarmPreflight";
+import { SwarmRunCard } from "@/components/chat/swarm/SwarmRunCard";
 import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
@@ -1089,6 +1091,11 @@ export default function ChatView({
   // visible until the swarm reaches a terminal state. Null when no swarm was
   // dispatched from here.
   const [pinnedSwarmId, setPinnedSwarmId] = useState<string | null>(null);
+  // Which swarm's full board the run card has open, keyed by swarm id rather
+  // than a boolean: a stale open flag can never mount the next swarm's board.
+  const [openSwarmBoardFor, setOpenSwarmBoardFor] = useState<string | null>(null);
+  const swarmBoardOpen =
+    openSwarmBoardFor !== null && openSwarmBoardFor === pinnedSwarmId;
   // Safe per-run defaults. The Gateway applies the same middleware ceilings and
   // clamps these against process capacity; these settings only narrow them.
   const [subagentConcurrency, setSubagentConcurrency] = useState(1);
@@ -4560,17 +4567,13 @@ export default function ChatView({
                         )}
                         {/* Coordinator swarms run in the Gateway's swarm runtime,
                     not as in-turn delegation, so no stream event describes
-                    them — this board reads the owner-scoped swarm list the
-                    same way Team Ops does and stays a read-only monitor. A
-                    swarm dispatched from this thread pins the board to that
-                    swarm, which then follows the swarm's own event stream. */}
+                    them. The pinned board is a read-only monitor docked above
+                    the composer now (see the footer), opened on demand from the
+                    run card so an idle conversation never renders it. */}
                         <ThreadBatchRunBoard
                           threadId={networkWaitThreadId}
                           onOpenTeamOps={() => handleViewChange("team")}
                         />
-                        <div className="max-w-4xl mx-auto">
-                          <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
-                        </div>
                         {/* The "Latest" pill: sticky to the scroller's bottom edge,
                     visible only while auto-follow is disarmed. One click
                     re-arms following and jumps to the live tail. */}
@@ -4780,6 +4783,35 @@ export default function ChatView({
             inset is read from the viewport so the bar clears the indicator
             without padding it on devices that have none. */}
                     <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                      {/* Swarm feedback, docked above the composer. The run card
+                          follows the swarm this chat dispatched and keeps the
+                          full monitor behind a disclosure; the preflight
+                          describes the next send while Swarm is selected. Both
+                          are display only - the dispatch stays in
+                          `buildSwarmSendRequest`. */}
+                      <div className="max-w-4xl mx-auto px-3">
+                        <SwarmRunCard
+                          swarmId={pinnedSwarmId}
+                          boardOpen={swarmBoardOpen}
+                          onToggleBoard={() =>
+                            setOpenSwarmBoardFor((current) =>
+                              current === pinnedSwarmId ? null : pinnedSwarmId,
+                            )
+                          }
+                          onOpenTeamOps={() => handleViewChange("team")}
+                        >
+                          {swarmBoardOpen && (
+                            <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
+                          )}
+                        </SwarmRunCard>
+                        {swarmModeEnabled && (
+                          <SwarmPreflight
+                            prompt={input}
+                            mode={swarmMode}
+                            concurrency={swarmConcurrency}
+                          />
+                        )}
+                      </div>
                       {/*
                         The project this conversation belongs to, with a way out
                         to the whole of it. It sits at the *bottom*, where the
