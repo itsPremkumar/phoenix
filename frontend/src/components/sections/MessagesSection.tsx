@@ -13,6 +13,7 @@ import { MasterDetail, PageHeader } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { ConversationList } from "@/components/messages/ConversationList";
 import { RoomView } from "@/components/messages/RoomView";
+import { SearchResults } from "@/components/messages/SearchResults";
 import { useMessagesWorkspace } from "@/components/messages/useMessagesWorkspace";
 
 export function MessagesSection(props: {
@@ -50,6 +51,7 @@ export function MessagesSection(props: {
     mergingRoom,
     onDeleteMessage,
     onMergeSubgroups,
+    searchActive,
     sel,
     setDeletingMsg,
     setLive,
@@ -103,7 +105,13 @@ export function MessagesSection(props: {
           listLabel="Conversations"
           listWidth={320}
           list={<ConversationList model={model} />}
-          detail={sel ? <RoomView model={model} /> : null}
+          detail={
+            searchActive ? (
+              <SearchResults model={model} />
+            ) : sel ? (
+              <RoomView model={model} />
+            ) : null
+          }
           empty={
             <div className="flex h-full items-center justify-center p-6">
               <EmptyState

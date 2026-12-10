@@ -61,6 +61,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     dmsError,
     error,
     events,
+    exitSearch,
     filter,
     fmtTime,
     groupBusyCount,
@@ -82,6 +83,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     newGroupProject,
     onConvKeyDown,
     onCreateSubgroup,
+    onSearchKeyDown,
     openDm,
     openLink,
     openRoom,
@@ -458,6 +460,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
         type="button"
         data-conv-row
         onClick={() => {
+          // Opening a conversation is leaving the search that narrowed the
+          // list: with the query gone the body shows the room that was picked.
+          exitSearch();
           if (c.origin === "phoenix-link") {
             openLink(c.remoteName ?? c.title.replace(/^↗\s*/, ""));
             return;
@@ -577,15 +582,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  // Escape clears rather than blurring: a search that matched
-                  // nothing is the state an operator most wants to back out of,
-                  // and reaching for the mouse to undo it is the slowest path.
-                  if (e.key === "Escape" && search) {
-                    e.preventDefault();
-                    setSearch("");
-                  }
-                }}
+                onKeyDown={onSearchKeyDown}
                 placeholder="Search chats…"
                 aria-label="Search chats"
                 className={`${inputCls} pl-8 ${search ? "pr-8" : ""}`}
@@ -593,7 +590,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
               {search && (
                 <button
                   type="button"
-                  onClick={() => setSearch("")}
+                  onClick={exitSearch}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-muted text-muted-foreground"
                   title="Clear search"
                   aria-label="Clear search"
@@ -928,7 +925,10 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                                   return next;
                                 })
                               }
-                              onOpen={(name) => openRoom(name)}
+                              onOpen={(name) => {
+                                exitSearch();
+                                openRoom(name);
+                              }}
                               onNewSubgroup={(name) => setSubgroupFor(name)}
                               onMerge={setMergingRoom}
                               unreadByRoom={unreadByRoom}

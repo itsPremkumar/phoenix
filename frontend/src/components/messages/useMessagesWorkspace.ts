@@ -84,6 +84,11 @@ import { isInboundToUser } from "@/lib/messages-view";
 import { orgEvents } from "@/lib/teamops";
 import { asList, errMsg, get } from "@/lib/http";
 import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
+import {
+  searchWorkspace,
+  type SearchableMessage,
+  type SearchableRoom,
+} from "./search";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -964,6 +969,67 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, [rooms, dms, roomMsgs, roster, linkMessages]);
 
   /**
+   * Every message the workspace has actually loaded, in one searchable shape.
+   *
+   * Room history only exists for rooms that were opened; DM threads and the
+   * Link inbox are loaded whole. The search panel discloses the rooms left
+   * out instead of letting the loaded set read as the whole workspace.
+   */
+  const searchableMessages = useMemo<SearchableMessage[]>(() => {
+    const list: SearchableMessage[] = [];
+    for (const [room, msgs] of Object.entries(roomMsgs)) {
+      for (const m of msgs) {
+        if (m.deleted) continue;
+        list.push({
+          id: m.id,
+          place: `# ${room}`,
+          sender: m.sender,
+          content: m.content,
+          at: m.at ?? null,
+          target: { kind: "group", name: room },
+        });
+      }
+    }
+    for (const thread of dms) {
+      const msgs = Array.isArray(thread.messages) ? thread.messages : [];
+      for (const m of msgs) {
+        if (m.deleted) continue;
+        list.push({
+          id: m.id,
+          place: thread.peer,
+          sender: m.sender,
+          content: m.content,
+          at: m.at ?? null,
+          target: { kind: "dm", peer: thread.peer },
+        });
+      }
+    }
+    for (const m of linkMessages) {
+      const remote = linkCounterparty(m);
+      list.push({
+        id: `link:${m.id}`,
+        place: `↗ ${remote}`,
+        sender: m.direction === "out" ? OPERATOR : m.from || "remote agent",
+        content: m.text,
+        at: m.at ? new Date(m.at * 1000).toISOString() : null,
+        target: { kind: "link", remote },
+      });
+    }
+    return list;
+  }, [roomMsgs, dms, linkMessages]);
+
+  /** The rooms the results panel can match by name or member. */
+  const searchableRooms = useMemo<SearchableRoom[]>(
+    () =>
+      rooms.map((r) => ({
+        id: `group:${r.name}`,
+        name: r.name,
+        members: Array.isArray(r.members) ? r.members : [],
+      })),
+    [rooms],
+  );
+
+  /**
    * Does one conversation pass one filter (plus the shared search text)?
    *
    * The single rule the chips count with and the list renders with — two copies
@@ -1006,6 +1072,41 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   };
 
   const query = search.trim().toLowerCase();
+  /**
+   * Search is a mode: a non-empty query puts the results panel in the
+   * conversation body's place (see the shell). The inbox list keeps narrowing
+   * by the same query exactly as before.
+   */
+  const searchActive = query.length > 0;
+  const searchHits = useMemo(
+    () =>
+      searchWorkspace(
+        { messages: searchableMessages, rooms: searchableRooms },
+        query,
+      ),
+    [searchableMessages, searchableRooms, query],
+  );
+  /** Rooms whose history was never opened, so message search cannot see them. */
+  const searchUnreadRooms = useMemo(
+    () =>
+      rooms
+        .filter((r) => !Object.prototype.hasOwnProperty.call(roomMsgs, r.name))
+        .map((r) => r.name),
+    [rooms, roomMsgs],
+  );
+  // What the results panel must report instead of results: the per-list read
+  // failures first, the workspace error as the last resort, so a failed load
+  // is never painted as "no match".
+  const searchError = roomsError ?? dmsError ?? error;
+  /** Leave search mode: the mode IS the query, so clearing it is the exit. */
+  const exitSearch = () => setSearch("");
+  /** Escape in either search field clears the query and leaves the mode. */
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && search) {
+      e.preventDefault();
+      exitSearch();
+    }
+  };
   /** The rows actually on screen: the active filter plus the search text. */
   const convs = allConvs.filter((c) => matchesFilter(c, filter, query));
   /**
@@ -1729,6 +1830,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     draft,
     editing,
     error,
+    exitSearch,
     events,
     eventsError,
     failPolls,
@@ -1787,6 +1889,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     onMergeSubgroups,
     onReact,
     onSaveEdit,
+    onSearchKeyDown,
     onTranscriptScroll,
     openDm,
     openLink,
@@ -1824,6 +1927,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     rosters,
     savingEdit,
     search,
+    searchActive,
+    searchError,
+    searchHits,
+    searchUnreadRooms,
     sections,
     sel,
     send,
