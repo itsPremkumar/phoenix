@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use crate::domain::{BotPatch, BotState, NewBot};
 use crate::services::{
-    BotLogLine, BotService, BotSettingView, BotSettingsError, DEFAULT_BOT_LOG_LINES,
+    BotLogLine, BotService, BotSettingView, BotSettingsError, RosterAgent, RosterPatch,
+    SectionView, DEFAULT_BOT_LOG_LINES,
 };
 
 #[derive(Clone)]
@@ -478,5 +479,139 @@ pub(crate) async fn get_bot_logs(
             Json(json!({ "lines": lines, "next_cursor": null })).into_response()
         }
         Err(error) => settings_error_response(&error),
+    }
+}
+
+/// Map a roster failure onto the contract: unknown rows are 404, caller
+/// mistakes are 400, and everything else is the repository's reason at 502.
+fn roster_error_response(error: &str) -> Response {
+    if error.contains("not found") {
+        error_response(StatusCode::NOT_FOUND, error)
+    } else if error.contains("must not be blank") || error.contains("already exists") {
+        error_response(StatusCode::BAD_REQUEST, error)
+    } else {
+        error_response(StatusCode::BAD_GATEWAY, error)
+    }
+}
+
+fn malformed_roster_body() -> Response {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        "the roster body must be a JSON object with optional `section_id`, `hidden`, `pinned`, `sort_order` and `is_default` fields",
+    )
+}
+
+pub(crate) async fn get_bot_roster(State(state): State<ApiState>) -> Response {
+    match state.service.list_roster().await {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(error) => roster_error_response(&error),
+    }
+}
+
+pub(crate) async fn patch_bot_roster(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    payload: Result<Json<RosterPatch>, JsonRejection>,
+) -> Response {
+    let Json(patch) = match payload {
+        Ok(payload) => payload,
+        Err(_) => return malformed_roster_body(),
+    };
+    match state.service.patch_roster(&id, patch).await {
+        Ok(row) => Json(RosterAgent::from_row(&row)).into_response(),
+        Err(error) => roster_error_response(&error),
+    }
+}
+
+pub(crate) async fn list_bot_sections(State(state): State<ApiState>) -> Response {
+    match state.service.list_sections().await {
+        Ok(sections) => {
+            let views: Vec<SectionView> = sections.into_iter().map(SectionView::from).collect();
+            Json(views).into_response()
+        }
+        Err(error) => roster_error_response(&error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateBotSectionRequest {
+    pub name: String,
+}
+
+pub(crate) async fn create_bot_section(
+    State(state): State<ApiState>,
+    payload: Result<Json<CreateBotSectionRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(payload) => payload,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "the section body must be a JSON object with a `name` field",
+            );
+        }
+    };
+    if request.name.trim().is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "the section name must not be blank",
+        );
+    }
+    match state.service.create_section(&request.name).await {
+        Ok(row) => Json(SectionView::from(row)).into_response(),
+        Err(error) => roster_error_response(&error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateBotSectionRequest {
+    pub name: Option<String>,
+    pub sort_order: Option<i64>,
+}
+
+pub(crate) async fn update_bot_section(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    payload: Result<Json<UpdateBotSectionRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(payload) => payload,
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "the section body must be a JSON object with an optional `name` and `sort_order`",
+            );
+        }
+    };
+    if request
+        .name
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "the section name must not be blank",
+        );
+    }
+    match state
+        .service
+        .update_section(&id, request.name.as_deref(), request.sort_order)
+        .await
+    {
+        Ok(row) => Json(SectionView::from(row)).into_response(),
+        Err(error) => roster_error_response(&error),
+    }
+}
+
+pub(crate) async fn delete_bot_section(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.service.delete_section(&id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "section not found"),
+        Err(error) => roster_error_response(&error),
     }
 }

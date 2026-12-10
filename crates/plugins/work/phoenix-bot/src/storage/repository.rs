@@ -1,6 +1,6 @@
 use crate::domain::*;
 use async_trait::async_trait;
-use phoenix_storage_surrealdb::BotSettingsRow;
+use phoenix_storage_surrealdb::{BotRosterRow, BotSectionRow, BotSettingsRow};
 
 /// Prefix a settings-store conflict carries across the `String`-error trait
 /// boundary. The real repository rejects a stale optimistic-concurrency token
@@ -105,4 +105,19 @@ pub trait BotProfileRepository: Send + Sync {
         value: &serde_json::Value,
         expected_version: Option<i64>,
     ) -> Result<BotSettingsRow, String>;
+
+    /// Every roster row for the calling owner.
+    async fn list_roster(&self) -> Result<Vec<BotRosterRow>, String>;
+    /// One bot's roster row, or `None` when it was never customized.
+    async fn get_roster(&self, bot_name: &str) -> Result<Option<BotRosterRow>, String>;
+    /// Store one roster row, upserted by bot name.
+    async fn upsert_roster(&self, row: &BotRosterRow) -> Result<(), String>;
+    /// Make one bot the only default in the calling owner's roster.
+    async fn set_default_roster(&self, bot_name: &str) -> Result<(), String>;
+    /// Every section for the calling owner, ordered by sort order.
+    async fn list_sections(&self) -> Result<Vec<BotSectionRow>, String>;
+    /// Store one section, keyed by its name.
+    async fn upsert_section(&self, row: &BotSectionRow) -> Result<(), String>;
+    /// Delete one section by id; `true` when a row was removed.
+    async fn delete_section(&self, id: &str) -> Result<bool, String>;
 }
