@@ -405,6 +405,24 @@
     },
     {
       "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable around the sql call; absence is expected and the sql exit code is still checked."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable around the sql call; absence is expected and the sql exit code is still checked."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
+      "reason": "Best-effort restoration of the saved environment variables in a finally block; cleanup must not mask the real result."
+    },
+    {
+      "rule": "silently-continue",
       "file": "powershell/tests/TestStore.ps1",
       "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
