@@ -54,6 +54,7 @@ import {
   optionText,
   selectedDetail,
 } from "@/lib/delegation-mode-view";
+import { chatModesByGroup } from "@/lib/chat-modes";
 import {
   concurrencyForTotal,
   concurrencyOptionsForTotal,
@@ -1411,15 +1412,18 @@ export function Composer({
                 {onDelegationEngineChange &&
                   engineGroups.map((group) => (
                     <optgroup key={group.id} label={group.label}>
-                      {group.rows.map((row) => (
-                        <option
-                          key={row.id}
-                          value={engineValue(row)}
-                          title={row.unavailable || row.hint}
-                        >
-                          {optionText({ label: row.label, hint: row.unavailable || row.hint, value: engineValue(row), detail: "" })}
-                        </option>
-                      ))}
+                      {chatModesByGroup("multi-agent").map((mode) => {
+                        // The catalog owns what the engine is; the live read
+                        // still owns whether it can run, so a disabled engine
+                        // keeps saying why instead of reading as usable.
+                        const row = group.rows.find((engine) => engineValue(engine) === mode.value);
+                        const hint = row?.unavailable || mode.hint;
+                        return (
+                          <option key={mode.id} value={mode.value} title={hint || mode.description}>
+                            {optionText({ label: mode.label, hint, value: mode.value, detail: mode.description })}
+                          </option>
+                        );
+                      })}
                     </optgroup>
                   ))}
               </select>

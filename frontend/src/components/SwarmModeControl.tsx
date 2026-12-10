@@ -14,9 +14,9 @@ import {
   readStoredSwarmPreference,
   reconcileSwarmMode,
   storeSwarmPreference,
-  SWARM_MODES,
   type SwarmModePreference,
 } from "@/lib/swarm-preference";
+import { chatModesByGroup } from "@/lib/chat-modes";
 
 /**
  * Compact swarm control for the composer.
@@ -53,6 +53,9 @@ export function SwarmModeControl({
   disabled = false,
 }: Props) {
   const ready = useRef(false);
+  // The swarm topologies are the catalog's `swarm` group; this control owns no
+  // list of its own.
+  const swarmModes = chatModesByGroup("swarm");
 
   // Restore once, on mount.
   useEffect(() => {
@@ -70,7 +73,7 @@ export function SwarmModeControl({
   // Reconcile the mode against what this build offers.
   useEffect(() => {
     if (!ready.current) return;
-    const available = SWARM_MODES.map(([v]) => v);
+    const available = swarmModes.map((m) => m.value);
     const { mode: next, restored } = reconcileSwarmMode(mode, available);
     if (!restored) onModeChange(next);
   }, [mode, onModeChange]);
@@ -114,9 +117,9 @@ export function SwarmModeControl({
             className="max-w-32 bg-transparent text-[10px] focus:outline-none"
             title="Swarm topology: how the coordinator decomposes the goal"
           >
-            {SWARM_MODES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label.split(" — ")[0]}
+            {swarmModes.map((m) => (
+              <option key={m.id} value={m.value}>
+                {m.label}
               </option>
             ))}
           </select>
