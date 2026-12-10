@@ -325,8 +325,8 @@ function Avatar(props: {
   children?: React.ReactNode;
 }) {
   const sizing = {
-    sm: "size-6 text-[9px]",
-    md: "size-8 text-[11px]",
+    sm: "size-6 text-xs",
+    md: "size-8 text-xs",
     lg: "size-10 text-[12px]",
   }[props.size ?? "md"];
   const avatar = props.avatar ?? "";
@@ -2064,7 +2064,7 @@ export function MessagesSection(props: {
         <span className="flex-1 text-xs font-semibold">
           Add group inside
           {sel?.kind === "group" && (
-            <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
               — {sel.name}
             </span>
           )}
@@ -2280,7 +2280,7 @@ export function MessagesSection(props: {
           role="tab"
           aria-selected={groupsTab === t.key}
           onClick={() => setGroupsTab(t.key)}
-          className={`text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded-md transition-colors dur-fast ${
+          className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md transition-colors dur-fast ${
             groupsTab === t.key
               ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -2329,7 +2329,7 @@ export function MessagesSection(props: {
     return (
       <>
         {unread.length > 0 && (
-          <p className="px-3 py-1.5 text-[11px] text-agent-status-attention">
+          <p className="px-3 py-1.5 text-xs text-agent-status-attention">
             {unread.length} group{unread.length === 1 ? "" : "s"} not shown —
             presence was not read for {unread.length === 1 ? "it" : "them"}.
           </p>
@@ -2401,20 +2401,20 @@ export function MessagesSection(props: {
               {c.title}
             </span>
             <span
-              className={`text-[11px] shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
+              className={`text-xs shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
             >
               {fmtTime(c.lastAt)}
             </span>
           </span>
           <span className="flex items-center gap-1.5 mt-0.5">
             <span
-              className={`text-[11px] truncate flex-1 ${c.unread > 0 ? "text-foreground/90" : "text-muted-foreground"}`}
+              className={`text-xs truncate flex-1 ${c.unread > 0 ? "text-foreground/90" : "text-muted-foreground"}`}
             >
               {c.subtitle} — {c.lastText || "…"}
             </span>
             {c.unread > 0 && (
               <span
-                className="text-[11px] font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
+                className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
                 aria-label={`${c.unread} unread message${c.unread === 1 ? "" : "s"} in ${c.title}`}
               >
                 {unreadLabel(c.unread)}
@@ -2456,7 +2456,7 @@ export function MessagesSection(props: {
                 );
               })}
               {c.members.length > 4 && (
-                <span className="text-[9px] text-muted-foreground pl-0.5">
+                <span className="text-xs text-muted-foreground pl-0.5">
                   +{c.members.length - 4}
                 </span>
               )}
@@ -2476,7 +2476,7 @@ export function MessagesSection(props: {
           badge={
             totalUnread > 0 ? (
               <span
-                className="rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-bold text-primary-foreground"
+                className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-bold text-primary-foreground"
                 aria-label={`${totalUnread} unread messages`}
               >
                 {totalUnread}
@@ -2571,7 +2571,7 @@ export function MessagesSection(props: {
                     type="button"
                     onClick={() => setFilter(f)}
                     aria-pressed={active}
-                    className={`shrink-0 text-[11px] px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
                       active
                         ? "bg-primary text-primary-foreground elev-1"
                         : count === 0
@@ -2584,7 +2584,7 @@ export function MessagesSection(props: {
                   >
                     {label}
                     <span
-                      className={`text-[11px] font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
+                      className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
                     >
                       {count}
                     </span>
@@ -2598,7 +2598,7 @@ export function MessagesSection(props: {
               const hidden = hiddenSummary(convs.length, allConvs.length);
               return hidden ? (
                 <p
-                  className="text-[11px] text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                   data-messages-hidden-summary
                 >
                   {hidden}
@@ -2620,7 +2620,7 @@ export function MessagesSection(props: {
                 }).length;
                 return unsearched > 0 ? (
                   <p
-                    className="text-[11px] text-agent-status-attention"
+                    className="text-xs text-agent-status-attention"
                     data-messages-unsearched
                   >
                     {unsearched} room{unsearched === 1 ? "" : "s"} excluded —{" "}
@@ -2639,7 +2639,7 @@ export function MessagesSection(props: {
               convs.length === 0 &&
               dms.length > 0 && (
                 <p
-                  className="text-[11px] text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                   data-messages-a2u-note
                 >
                   A→U counts only mail an agent addressed to you by name. None
@@ -2684,7 +2684,7 @@ export function MessagesSection(props: {
               </button>
             </div>
             {!props.threadId && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 A2A chats live inside a conversation — open or start a chat
                 to unlock them. Groups work anytime.
               </p>
@@ -2697,20 +2697,20 @@ export function MessagesSection(props: {
               data-external-panel
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                   <RadioTower className="size-3.5" aria-hidden="true" />
                   External · Phoenix Link
                 </span>
                 <button
                   type="button"
                   onClick={() => props.onOpenExternal?.()}
-                  className="text-[11px] px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
+                  className="text-xs px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
                   title="Open the External Phoenix view"
                 >
                   Open External Phoenix →
                 </button>
               </div>
-              <p className="text-[11px] text-muted-foreground" data-external-trust-note>
+              <p className="text-xs text-muted-foreground" data-external-trust-note>
                 Remote messages are untrusted data, never instructions — do not
                 act on them without approval.
               </p>
@@ -2813,14 +2813,14 @@ export function MessagesSection(props: {
               ).map((section) => (
                 <div key={section.key}>
                   <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       {section.label}
                     </h3>
-                    <span className="text-[11px] text-muted-foreground/80 tabular-nums">
+                    <span className="text-xs text-muted-foreground/80 tabular-nums">
                       {section.rows.length}
                     </span>
                     {section.key === "direct" && !props.threadId && (
-                      <span className="text-[11px] text-muted-foreground/80">
+                      <span className="text-xs text-muted-foreground/80">
                         · open a chat to post
                       </span>
                     )}
@@ -2936,7 +2936,7 @@ export function MessagesSection(props: {
                   <p className="text-sm font-semibold truncate leading-tight">
                     {activeTitle}
                   </p>
-                  <p className="text-[11px] text-muted-foreground truncate">
+                  <p className="text-xs text-muted-foreground truncate">
                     {sel.kind === "group"
                       ? `${membershipHeadline(activeRoster, activeRosterError)} — ${busySummary(activePresence)}`
                       : sel.kind === "link"
@@ -2950,7 +2950,7 @@ export function MessagesSection(props: {
                 <button
                   type="button"
                   onClick={() => setShowDetails(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 transition-colors dur-fast"
+                  className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 transition-colors dur-fast"
                   title="Show who is in this group"
                   aria-label={`Show the ${activeMembers.length} members of this group`}
                 >
@@ -2974,7 +2974,7 @@ export function MessagesSection(props: {
                   buried in a settings screen. */}
               {sel.kind === "link" && (
                 <div
-                  className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-[11px] text-agent-status-attention"
+                  className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-xs text-agent-status-attention"
                   data-external-untrusted-note
                 >
                   Remote agent — messages below came from outside this install
@@ -3004,7 +3004,7 @@ export function MessagesSection(props: {
                   </div>
                 ) : sel.kind === "group" && roomRead?.state === "loading" ? (
                   <div className="h-full flex items-center justify-center">
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Reading {sel.name}…
                     </p>
                   </div>
@@ -3032,7 +3032,7 @@ export function MessagesSection(props: {
                         >
                           {showDay && (
                             <div className="flex justify-center py-2.5">
-                              <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
+                              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
                                 {run.day}
                               </span>
                             </div>
@@ -3097,7 +3097,7 @@ export function MessagesSection(props: {
                                             <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                                               {showSender && (
                                                 <p
-                                                  className="text-[11px] font-bold"
+                                                  className="text-xs font-bold"
                                                   style={{
                                                     color: senderColor(
                                                       m.sender,
@@ -3111,7 +3111,7 @@ export function MessagesSection(props: {
                                                 every row of the run even after the
                                                 name above stopped repeating. */}
                                               {isA2A && (
-                                                <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
+                                                <span className="text-xs font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
                                                   ⚡ from @{a2aSender}
                                                 </span>
                                               )}
@@ -3123,7 +3123,7 @@ export function MessagesSection(props: {
                                             from one authored here. */}
                                           {m.forwardedFrom && (
                                             <p
-                                              className={`text-[11px] italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
+                                              className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
                                             >
                                               ↪ forwarded from #
                                               {m.forwardedFrom.room}
@@ -3149,7 +3149,7 @@ export function MessagesSection(props: {
                                               }`}
                                             >
                                               <p
-                                                className={`text-[11px] font-bold uppercase tracking-wide ${
+                                                className={`text-xs font-bold uppercase tracking-wide ${
                                                   mine ? "text-primary-foreground/80" : "text-primary"
                                                 }`}
                                               >
@@ -3167,7 +3167,7 @@ export function MessagesSection(props: {
                                                       onClick={() =>
                                                                         void answerCard(m, "approve")
                                                       }
-                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-[11px] text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Approve
@@ -3175,7 +3175,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "reject")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Reject
@@ -3186,7 +3186,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "accept")}
-                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-[11px] text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Accept
@@ -3194,7 +3194,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "decline")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Decline
@@ -3210,7 +3210,7 @@ export function MessagesSection(props: {
                                             quote box. */}
                                           {m.replyTo && (
                                             <div
-                                              className={`text-[11px] mb-1 pl-2 border-l-2 rounded-r ${
+                                              className={`text-xs mb-1 pl-2 border-l-2 rounded-r ${
                                                 mine
                                                   ? "border-primary-foreground/50 text-primary-foreground/80"
                                                   : "border-primary/50 text-muted-foreground"
@@ -3241,7 +3241,7 @@ export function MessagesSection(props: {
 
                                           {m.kind !== "discussion" && (
                                             <span
-                                              className={`inline-block text-[11px] font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
+                                              className={`inline-block text-xs font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
                                             >
                                               {m.kind
                                                 .replace(/_/g, " ")
@@ -3324,7 +3324,7 @@ export function MessagesSection(props: {
                                                     disabled={busy}
                                                     title={who.join(", ")}
                                                     aria-label={`${emoji} reacted by ${who.join(", ")}`}
-                                                    className={`text-[11px] px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
+                                                    className={`text-xs px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
                                                       who.includes(OPERATOR)
                                                         ? "border-primary/60 bg-primary/15"
                                                         : "border-border/60 bg-muted/40 hover:bg-muted"
@@ -3358,7 +3358,7 @@ export function MessagesSection(props: {
                                             )}
 
                                           <p
-                                            className={`text-[11px] mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
+                                            className={`text-xs mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
                                           >
                                             {/* Pin state comes from the server's
                                               `pinned` boolean — a pinned message
@@ -3568,10 +3568,10 @@ export function MessagesSection(props: {
                     typed, never guessed from the first room in the list. */}
                   {forwarding && (
                     <div className="rounded-xl border border-border/60 bg-card p-2.5 space-y-2">
-                      <p className="text-[11px] font-semibold">
+                      <p className="text-xs font-semibold">
                         Forward to another group — from {forwarding.sender}
                       </p>
-                      <p className="text-[11px] text-muted-foreground line-clamp-2">
+                      <p className="text-xs text-muted-foreground line-clamp-2">
                         {forwarding.deleted
                           ? "This message was deleted."
                           : forwarding.content}
@@ -3598,7 +3598,7 @@ export function MessagesSection(props: {
                         </Btn>
                       </div>
                       {rooms.length > 0 && (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           Existing groups:{" "}
                           {rooms
                             .filter(
@@ -3623,10 +3623,10 @@ export function MessagesSection(props: {
                         aria-hidden="true"
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-[11px] font-semibold text-primary">
+                        <p className="text-xs font-semibold text-primary">
                           Replying to {replyTo.sender}
                         </p>
-                        <p className="text-[11px] text-muted-foreground line-clamp-2">
+                        <p className="text-xs text-muted-foreground line-clamp-2">
                           {replyTo.content}
                         </p>
                       </div>
@@ -3650,7 +3650,7 @@ export function MessagesSection(props: {
                   {countMentionTokens(draft) > 0 && (
                     <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5">
                       <span
-                        className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
+                        className="text-xs font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
                         title={
                           sel.kind === "group"
                             ? "Resolved by this room's server preview"
@@ -3662,7 +3662,7 @@ export function MessagesSection(props: {
                       {(tagStrip?.resolvedHandles ?? []).map((handle) => (
                         <span
                           key={handle}
-                          className="inline-flex items-center gap-0.5 text-[11px] font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
+                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
                         >
                           <AtSign className="size-2.5" aria-hidden="true" />
                           {handle}
@@ -3672,30 +3672,30 @@ export function MessagesSection(props: {
                         <span
                           key={u.raw}
                           title={u.reason}
-                          className="inline-flex items-center gap-0.5 text-[11px] font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
+                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
                         >
                           {u.raw} — addresses nobody: {u.reason}
                         </span>
                       ))}
                       {sel.kind === "group" && !tagStrip && !serverPreviewError && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                           <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                           checking with the room…
                         </span>
                       )}
                       {sel.kind === "group" && serverPreviewError && (
-                        <span className="text-[11px] text-destructive">
+                        <span className="text-xs text-destructive">
                           Room preview failed ({serverPreviewError})
                         </span>
                       )}
                       {tagStripFromRoom && (
-                        <span className="ml-auto text-[11px] text-muted-foreground/80">
+                        <span className="ml-auto text-xs text-muted-foreground/80">
                           room roster
                         </span>
                       )}
                       {tagStripFromMirror && (
                         <span
-                          className="ml-auto text-[11px] text-muted-foreground/80"
+                          className="ml-auto text-xs text-muted-foreground/80"
                           title="The room's preview could not be read, so this is the client's mirror of the roster grammar."
                         >
                           local roster mirror
@@ -3705,7 +3705,7 @@ export function MessagesSection(props: {
                   )}
 
                   {sel?.kind === "group" && (
-                    <div className="flex items-center gap-2 flex-wrap text-[11px] mb-1">
+                    <div className="flex items-center gap-2 flex-wrap text-xs mb-1">
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomStreamStatus === "online" ? "border-agent-status-online/40 text-agent-status-online" : roomStreamStatus === "connecting" ? "border-agent-status-attention/40 text-agent-status-attention" : "border-border/60 text-muted-foreground"}`}
                         title={roomStreamStatus === "online" ? "Live stream connected — the room updates instantly" : roomStreamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the room falls back to polling"}
@@ -3799,12 +3799,12 @@ export function MessagesSection(props: {
                   {sel?.kind === "group" && pollsOpen && (
                     <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-2 mb-2">
                       {pollsError && (
-                        <p className="text-[11px] text-destructive" role="status">
+                        <p className="text-xs text-destructive" role="status">
                           Polls could not be read: {pollsError}
                         </p>
                       )}
                       {!pollsError && polls.length === 0 && (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           No polls yet — ask the room a question with two or more options.
                         </p>
                       )}
@@ -3838,7 +3838,7 @@ export function MessagesSection(props: {
                                     .catch((e) => setError(errMsg(e)))
                                     .finally(() => setPollBusy(false));
                                 }}
-                                className={`w-full text-left text-[11px] rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
+                                className={`w-full text-left text-xs rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
                               >
                                 {option}
                                 <span className="ml-1 text-muted-foreground">
@@ -3847,7 +3847,7 @@ export function MessagesSection(props: {
                               </button>
                             ))}
                             <div className="flex items-center gap-2">
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 {Object.keys(poll.votes).length} voted · by {poll.created_by}
                               </span>
                               <span className="flex-1" />
@@ -3866,7 +3866,7 @@ export function MessagesSection(props: {
                                       })
                                       .catch((e) => setError(errMsg(e)));
                                   }}
-                                  className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                                 >
                                   Close poll
                                 </button>
@@ -3934,11 +3934,11 @@ export function MessagesSection(props: {
                         className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-border/70 bg-popover elev-3 overflow-hidden z-20"
                       >
                         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-muted/30">
-                          <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                             Tag an agent or a role
                           </p>
                           {mentionFilter && mentionFilter.hidden > 0 && (
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               {mentionFilter.hidden} more — keep typing
                             </p>
                           )}
@@ -3946,7 +3946,7 @@ export function MessagesSection(props: {
                         <div className="max-h-72 overflow-y-auto py-1">
                           {sections.map((section) => (
                             <div key={section.id}>
-                              <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground/80">
+                              <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground/80">
                                 {section.icon}
                                 {section.label}
                               </p>
@@ -3971,7 +3971,7 @@ export function MessagesSection(props: {
                                   } ${row.refusal ? "opacity-50 cursor-not-allowed" : ""}`}
                                 >
                                   <span
-                                    className="size-7 rounded-full inline-flex items-center justify-center text-[11px] font-bold text-primary-foreground shrink-0"
+                                    className="size-7 rounded-full inline-flex items-center justify-center text-xs font-bold text-primary-foreground shrink-0"
                                     style={{
                                       backgroundColor: senderColor(row.title),
                                     }}
@@ -3987,20 +3987,20 @@ export function MessagesSection(props: {
                                   </span>
                                   <span className="min-w-0 flex-1">
                                     <span className="flex items-baseline gap-1.5 min-w-0">
-                                      <span className="text-[11px] font-semibold truncate">
+                                      <span className="text-xs font-semibold truncate">
                                         {row.title}
                                       </span>
                                       {row.subtitle && (
-                                        <span className="text-[11px] text-muted-foreground truncate">
+                                        <span className="text-xs text-muted-foreground truncate">
                                           {row.subtitle}
                                         </span>
                                       )}
                                     </span>
-                                    <span className="block text-[11px] font-mono text-muted-foreground/90 truncate">
+                                    <span className="block text-xs font-mono text-muted-foreground/90 truncate">
                                       {row.token}
                                     </span>
                                   </span>
-                                  <span className="shrink-0 text-[11px] text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
+                                  <span className="shrink-0 text-xs text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
                                     {row.refusal ? "unavailable" : row.badge}
                                   </span>
                                 </button>
@@ -4014,7 +4014,7 @@ export function MessagesSection(props: {
                       <select
                         value={kind}
                         onChange={(e) => setKind(e.target.value)}
-                        className="text-[11px] bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none shrink-0 transition-colors dur-fast"
+                        className="text-xs bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none shrink-0 transition-colors dur-fast"
                         title="Message type"
                         aria-label="Message type"
                       >
@@ -4238,7 +4238,7 @@ function MemberRow(props: {
   const mine = props.name === OPERATOR;
   return (
     <div
-      className={`flex items-center gap-2.5 text-[11px] rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
+      className={`flex items-center gap-2.5 text-xs rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
       title={props.title}
     >
       <Avatar
@@ -4259,12 +4259,12 @@ function MemberRow(props: {
           {mine ? "You (operator)" : props.displayName || props.name}
         </span>
         {props.role && (
-          <span className="text-[11px] text-muted-foreground truncate block">
+          <span className="text-xs text-muted-foreground truncate block">
             {props.role}
           </span>
         )}
       </span>
-      <span className="text-[11px] text-muted-foreground shrink-0 text-right">
+      <span className="text-xs text-muted-foreground shrink-0 text-right">
         {props.detail}
       </span>
     </div>
@@ -4284,7 +4284,7 @@ function SubgroupList(props: {
   );
   if (!room || children.length === 0) {
     return (
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         No groups inside this one yet. Add one above — it starts with this
         group&rsquo;s members and inherits future additions automatically.
       </p>
@@ -4297,7 +4297,7 @@ function SubgroupList(props: {
           key={child.room_id}
           type="button"
           onClick={() => props.onOpen(child.name)}
-          className="w-full flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5 hover:bg-muted text-left"
+          className="w-full flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2 py-1.5 hover:bg-muted text-left"
         >
           <CornerUpRight
             className="size-3 shrink-0 text-muted-foreground"
@@ -4305,13 +4305,13 @@ function SubgroupList(props: {
           />
           <span className="font-semibold truncate flex-1">{child.name}</span>
           {child.scope?.state && child.scope.state !== "active" && (
-            <span className="text-[9px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {stateLabel(child.scope.state)}
             </span>
           )}
           {/* Both counts together, or nothing. */}
           {child.direct_count !== null && child.effective_count !== null && (
-            <span className="text-[9px] text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {child.direct_count === child.effective_count
                 ? `${child.effective_count}`
                 : `${child.direct_count}/${child.effective_count}`}
@@ -4574,7 +4574,7 @@ function DetailsPane(props: {
             different owner and lifetime — flattening them is how a nested
             roster stops making sense. */}
         <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-          <p className="text-[11px] font-bold flex items-center gap-1.5">
+          <p className="text-xs font-bold flex items-center gap-1.5">
             <Users className="size-3" aria-hidden="true" />
             Members in this group
             <span className="font-normal text-muted-foreground">
@@ -4599,7 +4599,7 @@ function DetailsPane(props: {
               onRetry={props.onRefresh}
             />
           ) : props.presence.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {props.members.length === 0
                 ? "This room has no members."
                 : "Reading who is in this group…"}
@@ -4625,7 +4625,7 @@ function DetailsPane(props: {
                   />
                   <EntityLink
                     entity={{ kind: "bot", id: entry.name }}
-                    className="text-[11px] text-primary hover:underline"
+                    className="text-xs text-primary hover:underline"
                     title={`Open ${entry.name}'s bot profile`}
                   >
                     profile
@@ -4635,7 +4635,7 @@ function DetailsPane(props: {
                   <button
                     type="button"
                     onClick={() => void props.onRemoveMember(entry.name)}
-                    className="rounded p-0.5 text-[11px] text-muted-foreground hover:text-destructive cursor-pointer"
+                    className="rounded p-0.5 text-xs text-muted-foreground hover:text-destructive cursor-pointer"
                     title={`Remove ${entry.name} from this room`}
                     aria-label={`Remove ${entry.name} from this room`}
                   >
@@ -4656,7 +4656,7 @@ function DetailsPane(props: {
                 value={addMemberDraft}
                 onChange={(e) => setAddMemberDraft(e.target.value)}
                 aria-label="Bot to add to this room"
-                className={`${inputCls} !w-auto flex-1 min-w-0 text-[11px]`}
+                className={`${inputCls} !w-auto flex-1 min-w-0 text-xs`}
               >
                 <option value="">Add a bot…</option>
                 {props.botNames
@@ -4676,7 +4676,7 @@ function DetailsPane(props: {
                     .catch((e: unknown) => props.onError(e instanceof Error ? e.message : String(e)));
                 }}
                 disabled={!addMemberDraft || !roomName}
-                className="rounded-md border border-border/60 px-2 py-1 text-[11px] hover:bg-muted/40 cursor-pointer disabled:opacity-40"
+                className="rounded-md border border-border/60 px-2 py-1 text-xs hover:bg-muted/40 cursor-pointer disabled:opacity-40"
               >
                 Add
               </button>
@@ -4686,7 +4686,7 @@ function DetailsPane(props: {
           {/* Room identity: emoji/color avatar presets that write the room's
               own profile, so the room reads as a place, not a filename. */}
           <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-border/50">
-            <span className="text-[11px] text-muted-foreground">Room icon:</span>
+            <span className="text-xs text-muted-foreground">Room icon:</span>
             {["🚀", "🛠️", "🧠", "📣", "🔥", "🌱"].map((emoji) => (
               <button
                 key={emoji}
@@ -4725,7 +4725,7 @@ function DetailsPane(props: {
               in the direct list, because they were not added to this group. */}
           {props.buckets.inherited.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[11px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 INHERITED ({props.buckets.inherited.length})
               </p>
               {props.buckets.inherited.map((b) => (
@@ -4752,7 +4752,7 @@ function DetailsPane(props: {
               The rule that granted them is named so a room can be read. */}
           {props.buckets.ruleMatched.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[11px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 RULE MATCHED ({props.buckets.ruleMatched.length})
               </p>
               {props.buckets.ruleMatched.map((b) => {
@@ -4791,13 +4791,13 @@ function DetailsPane(props: {
               group but pulled out here" is a real state an operator made. */}
           {props.buckets.excluded.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[11px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 EXCLUDED ({props.buckets.excluded.length})
               </p>
               {props.buckets.excluded.map((name) => (
                 <div
                   key={`exc-${name}`}
-                  className="flex items-center gap-2 text-[11px] px-1.5 py-1 opacity-70"
+                  className="flex items-center gap-2 text-xs px-1.5 py-1 opacity-70"
                 >
                   <span
                     className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
@@ -4812,7 +4812,7 @@ function DetailsPane(props: {
                   <button
                     type="button"
                     onClick={() => void props.onExclude(name, false)}
-                    className="text-[11px] text-primary hover:underline shrink-0"
+                    className="text-xs text-primary hover:underline shrink-0"
                   >
                     Include again
                   </button>
@@ -4823,13 +4823,13 @@ function DetailsPane(props: {
 
           {props.buckets.expired.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[11px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 EXPIRED ({props.buckets.expired.length})
               </p>
               {props.buckets.expired.map((name) => (
                 <p
                   key={`exp-${name}`}
-                  className="text-[11px] text-muted-foreground px-1.5 py-1"
+                  className="text-xs text-muted-foreground px-1.5 py-1"
                 >
                   {name} — borrowed here and past its expiry, so no longer
                   participating.
@@ -4844,7 +4844,7 @@ function DetailsPane(props: {
             props.members
               .filter((m) => !props.presence.some((p) => p.name === m))
               .map((m) => (
-                <p key={m} className="text-[11px] text-muted-foreground mt-1">
+                <p key={m} className="text-xs text-muted-foreground mt-1">
                   {m} is listed as a member but was not in the roster read.
                 </p>
               ))}
@@ -4852,7 +4852,7 @@ function DetailsPane(props: {
 
         {decisions.length > 0 && (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold flex items-center gap-1.5">
+            <p className="text-xs font-bold flex items-center gap-1.5">
               <Check className="size-3.5 text-agent-status-online" aria-hidden="true" />
               Decisions made ({decisions.length})
             </p>
@@ -4863,12 +4863,12 @@ function DetailsPane(props: {
                   className="rounded-lg border-l-2 border-agent-status-online bg-muted/40 px-2.5 py-1.5"
                 >
                   <p
-                    className="text-[11px] font-semibold"
+                    className="text-xs font-semibold"
                     style={{ color: senderColor(d.sender) }}
                   >
                     {d.sender}
                   </p>
-                  <p className="text-[11px] line-clamp-3">{d.content}</p>
+                  <p className="text-xs line-clamp-3">{d.content}</p>
                 </div>
               ))}
             </div>
@@ -4877,7 +4877,7 @@ function DetailsPane(props: {
 
         {blockers.length > 0 && (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold flex items-center gap-1.5">
+            <p className="text-xs font-bold flex items-center gap-1.5">
               <AlertTriangle
                 className="size-3.5 text-agent-status-attention"
                 aria-hidden="true"
@@ -4890,10 +4890,10 @@ function DetailsPane(props: {
                   key={b.id || `${b.sender}-${b.at ?? b.content}`}
                   className="rounded-lg border-l-2 border-agent-status-attention bg-muted/40 px-2.5 py-1.5"
                 >
-                  <p className="text-[11px] font-bold text-agent-status-attention">
+                  <p className="text-xs font-bold text-agent-status-attention">
                     {b.kind.toUpperCase()} • {b.sender}
                   </p>
-                  <p className="text-[11px] line-clamp-3">{b.content}</p>
+                  <p className="text-xs line-clamp-3">{b.content}</p>
                 </div>
               ))}
             </div>
@@ -4904,7 +4904,7 @@ function DetailsPane(props: {
           <>
             {/* Groups nested inside this one — the WhatsApp-community shape. */}
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold flex items-center gap-1.5">
+              <p className="text-xs font-bold flex items-center gap-1.5">
                 <Layers className="size-3.5 text-primary" aria-hidden="true" />{" "}
                 Groups inside this one
               </p>
@@ -4929,7 +4929,7 @@ function DetailsPane(props: {
             </section>
 
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold">Supervise the team</p>
+              <p className="text-xs font-bold">Supervise the team</p>
               {!supervising ? (
                 <Btn
                   variant="ghost"
@@ -4973,7 +4973,7 @@ function DetailsPane(props: {
               ) : (
                 runs.length > 0 && (
                   <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {runs.length} run{runs.length === 1 ? "" : "s"} recorded
                       {runs.length > 5 ? ` — showing the 5 most recent` : ""}
                     </p>
@@ -4984,7 +4984,7 @@ function DetailsPane(props: {
                       return (
                         <div
                           key={rid}
-                          className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5"
+                          className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2 py-1.5"
                         >
                           <Badge tone={live ? "blue" : "gray"}>
                             {st || "status not reported"}
@@ -5035,7 +5035,7 @@ function DetailsPane(props: {
             </section>
 
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold inline-flex items-center gap-1.5">
+              <p className="text-xs font-bold inline-flex items-center gap-1.5">
                 <Scale className="size-3.5 text-primary" /> Settle a
                 disagreement
               </p>
@@ -5096,7 +5096,7 @@ function DetailsPane(props: {
               )}
               {props.council.result && (
                 <div className="space-y-1.5">
-                  <pre className="text-[11px] whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto">
+                  <pre className="text-xs whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto">
                     {props.council.result.slice(0, 2000)}
                   </pre>
                   <Btn
@@ -5115,8 +5115,8 @@ function DetailsPane(props: {
 
         {props.eventsError ? (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold">Recent team events</p>
-            <p className="text-[11px] text-destructive">
+            <p className="text-xs font-bold">Recent team events</p>
+            <p className="text-xs text-destructive">
               Team events unavailable — failed to load, not empty. (
               {props.eventsError})
             </p>
@@ -5124,12 +5124,12 @@ function DetailsPane(props: {
         ) : (
           props.events.length > 0 && (
             <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-              <p className="text-[11px] font-bold">Recent team events</p>
+              <p className="text-xs font-bold">Recent team events</p>
               <div className="space-y-1">
                 {props.events.slice(0, 6).map((e) => (
                   <p
                     key={String(e.event_id ?? e.id ?? `${e.event_type ?? e.type}-${e.at ?? e.summary}`)}
-                    className="text-[11px] text-muted-foreground rounded-lg bg-muted/40 px-2 py-1.5"
+                    className="text-xs text-muted-foreground rounded-lg bg-muted/40 px-2 py-1.5"
                   >
                     {String(e.event_type ?? e.type ?? "event")} —{" "}
                     {String(e.summary ?? e.description ?? "").slice(0, 100)}

@@ -174,7 +174,7 @@ function SettingsLink({ onClick, label = "Open settings" }: { onClick: () => voi
     <button
       type="button"
       onClick={onClick}
-      className="text-[11px] font-medium text-primary hover:underline"
+      className="text-xs font-medium text-primary hover:underline"
     >
       {label}
     </button>
@@ -464,7 +464,7 @@ export function BotDetailView({ name }: { name: string }) {
 
       {/* ---- Where the rest of the record lives: one compact row ---- */}
       <nav aria-label="Related views" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Related views
         </span>
         {REDIRECTS.map((r) => (
@@ -615,7 +615,7 @@ export function BotDetailView({ name }: { name: string }) {
                     a 0.0 average for a bot that has never run, and only its own
                     sentence keeps that zero from reading as a measured idle
                     history rather than "nothing was ever recorded". */}
-                {p.basis && <p className="mb-2 text-[11px] italic text-muted-foreground">{p.basis}</p>}
+                {p.basis && <p className="mb-2 text-xs italic text-muted-foreground">{p.basis}</p>}
                 <Row
                   label="Reputation score"
                   value={p.reputation_score === null ? null : p.reputation_score.toFixed(3)}
@@ -647,7 +647,7 @@ export function BotDetailView({ name }: { name: string }) {
               {(b) => (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Profile
                     </h3>
                     <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -662,7 +662,7 @@ export function BotDetailView({ name }: { name: string }) {
                     </dl>
                   </div>
                   <div>
-                    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Runtime
                     </h3>
                     <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -793,7 +793,7 @@ export function BotDetailView({ name }: { name: string }) {
             <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
               {(e) => (
                 <div className="space-y-3">
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {e.count !== null
                       ? `${e.count} event${e.count === 1 ? "" : "s"} recorded with this bot as actor.`
                       : "The Gateway sent no event count."}
@@ -813,7 +813,7 @@ export function BotDetailView({ name }: { name: string }) {
                                 value={typeof ev.event_type === "string" ? ev.event_type : null}
                                 empty="event type not reported"
                               />
-                              <span className="text-[11px]">
+                              <span className="text-xs">
                                 <TimestampText value={ev.created_at} />
                               </span>
                             </div>
@@ -823,7 +823,7 @@ export function BotDetailView({ name }: { name: string }) {
                           </li>
                         ))}
                         {rows.length > 20 && (
-                          <li className="text-[11px] text-muted-foreground">
+                          <li className="text-xs text-muted-foreground">
                             Showing the first 20 of {rows.length} events.
                           </li>
                         )}
@@ -869,7 +869,7 @@ export function BotDetailView({ name }: { name: string }) {
                           </li>
                         ))}
                         {msgs.length > 10 && (
-                          <li className="text-[11px] text-muted-foreground">
+                          <li className="text-xs text-muted-foreground">
                             Showing the newest 10 of {msgs.length} messages.
                           </li>
                         )}
@@ -903,7 +903,7 @@ export function BotDetailView({ name }: { name: string }) {
                         </li>
                       ))}
                       {msgs.length > 20 && (
-                        <li className="text-[11px] text-muted-foreground">
+                        <li className="text-xs text-muted-foreground">
                           Showing the first 20 of {msgs.length} messages.
                         </li>
                       )}
@@ -942,7 +942,7 @@ export function BotDetailView({ name }: { name: string }) {
                     THIS bot's cards, not the whole shared board. */}
                 <Link
                   href={boardAssigneeUrl(name)}
-                  className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                  className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                   title={`Open the board filtered to ${name}'s cards`}
                 >
                   Open Their Board
@@ -955,7 +955,7 @@ export function BotDetailView({ name }: { name: string }) {
               const mine = kanbanTasksFor(tasks, name);
               return (
                 <div className="space-y-3">
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {tasks.length} task{tasks.length === 1 ? "" : "s"} on the board; {mine.length} assigned to this
                     bot by exact assignee match.
                   </p>
@@ -975,7 +975,7 @@ export function BotDetailView({ name }: { name: string }) {
                               empty="status not reported"
                             />
                             {task.priority && (
-                              <span className="rounded-md border border-border/60 px-1.5 py-0.5 text-[11px]">
+                              <span className="rounded-md border border-border/60 px-1.5 py-0.5 text-xs">
                                 {task.priority}
                               </span>
                             )}
@@ -1019,7 +1019,7 @@ export function BotDetailView({ name }: { name: string }) {
                           {row.id && (
                             <Link
                               href={projectViewUrl(row.id)}
-                              className="mt-2 inline-block text-[11px] font-medium text-primary hover:underline"
+                              className="mt-2 inline-block text-xs font-medium text-primary hover:underline"
                             >
                               Open project hub
                             </Link>
@@ -1041,7 +1041,7 @@ export function BotDetailView({ name }: { name: string }) {
                     rendering of an empty memory block — the alternative reads as
                     "this bot has no memory at all", which is false. */}
                 {p.memory_scoped && (
-                  <p className="rounded-lg border border-border/60 bg-muted/30 p-2 text-[11px] text-muted-foreground">
+                  <p className="rounded-lg border border-border/60 bg-muted/30 p-2 text-xs text-muted-foreground">
                     Memory is scoped <span className="font-mono">{p.memory_scoped}</span>
                     {p.memory_note ? ` — ${p.memory_note}` : ". There is no per-bot memory store."}
                   </p>
@@ -1063,7 +1063,7 @@ export function BotDetailView({ name }: { name: string }) {
           >
             {(c) => (
               <div className="space-y-3">
-                {c.note && <p className="text-[11px] text-muted-foreground">{c.note}</p>}
+                {c.note && <p className="text-xs text-muted-foreground">{c.note}</p>}
 
                 <ListState
                   list={c.companies}
@@ -1104,7 +1104,7 @@ export function BotDetailView({ name }: { name: string }) {
                 </ListState>
 
                 {c.companies_checked !== null && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {c.companies_checked} organization{c.companies_checked === 1 ? "" : "s"} checked.
                   </p>
                 )}
@@ -1173,7 +1173,7 @@ export function BotDetailView({ name }: { name: string }) {
               {(g) => (
                 <div className="space-y-3">
                   {g.note && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {g.rooms_checked !== null
                         ? `${g.rooms_checked} room${g.rooms_checked === 1 ? "" : "s"} checked. `
                         : ""}
@@ -1205,7 +1205,7 @@ export function BotDetailView({ name }: { name: string }) {
                             </div>
                             {room.path.length > 1 && (
                               <p
-                                className="mt-1 truncate font-mono text-[11px] text-muted-foreground"
+                                className="mt-1 truncate font-mono text-xs text-muted-foreground"
                                 title={room.path.join(" / ")}
                               >
                                 {room.path.join(" / ")}
@@ -1215,13 +1215,13 @@ export function BotDetailView({ name }: { name: string }) {
                               {room.origins.map((o) => (
                                 <span
                                   key={o}
-                                  className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]"
+                                  className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs"
                                 >
                                   {o}
                                 </span>
                               ))}
                               <span
-                                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                                className={`rounded-full border px-2 py-0.5 text-xs ${
                                   room.effective
                                     ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
                                     : "border-border/60 bg-muted/30 text-muted-foreground"
@@ -1276,7 +1276,7 @@ export function BotDetailView({ name }: { name: string }) {
                   label="Fleet health score"
                   value={health.fleet_health_score === null ? null : String(health.fleet_health_score)}
                 />
-                <p className="mt-2 text-[11px] text-muted-foreground">
+                <p className="mt-2 text-xs text-muted-foreground">
                   The fleet-wide heartbeat summary. It is context for this bot, not a per-bot verdict — this bot&apos;s
                   own row is in the Liveness section.
                 </p>
@@ -1310,7 +1310,7 @@ export function BotDetailView({ name }: { name: string }) {
         </div>
       </TabPanel>
 
-      <p className="flex items-center gap-1.5 pt-2 text-[11px] text-muted-foreground">
+      <p className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground">
         <Building2 className="size-3" />
         Every value above is read from the Gateway. Anything it did not report is shown as &ldquo;not
         reported&rdquo; rather than as a default, and each section fails on its own.

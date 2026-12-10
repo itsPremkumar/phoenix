@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
 import { BotProfile } from "@/types/bots";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { OctagonAlert, Play, Pause, ArrowRightLeft, Search, RefreshCw } from "lucide-react";
 
@@ -68,6 +69,18 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
   const [handoff, setHandoff] = useState({ task_id: "", from_bot: "", to_bot: "", objective: "" });
   const [matchQuery, setMatchQuery] = useState("");
   const [matches, setMatches] = useState<Array<Record<string, unknown>>>([]);
+  /**
+   * The browser confirm() replaced by the app's ConfirmDialog. Each entry owns
+   * the sentence and the action, so a destructive control asks once, in the
+   * product's own dialog, instead of through a blocking native prompt.
+   */
+  const [confirm, setConfirm] = useState<null | {
+    title: string;
+    description?: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    run: () => Promise<void>;
+  }>(null);
 
   const load = async (opts?: { refresh?: boolean }) => {
     // A background poll must not swap the whole panel for a skeleton — that
@@ -156,7 +169,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             </p>
             <Badge tone={killView.tone}>{killView.badge}</Badge>
             {killView.note && (
-              <p className={`text-[11px] w-full ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`}>
+              <p className={`text-xs w-full ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`}>
                 {killView.note}
               </p>
             )}
@@ -167,7 +180,15 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             ) : (
               <Btn
                 variant="danger"
-                onClick={() => window.confirm("HALT the whole bot team right now?") && act(() => setKillSwitch(true, "Emergency stop from UI"), "Team halted.")}
+                onClick={() =>
+                  setConfirm({
+                    title: "Halt the whole bot team right now?",
+                    description: "Every bot stops taking work until the stop is released.",
+                    confirmLabel: "Halt everything",
+                    destructive: true,
+                    run: () => act(() => setKillSwitch(true, "Emergency stop from UI"), "Team halted."),
+                  })
+                }
               >
                 Halt everything
               </Btn>
@@ -189,16 +210,28 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                   {props.bots.map((b) => (
                     <div key={b.name} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-2">
                       <span className="text-base">{b.avatar || "🤖"}</span>
-                      <span className="text-[11px] font-semibold flex-1 truncate">{b.display_name || b.name}</span>
+                      <span className="text-xs font-semibold flex-1 truncate">{b.display_name || b.name}</span>
                       <Badge tone={b.status === "active" ? "green" : b.status === "paused" ? "amber" : "gray"}>
                         {b.status ?? "status not reported"}
                       </Badge>
                       {b.status === "paused" ? (
-                        <button type="button" onClick={() => act(() => resumeBot(b.name), `${b.name} resumed.`)} className="p-1.5 rounded-lg hover:bg-muted" title={`Resume ${b.name}`}>
+                        <button type="button" onClick={() => act(() => resumeBot(b.name), `${b.name} resumed.`)} className="p-1.5 rounded-lg hover:bg-muted" title={`Resume ${b.name}`} aria-label={`Resume ${b.name}`}>
                           <Play className="size-3.5" />
                         </button>
                       ) : (
-                        <button type="button" onClick={() => window.confirm(`Pause ${b.name}?`) && act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`)} className="p-1.5 rounded-lg hover:bg-muted" title={`Pause ${b.name}`}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirm({
+                              title: `Pause ${b.name}?`,
+                              confirmLabel: "Pause",
+                              run: () => act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`),
+                            })
+                          }
+                          className="p-1.5 rounded-lg hover:bg-muted"
+                          title={`Pause ${b.name}`}
+                          aria-label={`Pause ${b.name}`}
+                        >
                           <Pause className="size-3.5" />
                         </button>
                       )}
@@ -260,7 +293,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                 {matches.length > 0 && (
                   <div className="space-y-1.5">
                     {matches.slice(0, 5).map((m, i) => (
-                      <div key={i} className="rounded-xl bg-muted/40 px-3 py-2 text-[11px]">
+                      <div key={i} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
                         <span className="font-semibold">#{i + 1} {str(m.bot) || str(m.name) || "candidate"}</span>
                         {typeof m.score === "number" && <span className="font-mono text-muted-foreground"> — score {m.score.toFixed(2)}</span>}
                         {str(m.reason) && <p className="text-muted-foreground mt-0.5">{str(m.reason)}</p>}
@@ -277,13 +310,13 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                 {health && (
                   <div className="rounded-2xl border border-border/60 bg-card p-4">
                     <p className="text-xs font-semibold mb-2">Fleet health (server)</p>
-                    <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(health, null, 2).slice(0, 4000)}</pre>
+                    <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(health, null, 2).slice(0, 4000)}</pre>
                   </div>
                 )}
                 {chart && (
                   <div className="rounded-2xl border border-border/60 bg-card p-4">
                     <p className="text-xs font-semibold mb-2">Organization chart (server)</p>
-                    <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(chart, null, 2).slice(0, 4000)}</pre>
+                    <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(chart, null, 2).slice(0, 4000)}</pre>
                   </div>
                 )}
               </div>
@@ -293,11 +326,11 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             <div className="rounded-2xl border border-border/60 bg-card p-4">
               <p className="text-xs font-semibold mb-2">Recent team events ({events.length})</p>
               {events.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">No events recorded yet.</p>
+                <p className="text-xs text-muted-foreground">No events recorded yet.</p>
               ) : (
                 <div className="space-y-1.5 max-h-72 overflow-y-auto">
                   {events.map((e, i) => (
-                    <div key={i} className="text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
+                    <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
                       <Badge tone="blue">{str(e.event_type) || str(e.type) || "event"}</Badge>
                       <span className="flex-1 min-w-40">{str(e.summary) || str(e.description) || JSON.stringify(e).slice(0, 160)}</span>
                       {str(e.created_at) && <span className="text-muted-foreground">{new Date(str(e.created_at)).toLocaleString()}</span>}
@@ -309,6 +342,21 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirm !== null}
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => {
+          const pending = confirm;
+          if (!pending) return;
+          await pending.run();
+          setConfirm(null);
+        }}
+        title={confirm?.title ?? ""}
+        {...(confirm?.description === undefined ? {} : { description: confirm.description })}
+        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
+        destructive={confirm?.destructive ?? false}
+      />
     </div>
   );
 }

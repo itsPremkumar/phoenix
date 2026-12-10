@@ -58,12 +58,12 @@ function OrderedRows<T>({
   disabled?: boolean;
   emptyText: string;
 }) {
-  if (!items.length) return <p className="text-[11px] italic text-muted-foreground">{emptyText}</p>;
+  if (!items.length) return <p className="text-xs italic text-muted-foreground">{emptyText}</p>;
   return (
     <ul className="space-y-1.5">
       {items.map((item, index) => (
         <li key={index} className="flex items-center gap-1.5">
-          <span className="w-5 shrink-0 text-right text-[11px] text-muted-foreground">{index + 1}</span>
+          <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{index + 1}</span>
           <span className="min-w-0 flex-1">{render(item, index)}</span>
           <button
             type="button"
@@ -227,7 +227,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
         <p className="flex items-center gap-1.5 font-medium text-destructive">
           <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s providers.
         </p>
-        <p className="mt-1 font-mono text-[11px] text-muted-foreground">{phase.reason}</p>
+        <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
         <Btn variant="ghost" className="mt-2" onClick={() => void load()}>
           Try again
         </Btn>
@@ -247,7 +247,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
           <span className="font-normal text-muted-foreground">(read-only)</span>
         </p>
         {accounts.length === 0 ? (
-          <p className="mt-1 text-[11px] italic text-muted-foreground">
+          <p className="mt-1 text-xs italic text-muted-foreground">
             The Gateway reported no provider accounts.
           </p>
         ) : (
@@ -259,20 +259,20 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
               >
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{account.id}</span>
                 {account.status ? (
-                  <span className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[10px]">
+                  <span className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs">
                     {account.status}
                   </span>
                 ) : (
-                  <span className="text-[10px] italic text-muted-foreground">status not reported</span>
+                  <span className="text-xs italic text-muted-foreground">status not reported</span>
                 )}
-                <span className="text-[10px] text-muted-foreground" title="The server redacts credentials; this panel never receives them.">
+                <span className="text-xs text-muted-foreground" title="The server redacts credentials; this panel never receives them.">
                   key not shown
                 </span>
               </li>
             ))}
           </ul>
         )}
-        <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
           Keys are managed by the operator and are never shown here.{" "}
           <Link href={workspaceViewUrl("settings")} className="underline hover:text-foreground">
             Open Settings
@@ -283,11 +283,11 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
 
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Routing order</p>
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Providers are tried in this order. Reorder with the arrows; the Gateway resolves the rest.
         </p>
         {draft.routing === null ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">
+          <p className="mt-2 text-xs italic text-muted-foreground">
             Routing order not reported by the Gateway.
           </p>
         ) : null}
@@ -327,11 +327,11 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
 
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Fallbacks</p>
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Tried after the routing order when every routed provider fails.
         </p>
         {draft.fallbacks === null ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">
+          <p className="mt-2 text-xs italic text-muted-foreground">
             Fallbacks not reported by the Gateway.
           </p>
         ) : null}
@@ -381,11 +381,11 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
 
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Credential pools</p>
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Provider ids whose credentials share a pool. Keys are managed by the operator; only ids are editable here.
         </p>
         {draft.pools === null ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">
+          <p className="mt-2 text-xs italic text-muted-foreground">
             Credential pools not reported by the Gateway.
           </p>
         ) : null}
@@ -422,7 +422,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? "Saving" : "Save providers"}
         </Btn>
-        <span className={`text-[10px] ${dirty ? "text-amber-500" : "text-muted-foreground"}`}>
+        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
           {dirty ? "Unsaved changes" : "In sync with the Gateway"}
         </span>
       </div>
@@ -433,7 +433,7 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
         </p>
       ) : null}
       {notice ? (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-300">
+        <p className="rounded-lg border border-agent-status-online/30 bg-agent-status-online/5 px-3 py-2 text-xs text-agent-status-online">
           {notice}
         </p>
       ) : null}

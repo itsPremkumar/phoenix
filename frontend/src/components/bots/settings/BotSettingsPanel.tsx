@@ -94,7 +94,7 @@ function NavButton(props: {
     >
       <span>{props.label}</span>
       {props.unreported && (
-        <span className="shrink-0 text-[10px] font-normal text-muted-foreground">not reported</span>
+        <span className="shrink-0 text-xs font-normal text-muted-foreground">not reported</span>
       )}
     </button>
   );
@@ -144,13 +144,13 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
         </h2>
         <p className="mt-0.5 text-sm font-medium">{name}</p>
         {overview.read.state === "error" && (
-          <p className="mt-1 text-[11px] text-muted-foreground" role="status">
+          <p className="mt-1 text-xs text-muted-foreground" role="status">
             The settings index could not be read: <span className="font-mono">{overview.read.reason}</span>.
             Each panel below still reads its own section.
           </p>
         )}
         {overview.read.state === "ok" && (
-          <p className="mt-1 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             {overview.read.value.reportedSections.length
               ? `Stored sections reported: ${overview.read.value.reportedSections.join(", ")}.`
               : "The Gateway reported no stored sections; each panel below reads its own section."}
@@ -162,7 +162,7 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
         <nav aria-label="Bot settings sections" className="space-y-4">
           {NAV_GROUPS.map((group) => (
             <div key={group.label}>
-              <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 {group.label}
               </p>
               <div className="space-y-0.5">
@@ -181,7 +181,7 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
 
           {extraEntries.length > 0 && (
             <div>
-              <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <p className="mb-1 px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Capabilities
               </p>
               <div className="space-y-0.5">

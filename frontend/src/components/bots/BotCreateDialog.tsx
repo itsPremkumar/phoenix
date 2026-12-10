@@ -102,20 +102,20 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
         <span className="text-xs font-semibold">@{result.name}</span>
       </div>
       {!result.alive && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No smoke probe ran, so the forge does not claim this bot is alive — its runtime behavior is unverified until
           it runs.
         </p>
       )}
       {result.steps.length > 0 && (
-        <p className="text-[11px] text-muted-foreground">Built through: {result.steps.join(" → ")}.</p>
+        <p className="text-xs text-muted-foreground">Built through: {result.steps.join(" → ")}.</p>
       )}
       {result.warnings.map((w) => (
-        <p key={w} className="text-[11px] text-amber-600 dark:text-amber-400">
+        <p key={w} className="text-xs text-agent-status-attention">
           {w}
         </p>
       ))}
-      <p className="text-[10px] text-muted-foreground">Built in {result.elapsedSeconds.toFixed(1)}s.</p>
+      <p className="text-xs text-muted-foreground">Built in {result.elapsedSeconds.toFixed(1)}s.</p>
       <div className="flex items-center gap-2 pt-1">
         <Btn onClick={onClose}>Done</Btn>
         <Btn variant="ghost" onClick={reset}>
@@ -227,7 +227,7 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
             <Btn type="submit" disabled={busy}>
               {busy ? "Forging…" : "Create bot"}
             </Btn>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Creating a bot is an admin action on the Gateway.
             </span>
           </div>

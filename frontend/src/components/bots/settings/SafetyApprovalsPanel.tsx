@@ -132,7 +132,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         <p className="flex items-center gap-1.5 font-medium text-destructive">
           <AlertTriangle className="size-3.5" /> Could not load this bot&apos;s safety settings.
         </p>
-        <p className="mt-1 font-mono text-[11px] text-muted-foreground">{phase.reason}</p>
+        <p className="mt-1 font-mono text-xs text-muted-foreground">{phase.reason}</p>
         <Btn variant="ghost" className="mt-2" onClick={() => void load()}>
           Try again
         </Btn>
@@ -151,16 +151,16 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         <p className="flex items-center gap-1.5 text-xs font-medium">
           <ShieldCheck className="size-3.5" /> Approval mode
         </p>
-        <p className="mt-1 text-[11px] text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           Gateway reports: <span className="font-mono">{approvalModeLabel(settings.approval_mode)}</span>
         </p>
         {draft.approval_mode === null ? (
-          <p className="mt-1 text-[11px] italic text-muted-foreground">
+          <p className="mt-1 text-xs italic text-muted-foreground">
             No approval mode was reported, so none of the options below is preselected.
           </p>
         ) : null}
         {draft.approval_mode !== null && !isApprovalMode(draft.approval_mode) ? (
-          <p className="mt-1 rounded-md border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-300">
+          <p className="mt-1 rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 px-2 py-1.5 text-xs text-agent-status-attention">
             The Gateway reported <span className="font-mono">{draft.approval_mode}</span>, a mode this build does not
             recognise. It is preserved verbatim unless you pick one below.
           </p>
@@ -189,7 +189,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
                   />
                   {mode}
                 </span>
-                <span className="mt-0.5 block pl-3.5 text-[10px] leading-relaxed text-muted-foreground">
+                <span className="mt-0.5 block pl-3.5 text-xs leading-relaxed text-muted-foreground">
                   {APPROVAL_MODE_EXPLANATIONS[mode]}
                 </span>
               </button>
@@ -200,20 +200,20 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
 
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Guardrails</p>
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Key/value pairs enforced by the Gateway. A value is sent as JSON when it parses as JSON, otherwise as the
           literal text.
         </p>
         {guardrails === null ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">
+          <p className="mt-2 text-xs italic text-muted-foreground">
             Guardrails not reported by the Gateway.
           </p>
         ) : null}
         {guardrails !== null && guardrails.length === 0 ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">The Gateway reported no guardrails.</p>
+          <p className="mt-2 text-xs italic text-muted-foreground">The Gateway reported no guardrails.</p>
         ) : null}
         {duplicates.length > 0 ? (
-          <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-300">
+          <p className="mt-2 rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 px-2 py-1.5 text-xs text-agent-status-attention">
             Duplicate key{duplicates.length === 1 ? "" : "s"}{" "}
             <span className="font-mono">{duplicates.join(", ")}</span> — the last row wins on save.
           </p>
@@ -282,7 +282,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? "Saving" : "Save safety"}
         </Btn>
-        <span className={`text-[10px] ${dirty ? "text-amber-500" : "text-muted-foreground"}`}>
+        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
           {dirty ? "Unsaved changes" : "In sync with the Gateway"}
         </span>
       </div>
@@ -293,7 +293,7 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         </p>
       ) : null}
       {notice ? (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-300">
+        <p className="rounded-lg border border-agent-status-online/30 bg-agent-status-online/5 px-3 py-2 text-xs text-agent-status-online">
           {notice}
         </p>
       ) : null}

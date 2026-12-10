@@ -117,7 +117,7 @@ export function TagList({ items, empty }: { items: string[]; empty: string }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map((t) => (
-        <span key={t} className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[11px] font-mono">
+        <span key={t} className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs font-mono">
           {t}
         </span>
       ))}
@@ -126,8 +126,8 @@ export function TagList({ items, empty }: { items: string[]; empty: string }) {
 }
 
 const TONE_CLS: Record<Tone, string> = {
-  good: "border-emerald-500/40 text-emerald-300 bg-emerald-500/10",
-  warn: "border-amber-500/40 text-amber-300 bg-amber-500/10",
+  good: "border-agent-status-online/40 text-agent-status-online bg-agent-status-online/10",
+  warn: "border-agent-status-attention/40 text-agent-status-attention bg-agent-status-attention/10",
   bad: "border-destructive/40 text-destructive bg-destructive/10",
   neutral: "border-border/60 text-muted-foreground bg-muted/30",
 };
@@ -135,12 +135,12 @@ const TONE_CLS: Record<Tone, string> = {
 export function StatusBadge({ status, known, tone }: { status: string | null; known?: boolean; tone?: Tone }) {
   if (status === null)
     return (
-      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_CLS.neutral}`}>
+      <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS.neutral}`}>
         status not reported
       </span>
     );
   return (
-    <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_CLS[tone ?? "neutral"]}`}>
+    <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone ?? "neutral"]}`}>
       {status}
       {known === false && <span className="ml-1 opacity-70">(unknown to this build)</span>}
     </span>
@@ -172,7 +172,7 @@ export function SmokeBadge({ badge }: { badge: BotSmokeBadgeView }) {
     badge.state === "passed" ? "good" : badge.state === "failed" ? "bad" : badge.state === "timeout" ? "warn" : "neutral";
   return (
     <span
-      className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_CLS[tone]}`}
+      className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone]}`}
       title={badge.detail ?? undefined}
     >
       {badge.label}
@@ -190,9 +190,9 @@ export function SmokeBadge({ badge }: { badge: BotSmokeBadgeView }) {
  * declared.
  */
 export function VerbatimBadge({ value, empty }: { value: string | null; empty: string }) {
-  if (value === null || value === "") return <span className="text-[11px] italic text-muted-foreground">{empty}</span>;
+  if (value === null || value === "") return <span className="text-xs italic text-muted-foreground">{empty}</span>;
   return (
-    <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]">{value}</span>
+    <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs">{value}</span>
   );
 }
 
@@ -235,7 +235,7 @@ export function ViewLink({ view, children }: { view: WorkspaceView; children: Re
   return (
     <Link
       href={workspaceViewUrl(view)}
-      className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+      className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
     >
       {children}
     </Link>

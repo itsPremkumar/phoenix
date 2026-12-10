@@ -353,7 +353,7 @@ export function BotGallery({
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 max-w-6xl w-full mx-auto">
       {prefsError && (
-        <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700">
+        <p role="alert" className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
           {prefsError} — showing the current local view.
         </p>
       )}
@@ -369,14 +369,14 @@ export function BotGallery({
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+            className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
           >
             <UserPlus className="size-3.5" /> New bot
           </button>
           <button
             type="button"
             onClick={reload}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-border hover:bg-muted"
+            className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-border hover:bg-muted"
           >
             <RotateCcw className="size-3.5" /> Refresh
           </button>
@@ -384,7 +384,7 @@ export function BotGallery({
             <button
               type="button"
               onClick={() => setShowHidden((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
               title={showHidden ? "Hide the hidden bots again" : "Show bots you have hidden"}
             >
               👁 {showHidden ? "Hiding off" : `Hidden (${hiddenBots.length})`}
@@ -393,7 +393,7 @@ export function BotGallery({
         </div>
       </div>
       {sectionNames.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <div className="flex items-center gap-1.5 flex-wrap text-xs">
           <span className="text-muted-foreground">Sections:</span>
           <button
             type="button"
@@ -533,8 +533,8 @@ export function BotGallery({
 
       {activeNow.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap rounded-xl border border-border/60 bg-card px-3 py-2">
-          <span className="text-[11px] font-medium text-muted-foreground inline-flex items-center gap-1.5">
-            <span className="size-1.5 rounded-full bg-emerald-500" />
+          <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-agent-status-online" />
             Working now
           </span>
           {activeNow.map((b) => (
@@ -543,13 +543,13 @@ export function BotGallery({
               type="button"
               onClick={() => onSelect(b)}
               title={`Open ${b.display_name || b.name}`}
-              className="text-[11px] px-2 py-0.5 rounded-full border border-border/60 hover:border-primary/50 hover:bg-muted"
+              className="text-xs px-2 py-0.5 rounded-full border border-border/60 hover:border-primary/50 hover:bg-muted"
             >
               {b.display_name || b.name}
             </button>
           ))}
           {unreadTotal > 0 && (
-            <span className="ml-auto text-[11px] text-muted-foreground">
+            <span className="ml-auto text-xs text-muted-foreground">
               {unreadTotal} unread across the team
             </span>
           )}
@@ -672,7 +672,7 @@ export function BotGallery({
             <button
               type="button"
               onClick={() => setFilters(DEFAULT_BOT_FILTERS)}
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-2 rounded-xl border border-border hover:bg-muted"
+              className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-2 rounded-xl border border-border hover:bg-muted"
             >
               <X className="size-3.5" /> Clear {activeFilterCount(filters)}{" "}
               filter{activeFilterCount(filters) === 1 ? "" : "s"}
@@ -715,7 +715,7 @@ export function BotGallery({
             <button
               type="button"
               onClick={() => setFilters(DEFAULT_BOT_FILTERS)}
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1.5 rounded-xl border border-border hover:bg-muted"
+              className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-border hover:bg-muted"
             >
               <X className="size-3.5" /> Clear the filters
             </button>
@@ -723,7 +723,7 @@ export function BotGallery({
         </div>
       ) : (
         <>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Showing {visible.length} of {bots.length} bots
             {filters.department !== "all" ? ` in ${filters.department}` : ""}
             {filterSummary ? ` · ${filterSummary}` : ""}
@@ -742,7 +742,7 @@ export function BotGallery({
             .map((group) => (
               <div key={group.section ?? "unfiled"} className="space-y-2 pb-4">
                 {group.section && (
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     📁 {group.section} · {group.bots.length}
                   </p>
                 )}
@@ -770,7 +770,7 @@ export function BotGallery({
                                   : [...prev, bot.name],
                               )
                             }
-                            className="min-h-6 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                            className="min-h-6 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                             title={hidden ? "Show this bot in the roster" : "Hide this bot from the roster"}
                           >
                             👁 {hidden ? "hidden" : "hide"}
@@ -786,7 +786,7 @@ export function BotGallery({
                               })
                             }
                             aria-label={`Section for ${bot.name}`}
-                            className="min-h-6 text-[11px] rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
+                            className="min-h-6 text-xs rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
                           >
                             <option value="">No section</option>
                             {sectionNames.map((section) => (
@@ -800,7 +800,7 @@ export function BotGallery({
                           </select>
                           {preview && (
                             <span
-                              className="ml-auto text-[11px] text-muted-foreground truncate max-w-40"
+                              className="ml-auto text-xs text-muted-foreground truncate max-w-40"
                               title={preview.snippet}
                             >
                               💬 {preview.from}: {preview.snippet}

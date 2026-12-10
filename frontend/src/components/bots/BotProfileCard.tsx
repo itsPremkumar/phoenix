@@ -62,27 +62,27 @@ interface BotProfileCardProps {
 function statusBadge(status: string | null) {
   if (status === "active")
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600">
+      <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-agent-status-online/10 text-agent-status-online">
         <CheckCircle2 className="size-3" /> Active
       </span>
     );
   if (status === "paused")
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">
+      <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-agent-status-paused/10 text-agent-status-paused">
         <PauseCircle className="size-3" /> Paused
       </span>
     );
   if (status === null)
     return (
       <span
-        className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground"
+        className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground"
         title="The server did not report a status for this bot, so liveness is unknown — not active."
       >
         <XCircle className="size-3" /> status not reported
       </span>
     );
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+    <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
       <XCircle className="size-3" /> {status}
     </span>
   );
@@ -125,7 +125,7 @@ export function BotProfileCard({
 
   return (
     <div
-      className={`group rounded-2xl border bg-card p-4 flex flex-col gap-3 transition-all hover:elev-2 cursor-pointer ${
+      className={`group rounded-2xl border bg-card p-4 flex flex-col gap-3 transition-all hover:elev-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${
         isActive
           ? "border-primary ring-1 ring-primary/40"
           : "border-border/60 hover:border-primary/40"
@@ -134,7 +134,10 @@ export function BotProfileCard({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === "Enter") onSelect(bot);
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(bot);
+        }
       }}
     >
       <div className="flex items-start gap-3">
@@ -156,7 +159,7 @@ export function BotProfileCard({
             {/* Presence is derived from the server's own `last_active`; a bot
                 with no recorded activity never reads as working. */}
             <span
-              className={`size-1.5 rounded-full shrink-0 ${presentNow ? "bg-emerald-500" : "bg-border"}`}
+              className={`size-1.5 rounded-full shrink-0 ${presentNow ? "bg-agent-status-online" : "bg-border"}`}
               title={
                 presentNow
                   ? "Seen working within the last 90 seconds"
@@ -166,30 +169,30 @@ export function BotProfileCard({
               }
             />
             {isActive && (
-              <span className="text-[11px] px-1.5 py-0.5 rounded bg-primary text-primary-foreground font-semibold">
+              <span className="text-xs px-1.5 py-0.5 rounded bg-primary text-primary-foreground font-semibold">
                 IN CHAT
               </span>
             )}
             {unread > 0 && (
               <span
-                className="ml-auto text-[11px] min-w-4 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold text-center"
+                className="ml-auto text-xs min-w-4 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold text-center"
                 title={`${unread} unread message${unread === 1 ? "" : "s"}`}
               >
                 {unread}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-muted-foreground truncate">
+          <p className="text-xs text-muted-foreground truncate">
             {bot.role}
           </p>
           <div className="flex items-center gap-2 mt-1.5">
             {statusBadge(bot.status)}
             <WorkingStatusBadge status={working} />
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
               {bot.department}
             </span>
             <span
-              className="text-[11px] text-muted-foreground truncate"
+              className="text-xs text-muted-foreground truncate"
               title={
                 lastSeenFull ??
                 "The Gateway has recorded no activity for this bot yet"
@@ -205,7 +208,7 @@ export function BotProfileCard({
 
       {activityRequested && (
         <div
-          className="flex items-start gap-1.5 text-[11px] text-muted-foreground min-w-0"
+          className="flex items-start gap-1.5 text-xs text-muted-foreground min-w-0"
           title={messageFull ?? undefined}
         >
           <Mail className="size-3 mt-0.5 shrink-0 opacity-60" />
@@ -232,22 +235,22 @@ export function BotProfileCard({
           {bot.capabilities.slice(0, 4).map((c) => (
             <span
               key={c}
-              className="text-[11px] px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono"
+              className="text-xs px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground font-mono"
             >
               {c}
             </span>
           ))}
           {bot.capabilities.length > 4 && (
-            <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
+            <span className="text-xs px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
               +{bot.capabilities.length - 4}
             </span>
           )}
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-muted-foreground border-t border-border/50 pt-2.5 mt-auto">
+      <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground border-t border-border/50 pt-2.5 mt-auto">
         <span className="inline-flex items-center gap-1">
-          <Star className="size-3.5 text-amber-500" />
+          <Star className="size-3.5 text-agent-status-attention" />
           {bot.reputation_score != null
             ? bot.reputation_score.toFixed(2)
             : "unverified"}
@@ -263,7 +266,7 @@ export function BotProfileCard({
               event.stopPropagation();
               onSelect(bot);
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
             title={`Create a project led by ${botDisplayName(bot)}`}
           >
             <Building2 className="size-3" /> Project
@@ -274,7 +277,7 @@ export function BotProfileCard({
               e.stopPropagation();
               onChat(bot);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-[11px] font-semibold hover:opacity-90"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90"
           >
             <MessageSquare className="size-3" /> Chat
           </button>
@@ -286,7 +289,7 @@ export function BotProfileCard({
           <Link
             href={`/bots/${encodeURIComponent(bot.name)}`}
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
             title={`Open the full detail page for ${botDisplayName(bot)}`}
           >
             <ExternalLink className="size-3" /> Details

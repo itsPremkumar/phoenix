@@ -813,7 +813,7 @@ export function KanbanSection(props: {
       hint="Every piece of work as a card — pick it up, move it across, attach evidence. Server board cards sync automatically."
       actions={
         <>
-          <div className="flex gap-2 text-[11px]">
+          <div className="flex gap-2 text-xs">
             <Badge tone="blue">{stats.total} cards</Badge>
             <Badge tone="green">{stats.done} done</Badge>
             {stats.blocked > 0 && (
@@ -1081,9 +1081,9 @@ export function KanbanSection(props: {
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+      <div className="flex items-center gap-1.5 flex-wrap text-xs">
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${streamStatus === "online" ? "border-emerald-500/40 text-emerald-600" : streamStatus === "connecting" ? "border-amber-500/40 text-amber-600" : "border-border/60 text-muted-foreground"}`}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${streamStatus === "online" ? "border-agent-status-online/40 text-agent-status-online" : streamStatus === "connecting" ? "border-agent-status-attention/40 text-agent-status-attention" : "border-border/60 text-muted-foreground"}`}
           title={streamStatus === "online" ? "Live board stream connected — changes appear instantly" : streamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the board falls back to polling"}
         >
           <RadioTower className="size-3" /> {streamStatus === "online" ? "Live" : streamStatus === "connecting" ? "Connecting" : "Polling"}
@@ -1098,7 +1098,7 @@ export function KanbanSection(props: {
           >
             {chip.label}
             {chip.id !== boardScope && boardCounts[chip.id] !== undefined && (
-              <span className="ml-1 text-[10px] opacity-70">{boardCounts[chip.id]}</span>
+              <span className="ml-1 text-xs opacity-70">{boardCounts[chip.id]}</span>
             )}
           </button>
         ))}
@@ -1157,19 +1157,19 @@ export function KanbanSection(props: {
                     setDragId(null);
                   }
                 }}
-                className={`w-56 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-amber-500/40" : col.id === "done" ? "border-emerald-500/30" : "border-border/60"}`}
+                className={`w-56 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-agent-status-attention/40" : col.id === "done" ? "border-agent-status-online/30" : "border-border/60"}`}
               >
                 <div className="flex items-center gap-1.5 px-1">
-                  <p className="text-[11px] font-bold flex-1 min-w-0 truncate">{col.label}</p>
+                  <p className="text-xs font-bold flex-1 min-w-0 truncate">{col.label}</p>
                   <span
-                    className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${wip[col.id] !== undefined && items.length >= wip[col.id] ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
+                    className={`shrink-0 text-xs font-bold px-1.5 py-0.5 rounded-full ${wip[col.id] !== undefined && items.length >= wip[col.id] ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
                     title={wip[col.id] !== undefined ? `WIP limit ${wip[col.id]}` : undefined}
                   >
                     {items.length}
                     {wip[col.id] !== undefined ? `/${wip[col.id]}` : ""}
                   </span>
                 </div>
-                <p className="text-[10px] text-muted-foreground px-1 -mt-1">
+                <p className="text-xs text-muted-foreground px-1 -mt-1">
                   {col.hint}
                 </p>
                 {items.map((c, cardIndex) => {
@@ -1180,7 +1180,7 @@ export function KanbanSection(props: {
                   return (
                   <React.Fragment key={c.id}>
                   {showLane && (
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
                       {laneLabel(c)}
                     </p>
                   )}
@@ -1202,7 +1202,7 @@ export function KanbanSection(props: {
                         setEditing({ ...c }),
                       )
                     }
-                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-amber-500" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(c.id) ? "ring-2 ring-primary/60" : ""}`}
+                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(c.id) ? "ring-2 ring-primary/60" : ""}`}
                   >
                     {(
                       <button
@@ -1215,7 +1215,7 @@ export function KanbanSection(props: {
                         }}
                         onKeyDown={(event) => event.stopPropagation()}
                         onKeyUp={(event) => event.stopPropagation()}
-                        className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-[10px] hover:bg-muted cursor-pointer"
+                        className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-xs hover:bg-muted cursor-pointer"
                         title={selectedIds.includes(c.id) ? "Remove from selection" : "Select for bulk move"}
                         aria-label={selectedIds.includes(c.id) ? "Deselect card" : "Select card"}
                       >
@@ -1232,7 +1232,7 @@ export function KanbanSection(props: {
                       {c.agent && (
                         <EntityLink
                           entity={{ kind: "bot", id: c.agent }}
-                          className="text-[10px] font-medium text-primary hover:underline"
+                          className="text-xs font-medium text-primary hover:underline"
                           title={`Open ${botName(c.agent)}'s profile`}
                           onClickCapture={(e) => e.stopPropagation()}
                         >
@@ -1241,25 +1241,25 @@ export function KanbanSection(props: {
                       )}
                       {c.openSessionFor && (
                         <span
-                          className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600"
+                          className="inline-flex items-center gap-0.5 text-xs font-medium text-agent-status-online"
                           title={`A work timer is running (held by ${c.openSessionFor})`}
                         >
                           <Play className="size-2.5" /> {c.openSessionFor}
                         </span>
                       )}
                       {c.timeSpentSeconds > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" title="Logged work">
+                        <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title="Logged work">
                           <Clock className="size-2.5" /> {fmtDuration(c.timeSpentSeconds)}
                         </span>
                       )}
                       {c.dependencies.length > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" title="Depends on these cards">
+                        <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title="Depends on these cards">
                           <GitBranch className="size-2.5" /> {c.dependencies.length}
                         </span>
                       )}
                       {c.deadline && (
                         <span
-                          className={`inline-flex items-center gap-0.5 text-[10px] ${new Date(c.deadline).getTime() < Date.now() ? "text-destructive font-medium" : "text-muted-foreground"}`}
+                          className={`inline-flex items-center gap-0.5 text-xs ${new Date(c.deadline).getTime() < Date.now() ? "text-destructive font-medium" : "text-muted-foreground"}`}
                           title={new Date(c.deadline).getTime() < Date.now() ? "Past its deadline" : "Deadline"}
                         >
                           <CalendarClock className="size-2.5" />
@@ -1277,7 +1277,7 @@ export function KanbanSection(props: {
                         }}
                         onKeyDown={(event) => event.stopPropagation()}
                         onKeyUp={(event) => event.stopPropagation()}
-                        className="block text-[10px] text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
+                        className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
                         title="Filter this board by company"
                       >
                         🏢 {companyName(cardCompany(c))}
@@ -1310,17 +1310,17 @@ export function KanbanSection(props: {
                           */
                           onKeyDown={(event) => event.stopPropagation()}
                           onKeyUp={(event) => event.stopPropagation()}
-                          className="block text-[10px] text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
+                          className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
                           title={`Open this project's full read: crew, room, board, memory, skills and company`}
                         >
                           📁 {projectName(c)}
                         </button>
                       ) : (
-                        <p className="text-[10px] text-muted-foreground mt-1 truncate">📁 {projectName(c)}</p>
+                        <p className="text-xs text-muted-foreground mt-1 truncate">📁 {projectName(c)}</p>
                       )
                     )}
                     {c.status === "blocked" && c.blockedReason && (
-                      <p className="text-[10px] text-amber-600 mt-1 line-clamp-2">
+                      <p className="text-xs text-agent-status-attention mt-1 line-clamp-2">
                         ⛔ {c.blockedReason}
                       </p>
                     )}
@@ -1329,7 +1329,7 @@ export function KanbanSection(props: {
                         said nothing rather than drawing a measured "0%" bar. */}
                     <div className="flex items-center gap-2 mt-2">
                       {c.progress === null ? (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           progress not recorded
                         </span>
                       ) : (
@@ -1345,7 +1345,7 @@ export function KanbanSection(props: {
                               }}
                             />
                           </div>
-                          <span className="text-[10px] font-mono text-muted-foreground">
+                          <span className="text-xs font-mono text-muted-foreground">
                             {c.progress}%
                           </span>
                         </>
@@ -1354,7 +1354,7 @@ export function KanbanSection(props: {
                     <div className="flex items-center gap-1 mt-1.5">
                       {c.deadline && (
                         <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-medium ${overdue(c) ? "text-destructive" : "text-muted-foreground"}`}
+                          className={`inline-flex items-center gap-1 text-xs font-medium ${overdue(c) ? "text-destructive" : "text-muted-foreground"}`}
                         >
                           <CalendarClock className="size-3" />
                           {new Date(c.deadline).toLocaleDateString()}
@@ -1391,7 +1391,7 @@ export function KanbanSection(props: {
                         <ChevronRight className="size-3.5" aria-hidden="true" />
                       </button>
                       {busyCard === c.id && (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           saving…
                         </span>
                       )}
@@ -1401,7 +1401,7 @@ export function KanbanSection(props: {
                   );
                 })}
                 {items.length === 0 && (
-                  <p className="text-[10px] text-muted-foreground text-center py-3">
+                  <p className="text-xs text-muted-foreground text-center py-3">
                     Drop cards here
                   </p>
                 )}
@@ -1630,7 +1630,7 @@ export function KanbanSection(props: {
                           </option>
                         ))}
                       </select>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
+                      <p className="mt-1 text-xs text-muted-foreground">
                         {impliedCompany
                           ? `Company auto-filled from the project: ${companyName(impliedCompany)}.`
                           : scopeCompany
@@ -1644,7 +1644,7 @@ export function KanbanSection(props: {
             </div>
             {editing?.serverId && (
               <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
                   <Timer className="size-3" /> Work time
                   <span className="flex-1" />
                   <span className="font-bold text-foreground normal-case">
@@ -1703,12 +1703,12 @@ export function KanbanSection(props: {
 
             {editing && editing.history.length > 0 && (
               <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
                   <ListChecks className="size-3" /> Card timeline
                 </div>
                 <ol className="space-y-0.5">
                   {[...editing.history].reverse().slice(0, 30).map((entry, index) => (
-                    <li key={index} className="text-[11px] text-muted-foreground flex gap-2">
+                    <li key={index} className="text-xs text-muted-foreground flex gap-2">
                       <span className="shrink-0 tabular-nums">
                         {entry.at ? new Date(entry.at).toLocaleString() : ""}
                       </span>
@@ -1768,7 +1768,7 @@ export function KanbanSection(props: {
                     )
                   }
                   placeholder="Waiting on API keys…"
-                  className={`${inputCls} border-amber-500/50`}
+                  className={`${inputCls} border-agent-status-attention/50`}
                 />
               </Field>
             )}
@@ -1791,7 +1791,7 @@ export function KanbanSection(props: {
                   }
                   rows={2}
                   placeholder="CARD-123&#10;API design"
-                  className={`${inputCls} font-mono text-[11px]`}
+                  className={`${inputCls} font-mono text-xs`}
                 />
               </Field>
               <Field label="Files (one per line)">
@@ -1812,7 +1812,7 @@ export function KanbanSection(props: {
                   }
                   rows={2}
                   placeholder="outputs/report.pdf&#10;backend/auth.py"
-                  className={`${inputCls} font-mono text-[11px]`}
+                  className={`${inputCls} font-mono text-xs`}
                 />
               </Field>
             </div>
@@ -1846,7 +1846,7 @@ export function KanbanSection(props: {
             </div>
             {editing?.history.length > 0 && (
               <div>
-                <p className="text-[11px] font-semibold mb-1.5 inline-flex items-center gap-1">
+                <p className="text-xs font-semibold mb-1.5 inline-flex items-center gap-1">
                   <Flag className="size-3" /> History
                 </p>
                 <div className="space-y-1 max-h-32 overflow-y-auto">
@@ -1854,7 +1854,7 @@ export function KanbanSection(props: {
                     .reverse()
                     .slice(0, 20)
                     .map((h, i) => (
-                      <p key={i} className="text-[11px] text-muted-foreground">
+                      <p key={i} className="text-xs text-muted-foreground">
                         <span className="font-mono">
                           {h.at
                             ? new Date(h.at).toLocaleString()
@@ -1867,7 +1867,7 @@ export function KanbanSection(props: {
                 </div>
               </div>
             )}
-            <p className="text-[10px] text-muted-foreground inline-flex items-center gap-1">
+            <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
               <User className="size-3" aria-hidden="true" />
               Created{" "}
               {editing?.createdAt
@@ -1952,7 +1952,7 @@ export function KanbanSection(props: {
                 {recurring.map((def) => (
                   <li key={def.id} className="flex items-center gap-2 p-2 text-sm">
                     <span className="flex-1 truncate">{def.title}</span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       every{" "}
                       {Math.round(
                         Number(def.trigger["every_seconds"] ?? 0) / 3600,
@@ -2154,7 +2154,7 @@ function CardEditor(props: {
                 value={c.blockedReason}
                 onChange={(e) => set({ blockedReason: e.target.value })}
                 placeholder="Waiting on API keys…"
-                className={`${inputCls} border-amber-500/50`}
+                className={`${inputCls} border-agent-status-attention/50`}
               />
             </Field>
           )}
@@ -2165,7 +2165,7 @@ function CardEditor(props: {
                 onChange={(e) => set({ dependencies: list(e.target.value) })}
                 rows={2}
                 placeholder="CARD-123&#10;API design"
-                className={`${inputCls} font-mono text-[11px]`}
+                className={`${inputCls} font-mono text-xs`}
               />
             </Field>
             <Field label="Files (one per line)">
@@ -2174,7 +2174,7 @@ function CardEditor(props: {
                 onChange={(e) => set({ files: list(e.target.value) })}
                 rows={2}
                 placeholder="outputs/report.pdf&#10;backend/auth.py"
-                className={`${inputCls} font-mono text-[11px]`}
+                className={`${inputCls} font-mono text-xs`}
               />
             </Field>
           </div>
@@ -2200,7 +2200,7 @@ function CardEditor(props: {
           </div>
           {c.history.length > 0 && (
             <div>
-              <p className="text-[11px] font-semibold mb-1.5 inline-flex items-center gap-1">
+              <p className="text-xs font-semibold mb-1.5 inline-flex items-center gap-1">
                 <Flag className="size-3" /> History
               </p>
               <div className="space-y-1 max-h-32 overflow-y-auto">
@@ -2208,7 +2208,7 @@ function CardEditor(props: {
                   .reverse()
                   .slice(0, 20)
                   .map((h, i) => (
-                    <p key={i} className="text-[11px] text-muted-foreground">
+                    <p key={i} className="text-xs text-muted-foreground">
                       <span className="font-mono">
                         {h.at
                           ? new Date(h.at).toLocaleString()
@@ -2221,7 +2221,7 @@ function CardEditor(props: {
               </div>
             </div>
           )}
-          <p className="text-[10px] text-muted-foreground inline-flex items-center gap-1">
+          <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
             <User className="size-3" aria-hidden="true" />
             {/* The source shape here is pinned by src/lib/text-encoding.test.mjs
                 (an owner-maintained mojibake guard for exactly this line), so

@@ -45,7 +45,7 @@ export function InstructionsEditor({ name }: { name: string }) {
 
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold">Instructions (Markdown)</span>
+          <span className="text-xs font-semibold">Instructions (Markdown)</span>
           <Btn variant="ghost" onClick={() => setPreview((current) => !current)}>
             {preview ? (
               <>
@@ -77,7 +77,7 @@ export function InstructionsEditor({ name }: { name: string }) {
             onChange={(event) => editor.setField("instructions", event.target.value)}
           />
         )}
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Preview renders the draft locally; nothing is saved until Save.
         </p>
       </div>

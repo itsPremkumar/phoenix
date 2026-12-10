@@ -430,7 +430,7 @@ function CompanyDetail({
           <button
             key={p.id}
             onClick={() => setPanel(p.id)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${
+            className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
               panel === p.id
                 ? "border-primary/60 bg-primary/10 text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -550,13 +550,13 @@ function OverviewPanel({
       )}
 
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
-        <div className="text-[11px] uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+        <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
           <Target className="size-3" /> Mission
         </div>
         <p className="text-xs">{c.charter.mission}</p>
         {c.charter.vision && (
           <>
-            <div className="text-[11px] uppercase tracking-wide text-muted-foreground pt-1">Vision</div>
+            <div className="text-xs uppercase tracking-wide text-muted-foreground pt-1">Vision</div>
             <p className="text-xs text-muted-foreground">{c.charter.vision}</p>
           </>
         )}
@@ -625,7 +625,7 @@ function OverviewPanel({
             </>
           ) : (
             <Btn variant="ghost" onClick={() => setConfirmingDelete(true)} disabled={busy}>
-              <Trash2 className="size-3.5 text-red-500" /> Delete company
+              <Trash2 className="size-3.5 text-destructive" /> Delete company
             </Btn>
           )}
         </div>
@@ -634,7 +634,7 @@ function OverviewPanel({
 
       {c.objectives.length > 0 && (
         <div className="space-y-2">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Objectives</div>
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Objectives</div>
           {c.objectives.map((o) => (
             <div key={o.objective_id} className="rounded-xl border border-border/60 bg-card/40 p-3">
               <div className="flex items-center gap-2">
@@ -644,7 +644,7 @@ function OverviewPanel({
                 </Badge>
               </div>
               {o.key_results.map((kr) => (
-                <div key={kr.key_result_id} className="text-[11px] text-muted-foreground mt-1 flex items-center gap-2">
+                <div key={kr.key_result_id} className="text-xs text-muted-foreground mt-1 flex items-center gap-2">
                   <CircleDot className="size-2.5" />
                   <span>{kr.title}</span>
                   <span>
@@ -735,7 +735,7 @@ function WorkforcePanel({
       </div>
 
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
-        <div className="text-[11px] uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+        <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
           <Users className="size-3" /> Assign an existing bot
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
@@ -759,7 +759,7 @@ function WorkforcePanel({
         </Btn>
         {botsError ? <Notice message={`Bot profiles could not be loaded: ${botsError}`} tone="warn" /> : null}
         {!botsLoading && !botsError && availableBots.length === 0 && (
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             No unassigned bot profiles are available. Create one in Bots first.
             {onOpenBots && <button type="button" onClick={onOpenBots} className="ml-1 text-primary hover:underline">Open Bots</button>}
           </div>
@@ -793,11 +793,11 @@ function WorkforcePanel({
                     {e.employment_type}
                   </Badge>
                 </div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-xs text-muted-foreground">
                   reports to {e.reports_to_handle ?? "nobody"} · backup {e.backup_agent_handle ?? "none"}
                 </div>
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 score{" "}
                 {e.performance_score === null ? (
                   <Badge tone="gray" title="No performance measurement has been recorded.">
@@ -902,7 +902,7 @@ function WorkPanel({ data, onReload }: { data: Overview; onReload: () => Promise
       {err && <ErrorBox message={err} />}
 
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
-        <div className="text-[11px] uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+        <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
           <Briefcase className="size-3" /> New card
         </div>
         <Field label="Title">
@@ -932,7 +932,7 @@ function WorkPanel({ data, onReload }: { data: Overview; onReload: () => Promise
                 {w.definition_of_done.length === 0 && <Badge tone="amber">no DoD</Badge>}
               </div>
               {w.definition_of_done.length > 0 && (
-                <ul className="text-[11px] text-muted-foreground mt-1 space-y-0.5">
+                <ul className="text-xs text-muted-foreground mt-1 space-y-0.5">
                   {w.definition_of_done.map((d, i) => (
                     <li key={i}>• {d}</li>
                   ))}
@@ -1136,7 +1136,7 @@ function GroupsPanel({
                 <span className="text-xs font-semibold">{g.name || g.room_id}</span>
                 <Badge tone="blue">{g.room_id}</Badge>
                 {g.member_agent_handles.length > 0 && (
-                  <span className="text-[11px] text-muted-foreground">{g.member_agent_handles.length} member(s)</span>
+                  <span className="text-xs text-muted-foreground">{g.member_agent_handles.length} member(s)</span>
                 )}
                 {onOpenRoom && (
                   <Btn
@@ -1197,7 +1197,7 @@ function BudgetPanel({ data }: { data: Overview }) {
       <Notice
         message="Spend is only advanced by a real reading from a run's token usage. It is never estimated from task counts, because an estimate fed into a ceiling is a ceiling that trips on fiction."
       />
-      <div className="text-[11px] text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         Measured from {cost.measured_run_count} run(s)
         {cost.last_measured_at ? ` · last at ${new Date(cost.last_measured_at * 1000).toISOString()}` : " · never measured"}
       </div>
@@ -1241,13 +1241,13 @@ function LoopPanel({ data, onReload }: { data: Overview; onReload: () => Promise
             Perpetual loop
             <Badge tone={data.loop.enabled ? "green" : "gray"}>{data.loop.enabled ? "enabled" : "disabled"}</Badge>
           </div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {data.loop.enabled
               ? `Runs every ${String(data.company.loop_policy.interval_seconds ?? "?")}s, at most ${String(data.company.loop_policy.max_actions_per_tick ?? "?")} action(s) per tick.`
               : "Disabled — the loop will not run until you enable it here or in config."}
           </div>
           {data.loop.consecutive_no_progress_ticks > 0 && (
-            <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+            <div className="text-xs text-agent-status-attention mt-1">
               {data.loop.consecutive_no_progress_ticks} consecutive tick(s) with no verified outcome.
             </div>
           )}
@@ -1296,27 +1296,27 @@ function LoopPanel({ data, onReload }: { data: Overview; onReload: () => Promise
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge tone={api.tickTone(t.outcome)}>{t.outcome.replace("_", " ")}</Badge>
                 <span className="text-xs">{t.reason}</span>
-                <span className="text-[11px] text-muted-foreground ml-auto">
+                <span className="text-xs text-muted-foreground ml-auto">
                   {t.duration_ms === null ? "duration not measured" : `${t.duration_ms.toFixed(1)}ms`} · cost{" "}
                   {api.usd(t.cost_usd)} ({t.cost_basis})
                 </span>
               </div>
               {t.dispatched.length > 0 && (
-                <ul className="text-[11px] text-muted-foreground mt-1">
+                <ul className="text-xs text-muted-foreground mt-1">
                   {t.dispatched.map((d, i) => (
                     <li key={i}>→ {String(d.kind)}: {String(d.reason)}</li>
                   ))}
                 </ul>
               )}
               {t.failures.length > 0 && (
-                <ul className="text-[11px] text-red-600 dark:text-red-400 mt-1">
+                <ul className="text-xs text-destructive mt-1">
                   {t.failures.map((f, i) => (
                     <li key={i}>✗ {String(f.kind)}: {String(f.error ?? f.reason ?? "")}</li>
                   ))}
                 </ul>
               )}
               {t.deferred.length > 0 && (
-                <div className="text-[11px] text-muted-foreground mt-1">{t.deferred.length} deferred by policy</div>
+                <div className="text-xs text-muted-foreground mt-1">{t.deferred.length} deferred by policy</div>
               )}
             </div>
           ))}
@@ -1359,7 +1359,7 @@ function ApprovalsPanel({ data, onReload }: { data: Overview; onReload: () => Pr
                 <Badge tone="amber">{a.kind}</Badge>
                 <span className="text-xs font-semibold">{a.title}</span>
               </div>
-              {a.rationale && <div className="text-[11px] text-muted-foreground mt-1">{a.rationale}</div>}
+              {a.rationale && <div className="text-xs text-muted-foreground mt-1">{a.rationale}</div>}
               <div className="flex gap-1.5 mt-2">
                 <Btn onClick={() => decide(a.approval_id, "approve")} disabled={busy === a.approval_id}>
                   <CheckCircle2 className="size-3.5" /> Approve
@@ -1377,7 +1377,7 @@ function ApprovalsPanel({ data, onReload }: { data: Overview; onReload: () => Pr
           <summary className="text-xs cursor-pointer">{decided.length} decided</summary>
           <div className="space-y-1.5 mt-2">
             {decided.map((a) => (
-              <div key={a.approval_id} className="text-[11px] text-muted-foreground flex items-center gap-2">
+              <div key={a.approval_id} className="text-xs text-muted-foreground flex items-center gap-2">
                 <ChevronRight className="size-3" />
                 <Badge tone={a.status === "approved" ? "green" : "gray"}>{a.status}</Badge>
                 {a.title}
@@ -1475,7 +1475,7 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
           <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" placeholder="5.00" className={inputCls} />
         </Field>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         The org chart proposes roles only. Create and configure bots through Bots, then assign them from the company Workforce panel.
       </p>
       <div className="flex gap-2">
@@ -1487,7 +1487,7 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
         </Btn>
       </div>
       {preview && (
-        <div className="rounded-lg border border-border/60 p-3 text-[11px] space-y-1">
+        <div className="rounded-lg border border-border/60 p-3 text-xs space-y-1">
           <div className="font-semibold text-xs">Proposed org chart</div>
           <div>Headcount: {headcount ?? "not reported"}</div>
           {Array.isArray(preview.employees) && (
@@ -1508,9 +1508,9 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card/40 p-3">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className="text-sm font-semibold mt-0.5 truncate">{value}</div>
-      {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
     </div>
   );
 }

@@ -29,6 +29,7 @@ import { fetchRunTasks, type RunTasksProjection } from "@/lib/tasks";
 import { MentionComposer } from "@/components/groups/MentionComposer";
 import { ArenaPanel } from "@/components/sections/ArenaPanel";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { isNoCompanyConfigured, serverReason, NO_COMPANY_CONFIGURED_VIEW } from "@/lib/server-reasons";
 import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
@@ -45,7 +46,7 @@ function rowStamp(value: TimeInput) {
   const stamp = clockTime(value);
   if (!stamp) return null;
   return (
-    <span className="ml-1.5 text-[10px] font-normal text-muted-foreground tabular-nums" title={absoluteStamp(value) ?? undefined}>
+    <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums" title={absoluteStamp(value) ?? undefined}>
       {stamp}
     </span>
   );
@@ -142,7 +143,7 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
           ["Liveness unknown", formatCount(summary?.livenessUnknown)],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
-            <p className="text-[10px] text-muted-foreground">{label}</p>
+            <p className="text-xs text-muted-foreground">{label}</p>
             <p className="text-lg font-semibold tabular-nums">{value}</p>
           </div>
         ))}
@@ -158,7 +159,7 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
           </select>
           <Btn variant="ghost" onClick={props.onRefresh}><RefreshCw className="size-3.5" /> Refresh</Btn>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Heartbeat age is the liveness signal. It does not confirm an open worker connection.
           {props.fleet?.staleAfterSeconds != null ? ` A heartbeat becomes stale after ${props.fleet.staleAfterSeconds}s.` : " The stale threshold was not reported."}
         </p>
@@ -176,14 +177,14 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
                 const tone = worker.liveness === "online" ? "green" : worker.liveness === "stale" ? "amber" : "gray";
                 return (
                   <div key={`${worker.id ?? worker.name}-${start + index}`} className="absolute inset-x-0 flex items-center gap-3 border-b border-border/40 px-3 py-2" style={{ top: (start + index) * rowHeight, height: rowHeight }}>
-                    <div className={`size-2 shrink-0 rounded-full ${worker.liveness === "online" ? "bg-emerald-500" : worker.liveness === "stale" ? "bg-amber-500" : "bg-muted-foreground"}`} />
+                    <div className={`size-2 shrink-0 rounded-full ${worker.liveness === "online" ? "bg-agent-status-online" : worker.liveness === "stale" ? "bg-agent-status-attention" : "bg-muted-foreground"}`} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0"><span className="truncate text-xs font-semibold">{worker.name}</span><Badge tone={tone}>{worker.liveness} heartbeat</Badge></div>
-                      <p className="truncate text-[10px] text-muted-foreground">{worker.role} · {worker.id} · {heartbeatText(worker.secondsSinceHeartbeat)}</p>
+                      <p className="truncate text-xs text-muted-foreground">{worker.role} · {worker.id} · {heartbeatText(worker.secondsSinceHeartbeat)}</p>
                     </div>
                     <div className="text-right shrink-0">
                       <Badge tone={worker.dispatchable ? "green" : "gray"}>{worker.dispatchable ? "dispatchable" : "not dispatchable"}</Badge>
-                      {!worker.dispatchable && worker.pausedReason && <p className="mt-1 max-w-48 truncate text-[10px] text-muted-foreground" title={worker.pausedReason}>{worker.pausedReason}</p>}
+                      {!worker.dispatchable && worker.pausedReason && <p className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={worker.pausedReason}>{worker.pausedReason}</p>}
                     </div>
                   </div>
                 );
@@ -191,7 +192,7 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
             </div>
           </div>
         )}
-        {visible.length > 0 && <p className="text-[10px] text-muted-foreground">{visible.length.toLocaleString()} matching workers · rendering {slice.length.toLocaleString()} rows at a time</p>}
+        {visible.length > 0 && <p className="text-xs text-muted-foreground">{visible.length.toLocaleString()} matching workers · rendering {slice.length.toLocaleString()} rows at a time</p>}
       </div>
     </div>
   );
@@ -202,6 +203,14 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Destructive-action confirmation rendered by the app's ConfirmDialog. */
+  const [confirm, setConfirm] = useState<null | {
+    title: string;
+    description?: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    run: () => Promise<void>;
+  }>(null);
 
   const [groups, setGroups] = useState<GroupRoom[]>([]);
   const [workerFleet, setWorkerFleet] = useState<WorkerFleet | null>(null);
@@ -487,7 +496,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${tab === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${tab === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
           </button>
@@ -522,17 +531,17 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               const loaded = groupMsgs[g.name];
               return (
               <div key={g.name} className="rounded-xl border border-border/60 bg-card">
-                <div className="flex items-center gap-2 px-4 py-3 cursor-pointer" onClick={() => openMessages(g.name)} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && openMessages(g.name)}>
+                <div className="flex items-center gap-2 px-4 py-3 cursor-pointer" onClick={() => openMessages(g.name)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMessages(g.name); } }}>
                   <p className="text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</p>
                   {/* "0 members" claims a measured empty roster. A room whose
                       member list the server did not send has an unknown one. */}
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {g.members.length === 0 ? "member list not reported" : `${g.members.length} members`}
                   </span>
                   {g.status ? (
                     <Badge tone="gray">{g.status}</Badge>
                   ) : (
-                    <span className="text-[10px] text-muted-foreground">status not reported</span>
+                    <span className="text-xs text-muted-foreground">status not reported</span>
                   )}
                 </div>
                 {openGroup === g.name && (
@@ -543,20 +552,20 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                           explicit: undefined = not read yet, null = the read
                           produced no list, [] = the room is genuinely quiet. */}
                       {groupMsgError[g.name] ? (
-                        <p className="text-[11px] text-destructive">
+                        <p className="text-xs text-destructive">
                           Could not read this room&apos;s messages — {groupMsgError[g.name]}
                         </p>
                       ) : loaded == null ? (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {loaded === undefined
                             ? "Loading messages…"
                             : "Messages unavailable — the Gateway did not return this room's history."}
                         </p>
                       ) : loaded.length === 0 ? (
-                        <p className="text-[11px] text-muted-foreground">No messages yet — say hello below.</p>
+                        <p className="text-xs text-muted-foreground">No messages yet — say hello below.</p>
                       ) : (
                         loaded.slice(-20).map((m, i) => (
-                          <div key={i} className="text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5">
+                          <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                             <span className="font-semibold">{String(m.author ?? m.bot ?? m.role ?? "bot")}: </span>
                             {String(m.content ?? m.text ?? JSON.stringify(m)).slice(0, 500)}
                             {rowStamp((m.created_at ?? m.timestamp ?? m.at ?? null) as TimeInput)}
@@ -616,7 +625,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   <Play className="size-3.5" /> Create plan
                 </Btn>
               </div>
-              <details className="mt-2 text-[10px] text-muted-foreground">
+              <details className="mt-2 text-xs text-muted-foreground">
                 <summary className="cursor-pointer">Optional fan-out work items</summary>
                 <label className="mt-2 block" htmlFor="swarm-items">Add one independent work item per line (up to 1,000). Map–Reduce creates a gather task after the workers.</label>
                 <textarea id="swarm-items" value={swarmItemsInput} onChange={(event) => setSwarmItemsInput(event.target.value)} rows={4} maxLength={1_000_000} placeholder="Item 1\nItem 2\nItem 3" className={`${inputCls} mt-1 w-full font-mono`} />
@@ -645,7 +654,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       </p>
                     </>
                   ) : (
-                    <p className="mt-1 text-amber-600 dark:text-amber-500">The Gateway did not return a pre-run cost projection.</p>
+                    <p className="mt-1 text-agent-status-attention">The Gateway did not return a pre-run cost projection.</p>
                   )}
                 </div>
               )}
@@ -674,9 +683,9 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   <Badge tone={s.status === "running" ? "blue" : "gray"}>{s.status || "status not reported"}</Badge>{s.mode && <Badge tone="gray">{s.mode}</Badge>}
                 </div>
                 {s.objective
-                  ? <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{s.objective}</p>
-                  : <p className="text-[11px] text-muted-foreground mt-1">Objective not reported by the server.</p>}
-                <p className="mt-1 text-[10px] text-muted-foreground">
+                  ? <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{s.objective}</p>
+                  : <p className="text-xs text-muted-foreground mt-1">Objective not reported by the server.</p>}
+                <p className="mt-1 text-xs text-muted-foreground">
                   Configured task concurrency ceiling: {s.maxConcurrency ?? "not reported"}
                   {" · "}Roster limit: {s.memberLimit ?? "not reported"} member profiles
                   {" · connected worker count is not reported here"}
@@ -698,7 +707,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.fraction}%` }} />
                     )}
                   </div>
-                  <p className="text-[10px] text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     {p.measured
                       ? `${p.completed.note} of ${p.total.note} tasks complete`
                       : "Task progress not reported by the server."}
@@ -709,10 +718,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   </p>
                 </div>
                 {s.terminalReason && (
-                  <p className="text-[10px] text-muted-foreground mt-1">Stopped because: {s.terminalReason}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Stopped because: {s.terminalReason}</p>
                 )}
                 {isRestartRecoverable(s) && (
-                  <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1" data-swarm-recovered-row>
+                  <p className="text-xs text-agent-status-attention mt-1" data-swarm-recovered-row>
                     Recovered after a process restart — work was requeued with fresh leases; Resume continues it,
                     Abandon cancels it with that reason recorded.
                   </p>
@@ -769,15 +778,15 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                 Long-running tool tasks in this chat ({readErrors.mcp ? "count unavailable" : mcpTasks.length})
               </p>
               {readErrors.mcp ? (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   This list could not be read, so the number of tasks is unknown
                   — it is not zero. See the banner above for the server&apos;s reason.
                 </p>
               ) : mcpTasks.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">None — durable tool work appears here.</p>
+                <p className="text-xs text-muted-foreground">None — durable tool work appears here.</p>
               ) : (
                 mcpTasks.slice(0, 10).map((t, i) => (
-                  <p key={i} className="text-[11px] font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
+                  <p key={i} className="text-xs font-mono rounded-lg bg-muted/40 px-2.5 py-1.5 mb-1 break-all">
                     {String(t.task_id ?? t.id ?? JSON.stringify(t)).slice(0, 200)}
                   </p>
                 ))
@@ -793,7 +802,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               <div key={j.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-mono truncate">{j.id}</p>
-                  <p className="text-[11px] text-muted-foreground">{j.kind}</p>
+                  <p className="text-xs text-muted-foreground">{j.kind}</p>
                 </div>
                 <Badge tone={j.status === "running" ? "blue" : "gray"}>{j.status}</Badge>
                 {/* Icon-only with neither `title` nor an accessible name: a
@@ -805,7 +814,14 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                 <Btn
                   variant="danger"
                   title={`Cancel background job ${j.id}`}
-                  onClick={() => window.confirm("Cancel this job?") && act(() => cancelJob(j.id), "Cancelled.")}
+                  onClick={() =>
+                    setConfirm({
+                      title: "Cancel this job?",
+                      confirmLabel: "Cancel job",
+                      destructive: true,
+                      run: () => act(() => cancelJob(j.id), "Cancelled."),
+                    })
+                  }
                 >
                   <Ban className="size-3.5" aria-hidden="true" />
                   <span className="sr-only">Cancel background job {j.id}</span>
@@ -825,12 +841,12 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               Key figures ({readErrors.kpis ? "count unavailable" : kpis.length})
             </p>
             {readErrors.kpis ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 The key figures could not be read, so nothing here is a
                 measurement. See the banner above for the server&apos;s reason.
               </p>
             ) : kpis.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">The server reported no KPIs. That is an empty answer, not a measured zero.</p>
+              <p className="text-xs text-muted-foreground">The server reported no KPIs. That is an empty answer, not a measured zero.</p>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {kpis.slice(0, 12).map((k, i) => {
@@ -847,10 +863,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   const name = k.name ?? k.label ?? k.metric;
                   return (
                   <div key={i} className="rounded-xl bg-muted/40 p-2.5">
-                    <p className={`text-sm font-bold ${value === "not reported" ? "text-[11px] font-normal text-muted-foreground" : ""}`}>
+                    <p className={`text-sm font-bold ${value === "not reported" ? "text-xs font-normal text-muted-foreground" : ""}`}>
                       {value}
                     </p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {name ? String(name) : `unnamed figure ${i + 1} — the server sent no label`}
                     </p>
                   </div>
@@ -862,6 +878,21 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           <CompanyStatusBox />
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirm !== null}
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => {
+          const pending = confirm;
+          if (!pending) return;
+          await pending.run();
+          setConfirm(null);
+        }}
+        title={confirm?.title ?? ""}
+        {...(confirm?.description === undefined ? {} : { description: confirm.description })}
+        confirmLabel={confirm?.confirmLabel ?? "Confirm"}
+        destructive={confirm?.destructive ?? false}
+      />
     </Section>
   );
 }
@@ -980,7 +1011,7 @@ function SwarmStructurePanel(props: { swarmId: string }) {
 
       {modeBadge && (
         <div className="rounded-lg border border-border/50 px-2.5 py-2" aria-live="polite">
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             {modeBadge.mode ? (
               <>
                 Topology: <span className="font-mono">{modeBadge.mode}</span> · {modeBadge.label}
@@ -989,24 +1020,24 @@ function SwarmStructurePanel(props: { swarmId: string }) {
               modeBadge.label
             )}
           </p>
-          <p className="text-[10px] text-muted-foreground">{modeBadge.note}</p>
+          <p className="text-xs text-muted-foreground">{modeBadge.note}</p>
         </div>
       )}
 
       {telemetry && (
         <div className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1">
-          <p className="text-[11px] font-semibold">Measured execution signals</p>
-          <p className="text-[10px] text-muted-foreground">Parallelism: {telemetry.parallelism}</p>
-          <p className="text-[10px] text-muted-foreground">Meaningful completion: {telemetry.completion}</p>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs font-semibold">Measured execution signals</p>
+          <p className="text-xs text-muted-foreground">Parallelism: {telemetry.parallelism}</p>
+          <p className="text-xs text-muted-foreground">Meaningful completion: {telemetry.completion}</p>
+          <p className="text-xs text-muted-foreground">
             Advisory risks: {telemetry.riskSignals.length > 0 ? telemetry.riskSignals.join(", ") : "none reported"}
           </p>
-          <p className="text-[10px] text-muted-foreground">{telemetry.note}</p>
+          <p className="text-xs text-muted-foreground">{telemetry.note}</p>
         </div>
       )}
 
       {runId && (
-        <p className="text-[10px] text-muted-foreground" data-panel="run-tasks">
+        <p className="text-xs text-muted-foreground" data-panel="run-tasks">
           <span className="font-medium text-foreground">Run tasks ({runId}): </span>
           {runTasksError ? (
             <span className="text-destructive">could not be read ({runTasksError}); this is not a zero-task answer.</span>
@@ -1032,7 +1063,7 @@ function SwarmStructurePanel(props: { swarmId: string }) {
 
       {view && (
         <>
-          <div className="flex flex-wrap gap-3 text-[10px]">
+          <div className="flex flex-wrap gap-3 text-xs">
             <span className="text-muted-foreground">
               leader{" "}
               {view.leader.leader ? (
@@ -1054,31 +1085,31 @@ function SwarmStructurePanel(props: { swarmId: string }) {
             </span>
           </div>
           {view.leader.method && (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               elected by {view.leader.method}
               {view.leader.reason ? ` — ${view.leader.reason}` : ""}
             </p>
           )}
 
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold">Tasks ({view.tasks.length})</p>
+            <p className="text-xs font-semibold">Tasks ({view.tasks.length})</p>
             {view.taskReadNote && (
-              <p className="text-[11px] text-muted-foreground">{view.taskReadNote}</p>
+              <p className="text-xs text-muted-foreground">{view.taskReadNote}</p>
             )}
             {view.tasks.map((t) => (
               <div key={t.taskId} className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-mono">{t.taskId}</span>
+                  <span className="text-xs font-mono">{t.taskId}</span>
                   <Badge tone={t.stateTone}>{t.state ?? "state not reported"}</Badge>
                   {t.workerType && <Badge tone="gray">{t.workerType}</Badge>}
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t.worker ? `worker ${t.worker}` : t.workerNote}
                   </span>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t.objective ?? t.objectiveNote}
                 </p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t.dependencyNote}
                   {" · "}
                   {t.durationSeconds === null
@@ -1089,26 +1120,26 @@ function SwarmStructurePanel(props: { swarmId: string }) {
                   {" · "}
                   {t.toolCalls === null ? t.toolCallNote : `${t.toolCalls} tool call(s)`}
                 </p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   requested model {t.requestedModel ?? t.requestedModelNote}
                   {" · "}
                   model evidenced {t.usedModels.length > 0 ? t.usedModels.join(", ") : t.usedModelNote}
                 </p>
-                {t.error && <p className="text-[10px] text-destructive">failed: {t.error}</p>}
-                <p className={`text-[10px] ${t.acceptanceVerified === true ? "text-emerald-600 dark:text-emerald-400" : t.acceptanceVerified === false ? "text-destructive" : "text-amber-600 dark:text-amber-500"}`}>
+                {t.error && <p className="text-xs text-destructive">failed: {t.error}</p>}
+                <p className={`text-xs ${t.acceptanceVerified === true ? "text-agent-status-online" : t.acceptanceVerified === false ? "text-destructive" : "text-agent-status-attention"}`}>
                   {t.acceptanceNote}
                 </p>
                 {t.citationNote && (
-                  <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-500">
+                  <p className="text-xs font-semibold text-agent-status-attention">
                     {t.citationNote}
                   </p>
                 )}
-                {t.summary && <p className="text-[10px] text-muted-foreground">{t.summary}</p>}
+                {t.summary && <p className="text-xs text-muted-foreground">{t.summary}</p>}
                 {/* Not a summary: the server wrote raw model channel output here.
                     Saying so is the point — quoting it as the worker's answer
                     would present noise as a finding. */}
                 {!t.summary && t.summaryNote === "the server stored raw model output here, not a summary written for display" && (
-                  <p className="text-[10px] text-amber-600 dark:text-amber-500">{t.summaryNote}</p>
+                  <p className="text-xs text-agent-status-attention">{t.summaryNote}</p>
                 )}
               </div>
             ))}
@@ -1116,10 +1147,10 @@ function SwarmStructurePanel(props: { swarmId: string }) {
 
           {view.events.length > 0 && (
             <div className="space-y-1">
-              <p className="text-[11px] font-semibold">Events ({view.events.length})</p>
+              <p className="text-xs font-semibold">Events ({view.events.length})</p>
               <div className="space-y-0.5">
                 {view.events.map((e, i) => (
-                  <p key={`${e.sequence ?? "noseq"}-${i}`} className="text-[10px] text-muted-foreground font-mono">
+                  <p key={`${e.sequence ?? "noseq"}-${i}`} className="text-xs text-muted-foreground font-mono">
                     {e.sequence === null ? "—" : e.sequence}{" "}
                     <span className="text-foreground">{e.eventType}</span>
                     {e.taskId ? ` · ${e.taskId}` : ""}
@@ -1185,12 +1216,12 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
       ) : loading ? (
         <SkeletonList rows={2} />
       ) : messages.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">No messages on this swarm blackboard yet.</p>
+        <p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>
       ) : (
         <>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             {messages.map((m) => (
-              <div key={m.message_id} className="text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5">
+              <div key={m.message_id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                 <p className="font-semibold">
                   {m.sender}
                   <span className="font-normal text-muted-foreground"> · {m.topic} · #{m.sequence}</span>
@@ -1200,7 +1231,7 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
               </div>
             ))}
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             The gateway serves the newest {SWARM_MESSAGE_WINDOW} messages; older entries are not shown.
           </p>
         </>
@@ -1239,7 +1270,7 @@ function CompanyDigest(props: { digest: string }) {
       {props.digest ? (
         <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{props.digest}</p>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           The server returned no briefing text. That is an empty answer, not a
           measured &quot;nothing to report&quot; — see the banner above if the read
           itself failed.
@@ -1291,15 +1322,15 @@ function CompanyStatusBox() {
         <p className="text-xs font-semibold mb-1">Company status</p>
         {notConfigured ? (
           <>
-            <p className="text-[11px] text-muted-foreground">{NO_COMPANY_CONFIGURED_VIEW.title}</p>
-            <p className="text-[11px] text-muted-foreground mt-1">{NO_COMPANY_CONFIGURED_VIEW.hint}</p>
+            <p className="text-xs text-muted-foreground">{NO_COMPANY_CONFIGURED_VIEW.title}</p>
+            <p className="text-xs text-muted-foreground mt-1">{NO_COMPANY_CONFIGURED_VIEW.hint}</p>
           </>
         ) : (
           <>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               The Gateway did not report a company. It said: {error}
             </p>
-            <p className="text-[11px] text-muted-foreground mt-1">
+            <p className="text-xs text-muted-foreground mt-1">
               This is a server answer, not a failure to read: nothing here is a
               measurement of a running company.
             </p>
@@ -1312,7 +1343,7 @@ function CompanyStatusBox() {
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4">
       <p className="text-xs font-semibold mb-2">Company status</p>
-      <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(status, null, 2).slice(0, 3000)}</pre>
+      <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(status, null, 2).slice(0, 3000)}</pre>
     </div>
   );
 }
@@ -1446,8 +1477,8 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
         {columns.map((col) => (
             <div key={col.id} className="rounded-xl bg-muted/40 p-2 space-y-1.5">
-              <p className="text-[11px] font-bold px-1">{col.label} ({col.items.length})</p>
-              <p className="text-[10px] text-muted-foreground px-1 -mt-1">{col.hint}</p>
+              <p className="text-xs font-bold px-1">{col.label} ({col.items.length})</p>
+              <p className="text-xs text-muted-foreground px-1 -mt-1">{col.hint}</p>
               {col.items.slice(0, 12).map((t) => {
                 const back = nextKanbanStatus(t.status, -1);
                 const fwd = nextKanbanStatus(t.status, 1);
@@ -1455,19 +1486,19 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                 const label = t.title || t.id || "(untitled card)";
                 return (
                 <div key={t.id} className="rounded-lg bg-card border border-border/60 p-2">
-                  <p className="text-[11px] font-medium leading-snug">{label}</p>
+                  <p className="text-xs font-medium leading-snug">{label}</p>
                   {/* The server's stage, named — including when this build has
                       no column for it, which is why it is in this column. */}
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     stage: {t.status ? (kanbanStatusLabel(t.status) ?? `unrecognised ("${t.status}")`) : "not reported by the server"}
                   </p>
                   {t.assignee && (
-                    <p className="text-[10px] text-muted-foreground mt-0.5 inline-flex items-center gap-1">
+                    <p className="text-xs text-muted-foreground mt-0.5 inline-flex items-center gap-1">
                       <User className="size-3" aria-hidden="true" /> {t.assignee}
                     </p>
                   )}
                   {t.updatedAt && (
-                    <p className="text-[10px] text-muted-foreground mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       server updated {clockTime(t.updatedAt * 1000) ?? "at an unreadable time"}
                     </p>
                   )}
@@ -1493,7 +1524,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                       <ChevronRight className="size-3.5" aria-hidden="true" />
                     </button>
                     {busy && (
-                      <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1">
+                      <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
                         <CircleSlash className="size-3" aria-hidden="true" /> saving…
                       </span>
                     )}
@@ -1501,7 +1532,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                 </div>
                 );
               })}
-              {col.items.length === 0 && <p className="text-[10px] text-muted-foreground px-1 py-2">No cards in this column</p>}
+              {col.items.length === 0 && <p className="text-xs text-muted-foreground px-1 py-2">No cards in this column</p>}
             </div>
         ))}
       </div>
@@ -1584,11 +1615,11 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
           </div>
         )}
         {roster.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">Nobody registered yet — add the agents working here.</p>
+          <p className="text-xs text-muted-foreground">Nobody registered yet — add the agents working here.</p>
         ) : (
           <div className="flex gap-1.5 flex-wrap">
             {roster.map((a) => (
-              <button key={a.name} type="button" onClick={() => setWho(a.name)} className={`text-[11px] px-2.5 py-1.5 rounded-lg border font-medium ${who === a.name ? "border-primary bg-primary/10 text-primary" : "border-border/70 text-muted-foreground hover:text-foreground"}`}>
+              <button key={a.name} type="button" onClick={() => setWho(a.name)} className={`text-xs px-2.5 py-1.5 rounded-lg border font-medium ${who === a.name ? "border-primary bg-primary/10 text-primary" : "border-border/70 text-muted-foreground hover:text-foreground"}`}>
                 {a.name} — {a.status}
               </button>
             ))}
@@ -1601,10 +1632,10 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
           <p className="text-xs font-semibold">Inbox: {who} ({msgs.length})</p>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             {msgs.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No messages — write one below.</p>
+              <p className="text-xs text-muted-foreground">No messages — write one below.</p>
             ) : (
               msgs.slice(-20).map((m) => (
-                <div key={m.id} className="text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5">
+                <div key={m.id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                   <span className="font-semibold">{m.from || "?"} → {m.to || "all"}: </span>
                   {m.content.slice(0, 500)}
                   {rowStamp(m.createdAt)}

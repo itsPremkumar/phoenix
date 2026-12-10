@@ -170,7 +170,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
           {busy ? "Drafting…" : "Propose evolution"}
         </Btn>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         The engine drafts a soul revision from the bot&apos;s measured runs,
         events and inbox. Approval applies it as a journaled soul revision — a
         bot never rewrites its own soul without a decision here.
@@ -181,10 +181,10 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
           {error}
         </p>
       )}
-      {loading && <p className="text-[11px] text-muted-foreground">Reading the ledger…</p>}
+      {loading && <p className="text-xs text-muted-foreground">Reading the ledger…</p>}
 
       {!loading && pending.length === 0 && decided.length === 0 && revisions.length === 0 && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No proposals yet — propose the first evolution after the bot has some
           work behind it.
         </p>
@@ -194,23 +194,23 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         const evidence = parseEvidence(proposal.evidence);
         return (
           <div key={proposal.id} className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5">
-            <p className="text-[11px] font-semibold">
+            <p className="text-xs font-semibold">
               Pending soul proposal · by {proposal.proposer} · base v{proposal.base_version}
             </p>
-            <p className="text-[11px] text-muted-foreground">{proposal.rationale}</p>
+            <p className="text-xs text-muted-foreground">{proposal.rationale}</p>
             {typeof evidence.runs === "number" && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 measured: {evidence.runs} run(s)
                 {typeof evidence.errors === "number" ? ` · ${evidence.errors} error/fail event(s)` : ""}
               </p>
             )}
             {evidence.suggested_skills && evidence.suggested_skills.length > 0 && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 suggested skills:{" "}
                 {evidence.suggested_skills.map((skill) => skill.name).join(", ")}
               </p>
             )}
-            <details className="text-[11px]">
+            <details className="text-xs">
               <summary className="cursor-pointer text-muted-foreground">proposed soul</summary>
               <pre className="mt-1 whitespace-pre-wrap break-words rounded bg-muted/40 p-2 max-h-40 overflow-y-auto">
                 {proposal.proposed_soul ?? "(none — approval applies no soul change)"}
@@ -222,7 +222,7 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
                 setReviewNote((prev) => ({ ...prev, [proposal.id]: e.target.value }))
               }
               placeholder="Review note (optional)"
-              className={`${inputCls} text-[11px]`}
+              className={`${inputCls} text-xs`}
               aria-label="Review note"
             />
             <div className="flex items-center gap-2">
@@ -239,23 +239,23 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
 
       {decided.map((proposal) => (
         <div key={proposal.id} className="rounded-xl border border-border/60 p-2 space-y-0.5">
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             {proposal.state === "approved" ? "✅ Approved" : "❌ Rejected"} · by{" "}
             {proposal.proposer}
             {proposal.reviewer ? ` · reviewed by ${proposal.reviewer}` : ""}
           </p>
-          <p className="text-[11px] text-muted-foreground line-clamp-2">{proposal.rationale}</p>
+          <p className="text-xs text-muted-foreground line-clamp-2">{proposal.rationale}</p>
         </div>
       ))}
 
       {revisions.length > 0 && (
         <div className="rounded-xl border border-border/60 bg-card/40 p-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Soul revision timeline
           </p>
           <ol className="mt-1 space-y-0.5">
             {[...revisions].reverse().map((revision) => (
-              <li key={revision.revision} className="text-[11px] flex gap-2">
+              <li key={revision.revision} className="text-xs flex gap-2">
                 <span className="font-mono shrink-0">v{revision.revision}</span>
                 <span className="text-muted-foreground">
                   {revision.source} by {revision.author}

@@ -86,7 +86,7 @@ function Panel(props: { title: string; hint?: string; actions?: React.ReactNode;
       <div className="flex items-start justify-between gap-2 flex-wrap mb-2">
         <div>
           <h3 className="text-sm font-semibold tracking-tight text-agent-ink-primary">{props.title}</h3>
-          {props.hint && <p className="text-[11px] text-agent-ink-secondary mt-0.5">{props.hint}</p>}
+          {props.hint && <p className="text-xs text-agent-ink-secondary mt-0.5">{props.hint}</p>}
         </div>
         {props.actions && <div className="flex items-center gap-1.5">{props.actions}</div>}
       </div>
@@ -147,7 +147,7 @@ export function QueueList(props: {
                     <span className={`block text-xs font-semibold ${isSelected ? "text-agent-ink-primary" : "text-agent-ink-secondary"}`}>
                       {queue.label}
                     </span>
-                    <span className="mt-0.5 block text-[11px] text-agent-ink-tertiary">{queue.hint}</span>
+                    <span className="mt-0.5 block text-xs text-agent-ink-tertiary">{queue.hint}</span>
                   </span>
                   <ChevronRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-agent-ink-tertiary" />
                 </button>
@@ -250,7 +250,7 @@ function InboxTab(props: { bots: WorkforceBot[]; refreshToken: number }) {
                     <time
                       dateTime={absoluteStamp(m.created_at) ?? undefined}
                       title={absoluteStamp(m.created_at) ?? undefined}
-                      className="text-[11px] text-agent-ink-secondary tabular-nums"
+                      className="text-xs text-agent-ink-secondary tabular-nums"
                     >
                       {relTime(m.created_at) ?? "no time recorded"}
                     </time>
@@ -1056,7 +1056,7 @@ function WarRoomTab(props: {
       {approvalNotice && (
         <div className="text-xs p-2.5 rounded-xl border border-primary/30 bg-primary/10 text-primary flex items-center justify-between">
           <span>{approvalNotice}</span>
-          <button type="button" onClick={() => setApprovalNotice(null)} className="text-[11px] underline ml-2">Dismiss</button>
+          <button type="button" onClick={() => setApprovalNotice(null)} className="text-xs underline ml-2">Dismiss</button>
         </div>
       )}
 
@@ -1081,7 +1081,7 @@ function WarRoomTab(props: {
                     : "Kill switch not reported"}
               </span>
               {warRoom.data.kill_switch?.reason && (
-                <span className="text-[11px] text-muted-foreground">({warRoom.data.kill_switch.reason})</span>
+                <span className="text-xs text-muted-foreground">({warRoom.data.kill_switch.reason})</span>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -1113,7 +1113,7 @@ function WarRoomTab(props: {
                         <ShieldAlert className="size-4 text-agent-status-attention shrink-0" />
                         <span className="font-semibold text-foreground">@{req.bot_name}</span>
                         <span className="text-muted-foreground font-mono">[{req.action_type}]</span>
-                        <span className={`text-[11px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                        <span className={`text-xs uppercase font-bold px-1.5 py-0.5 rounded ${
                           req.risk_level === "critical"
                             ? "bg-agent-status-error/20 text-agent-status-error"
                             : req.risk_level === "high"
@@ -1142,13 +1142,13 @@ function WarRoomTab(props: {
                     </div>
 
                     {req.diff_preview && (
-                      <div className="rounded-lg border border-border/60 bg-muted/30 p-2 font-mono text-[11px] overflow-x-auto whitespace-pre">
+                      <div className="rounded-lg border border-border/60 bg-muted/30 p-2 font-mono text-xs overflow-x-auto whitespace-pre">
                         {req.diff_preview}
                       </div>
                     )}
 
                     {req.details && Object.keys(req.details).length > 0 && (
-                      <div className="text-[11px] text-muted-foreground font-mono bg-background/50 p-2 rounded border border-border/40">
+                      <div className="text-xs text-muted-foreground font-mono bg-background/50 p-2 rounded border border-border/40">
                         {JSON.stringify(req.details, null, 2)}
                       </div>
                     )}
@@ -1175,7 +1175,7 @@ function WarRoomTab(props: {
                       <AlertTriangle className="size-3.5" />
                       <span>Critical Path Blockers ({standup.blockers.length})</span>
                     </div>
-                    <ul className="list-disc list-inside space-y-0.5 text-muted-foreground text-[11px]">
+                    <ul className="list-disc list-inside space-y-0.5 text-muted-foreground text-xs">
                       {standup.blockers.map((b, idx) => (
                         <li key={idx}>{b}</li>
                       ))}
@@ -1185,13 +1185,13 @@ function WarRoomTab(props: {
 
                 {standup.stagnant_alerts && standup.stagnant_alerts.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold text-muted-foreground">Stagnation & Bottleneck Alerts:</span>
+                    <span className="text-xs font-semibold text-muted-foreground">Stagnation & Bottleneck Alerts:</span>
                     {standup.stagnant_alerts.map((stg) => (
                       <div key={stg.task_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs border border-border/50">
                         <div>
                           <span className="font-mono font-semibold text-primary">{stg.task_id}</span>
                           <span className="text-muted-foreground ml-1.5">by @{stg.assignee_bot} ({stg.minutes_inactive}m inactive)</span>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">{stg.recommendation}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">{stg.recommendation}</p>
                         </div>
                         <Badge tone="amber">Stalled</Badge>
                       </div>
@@ -1237,12 +1237,12 @@ function WarRoomTab(props: {
                 {costSummary.bot_breakdown && Object.keys(costSummary.bot_breakdown).length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
                     {Object.entries(costSummary.bot_breakdown).map(([bname, bdata]) => (
-                      <div key={bname} className="p-2 rounded-lg bg-muted/30 border border-border/50 text-[11px] font-mono">
+                      <div key={bname} className="p-2 rounded-lg bg-muted/30 border border-border/50 text-xs font-mono">
                         <div className="flex items-center justify-between font-semibold text-foreground mb-0.5">
                           <span>@{bname}</span>
                           <span className="text-agent-status-online font-sans">${bdata.cost_usd.toFixed(3)}</span>
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-xs text-muted-foreground">
                           {bdata.input_tokens.toLocaleString()} in / {bdata.output_tokens.toLocaleString()} out
                         </div>
                       </div>
@@ -1271,9 +1271,9 @@ function WarRoomTab(props: {
                           <CheckSquare className="size-3.5 text-primary shrink-0" />
                           <span className="font-mono font-bold text-foreground">{c.task_id}</span>
                           <span className="font-medium text-foreground">{c.title}</span>
-                          <span className="text-[11px] text-muted-foreground">assignee: @{c.assignee_bot}</span>
+                          <span className="text-xs text-muted-foreground">assignee: @{c.assignee_bot}</span>
                           {c.verifier_bot && (
-                            <span className="text-[11px] text-muted-foreground">• verifier: @{c.verifier_bot}</span>
+                            <span className="text-xs text-muted-foreground">• verifier: @{c.verifier_bot}</span>
                           )}
                         </div>
                         <div className="flex items-center gap-2">
@@ -1288,7 +1288,7 @@ function WarRoomTab(props: {
                             <button
                               type="button"
                               onClick={() => setExpandedContractId(isExpanded ? null : c.task_id)}
-                              className="text-[11px] text-muted-foreground hover:text-foreground flex items-center gap-0.5"
+                              className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5"
                             >
                               {c.evidence_receipts.length} Receipt(s)
                               {isExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
@@ -1298,7 +1298,7 @@ function WarRoomTab(props: {
                       </div>
 
                       {isExpanded && c.evidence_receipts && (
-                        <div className="pt-1.5 border-t border-border/50 space-y-1 font-mono text-[11px]">
+                        <div className="pt-1.5 border-t border-border/50 space-y-1 font-mono text-xs">
                           {c.evidence_receipts.map((rec, rIdx) => (
                             <div key={rIdx} className="p-1.5 rounded bg-muted/50 flex items-center justify-between text-muted-foreground">
                               <span><strong>[{rec.kind}]</strong> {rec.reference}</span>
@@ -1335,7 +1335,7 @@ function WarRoomTab(props: {
                         <div className="flex items-center gap-2">
                           <Layers className="size-3.5 text-primary shrink-0" />
                           <span className="font-semibold text-foreground">{section.title || sKey}</span>
-                          <span className="text-[11px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             v{section.version} by @{section.last_author_bot}
                           </span>
                         </div>
@@ -1343,7 +1343,7 @@ function WarRoomTab(props: {
                       </button>
 
                       {isExpanded && (
-                        <div className="p-3 border-t border-border/50 bg-background/50 text-[11px] leading-relaxed whitespace-pre-wrap font-mono text-muted-foreground max-h-60 overflow-y-auto">
+                        <div className="p-3 border-t border-border/50 bg-background/50 text-xs leading-relaxed whitespace-pre-wrap font-mono text-muted-foreground max-h-60 overflow-y-auto">
                           {section.content}
                         </div>
                       )}
@@ -1368,11 +1368,11 @@ function WarRoomTab(props: {
                     <div key={m.bot_name} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs">
                       <div>
                         <span className="font-semibold">{m.bot_name}</span>
-                        <span className="text-[11px] text-muted-foreground ml-1.5">({m.role_in_project})</span>
+                        <span className="text-xs text-muted-foreground ml-1.5">({m.role_in_project})</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         {m.current_task_id && (
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-agent-status-busy/10 text-agent-status-busy font-mono">
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-agent-status-busy/10 text-agent-status-busy font-mono">
                             {m.current_task_id}
                           </span>
                         )}
@@ -1398,7 +1398,7 @@ function WarRoomTab(props: {
                     <div key={lk.lock_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 text-xs font-mono">
                       <div>
                         <span className="font-semibold text-foreground">{lk.scope}:{lk.path}</span>
-                        <span className="text-[11px] text-muted-foreground ml-1.5">by @{lk.owner_bot}</span>
+                        <span className="text-xs text-muted-foreground ml-1.5">by @{lk.owner_bot}</span>
                       </div>
                       <Badge tone="amber">LOCKED</Badge>
                     </div>
@@ -1426,10 +1426,10 @@ function WarRoomTab(props: {
                   <div key={c.probe_id} className="flex items-center justify-between p-2 rounded-lg bg-muted/40 font-mono">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-foreground">{c.probe_id}</span>
-                      <span className="text-[11px] text-muted-foreground">{c.target_url}</span>
+                      <span className="text-xs text-muted-foreground">{c.target_url}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">{c.latency_ms}ms</span>
+                      <span className="text-xs text-muted-foreground">{c.latency_ms}ms</span>
                       <Badge tone={c.status === "healthy" ? "green" : "amber"}>{c.status}</Badge>
                     </div>
                   </div>
@@ -1465,8 +1465,8 @@ function WarRoomTab(props: {
                   <div key={ck.checkpoint_id} className="flex items-center justify-between p-2 rounded-lg bg-agent-surface-raised font-mono">
                     <div>
                       <span className="font-semibold text-agent-ink-primary">{ck.checkpoint_id}</span>
-                      <span className="text-[11px] text-agent-ink-secondary ml-2">[{ck.tag}]</span>
-                      <span className="text-[11px] text-agent-ink-secondary ml-2">({ck.timestamp_iso || "recent"})</span>
+                      <span className="text-xs text-agent-ink-secondary ml-2">[{ck.tag}]</span>
+                      <span className="text-xs text-agent-ink-secondary ml-2">({ck.timestamp_iso || "recent"})</span>
                     </div>
                     <Btn variant="ghost" disabled={checkpointBusy} onClick={() => setPendingRestore(ck.checkpoint_id)}>
                       <RotateCcw className="size-3 mr-1" /> Restore
@@ -1497,7 +1497,7 @@ function WarRoomTab(props: {
               hint="Empirical performance benchmarks calibrating task auction reputation scores"
             >
               <div className="space-y-1 text-xs font-mono">
-                <div className="grid grid-cols-5 p-1.5 text-muted-foreground font-semibold border-b border-border/50 text-[11px] uppercase">
+                <div className="grid grid-cols-5 p-1.5 text-muted-foreground font-semibold border-b border-border/50 text-xs uppercase">
                   <span>Rank</span>
                   <span>Bot Persona</span>
                   <span>Pass Rate</span>
@@ -1531,10 +1531,10 @@ function WarRoomTab(props: {
                     <div className="flex items-center gap-2">
                       <Eye className="size-3.5 text-primary" />
                       <span className="font-semibold text-foreground">{v.receipt_id}</span>
-                      <span className="text-[11px] text-muted-foreground truncate max-w-xs">{v.url}</span>
+                      <span className="text-xs text-muted-foreground truncate max-w-xs">{v.url}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">Stability: {Math.round(v.visual_stability_score * 100)}%</span>
+                      <span className="text-xs text-muted-foreground">Stability: {Math.round(v.visual_stability_score * 100)}%</span>
                       <Badge tone={v.passed ? "green" : "amber"}>{v.passed ? "PASSED" : "FAILED"}</Badge>
                     </div>
                   </div>
@@ -1576,7 +1576,7 @@ function WarRoomTab(props: {
               <p className="text-xs text-muted-foreground py-2">No evolutionary mutations recorded in this workspace lineage yet. Click Mutate & Benchmark to run an autonomous variation step.</p>
             ) : (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-mono p-2 rounded-lg bg-muted/40">
+                <div className="flex items-center justify-between text-xs font-mono p-2 rounded-lg bg-muted/40">
                   <span className="text-muted-foreground">Lineage Head: <strong className="text-primary">{avoLineage.head_id || "None"}</strong></span>
                   <span className="text-muted-foreground">Committed Lineage Size: <strong>{(avoLineage.versions ?? []).length} versions</strong></span>
                 </div>
@@ -1585,11 +1585,11 @@ function WarRoomTab(props: {
                     <div key={v.version_id} className="p-2 rounded-lg bg-muted/30 border border-border/50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 truncate">
                         <span className="font-bold text-foreground">{v.version_id}</span>
-                        {v.parent_id && <span className="text-[11px] text-muted-foreground">↳ parent: {v.parent_id}</span>}
-                        <span className="text-[11px] text-muted-foreground truncate max-w-sm font-sans">{v.hypothesis}</span>
+                        {v.parent_id && <span className="text-xs text-muted-foreground">↳ parent: {v.parent_id}</span>}
+                        <span className="text-xs text-muted-foreground truncate max-w-sm font-sans">{v.hypothesis}</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted-foreground">Score: {Math.round(v.composite_score * 100)}%</span>
+                        <span className="text-xs text-muted-foreground">Score: {Math.round(v.composite_score * 100)}%</span>
                         <Badge tone={v.correctness ? "green" : "amber"}>{v.correctness ? "CORRECT" : "REJECTED"}</Badge>
                       </div>
                     </div>
@@ -1644,17 +1644,17 @@ function WarRoomTab(props: {
                             <span className="font-semibold text-foreground font-sans text-xs">{c.text}</span>
                           </div>
                           {c.falsification_test && (
-                            <p className="text-[11px] text-muted-foreground">Falsification test: {c.falsification_test}</p>
+                            <p className="text-xs text-muted-foreground">Falsification test: {c.falsification_test}</p>
                           )}
                           {c.supporting_evidence.length > 0 && (
-                            <p className="text-[11px] text-agent-status-online">
+                            <p className="text-xs text-agent-status-online">
                               Support ({c.supporting_evidence.length}): {c.supporting_evidence[c.supporting_evidence.length - 1]}
                             </p>
                           )}
                         </div>
                         <div className="text-right shrink-0">
                           <span className="font-bold text-primary">{Math.round(c.confidence * 100)}%</span>
-                          <p className="text-[11px] text-muted-foreground">posterior conf</p>
+                          <p className="text-xs text-muted-foreground">posterior conf</p>
                         </div>
                       </div>
                     );
@@ -1682,26 +1682,26 @@ function WarRoomTab(props: {
             <div className="space-y-2 text-xs font-mono">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[11px] text-muted-foreground uppercase">Current Stage</span>
+                  <span className="text-xs text-muted-foreground uppercase">Current Stage</span>
                   <p className="font-bold text-foreground mt-0.5">{rsiStatus?.stage || "idle"}</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[11px] text-muted-foreground uppercase">Safety Kernel</span>
+                  <span className="text-xs text-muted-foreground uppercase">Safety Kernel</span>
                   <p className="font-bold text-agent-status-attention mt-0.5">Not verified</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[11px] text-muted-foreground uppercase">Holdout Gate</span>
+                  <span className="text-xs text-muted-foreground uppercase">Holdout Gate</span>
                   <p className="font-bold text-primary mt-0.5">No measured evidence</p>
                 </div>
                 <div className="p-2 rounded-lg bg-muted/40">
-                  <span className="text-[11px] text-muted-foreground uppercase">Active Configs</span>
+                  <span className="text-xs text-muted-foreground uppercase">Active Configs</span>
                   <p className="font-bold text-foreground mt-0.5">
                     {rsiStatus ? Object.keys(rsiStatus.active_configurations || {}).length : 0} components
                   </p>
                 </div>
               </div>
               {rsiStatus?.last_cycle_summary && (
-                <p className="text-[11px] text-muted-foreground font-sans p-2 rounded bg-muted/20 border border-border/40">
+                <p className="text-xs text-muted-foreground font-sans p-2 rounded bg-muted/20 border border-border/40">
                    Preview summary: {rsiStatus.last_cycle_summary}
                 </p>
               )}
@@ -1749,10 +1749,10 @@ function WarRoomTab(props: {
                             <div className="flex items-center gap-1.5">
                               <span className="text-muted-foreground font-bold">Step #{st.step_index}</span>
                               <Badge tone={st.status === "success" ? "green" : "amber"}>{st.tool_name || "reason"}</Badge>
-                              <span className="text-[11px] text-foreground font-sans truncate">{st.thought}</span>
+                              <span className="text-xs text-foreground font-sans truncate">{st.thought}</span>
                             </div>
                             {st.tool_output && (
-                              <p className="text-[11px] text-muted-foreground truncate max-w-lg">
+                              <p className="text-xs text-muted-foreground truncate max-w-lg">
                                 Output: {st.tool_output}
                               </p>
                             )}
@@ -1813,7 +1813,7 @@ function WarRoomTab(props: {
 
                 {/* Display Analysis Results */}
                 {lastAnalysis && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-card border border-primary/20 space-y-1.5 font-mono text-[11px]">
+                  <div className="mt-2 p-2.5 rounded-lg bg-card border border-primary/20 space-y-1.5 font-mono text-xs">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-foreground">Domain:</span>
                       <Badge tone="blue">{lastAnalysis.domain.toUpperCase()}</Badge>
@@ -1832,7 +1832,7 @@ function WarRoomTab(props: {
                     <div className="flex items-center gap-1 flex-wrap pt-1">
                       <span className="text-muted-foreground font-semibold">Auto-Discovered Tools:</span>
                       {lastAnalysis.tool_whitelist.map((tool) => (
-                        <span key={tool} className="px-1.5 py-0.5 rounded bg-muted/60 text-[11px] text-foreground">
+                        <span key={tool} className="px-1.5 py-0.5 rounded bg-muted/60 text-xs text-foreground">
                           {tool}
                         </span>
                       ))}
@@ -1853,7 +1853,7 @@ function WarRoomTab(props: {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] text-muted-foreground">Reasoning Budget (Tokens): {tuneBudget}</label>
+                    <label className="text-xs text-muted-foreground">Reasoning Budget (Tokens): {tuneBudget}</label>
                     <input
                       type="range"
                       min={1024}
@@ -1865,7 +1865,7 @@ function WarRoomTab(props: {
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-muted-foreground">Context Compaction Threshold (Chars): {tuneCompaction}</label>
+                    <label className="text-xs text-muted-foreground">Context Compaction Threshold (Chars): {tuneCompaction}</label>
                     <input
                       type="range"
                       min={10000}
@@ -1901,7 +1901,7 @@ function WarRoomTab(props: {
             <div className="space-y-3 text-xs">
               {/* Active Head Card */}
               {metaLineage.data?.active_head && (
-                <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 space-y-1.5 font-mono text-[11px]">
+                <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 space-y-1.5 font-mono text-xs">
                   <div className="flex items-center justify-between flex-wrap gap-1">
                     <div className="flex items-center gap-1.5">
                       <Badge tone="green">PREVIEW HEAD</Badge>
@@ -1922,7 +1922,7 @@ function WarRoomTab(props: {
 
               {/* Specialist Synthesizers */}
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-semibold text-muted-foreground">Synthesize Specialists:</span>
+                <span className="text-xs font-semibold text-muted-foreground">Synthesize Specialists:</span>
                 <Btn variant="ghost" disabled={compilingGen} onClick={() => handleSynthesizeSpecialist("swe_coding")}>
                   <Dna className="size-3 mr-1" /> SWE Specialist
                 </Btn>
@@ -1933,11 +1933,11 @@ function WarRoomTab(props: {
 
               {/* Generation Lineage & Benchmark Scorecards */}
               <div className="space-y-2">
-                <span className="font-semibold text-muted-foreground text-[11px]">Generational Lineage & Pareto Frontier:</span>
+                <span className="font-semibold text-muted-foreground text-xs">Generational Lineage & Pareto Frontier:</span>
                 {!paretoFrontier.reported && (
-                  <p className="text-[11px] text-muted-foreground">The Gateway did not report a Pareto frontier for this project.</p>
+                  <p className="text-xs text-muted-foreground">The Gateway did not report a Pareto frontier for this project.</p>
                 )}
-                <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-[11px]">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-xs">
                   {paretoFrontier.items.map((bp) => {
                     const isHead = bp.blueprint_id === metaLineage.data?.active_head?.blueprint_id;
                     const isBenchmarking = benchmarkingBp === bp.blueprint_id;
@@ -1956,7 +1956,7 @@ function WarRoomTab(props: {
                             <Badge tone="gray">{bp.reasoning_strategy}</Badge>
                             {isHead && <Badge tone="green">PREVIEW HEAD</Badge>}
                           </div>
-                          <p className="text-[11px] text-muted-foreground truncate max-w-md font-sans">
+                          <p className="text-xs text-muted-foreground truncate max-w-md font-sans">
                             {bp.mutation_notes}
                           </p>
                         </div>
@@ -2028,19 +2028,19 @@ function WarRoomTab(props: {
               {perpetualStatus.data?.telemetry && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[11px] text-muted-foreground uppercase">Daemon Uptime</span>
+                    <span className="text-xs text-muted-foreground uppercase">Daemon Uptime</span>
                     <p className="font-bold text-foreground mt-0.5">{perpetualStatus.data.telemetry.uptime_seconds}s</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[11px] text-muted-foreground uppercase">Tasks Discovered</span>
+                    <span className="text-xs text-muted-foreground uppercase">Tasks Discovered</span>
                     <p className="font-bold text-primary mt-0.5">{perpetualStatus.data.telemetry.total_tasks_discovered}</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[11px] text-muted-foreground uppercase">Tasks Completed</span>
+                    <span className="text-xs text-muted-foreground uppercase">Tasks Completed</span>
                     <p className="font-bold text-agent-status-online mt-0.5">{perpetualStatus.data.telemetry.tasks_completed_count}</p>
                   </div>
                   <div className="p-2 rounded-lg bg-muted/40">
-                    <span className="text-[11px] text-muted-foreground uppercase">Deadlocks Resolved</span>
+                    <span className="text-xs text-muted-foreground uppercase">Deadlocks Resolved</span>
                     <p className="font-bold text-agent-accent-2 mt-0.5">{perpetualStatus.data.telemetry.stagnation_incidents_recovered}</p>
                   </div>
                 </div>
@@ -2052,7 +2052,7 @@ function WarRoomTab(props: {
                   <div className="flex items-center justify-between flex-wrap gap-1">
                     <div>
                       <span className="font-bold text-foreground text-xs">{perpetualStatus.data.active_goal.title}</span>
-                      <p className="text-[11px] text-muted-foreground font-sans mt-0.5">{perpetualStatus.data.active_goal.description}</p>
+                      <p className="text-xs text-muted-foreground font-sans mt-0.5">{perpetualStatus.data.active_goal.description}</p>
                     </div>
                     <Badge tone="green">{perpetualStatus.data.active_goal.progress_percent}% Complete</Badge>
                   </div>
@@ -2067,7 +2067,7 @@ function WarRoomTab(props: {
 
               {/* Add New Perpetual Goal Form */}
               <div className="p-2.5 rounded-xl border border-border/60 bg-muted/10 space-y-1.5">
-                <label className="font-semibold text-foreground text-[11px] flex items-center gap-1.5">
+                <label className="font-semibold text-foreground text-xs flex items-center gap-1.5">
                   <Plus className="size-3 text-primary" /> Queue New Continuous Perpetual Goal
                 </label>
                 <div className="flex items-center gap-2">
@@ -2090,7 +2090,7 @@ function WarRoomTab(props: {
               {/* Autonomous Task Discovery Queue */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-muted-foreground text-[11px]">Proactively Discovered Tasks Queue:</span>
+                  <span className="font-semibold text-muted-foreground text-xs">Proactively Discovered Tasks Queue:</span>
                   <div className="flex items-center gap-1.5">
                     <Btn variant="ghost" disabled={perpetualBusy} onClick={handleDiscover}>
                       <Zap className="size-3 mr-1" /> Discover New Tasks
@@ -2101,7 +2101,7 @@ function WarRoomTab(props: {
                   </div>
                 </div>
 
-                <div className="space-y-1.5 max-h-48 overflow-y-auto font-mono text-[11px]">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto font-mono text-xs">
                   {reportedList(perpetualStatus.data?.tasks).items.map((task) => (
                     <div key={task.task_id} className="p-2 rounded-lg bg-muted/30 border border-border/40 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 truncate max-w-lg">
@@ -2109,7 +2109,7 @@ function WarRoomTab(props: {
                         <Badge tone="gray">{task.source}</Badge>
                         <span className="text-foreground font-sans truncate">{task.title}</span>
                       </div>
-                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">Priority: {task.priority}</span>
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">Priority: {task.priority}</span>
                     </div>
                   ))}
                 </div>
@@ -2117,7 +2117,7 @@ function WarRoomTab(props: {
 
               {/* Stagnation Watchdog Incidents */}
               {perpetualStatus.data?.stagnation_incidents && perpetualStatus.data.stagnation_incidents.length > 0 && (
-                <div className="p-2.5 rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 space-y-1 font-mono text-[11px]">
+                <div className="p-2.5 rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 space-y-1 font-mono text-xs">
                   <span className="font-bold text-agent-status-attention flex items-center gap-1">
                     <ShieldAlert className="size-3" /> Keel Stagnation Watchdog Interventions:
                   </span>
@@ -2139,13 +2139,13 @@ function WarRoomTab(props: {
             ) : eventList.items.length === 0 ? (
               <p className="text-xs text-muted-foreground">No recent events recorded for this project.</p>
             ) : (
-              <div className="max-h-60 overflow-y-auto space-y-1 font-mono text-[11px]">
+              <div className="max-h-60 overflow-y-auto space-y-1 font-mono text-xs">
                 {eventList.items.slice(-15).reverse().map((ev, index) => (
                   <div key={`${ev.event_id ?? "evt"}-${ev.seq ?? index}`} className="p-1.5 rounded bg-muted/30 flex items-start gap-2">
                     <span className="text-muted-foreground">#{ev.seq}</span>
                     <span className="font-semibold text-primary">{ev.type}</span>
                     <span className="text-muted-foreground">by @{ev.actor}</span>
-                    <span className="text-[11px] text-muted-foreground/80 ml-auto truncate max-w-xs">
+                    <span className="text-xs text-muted-foreground/80 ml-auto truncate max-w-xs">
                       {JSON.stringify(ev.payload || {})}
                     </span>
                   </div>
@@ -2254,7 +2254,7 @@ export function WorkforceSection(props: {
                 <button
                   type="button"
                   onClick={() => setSelected(null)}
-                  className="inline-flex w-fit items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-[11px] font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary lg:hidden"
+                  className="inline-flex w-fit items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary lg:hidden"
                 >
                   <ChevronLeft aria-hidden="true" className="size-3.5" /> All queues
                 </button>

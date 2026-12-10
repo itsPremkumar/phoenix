@@ -136,7 +136,7 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plugins</h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             Plugins this bot may use. A plugin the Gateway did not report is never assumed enabled.
           </p>
         </div>
@@ -146,7 +146,7 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
       </header>
 
       {baseline === null && (
-        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
           The Gateway did not report this bot&apos;s plugins. Every row below reads{" "}
           <span className="font-medium">not reported</span> and none is assumed enabled.
         </p>
@@ -195,14 +195,14 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
                     }`}
                   />
                 </button>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{plugin}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{plugin}</span>
                 <span
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${
+                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs ${
                     state === "enabled"
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
                       : state === "disabled"
                         ? "border-border/60 bg-muted/30 text-muted-foreground"
-                        : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                        : "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
                   }`}
                 >
                   {state}
@@ -218,12 +218,12 @@ export function PluginsPanel({ name, availablePlugins }: PluginsPanelProps) {
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
           {saving ? "Saving" : "Save changes"}
         </Btn>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {dirty ? "Your changes replace the stored selection." : "No changes to save."}
         </span>
       </div>
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Version {settings.version ?? "not reported"} · updated {settings.updated_at ?? "not reported"}
       </p>
 

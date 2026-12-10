@@ -13,7 +13,7 @@ export function AgentHubSummary({ items }: { items: readonly AgentSummaryItem[] 
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       {items.map((item) => (
         <div key={item.label} className="min-w-0 rounded-xl border border-border/60 bg-card p-3 sm:p-4">
-          <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {item.label}
           </dt>
           <dd className="mt-1 truncate text-lg font-semibold tracking-tight" title={item.title}>

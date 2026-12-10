@@ -212,7 +212,7 @@ export function BotRoutinesPanel({
           type="button"
           onClick={() => setShowForm((v) => !v)}
           disabled={busy !== null}
-          className="flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+          className="flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-xs hover:bg-muted/40 disabled:opacity-50"
         >
           <Plus className="size-3" /> {showForm ? "Close form" : "New routine"}
         </button>
@@ -229,7 +229,7 @@ export function BotRoutinesPanel({
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-0.5 block text-[11px] text-muted-foreground">Name</span>
+              <span className="mb-0.5 block text-xs text-muted-foreground">Name</span>
               <input
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -240,7 +240,7 @@ export function BotRoutinesPanel({
               />
             </label>
             <label className="block">
-              <span className="mb-0.5 block text-[11px] text-muted-foreground">Repeat</span>
+              <span className="mb-0.5 block text-xs text-muted-foreground">Repeat</span>
               <select
                 value={draft.schedule_type}
                 onChange={(e) => setDraft({ ...draft, schedule_type: e.target.value as ScheduleType })}
@@ -255,7 +255,7 @@ export function BotRoutinesPanel({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {draft.schedule_type === "cron" ? (
               <label className="block">
-                <span className="mb-0.5 block text-[11px] text-muted-foreground">Cron expression</span>
+                <span className="mb-0.5 block text-xs text-muted-foreground">Cron expression</span>
                 <input
                   value={draft.cron}
                   onChange={(e) => setDraft({ ...draft, cron: e.target.value })}
@@ -266,7 +266,7 @@ export function BotRoutinesPanel({
               </label>
             ) : (
               <label className="block">
-                <span className="mb-0.5 block text-[11px] text-muted-foreground">Every (seconds)</span>
+                <span className="mb-0.5 block text-xs text-muted-foreground">Every (seconds)</span>
                 <input
                   value={draft.interval_seconds}
                   onChange={(e) => setDraft({ ...draft, interval_seconds: e.target.value })}
@@ -277,7 +277,7 @@ export function BotRoutinesPanel({
               </label>
             )}
             <label className="block">
-              <span className="mb-0.5 block text-[11px] text-muted-foreground">Timezone</span>
+              <span className="mb-0.5 block text-xs text-muted-foreground">Timezone</span>
               <input
                 value={draft.timezone}
                 onChange={(e) => setDraft({ ...draft, timezone: e.target.value })}
@@ -288,7 +288,7 @@ export function BotRoutinesPanel({
             </label>
           </div>
           <label className="block">
-            <span className="mb-0.5 block text-[11px] text-muted-foreground">What should the bot do?</span>
+            <span className="mb-0.5 block text-xs text-muted-foreground">What should the bot do?</span>
             <textarea
               value={draft.action}
               onChange={(e) => setDraft({ ...draft, action: e.target.value })}
@@ -303,7 +303,7 @@ export function BotRoutinesPanel({
               {busy === "create" ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
               {busy === "create" ? "Creating" : "Create routine"}
             </Btn>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               A duplicate name is refused — delete the old routine first so one name never points at two schedules.
             </span>
           </div>
@@ -312,11 +312,11 @@ export function BotRoutinesPanel({
 
       {editing && (
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5" data-routine-edit={editing.name}>
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             Editing <span className="font-mono">{editing.name}</span> from the stored record
           </p>
           <label className="block">
-            <span className="mb-0.5 block text-[11px] text-muted-foreground">Steps (one per line)</span>
+            <span className="mb-0.5 block text-xs text-muted-foreground">Steps (one per line)</span>
             <textarea
               value={editing.steps}
               onChange={(event) => setEditing({ ...editing, steps: event.target.value })}
@@ -326,7 +326,7 @@ export function BotRoutinesPanel({
             />
           </label>
           <label className="block">
-            <span className="mb-0.5 block text-[11px] text-muted-foreground">State (verbatim)</span>
+            <span className="mb-0.5 block text-xs text-muted-foreground">State (verbatim)</span>
             <input
               value={editing.state}
               onChange={(event) => setEditing({ ...editing, state: event.target.value })}
@@ -342,7 +342,7 @@ export function BotRoutinesPanel({
             <Btn variant="ghost" onClick={() => setEditing(null)} disabled={busy !== null}>
               Cancel
             </Btn>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Only changed fields are sent; the table re-reads after the save.
             </span>
           </div>
@@ -359,7 +359,7 @@ export function BotRoutinesPanel({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-border/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+              <tr className="border-b border-border/40 text-xs uppercase tracking-wide text-muted-foreground">
                 <th className="py-1.5 pr-3 font-medium">Routine</th>
                 <th className="py-1.5 pr-3 font-medium">Schedule</th>
                 <th className="py-1.5 pr-3 font-medium">Next run</th>
@@ -380,12 +380,12 @@ export function BotRoutinesPanel({
                     <td className="py-2 pr-3 align-top">
                       <p className="font-mono">{routine.name || "(unnamed)"}</p>
                       {routine.action && (
-                        <p className="mt-0.5 max-w-[16rem] text-[10px] text-muted-foreground">{routine.action}</p>
+                        <p className="mt-0.5 max-w-[16rem] text-xs text-muted-foreground">{routine.action}</p>
                       )}
                     </td>
                     <td className="py-2 pr-3 align-top font-mono">
                       {line ?? <span className="italic text-muted-foreground">not reported</span>}
-                      {routine.timezone && <p className="text-[10px] text-muted-foreground">{routine.timezone}</p>}
+                      {routine.timezone && <p className="text-xs text-muted-foreground">{routine.timezone}</p>}
                     </td>
                     <td className="py-2 pr-3 align-top font-mono">
                       {task === null ? (
@@ -413,7 +413,7 @@ export function BotRoutinesPanel({
                         empty={task === null ? "no task recorded" : "status not reported"}
                       />
                       {task?.run_count != null && (
-                        <span className="ml-1 text-[10px] text-muted-foreground">
+                        <span className="ml-1 text-xs text-muted-foreground">
                           ×{task.run_count} run{task.run_count === 1 ? "" : "s"}
                         </span>
                       )}
@@ -431,7 +431,7 @@ export function BotRoutinesPanel({
                                   return `Resumed ${rowKey}.`;
                                 })
                               }
-                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
                             >
                               {busy === `resume:${rowKey}` ? (
                                 <Loader2 className="size-3 animate-spin" />
@@ -450,7 +450,7 @@ export function BotRoutinesPanel({
                                   return `Paused ${rowKey}.`;
                                 })
                               }
-                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
                             >
                               {busy === `pause:${rowKey}` ? (
                                 <Loader2 className="size-3 animate-spin" />
@@ -466,7 +466,7 @@ export function BotRoutinesPanel({
                               type="button"
                               disabled={busy !== null}
                               onClick={() => void remove(rowKey)}
-                              className="flex items-center gap-1 rounded-md border border-destructive/40 px-1.5 py-0.5 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                              className="flex items-center gap-1 rounded-md border border-destructive/40 px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
                             >
                               {busy === `delete:${rowKey}` ? (
                                 <Loader2 className="size-3 animate-spin" />
@@ -478,7 +478,7 @@ export function BotRoutinesPanel({
                             <button
                               type="button"
                               onClick={() => setConfirming(null)}
-                              className="rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40"
+                              className="rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40"
                             >
                               Cancel
                             </button>
@@ -490,7 +490,7 @@ export function BotRoutinesPanel({
                             disabled={busy !== null || !routine.name}
                             onClick={() => void startEdit(routine.name)}
                             title="Edit the stored steps and state of this routine"
-                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
                           >
                             {busy === `edit:${rowKey}` ? (
                               <Loader2 className="size-3 animate-spin" />
@@ -504,7 +504,7 @@ export function BotRoutinesPanel({
                             disabled={busy !== null}
                             onClick={() => setConfirming(rowKey)}
                             title="Remove the routine and retire its scheduled task"
-                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
                           >
                             <Trash2 className="size-3" /> Delete
                           </button>
@@ -513,7 +513,7 @@ export function BotRoutinesPanel({
                             disabled={busy !== null}
                             onClick={() => void runNow(routine.name)}
                             title="Deliver the routine's steps into the bot's inbox now — its next turn processes them"
-                            className="flex items-center gap-1 rounded-md border border-primary/40 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary/10 disabled:opacity-50"
+                            className="flex items-center gap-1 rounded-md border border-primary/40 px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
                           >
                             {busy === `run:${routine.name}` ? (
                               <Loader2 className="size-3 animate-spin" />
@@ -541,7 +541,7 @@ export function BotRoutinesPanel({
         </div>
       )}
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Pause and resume act on the scheduled task; delete retires the task first and the routine record second, so a
         running occurrence is never half-removed — it refuses and the routine stays whole.
       </p>

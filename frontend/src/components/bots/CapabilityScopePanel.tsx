@@ -57,7 +57,7 @@ export function CapabilityScopePanel({
     return (
       <Notice tone="bad">
         <span className="font-medium">Could not load the capability scope.</span> The gateway said:{" "}
-        <span className="font-mono text-[11px]">{state.reason}</span>
+        <span className="font-mono text-xs">{state.reason}</span>
       </Notice>
     );
   }
@@ -143,7 +143,7 @@ export function CapabilityScopePanel({
       </div>
 
       {scope.last_rescope && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Last re-scope by <span className="font-mono">{scope.last_rescope.by ?? "unknown"}</span>
           {scope.last_rescope.reason ? ` — ${scope.last_rescope.reason}` : ""}
           {scope.last_rescope.previous
@@ -154,7 +154,7 @@ export function CapabilityScopePanel({
 
       <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
         <p className="text-xs font-medium">Re-scope the grant</p>
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           Every pick is checked against the ceiling and the creator&apos;s grant. An over-ceiling request is refused
           with its violations — never trimmed.
         </p>
@@ -179,9 +179,9 @@ export function CapabilityScopePanel({
                       ? "The server reported no ceiling or no rank, so the save is the check"
                       : undefined
                 }
-                className={`rounded-md border px-1.5 py-0.5 text-[11px] font-mono transition-colors ${
+                    className={`rounded-md border px-1.5 py-0.5 text-xs font-mono transition-colors ${
                   checked
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
                     : locked
                       ? "cursor-not-allowed border-border/40 text-muted-foreground/50"
                       : "border-border/60 text-muted-foreground hover:bg-muted/40"
@@ -209,7 +209,7 @@ export function CapabilityScopePanel({
             {saving ? "Saving" : "Save scope"}
           </Btn>
           {dirty && !saving && (
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {selected.length} pick{selected.length === 1 ? "" : "s"} will replace the stored grant.
             </span>
           )}
@@ -223,7 +223,7 @@ export function CapabilityScopePanel({
           </p>
           {refusal.message && <p className="mt-1 text-xs text-muted-foreground">{refusal.message}</p>}
           {refusal.violations.length > 0 ? (
-            <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
               {refusal.violations.map((violation, index) => (
                 <li key={index} className="font-mono">
                   {violation}
@@ -231,7 +231,7 @@ export function CapabilityScopePanel({
               ))}
             </ul>
           ) : (
-            <p className="mt-1 text-[11px] text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               The Gateway returned no violation list; its message above is the whole answer.
             </p>
           )}
@@ -286,7 +286,7 @@ function DeclaredLine({ label, value, enforcement }: { label: string; value: str
           {value || "not reported"}
         </span>
       </div>
-      {enforcement && <p className="mt-0.5 text-[10px] text-muted-foreground/80">{enforcement}</p>}
+      {enforcement && <p className="mt-0.5 text-xs text-muted-foreground/80">{enforcement}</p>}
     </div>
   );
 }

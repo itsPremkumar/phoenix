@@ -103,11 +103,11 @@ export function BotScreenPanel({ name }: { name: string }) {
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 Control:{" "}
-                <span className={status.takeover_active ? "text-amber-400" : "text-emerald-400"}>
+                <span className={status.takeover_active ? "text-agent-status-attention" : "text-agent-status-online"}>
                   {status.takeover_active ? "Human Takeover Active (Bot Paused)" : "Autonomous Bot Control"}
                 </span>
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {status.active_thread_id
                   ? `Active thread: ${status.active_thread_id}`
                   : "No active browser thread reported yet."}
@@ -138,7 +138,7 @@ export function BotScreenPanel({ name }: { name: string }) {
           </div>
 
           {status.stream_url && (
-            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
               Stream endpoint: <code className="text-foreground">{status.stream_url}</code>
             </div>
           )}

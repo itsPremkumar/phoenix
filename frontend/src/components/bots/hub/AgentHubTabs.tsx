@@ -92,7 +92,7 @@ export function AgentHubTabs({
           >
             {tab.label}
             {typeof count === "number" && count > 0 && (
-              <span className="rounded-full bg-background px-1.5 text-[11px] font-bold text-muted-foreground">
+              <span className="rounded-full bg-background px-1.5 text-xs font-bold text-muted-foreground">
                 {count}
               </span>
             )}
