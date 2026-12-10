@@ -13,7 +13,9 @@ export type Filter =
   | "a2u"
   | "decisions"
   | "blockers"
-  | "external";
+  | "external"
+  // The inbox's attention family: approval, input or failure.
+  | "needs-you";
 
 /**
  * Which lens of the GROUPS section is on screen.
@@ -41,7 +43,23 @@ export interface Conv {
   subtitle: string;
   lastText: string;
   lastAt: string | null;
+  /**
+   * The measured unread count.
+   *
+   * Kept a number for the row's existing pill contract, paired with
+   * `unreadReported`: when the count was never measured (an unread room
+   * history) the pair reads as "not reported", and the attention model sees
+   * `null` - never `0`, which would claim the room is read.
+   */
   unread: number;
+  /** `false` when no unread count was measured; absent means it was. */
+  unreadReported?: boolean;
+  /** The project this room is bound to (group tree), when known. */
+  projectId?: string | null;
+  /** The company that owns the project, when known. */
+  companyId?: string | null;
+  /** Lifecycle word from the room scope; `archived` files it in the archive. */
+  scopeState?: string | null;
   members: string[];
   /** Phoenix Link remote conversations render as dm rows with this origin. */
   origin?: "local" | "phoenix-link";

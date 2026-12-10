@@ -8,11 +8,31 @@ import { GroupBreadcrumbs } from "@/components/sections/GroupTreeSidebar";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
 import { membershipHeadline } from "@/lib/groups-tree";
 import { Avatar } from "./Avatar";
+import { ATTENTION_LABELS, type AttentionKind } from "./inbox";
 import { busySummary } from "./roster";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
+/**
+ * The badge tone per attention kind, in the workspace's semantic tokens.
+ *
+ * Kept beside the badge rather than in the model: the kind is the fact, the
+ * colour is this surface's presentation of it.
+ */
+const ATTENTION_BADGE: Record<AttentionKind, string> = {
+  approval:
+    "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention",
+  input:
+    "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention",
+  failure:
+    "border-agent-status-error/40 bg-agent-status-error/10 text-agent-status-error",
+  running:
+    "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online",
+  unread: "border-primary/40 bg-primary/10 text-primary",
+};
+
 export function RoomHeader({ model }: { model: MessagesModel }) {
   const {
+    activeAttention,
     activeMembers,
     activePresence,
     activeRoster,
@@ -75,6 +95,16 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
                         : "direct thread — private between you two"}
                   </p>
                 </div>
+                {/* Why this conversation is in the attention list, from the
+                    same model the rows and sections read. */}
+                {activeAttention && (
+                  <span
+                    data-room-attention={activeAttention}
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${ATTENTION_BADGE[activeAttention]}`}
+                  >
+                    {ATTENTION_LABELS[activeAttention]}
+                  </span>
+                )}
                 {/* The roster is the point of this view, so the participant count
                     in the header opens it directly rather than hiding it behind
                     the details toggle. */}

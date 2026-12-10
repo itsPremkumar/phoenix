@@ -1,0 +1,495 @@
+// The inbox's organizing rules: scope, filter, attention and section order.
+//
+// Everything here is pure and dependency-free apart from the A→U recipient
+// rule it reuses from `@/lib/messages-view` (never a second copy of it), so the
+// same functions decide what a chip shows, which section a row lands in and
+// which attention kind a row carries. The JSX in `ConversationList` only
+// renders the answers.
+//
+// The vocabulary is the workspace's own:
+//
+// - **A2A** is every direct thread - agent↔agent and agent→you alike.
+// - **A→U** is the same mailbox narrowed to mail an agent addressed to you.
+// - **Attention** is one priority list: approval > input > failure > running >
+//   unread. A row reports the first kind it can prove, and an unread count the
+//   server did not report is `null` - never `0`, which would claim "read".
+
+import { isInboundToUser } from "@/lib/messages-view";
+
+/* ---------------- the two chip rows ---------------- */
+
+/** The six scopes of the inbox; exactly one is active. */
+export type InboxScope =
+  | "all"
+  | "groups"
+  | "direct"
+  | "projects"
+  | "companies"
+  | "archived";
+
+/** The five filters of the inbox; exactly one is active. */
+export type InboxFilter = "needs-you" | "unread" | "a2a" | "a2u" | "all";
+
+export const INBOX_SCOPES: readonly InboxScope[] = [
+  "all",
+  "groups",
+  "direct",
+  "projects",
+  "companies",
+  "archived",
+];
+
+export const INBOX_FILTERS: readonly InboxFilter[] = [
+  "needs-you",
+  "unread",
+  "a2a",
+  "a2u",
+  "all",
+];
+
+export const SCOPE_LABELS: Record<InboxScope, string> = {
+  all: "All",
+  groups: "Groups",
+  direct: "Direct",
+  projects: "Projects",
+  companies: "Companies",
+  archived: "Archived",
+};
+
+export const INBOX_FILTER_LABELS: Record<InboxFilter, string> = {
+  "needs-you": "Needs you",
+  unread: "Unread",
+  a2a: "A2A",
+  a2u: "A→U",
+  all: "All",
+};
+
+/* ---------------- one attention model ---------------- */
+
+/** Why a conversation is asking for the reader's attention, most urgent first. */
+export type AttentionKind =
+  | "approval"
+  | "input"
+  | "failure"
+  | "running"
+  | "unread";
+
+export const ATTENTION_ORDER: readonly AttentionKind[] = [
+  "approval",
+  "input",
+  "failure",
+  "running",
+  "unread",
+];
+
+export const ATTENTION_LABELS: Record<AttentionKind, string> = {
+  approval: "Approval waiting",
+  input: "Input needed",
+  failure: "Failure reported",
+  running: "Running now",
+  unread: "Unread",
+};
+
+/**
+ * The message kinds that ask for each attention family.
+ *
+ * These are the workspace's existing envelope vocabulary (`MESSAGE_KINDS` /
+ * `DM_MESSAGE_KINDS`) - the same words the composer offers and the transcript
+ * renders. A kind this build does not know asks for nothing.
+ */
+const APPROVAL_KINDS: readonly string[] = [
+  "approval_request",
+  "approval",
+  "review",
+  "task_request",
+];
+const INPUT_KINDS: readonly string[] = ["question", "request", "handoff"];
+const FAILURE_KINDS: readonly string[] = [
+  "blocker",
+  "warning",
+  "escalation",
+  "incident",
+  "error",
+  "failure",
+];
+/** A stopped agent that awaits a decision is the input family. */
+const INPUT_ACTIVITY: readonly string[] = ["blocked"];
+const FAILURE_ACTIVITY: readonly string[] = ["crashed", "unresponsive"];
+const RUNNING_ACTIVITY: readonly string[] = ["working"];
+/** Presence words that mean a member is here and working, not merely enrolled. */
+const RUNNING_PRESENCE: readonly string[] = ["busy", "online"];
+
+/** One message as the attention model reads it. */
+export interface InboxMessage {
+  kind: string;
+  sender: string;
+  to?: string | null | undefined;
+  read?: boolean | undefined;
+  deleted?: boolean | undefined;
+}
+
+/**
+ * One conversation as the organizer sees it.
+ *
+ * `unread` is the measured count or `null` when it was not reported: the row,
+ * the section and the attention model all keep that distinction.
+ */
+export interface InboxItem {
+  id: string;
+  kind: "group" | "dm";
+  /** Phoenix Link threads are direct but external: the A→U lens is the local mailbox. */
+  origin?: "local" | "phoenix-link" | undefined;
+  /** Every message the workspace has loaded for this conversation. */
+  messages: readonly InboxMessage[];
+  unread: number | null;
+  /** The project this room is bound to, from the group tree. */
+  projectId?: string | null;
+  /** The company that owns the project, when known. */
+  companyId?: string | null;
+  /** Lifecycle word from the room scope; `archived` files it in the archive. */
+  scopeState?: string | null;
+  /** Measured agent activity words, or `null` when the read did not answer. */
+  activity?: readonly string[] | null;
+  /** Measured member presence states, or `null` when the roster was not read. */
+  presence?: readonly (string | null)[] | null;
+}
+
+function lastLive(messages: readonly InboxMessage[]): InboxMessage | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message && !message.deleted) return message;
+  }
+  return null;
+}
+
+/**
+ * Was this message addressed to the operator?
+ *
+ * A room message carries no single recipient, so for a group an absent `to`
+ * means the room. In a direct thread an absent `to` is an unreported
+ * recipient, which is not evidence that it was you - the same rule
+ * `isInboundToUser` applies to A→U.
+ */
+function addressedToMe(
+  item: InboxItem,
+  message: InboxMessage,
+  me: string,
+): boolean {
+  if (!me || message.sender === me) return false;
+  if (message.to) return message.to === me;
+  return item.kind === "group";
+}
+
+/**
+ * The one attention derivation.
+ *
+ * It collects every provable signal from the existing reads - the last live
+ * message, measured room activity, measured presence and the unread count -
+ * and returns the highest-priority kind. `null` means nothing could be proved,
+ * which is not the same as "all quiet": a roster nobody read contributes no
+ * running claim, and an unread count nobody reported contributes no unread one.
+ */
+export function attentionOf(item: InboxItem, me: string): AttentionKind | null {
+  const signals = new Set<AttentionKind>();
+  const last = lastLive(item.messages);
+  if (last && addressedToMe(item, last, me)) {
+    if (APPROVAL_KINDS.includes(last.kind)) signals.add("approval");
+    if (INPUT_KINDS.includes(last.kind)) signals.add("input");
+    if (FAILURE_KINDS.includes(last.kind)) signals.add("failure");
+  }
+  for (const activity of item.activity ?? []) {
+    if (INPUT_ACTIVITY.includes(activity)) signals.add("input");
+    if (FAILURE_ACTIVITY.includes(activity)) signals.add("failure");
+    if (RUNNING_ACTIVITY.includes(activity)) signals.add("running");
+  }
+  for (const state of item.presence ?? []) {
+    if (state !== null && RUNNING_PRESENCE.includes(state)) signals.add("running");
+  }
+  // A count the server did not report is null: it is neither "0 unread" nor
+  // evidence of unread, so it can only stay out of the claim.
+  if (item.unread !== null && item.unread > 0) signals.add("unread");
+  return ATTENTION_ORDER.find((kind) => signals.has(kind)) ?? null;
+}
+
+/** Sort position for an attention kind; unclassified rows come last. */
+export function attentionRank(kind: AttentionKind | null): number {
+  if (kind === null) return ATTENTION_ORDER.length;
+  const index = ATTENTION_ORDER.indexOf(kind);
+  return index === -1 ? ATTENTION_ORDER.length : index;
+}
+
+/* ---------------- scope and filter predicates ---------------- */
+
+/**
+ * Does a conversation belong to a scope?
+ *
+ * Each scope is one of the lists the workspace already has - rooms, direct
+ * threads, rooms bound to a project, and that project's company - so nothing
+ * is duplicated to make a scope. Archived rooms live in the archive: they are
+ * reachable there and are not counted again under All.
+ */
+export function matchesScope(item: InboxItem, scope: InboxScope): boolean {
+  const archived = item.scopeState === "archived";
+  if (scope === "archived") return archived;
+  if (archived) return false;
+  switch (scope) {
+    case "all":
+      return true;
+    case "groups":
+      return item.kind === "group";
+    case "direct":
+      return item.kind === "dm";
+    case "projects":
+      return item.kind === "group" && Boolean(item.projectId);
+    case "companies":
+      return item.kind === "group" && Boolean(item.companyId);
+  }
+}
+
+/**
+ * Does a conversation pass a filter?
+ *
+ * `a2a` is the whole direct mailbox and `a2u` its operator-addressed slice;
+ * `unread` requires a measured positive count; `needs-you` is the attention
+ * family that asks for a decision, an answer or a failure read.
+ */
+export function matchesInboxFilter(
+  item: InboxItem,
+  filter: InboxFilter,
+  me: string,
+): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "needs-you": {
+      const kind = attentionOf(item, me);
+      return kind === "approval" || kind === "input" || kind === "failure";
+    }
+    case "unread":
+      return item.unread !== null && item.unread > 0;
+    case "a2a":
+      return item.kind === "dm";
+    case "a2u":
+      // The external transport has no `receiver_name`; A→U is the local
+      // mailbox's recipient field, exactly as the workspace already reads it.
+      return (
+        item.kind === "dm" &&
+        item.origin !== "phoenix-link" &&
+        // The shared rule owns the direction test; this is only the shape
+        // adaptation from the inbox row to its two fields.
+        isInboundToUser(
+          item.messages.map((m) => ({ sender: m.sender, to: m.to ?? null })),
+          me,
+        )
+      );
+  }
+}
+
+/* ---------------- sections ---------------- */
+
+export type InboxSectionKey =
+  | "needs-you"
+  | "unread"
+  | "direct"
+  | "agent-conversations"
+  | "group-rooms"
+  | "projects"
+  | "companies";
+
+/** The display order: attention first, then the structural lists. */
+export const INBOX_SECTION_ORDER: readonly InboxSectionKey[] = [
+  "needs-you",
+  "unread",
+  "direct",
+  "agent-conversations",
+  "group-rooms",
+  "projects",
+  "companies",
+];
+
+const SECTION_LABELS: Record<InboxSectionKey, string> = {
+  "needs-you": "Needs you",
+  unread: "Unread",
+  direct: "Direct",
+  "agent-conversations": "Agent conversations (A2A)",
+  "group-rooms": "Group rooms",
+  projects: "Projects",
+  companies: "Companies",
+};
+
+export interface InboxSection<T extends InboxItem = InboxItem> {
+  key: InboxSectionKey;
+  label: string;
+  rows: T[];
+  /** True for the A2A slice: it starts folded and is opened by its disclosure. */
+  collapsible: boolean;
+  defaultOpen: boolean;
+}
+
+/**
+ * A direct thread that never involves the operator is an agent↔agent
+ * conversation. A thread with no loaded messages is not claimed as one - it
+ * stays Direct, where the operator can open it and find out.
+ */
+function isAgentOnly(item: InboxItem, me: string): boolean {
+  if (item.kind !== "dm" || item.origin === "phoenix-link") return false;
+  if (item.messages.length === 0) return false;
+  return item.messages.every(
+    (message) => message.sender !== me && message.to !== me,
+  );
+}
+
+/**
+ * File every row into exactly one section.
+ *
+ * First match wins, so a conversation is listed once: the attention trays
+ * first, then the direct family (operator-involving threads under Direct, the
+ * agent↔agent slice under the folded A2A section), then rooms by their project
+ * and company binding. Every section is returned with its own rows; callers
+ * drop the empty ones with `orderedSections`.
+ */
+export function inboxSections<T extends InboxItem>(
+  items: readonly T[],
+  me: string,
+): InboxSection<T>[] {
+  const buckets: Record<InboxSectionKey, T[]> = {
+    "needs-you": [],
+    unread: [],
+    direct: [],
+    "agent-conversations": [],
+    "group-rooms": [],
+    projects: [],
+    companies: [],
+  };
+  for (const item of items) {
+    const attention = attentionOf(item, me);
+    if (
+      attention === "approval" ||
+      attention === "input" ||
+      attention === "failure"
+    ) {
+      buckets["needs-you"].push(item);
+    } else if (attention === "unread") {
+      buckets.unread.push(item);
+    } else if (item.kind === "dm") {
+      if (isAgentOnly(item, me)) buckets["agent-conversations"].push(item);
+      else buckets.direct.push(item);
+    } else if (item.projectId) {
+      buckets.projects.push(item);
+    } else if (item.companyId) {
+      buckets.companies.push(item);
+    } else {
+      buckets["group-rooms"].push(item);
+    }
+  }
+  return INBOX_SECTION_ORDER.map((key) => ({
+    key,
+    label: SECTION_LABELS[key],
+    rows: buckets[key],
+    collapsible: key === "agent-conversations",
+    defaultOpen: key !== "agent-conversations",
+  }));
+}
+
+/** Only the non-empty sections, in display order. */
+export function orderedSections<T extends InboxItem>(
+  sections: readonly InboxSection<T>[],
+): InboxSection<T>[] {
+  return sections
+    .filter((section) => section.rows.length > 0)
+    .sort(
+      (a, b) =>
+        INBOX_SECTION_ORDER.indexOf(a.key) - INBOX_SECTION_ORDER.indexOf(b.key),
+    );
+}
+
+/** Is a section open? The A2A slice's own default is folded. */
+export function sectionIsOpen(
+  section: InboxSection,
+  toggled: Readonly<Record<string, boolean>>,
+): boolean {
+  return toggled[section.key] ?? section.defaultOpen;
+}
+
+export function sectionHeadingId(key: InboxSectionKey): string {
+  return `messages-inbox-${key}-heading`;
+}
+
+export function sectionBodyId(key: InboxSectionKey): string {
+  return `messages-inbox-${key}-rows`;
+}
+
+/* ---------------- empty states ---------------- */
+
+export interface InboxEmptyState {
+  title: string;
+  hint: string;
+  actionLabel: string;
+  nextScope: InboxScope;
+  nextFilter: InboxFilter;
+}
+
+/**
+ * What an empty list says under the active chips.
+ *
+ * It names the scope and filter that produced the emptiness and offers the
+ * next move - never "No chats yet", which is a claim about the inbox, not
+ * about the lens.
+ */
+export function inboxEmptyState(
+  scope: InboxScope,
+  filter: InboxFilter,
+): InboxEmptyState {
+  const scopeLabel = SCOPE_LABELS[scope];
+  switch (filter) {
+    case "needs-you":
+      return {
+        title: `Nothing needs you in ${scopeLabel}.`,
+        hint: "No conversation here is waiting on a decision, an answer or a failure read.",
+        actionLabel: "Show all",
+        nextScope: scope,
+        nextFilter: "all",
+      };
+    case "unread":
+      return {
+        title: `No unread conversations in ${scopeLabel}.`,
+        hint: "Only a measured count counts as unread; an unreported one is not shown as zero.",
+        actionLabel: "Show all",
+        nextScope: scope,
+        nextFilter: "all",
+      };
+    case "a2a":
+      return {
+        title: `No direct threads in ${scopeLabel}.`,
+        hint: "A2A is every direct thread - agent to agent and agent to you alike.",
+        actionLabel: "Show all",
+        nextScope: scope,
+        nextFilter: "all",
+      };
+    case "a2u":
+      return {
+        title: `No agent mail addressed to you in ${scopeLabel}.`,
+        hint: "A→U counts only mail an agent addressed to you by name; a message with no reported recipient is not counted.",
+        actionLabel: "Show all direct threads",
+        nextScope: scope,
+        nextFilter: "a2a",
+      };
+    case "all":
+      if (scope === "all") {
+        return {
+          title: "No conversations in All.",
+          hint: "Everything in this inbox is archived; the archive keeps it.",
+          actionLabel: "Open the archive",
+          nextScope: "archived",
+          nextFilter: "all",
+        };
+      }
+      return {
+        title: `No conversations in ${scopeLabel}.`,
+        hint: "This scope is empty right now; the other scopes are unaffected.",
+        actionLabel: "Show all scopes",
+        nextScope: "all",
+        nextFilter: "all",
+      };
+  }
+}

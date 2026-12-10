@@ -59,7 +59,7 @@ import {
 import { listCompanies, type CompanySummary } from "@/lib/company";
 import { listProjects, type Project } from "@/lib/projects";
 import { botFaceDataUrl } from "@/lib/bot-face";
-import { rosterBuckets, visibleTreeNodes } from "@/lib/groups-tree";
+import { rosterBuckets } from "@/lib/groups-tree";
 import { fetchRoster } from "@/lib/inbox";
 import { sendAgentMessage } from "@/lib/inbox";
 import { fetchBots } from "@/lib/bots";
@@ -93,6 +93,18 @@ import {
   type SearchableRoom,
   type SearchTarget,
 } from "./search";
+import {
+  attentionOf,
+  inboxSections,
+  matchesInboxFilter,
+  matchesScope,
+  INBOX_FILTERS,
+  INBOX_SCOPES,
+  type AttentionKind,
+  type InboxFilter,
+  type InboxItem,
+  type InboxScope,
+} from "./inbox";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -110,8 +122,38 @@ export interface MessagesWorkspaceInput {
   onOpenExternal?: () => void;
 }
 
+/**
+ * The legacy `Filter` value each inbox chip means.
+ *
+ * The inbox's five chips are a lens over the workspace's existing filter
+ * vocabulary - A2A is the `direct` mailbox, and A→U is already `a2u` - so no
+ * rule is stated twice.
+ */
+const INBOX_TO_FILTER: Record<InboxFilter, Filter> = {
+  "needs-you": "needs-you",
+  unread: "unread",
+  a2a: "direct",
+  a2u: "a2u",
+  all: "all",
+};
+
+/** The inbox chip matching a legacy filter, when one does. */
+const FILTER_TO_INBOX: Partial<Record<Filter, InboxFilter>> = {
+  "needs-you": "needs-you",
+  unread: "unread",
+  direct: "a2a",
+  a2u: "a2u",
+  all: "all",
+};
+
+/** One organized row: the attention model's fields plus its conversation. */
+interface InboxRow extends InboxItem {
+  conv: Conv;
+}
+
 export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [scope, setScope] = useState<InboxScope>("all");
   const [search, setSearch] = useState("");
   const [linkMessages, setLinkMessages] = useState<PhoenixLinkMessage[]>([]);
   const [linkError, setLinkError] = useState<string | null>(null);
@@ -951,6 +993,28 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   };
 
   /**
+   * Where each room sits: its project, that project's company, and its
+   * lifecycle state.
+   *
+   * All three come from reads the workspace already makes (the group forest
+   * and the project list), so the scope chips are views of existing lists -
+   * never a second index with its own truth.
+   */
+  const roomScopes = useMemo(() => {
+    const projectByRoom: Record<string, string | null> = {};
+    const stateByRoom: Record<string, string | null> = {};
+    for (const node of tree) {
+      projectByRoom[node.name] = node.project_id;
+      stateByRoom[node.name] = node.scope?.state ?? null;
+    }
+    const companyByProject: Record<string, string> = {};
+    for (const project of groupProjects) {
+      if (project.company_id) companyByProject[project.id] = project.company_id;
+    }
+    return { projectByRoom, stateByRoom, companyByProject };
+  }, [tree, groupProjects]);
+
+  /**
    * Every conversation, newest first — BEFORE the filter and the search.
    *
    * Split from the visible list on purpose: a chip that counts the rows left on
@@ -970,6 +1034,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       const safeMsgs = Array.isArray(msgs) ? msgs : [];
       const last = safeMsgs.length > 0 ? safeMsgs[safeMsgs.length - 1] : null;
       const members = Array.isArray(r.members) ? r.members : [];
+      // Unread is only measured once the history was read. An unread room
+      // carries no count at all - not a zero, which would say "all read".
+      const unreadMeasured = read && Array.isArray(msgs);
+      const projectId = roomScopes.projectByRoom[r.name] ?? null;
       return {
         id: `group:${r.name}`,
         kind: "group" as const,
@@ -981,7 +1049,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
             ? `${last.sender}: ${last.content.slice(0, 80)}`
             : "No messages yet",
         lastAt: last?.at ?? null,
-        unread: read && Array.isArray(msgs) ? unreadCount(`group:${r.name}`, safeMsgs) : 0,
+        unread: unreadMeasured ? unreadCount(`group:${r.name}`, safeMsgs) : 0,
+        unreadReported: unreadMeasured,
+        projectId,
+        companyId: projectId
+          ? (roomScopes.companyByProject[projectId] ?? null)
+          : null,
+        scopeState: roomScopes.stateByRoom[r.name] ?? null,
         members: members,
       };
     });
@@ -997,6 +1071,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         lastText: last ? last.content.slice(0, 80) : "No messages yet",
         lastAt: last?.at ?? null,
         unread: unreadCount(d.id, dMessages),
+        // The DM mailbox is loaded whole, so its count is measured.
+        unreadReported: true,
         members: [OPERATOR, d.peer],
       });
     }
@@ -1020,13 +1096,64 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         lastText: agg.last?.text.slice(0, 80) || "(encrypted message)",
         lastAt: agg.last?.at ? new Date(agg.last.at * 1000).toISOString() : null,
         unread: agg.unread,
+        // Each Link row carries its own read flag, so the aggregate is measured.
+        unreadReported: true,
         members: [remote],
         origin: "phoenix-link",
         remoteName: remote,
       });
     }
     return list.sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""));
-  }, [rooms, dms, roomMsgs, roster, linkMessages]);
+  }, [rooms, dms, roomMsgs, roster, linkMessages, roomScopes]);
+
+  /**
+   * The organizer's view of one conversation, from reads already made.
+   *
+   * It adds no read of its own: messages come from the loaded room/thread/link
+   * lists, activity and presence from the per-room reads, and the scope fields
+   * from the group forest. An unread count that was never measured becomes
+   * `null` here - the one place that translation happens.
+   */
+  const inboxItem = (c: Conv): InboxItem => {
+    const room = c.kind === "group" ? c.title.slice(2) : null;
+    const messages: ChatMsg[] =
+      c.kind === "group"
+        ? (roomMsgs[c.title.slice(2)] ?? [])
+        : c.origin === "phoenix-link"
+          ? linkMessages
+              .filter((m) =>
+                linkBelongsTo(m, c.remoteName ?? c.title.replace(/^↗\s*/, "")),
+              )
+              .map(linkToChatMsg)
+          : (dms.find((d) => d.id === c.id)?.messages ?? []);
+    return {
+      id: c.id,
+      kind: c.kind,
+      origin: c.origin ?? "local",
+      messages,
+      unread: c.unreadReported === false ? null : c.unread,
+      projectId: c.projectId ?? null,
+      companyId: c.companyId ?? null,
+      scopeState: c.scopeState ?? null,
+      activity: room
+        ? (activityByRoom[room]?.agents.map((a) => a.activity) ?? null)
+        : null,
+      presence: room ? (membersByRoom[room]?.map((m) => m.state) ?? null) : null,
+    };
+  };
+
+  /**
+   * Every conversation's attention, derived once.
+   *
+   * The list rows, the section assignment and the open room's header all read
+   * this map; none of them classifies a status again.
+   */
+  const attentionByConv = useMemo(() => {
+    const map: Record<string, AttentionKind | null> = {};
+    for (const c of allConvs) map[c.id] = attentionOf(inboxItem(c), OPERATOR);
+    return map;
+    // `inboxItem` reads these; `allConvs` already carries the room scope.
+  }, [allConvs, roomMsgs, dms, linkMessages, membersByRoom, activityByRoom]);
 
   /**
    * Every message the workspace has actually loaded, in one searchable shape.
@@ -1089,6 +1216,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     [rooms],
   );
 
+  /** The shared search narrowing: title or last line, case-insensitive. */
+  const matchesQuery = (c: Conv, q: string): boolean =>
+    !q || `${c.title} ${c.lastText}`.toLowerCase().includes(q);
+
   /**
    * Does one conversation pass one filter (plus the shared search text)?
    *
@@ -1099,6 +1230,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   const matchesFilter = (c: Conv, f: Filter, q: string): boolean => {
     if (f === "groups" && c.kind !== "group") return false;
+    if (f === "needs-you") {
+      // The attention family that asks for a decision, an answer or a failure
+      // read - the same model the rows, the sections and the header render.
+      const kind = attentionByConv[c.id] ?? null;
+      if (kind !== "approval" && kind !== "input" && kind !== "failure")
+        return false;
+    }
     if (f === "direct" && c.kind !== "dm") return false;
     if (f === "external" && c.origin !== "phoenix-link") return false;
     if (f === "unread" && c.unread === 0) return false;
@@ -1126,8 +1264,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         f === "decisions" ? ["decision"] : ["blocker", "warning", "escalation"];
       if (!msgs.some((m) => want.includes(m.kind))) return false;
     }
-    if (q && !`${c.title} ${c.lastText}`.toLowerCase().includes(q))
-      return false;
+    if (q && !matchesQuery(c, q)) return false;
     return true;
   };
 
@@ -1206,19 +1343,18 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, [jumpTarget, sel]);
   /** The rows actually on screen: the active filter plus the search text. */
   const convs = allConvs.filter((c) => matchesFilter(c, filter, query));
+  /** The same rows narrowed by the active scope: the second chip row. */
+  const scopedConvs = convs.filter((c) => matchesScope(inboxItem(c), scope));
   /**
-   * What the GROUPS section shows — derived once, used by both renderers.
+   * The inbox's attention-ordered sections.
    *
-   * The section's own count is `section.rows.length` (the flat list's visible
-   * rooms), so the tree is narrowed to exactly those rooms or the header would
-   * disagree with what sits under it. A room the flat read never reported
-   * stays (two reads disagreeing must not delete a branch), and a matching
-   * child is promoted to root when the filter hid its parent.
+   * Every row carries its conversation, so a section renders the same row the
+   * flat list used to. Empty sections are kept here and dropped by
+   * `orderedSections` at render time.
    */
-  const groupVisibleTree = visibleTreeNodes(
-    tree,
-    new Set(convs.filter((c) => c.kind === "group").map((c) => c.title.slice(2))),
-    new Set(allConvs.filter((c) => c.kind === "group").map((c) => c.title.slice(2))),
+  const inboxBuckets = inboxSections(
+    scopedConvs.map((c): InboxRow => ({ ...inboxItem(c), conv: c })),
+    OPERATOR,
   );
   /** room name -> measured unread, for the tree rows; an unopened room carries no badge. */
   const unreadByRoom: Record<string, number> = {};
@@ -1252,7 +1388,57 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     return counts;
     // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
-  }, [allConvs, query, roomMsgs, dms]);
+  }, [allConvs, query, roomMsgs, dms, attentionByConv]);
+
+  /** What each scope chip would show under the active filter and search. */
+  const scopeCounts = useMemo(() => {
+    const counts = {} as Record<InboxScope, number>;
+    for (const s of INBOX_SCOPES) {
+      counts[s] = allConvs.filter(
+        (c) => matchesScope(inboxItem(c), s) && matchesFilter(c, filter, query),
+      ).length;
+    }
+    return counts;
+  }, [
+    allConvs,
+    filter,
+    query,
+    attentionByConv,
+    roomMsgs,
+    dms,
+    linkMessages,
+    membersByRoom,
+    activityByRoom,
+  ]);
+
+  /** What each filter chip would show under the active scope and search. */
+  const inboxFilterCounts = useMemo(() => {
+    const counts = {} as Record<InboxFilter, number>;
+    for (const f of INBOX_FILTERS) {
+      counts[f] = allConvs.filter((c) => {
+        const row = inboxItem(c);
+        return (
+          matchesScope(row, scope) &&
+          matchesInboxFilter(row, f, OPERATOR) &&
+          matchesQuery(c, query)
+        );
+      }).length;
+    }
+    return counts;
+  }, [
+    allConvs,
+    scope,
+    query,
+    roomMsgs,
+    dms,
+    linkMessages,
+    membersByRoom,
+    activityByRoom,
+  ]);
+
+  /** The inbox chip matching the active legacy filter, when one does. */
+  const inboxFilter = FILTER_TO_INBOX[filter] ?? null;
+  const setInboxFilter = (next: InboxFilter) => setFilter(INBOX_TO_FILTER[next]);
 
   const roomMsgList: ChatMsg[] = sel
     ? sel.kind === "group"
@@ -1317,6 +1503,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         ? `link:${sel.remote}`
         : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
     : null;
+  /** The open conversation's attention, from the same map every row reads. */
+  const activeAttention =
+    activeConvId !== null ? (attentionByConv[activeConvId] ?? null) : null;
 
   /**
    * The measured roster for the open room.
@@ -1884,6 +2073,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   };
   return {
     props,
+    activeAttention,
     activeBuckets,
     activeConvId,
     activeMembers,
@@ -1901,6 +2091,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     allConvs,
     answerCard,
     atBottomRef,
+    attentionByConv,
     authoritativeStatus,
     avatarByName,
     botAvatars,
@@ -1941,7 +2132,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     groupProjects,
     groupProjectsNote,
     groupsTab,
-    groupVisibleTree,
+    inboxBuckets,
+    inboxFilter,
+    inboxFilterCounts,
     initLinkIdentity,
     jumpTarget,
     kind,
@@ -2026,6 +2219,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     rosterRows,
     rosters,
     savingEdit,
+    scope,
+    scopeCounts,
+    scopedConvs,
     search,
     searchActive,
     searchError,
@@ -2034,6 +2230,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     sections,
     sel,
     send,
+    setInboxFilter,
+    setScope,
     sending,
     serverPreview,
     serverPreviewError,

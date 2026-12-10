@@ -1,9 +1,11 @@
 "use client";
 
-// The conversation column: search, chips, the GROUPS lenses and every row.
-// Moved verbatim from the Messages section.
+// The conversation column: search, the scope and filter chip rows, the GROUPS
+// lenses and every row, filed into attention-ordered sections.
 
+import { useState } from "react";
 import {
+  ChevronDown,
   AtSign,
   FolderPlus,
   Plus,
@@ -17,10 +19,24 @@ import { Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/comp
 import { createGroup as createCompanyGroup } from "@/lib/company";
 import { createRoom, createRoomFromTemplate, moveGroup } from "@/lib/comm";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
+import { visibleTreeNodes } from "@/lib/groups-tree";
 import { errMsg } from "@/lib/http";
 import { hiddenSummary, sectionConversations, unreadLabel } from "@/lib/messages-view";
 import { Avatar } from "./Avatar";
 import { presenceDotClass } from "./roster";
+import {
+  ATTENTION_LABELS,
+  INBOX_FILTERS,
+  INBOX_FILTER_LABELS,
+  INBOX_SCOPES,
+  SCOPE_LABELS,
+  inboxEmptyState,
+  orderedSections,
+  sectionBodyId,
+  sectionHeadingId,
+  sectionIsOpen,
+  type AttentionKind,
+} from "./inbox";
 import type { Conv, Filter } from "./types";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -43,12 +59,30 @@ const FILTER_LABELS: Record<Filter, string> = {
   decisions: "Decisions",
   blockers: "Blockers",
   external: "External",
+  "needs-you": "Needs you",
+};
+
+/**
+ * The dot a row's attention kind wears.
+ *
+ * Semantic status tokens only - the same ones the agents' own status dots use -
+ * so the inbox reads in the workspace's colour language rather than a private
+ * palette. The label travels with the dot as hidden text, so the row's
+ * accessible name says why it is marked.
+ */
+const ATTENTION_DOTS: Record<AttentionKind, string> = {
+  approval: "bg-agent-status-attention",
+  input: "bg-agent-status-attention",
+  failure: "bg-agent-status-error",
+  running: "bg-agent-status-online",
+  unread: "bg-primary",
 };
 
 export function ConversationList({ model }: { model: MessagesModel }) {
   const {
     activeConvId,
     allConvs,
+    attentionByConv,
     avatarByName,
     busyByRoom,
     chipCounts,
@@ -70,7 +104,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     groupProjects,
     groupProjectsNote,
     groupsTab,
-    groupVisibleTree,
+    inboxBuckets,
+    inboxFilter,
+    inboxFilterCounts,
     live,
     load,
     loading,
@@ -93,6 +129,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     roomsError,
     roster,
     rosterError,
+    scope,
+    scopeCounts,
+    scopedConvs,
     search,
     sel,
     send,
@@ -102,12 +141,14 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     setError,
     setFilter,
     setGroupsTab,
+    setInboxFilter,
     setMergingRoom,
     setNewDm,
     setNewGroup,
     setNewGroupCompany,
     setNewGroupParent,
     setNewGroupProject,
+    setScope,
     setSearch,
     setShowNewGroup,
     setSubgroupFor,
@@ -119,6 +160,43 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     treeError,
     unreadByRoom,
   } = model;
+
+  /**
+   * The column's own UI state: which sections are folded and whether the
+   * legacy filter chips are disclosed. Neither is workspace state - folding a
+   * section changes nothing about what was read.
+   */
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [moreFilters, setMoreFilters] = useState(false);
+
+  // The kind partition is the shared one (`sectionConversations`), never a
+  // second `c.kind === "group"` beside it. `convs` drives the controls and the
+  // scoped rows drive the tree lens, so a scope that hides groups also hides
+  // their tree.
+  const kindSections = sectionConversations(
+    convs,
+    filter === "a2u" ? FILTER_LABELS.a2u : FILTER_LABELS.direct,
+  );
+  const scopedKindSections = sectionConversations(
+    scopedConvs,
+    filter === "a2u" ? FILTER_LABELS.a2u : FILTER_LABELS.direct,
+  );
+  const groupRows = kindSections.find((section) => section.key === "groups")?.rows ?? [];
+  const scopedGroupRows =
+    scopedKindSections.find((section) => section.key === "groups")?.rows ?? [];
+  /**
+   * What the GROUPS tree shows.
+   *
+   * Narrowed to exactly the visible rooms or the tree's branches would
+   * disagree with the list's count. A room the flat read never reported stays
+   * (two reads disagreeing must not delete a branch), and a matching child is
+   * promoted to root when the filter hid its parent.
+   */
+  const groupVisibleTree = visibleTreeNodes(
+    tree,
+    new Set(scopedGroupRows.map((row) => row.title.slice(2))),
+    new Set(rooms.map((room) => room.name)),
+  );
 
   /**
    * Group creation, rendered as the list rows it sits among.
@@ -454,6 +532,8 @@ export function ConversationList({ model }: { model: MessagesModel }) {
    */
   const renderConvRow = (c: Conv) => {
     const isActive = activeConvId !== null && c.id === activeConvId;
+    // The one attention model, read - never re-derived for the row.
+    const attention = attentionByConv[c.id] ?? null;
     return (
       <button
         key={c.id}
@@ -507,6 +587,18 @@ export function ConversationList({ model }: { model: MessagesModel }) {
             >
               {c.title}
             </span>
+            {attention && (
+              <span
+                data-attention={attention}
+                className="inline-flex shrink-0 items-center gap-1"
+              >
+                <span
+                  className={`size-1.5 rounded-full ${ATTENTION_DOTS[attention]}`}
+                  aria-hidden="true"
+                />
+                <span className="sr-only">{ATTENTION_LABELS[attention]}</span>
+              </span>
+            )}
             <span
               className={`text-xs shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
             >
@@ -519,14 +611,24 @@ export function ConversationList({ model }: { model: MessagesModel }) {
             >
               {c.subtitle} — {c.lastText || "…"}
             </span>
-            {c.unread > 0 && (
+            {c.unreadReported === false ? (
+              // Not measured is not zero: an unread room history says so
+              // instead of claiming the room has been read.
+              <span
+                className="text-xs font-semibold text-muted-foreground rounded-full border border-border/70 min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0"
+                title="Unread count not reported"
+                aria-label={`Unread count not reported in ${c.title}`}
+              >
+                –
+              </span>
+            ) : c.unread > 0 ? (
               <span
                 className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
                 aria-label={`${c.unread} unread message${c.unread === 1 ? "" : "s"} in ${c.title}`}
               >
                 {unreadLabel(c.unread)}
               </span>
-            )}
+            ) : null}
           </span>
           {/* The bots themselves, with their measured presence — the row is a
               claim about who is in the room, so the roster behind it is read
@@ -599,44 +701,35 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 </button>
               )}
             </div>
-            {/* Each chip counts what IT would show under the current search —
-                measured from the same predicate the list renders with. A chip
-                with no number invites the reader to press it to find out, and a
-                chip that reads `0` is the useful answer: nothing to see. */}
-            <div className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5">
-              {(
-                [
-                  "all",
-                  "unread",
-                  "groups",
-                  "direct",
-                  "a2u",
-                  "decisions",
-                  "blockers",
-                  "external",
-                ] as Filter[]
-              ).map((f) => {
-                const active = filter === f;
-                const count = chipCounts[f];
-                const label = FILTER_LABELS[f];
+            {/* Two chip rows, one inbox: scope says which family of the
+                workspace's own lists is in view, filter says which slice of
+                it. Each chip counts what IT would show under the other row
+                and the current search - measured from the same predicates the
+                list renders with. A chip that reads `0` is the useful answer:
+                nothing to see. */}
+            <div
+              className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5"
+              role="group"
+              aria-label="Scope"
+            >
+              {INBOX_SCOPES.map((s) => {
+                const active = scope === s;
+                const count = scopeCounts[s];
                 return (
                   <button
-                    key={f}
+                    key={s}
                     type="button"
-                    onClick={() => setFilter(f)}
+                    onClick={() => setScope(s)}
                     aria-pressed={active}
                     className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
                       active
                         ? "bg-primary text-primary-foreground elev-1"
                         : count === 0
-                          ? // An empty chip is dimmed so it reads as "none", not as
-                            // a filter waiting to be tried — but never hidden: a
-                            // chip that disappears would take the zero with it.
-                            "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
+                          ? "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
                           : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
                     }`}
                   >
-                    {label}
+                    {SCOPE_LABELS[s]}
                     <span
                       className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
                     >
@@ -646,6 +739,100 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 );
               })}
             </div>
+            <div
+              className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5"
+              role="group"
+              aria-label="Filter"
+            >
+              {INBOX_FILTERS.map((f) => {
+                const active = inboxFilter === f;
+                const count = inboxFilterCounts[f];
+                return (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setInboxFilter(f)}
+                    aria-pressed={active}
+                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                      active
+                        ? "bg-primary text-primary-foreground elev-1"
+                        : count === 0
+                          ? "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
+                          : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {INBOX_FILTER_LABELS[f]}
+                    <span
+                      className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+              {/* The workspace's older filter vocabulary stays reachable
+                  instead of being deleted: More discloses the same chips that
+                  used to be the only row. */}
+              <button
+                type="button"
+                onClick={() => setMoreFilters((value) => !value)}
+                aria-expanded={moreFilters}
+                aria-controls="messages-more-filters"
+                className="shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors dur-fast"
+              >
+                More
+              </button>
+            </div>
+            {moreFilters && (
+              <div
+                id="messages-more-filters"
+                className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5"
+                role="group"
+                aria-label="More filters"
+              >
+                {(
+                  [
+                    "all",
+                    "unread",
+                    "groups",
+                    "direct",
+                    "a2u",
+                    "decisions",
+                    "blockers",
+                    "external",
+                  ] as Filter[]
+                ).map((f) => {
+                  const active = filter === f;
+                  const count = chipCounts[f];
+                  const label = FILTER_LABELS[f];
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFilter(f)}
+                      aria-pressed={active}
+                      className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                        active
+                          ? "bg-primary text-primary-foreground elev-1"
+                          : count === 0
+                            ? // An empty chip is dimmed so it reads as "none", not as
+                              // a filter waiting to be tried — but never hidden: a
+                              // chip that disappears would take the zero with it.
+                              "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
+                            : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                      <span
+                        className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {/* What the filter and search hid. `null` when nothing was hidden,
                 so the happy path carries no sentence at all. */}
             {(() => {
@@ -663,7 +850,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 read. Those rooms are excluded above — excluding them silently
                 would read as "no decisions in this workspace", so the count of
                 rooms that were never searched is stated beside the filter. */}
-            {(filter === "decisions" || filter === "blockers") &&
+            {(filter === "decisions" ||
+              filter === "blockers" ||
+              filter === "needs-you") &&
               (() => {
                 const unsearched = allConvs.filter((c) => {
                   const msgs =
@@ -815,30 +1004,53 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                   onRetry={() => load()}
                 />
               </div>
-            ) : convs.length === 0 && allConvs.length > 0 ? (
-              /* A filter that hides everything is NOT an empty inbox. The
-                 `hiddenSummary` line above already says "Showing 0 of 12 — 12
-                 hidden by this filter or search"; rendering "No chats yet"
-                 under it contradicted that sentence and then prescribed a
-                 remedy — create a group — for a problem the operator does not
-                 have. The two readings ("you have none" and "you are looking at
-                 none") are opposite, so this is a separate state. */
+            ) : scopedConvs.length === 0 && allConvs.length > 0 ? (
+              /* A filter or scope that hides everything is NOT an empty inbox.
+                 The `hiddenSummary` line above already says how many rows are
+                 hidden; rendering "No chats yet" under it contradicted that
+                 sentence and then prescribed a remedy — create a group — for a
+                 problem the operator does not have. The two readings ("you
+                 have none" and "you are looking at none") are opposite, so
+                 this is a separate state, and each filter names itself. */
               <div className="p-3">
-                <EmptyState
-                  title="Nothing matches this filter"
-                  hint={`${allConvs.length} conversation${allConvs.length === 1 ? " is" : "s are"} hidden — this is the filter and search, not an empty inbox.`}
-                  action={
-                    <Btn
-                      variant="ghost"
-                      onClick={() => {
-                        setFilter("all");
-                        setSearch("");
-                      }}
-                    >
-                      Clear filter and search
-                    </Btn>
-                  }
-                />
+                {search || inboxFilter === null ? (
+                  <EmptyState
+                    title="Nothing matches this filter"
+                    hint={`${allConvs.length} conversation${allConvs.length === 1 ? " is" : "s are"} hidden — this is the filter and search, not an empty inbox.`}
+                    action={
+                      <Btn
+                        variant="ghost"
+                        onClick={() => {
+                          setFilter("all");
+                          setSearch("");
+                        }}
+                      >
+                        Clear filter and search
+                      </Btn>
+                    }
+                  />
+                ) : (
+                  (() => {
+                    const state = inboxEmptyState(scope, inboxFilter ?? "all");
+                    return (
+                      <EmptyState
+                        title={state.title}
+                        hint={state.hint}
+                        action={
+                          <Btn
+                            variant="ghost"
+                            onClick={() => {
+                              setScope(state.nextScope);
+                              setInboxFilter(state.nextFilter);
+                            }}
+                          >
+                            {state.actionLabel}
+                          </Btn>
+                        }
+                      />
+                    );
+                  })()
+                )}
               </div>
             ) : convs.length === 0 ? (
               /* No conversations at all — so no Groups section exists to hold
@@ -852,100 +1064,117 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 {renderGroupControls()}
               </div>
             ) : (
-              /* Two sections, not one flat run: group rooms and direct threads
-                 answer different questions ("where is the work?" vs "who pinged
-                 me?"). The Groups half renders the structured tree — the one
-                 place group rooms are listed — while the Direct half keeps its
-                 flat rows. An empty half is omitted by `sectionConversations`,
-                 so a workspace with no DMs never shows a "Direct (0)" header
-                 over nothing. */
-              sectionConversations(
-                convs,
-                // The header repeats the chip that produced these rows, so the
-                // A→U lens is never rendered under an "A2A" header.
-                filter === "a2u" ? FILTER_LABELS.a2u : FILTER_LABELS.direct,
-              ).map((section) => (
-                <div key={section.key}>
-                  <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      {section.label}
-                    </h3>
-                    <span className="text-xs text-muted-foreground/80 tabular-nums">
-                      {section.rows.length}
-                    </span>
-                    {section.key === "direct" && !props.threadId && (
-                      <span className="text-xs text-muted-foreground/80">
-                        · open a chat to post
-                      </span>
-                    )}
-                  </div>
-                  {/* The GROUPS section is a tabbed surface: the default tab
-                      lists every group with its live bots, the Tree tab shows
-                      the nested structure, and Working now narrows to the
-                      rooms whose measured roster has someone working. Exactly
-                      one lens renders, so every room is still listed once.
-                      Group creation renders here too — controls live with the
-                      listing they act on, not in the fixed header. */}
-                  {section.key === "groups" ? (
-                    <>
+              /* The inbox's own organization: attention first, then the
+                 structural lists. Group creation and the GROUPS lenses render
+                 above the sections they act on; a lens that re-lists every
+                 group replaces the group-family sections so a room is never
+                 listed twice while it is open. */
+              <>
+                {kindSections.map((section) =>
+                  section.key === "groups" ? (
+                    <div key={section.key}>
                       {renderGroupControls()}
                       {renderGroupTabs()}
-                      {groupsTab === "working" ? (
-                        renderWorkingTab(section.rows)
-                      ) : groupsTab === "tree" ? (
-                        treeError ? (
-                          <>
-                            <div className="p-3">
-                              <ErrorBox
-                                message={`Group structure unavailable — subgroups could not be read, not empty. (${treeError})`}
-                                onRetry={() => load()}
-                              />
-                            </div>
-                            {section.rows.map(renderConvRow)}
-                          </>
-                        ) : tree.length > 0 ? (
-                          <div
-                            className="px-1 py-1.5"
-                            aria-label="Group structure"
-                          >
-                            <GroupTreeSidebar
-                              embedded
-                              nodes={groupVisibleTree}
-                              busyByRoom={busyByRoom}
-                              errorsByRoom={membersError}
-                              activeRoom={
-                                sel?.kind === "group" ? sel.name : null
-                              }
-                              collapsed={collapsed}
-                              onToggle={(id) =>
-                                setCollapsed((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(id)) next.delete(id);
-                                  else next.add(id);
-                                  return next;
-                                })
-                              }
-                              onOpen={(name) => {
-                                exitSearch();
-                                openRoom(name);
-                              }}
-                              onNewSubgroup={(name) => setSubgroupFor(name)}
-                              onMerge={setMergingRoom}
-                              unreadByRoom={unreadByRoom}
-                            />
-                          </div>
-                        ) : (
-                          section.rows.map(renderConvRow)
-                        )
-                      ) : (
-                        section.rows.map(renderConvRow)
-                      )}
-                    </>
+                    </div>
+                  ) : null,
+                )}
+                {groupsTab !== "all" && groupRows.length > 0 ? (
+                  groupsTab === "working" ? (
+                    renderWorkingTab(groupRows)
+                  ) : groupsTab === "tree" ? (
+                    treeError ? (
+                      <>
+                        <div className="p-3">
+                          <ErrorBox
+                            message={`Group structure unavailable — subgroups could not be read, not empty. (${treeError})`}
+                            onRetry={() => load()}
+                          />
+                        </div>
+                        {groupRows.map(renderConvRow)}
+                      </>
+                    ) : tree.length > 0 ? (
+                      <div className="px-1 py-1.5" aria-label="Group structure">
+                        <GroupTreeSidebar
+                          embedded
+                          nodes={groupVisibleTree}
+                          busyByRoom={busyByRoom}
+                          errorsByRoom={membersError}
+                          activeRoom={sel?.kind === "group" ? sel.name : null}
+                          collapsed={collapsed}
+                          onToggle={(id) =>
+                            setCollapsed((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(id)) next.delete(id);
+                              else next.add(id);
+                              return next;
+                            })
+                          }
+                          onOpen={(name) => {
+                            exitSearch();
+                            openRoom(name);
+                          }}
+                          onNewSubgroup={(name) => setSubgroupFor(name)}
+                          onMerge={setMergingRoom}
+                          unreadByRoom={unreadByRoom}
+                        />
+                      </div>
+                    ) : (
+                      groupRows.map(renderConvRow)
+                    )
                   ) : (
-                    section.rows.map(renderConvRow)
-                  )}
-                </div>
-              ))
+                    groupRows.map(renderConvRow)
+                  )
+                ) : (
+                  orderedSections(inboxBuckets).map((section) => (
+                    <section
+                      key={section.key}
+                      aria-labelledby={sectionHeadingId(section.key)}
+                    >
+                      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60">
+                        <h3
+                          id={sectionHeadingId(section.key)}
+                          className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                        >
+                          {section.collapsible ? (
+                            <button
+                              type="button"
+                              onClick={() => setFolded((prev) => ({ ...prev, [section.key]: !sectionIsOpen(section, folded) }))}
+                              aria-expanded={sectionIsOpen(section, folded)}
+                              aria-controls={sectionBodyId(section.key)}
+                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors dur-fast"
+                            >
+                              <ChevronDown
+                                className={`size-3 transition-transform ${sectionIsOpen(section, folded) ? "" : "-rotate-90"}`}
+                                aria-hidden="true"
+                              />
+                              {section.label}
+                            </button>
+                          ) : (
+                            section.label
+                          )}
+                        </h3>
+                        <span className="text-xs text-muted-foreground/80 tabular-nums">
+                          {section.rows.length}
+                        </span>
+                        {section.key === "direct" && !props.threadId && (
+                          <span className="text-xs text-muted-foreground/80">
+                            · open a chat to post
+                          </span>
+                        )}
+                      </div>
+                      {sectionIsOpen(section, folded) && (
+                        <div
+                          id={sectionBodyId(section.key)}
+                          role="group"
+                          aria-labelledby={sectionHeadingId(section.key)}
+                        >
+                          {section.rows.map((row) => renderConvRow(row.conv))}
+                        </div>
+                      )}
+                    </section>
+                  ))
+                )}
+              </>
             )}
           </div>
             </div>
