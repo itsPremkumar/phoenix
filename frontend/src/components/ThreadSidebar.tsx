@@ -22,6 +22,8 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Thread } from "@/types/chat";
+import { BotProfile } from "@/types/bots";
+import { WorkspaceView } from "@/lib/workspace-view";
 import {
   searchThreads,
   renameThread,
@@ -42,6 +44,8 @@ import { listProjects, Project } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
 import { BrandLogo, BrandMark } from "@/components/BrandLogo";
+import { ChatShell } from "@/components/chat-shell/ChatShell";
+import { ChatRoster } from "@/components/chat/ChatRoster";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
 // the release the way the hardcoded `v3.0` it replaced had (the app shipped
@@ -68,17 +72,32 @@ interface ThreadSidebarProps {
   serverOnline?: boolean;
   onOpenSettings?: () => void;
   /**
-   * The BotWorkspaceRail block, rendered above every existing element of this
-   * sidebar. It is supplied rather than imported-and-fetched so the rail reads
-   * the *same* roster and the *same* bot the chat header does, instead of
-   * issuing a second `GET /api/bots` and holding a second selection.
-   *
-   * Optional: when it is absent the sidebar is byte-for-byte the sidebar it was
-   * before this block existed.
+   * Render the consolidated agents/chats roster (ChatRoster) in place of the
+   * legacy grouped list. The roster owns search, both result lists and the
+   * agent/chat body; this sidebar keeps the frame and the history footer.
    */
-  rail?: React.ReactNode;
+  roster?: boolean;
+  /** The agent roster the roster body lists. */
+  bots: BotProfile[];
+  activeBot: BotProfile | null;
+  projects: Project[];
+  /** The project the open conversation belongs to, resolved or not. */
+  activeProjectId: string | null;
+  onSelectBot: (bot: BotProfile | null) => void;
+  /** Open a blank conversation, optionally already scoped to a project. */
+  onNewConversation: (projectId: string | null) => void;
+  /** Move the open conversation into a project (the rail's project switch). */
+  onPickProject: (projectId: string | null) => void;
+  onOpenView: (view: WorkspaceView) => void;
+  /** Open one project's board, filtered to it. */
+  onOpenProjectBoard?: (projectId: string) => void;
+  /**
+   * Why the conversation list could not be read, or null. The roster shows
+   * this reason instead of letting a failed read look like an empty roster.
+   */
+  threadsError?: string | null;
   /** Re-read the project list. Used by the rail after it creates a project. */
-  onProjectsChanged?: () => void | Promise<void>;
+  onProjectsChanged: () => void | Promise<void>;
   /**
    * Open a project's full read (the Projects view's drill-down).
    *
@@ -105,7 +124,17 @@ export function ThreadSidebar({
   ownerLabel,
   serverOnline = true,
   onOpenSettings,
-  rail,
+  roster = false,
+  bots,
+  activeBot,
+  projects: rosterProjects,
+  activeProjectId,
+  onSelectBot,
+  onNewConversation,
+  onPickProject,
+  onOpenView,
+  onOpenProjectBoard,
+  threadsError = null,
   onProjectsChanged,
   onOpenProjectDetails,
 }: ThreadSidebarProps) {
@@ -525,60 +554,37 @@ export function ThreadSidebar({
             expanded list longer than the viewport is reachable by scrolling
             instead of overflowing a container that could not scroll. */}
         <div className="flex-1 min-h-0 overflow-y-auto">
-          {rail ? (
-            <div className="flex flex-col">
-              {/* Quick Search across conversations */}
-              <div className="px-3 pt-2.5 pb-1 shrink-0">
-                <div className="relative flex items-center">
-                  <Search className="size-3.5 absolute left-2.5 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search conversations…"
-                    aria-label="Search conversations"
-                    className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
-                  />
-                </div>
-                {error && (
-                  <p className="text-[11px] text-destructive mt-1">{error}</p>
-                )}
-              </div>
-
-              {search.trim().length >= 2 || serverHits !== null ? (
-                <div className="p-2 space-y-1">
-                  <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Search results (
-                    {serverHits ? serverHits.length : local.length})
-                  </p>
-                  {(serverHits !== null ? serverHits : local).map((h, i) => {
-                    const id = String(
-                      (h as Record<string, unknown>).thread_id ??
-                        (h as Record<string, unknown>).id ??
-                        i,
-                    );
-                    const title = String(
-                      (h as Record<string, unknown>).title ??
-                        (h as Record<string, unknown>).display_name ??
-                        threadTitle(h as unknown as Record<string, unknown>),
-                    );
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onSelectThread(id)}
-                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
-                      >
-                        <MessageSquare className="size-3.5 text-primary shrink-0" />
-                        <span className="truncate flex-1">{title}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div>{rail}</div>
+          {roster ? (
+            <ChatRoster
+              threads={threads}
+              search={search}
+              onSearchChange={setSearch}
+              activeThreadId={activeThreadId}
+              onSelectThread={onSelectThread}
+              serverHits={serverHits}
+              messageHits={messageHits}
+              searchError={error}
+              threadsError={threadsError}
+            >
+              {(visibleThreads) => (
+                <ChatShell
+                  bots={bots}
+                  activeBot={activeBot}
+                  threads={visibleThreads}
+                  projects={rosterProjects}
+                  activeThreadId={activeThreadId}
+                  activeProjectId={activeProjectId}
+                  onSelectBot={onSelectBot}
+                  onSelectThread={onSelectThread}
+                  onNewConversation={onNewConversation}
+                  onPickProject={onPickProject}
+                  onOpenView={onOpenView}
+                  onProjectsChanged={onProjectsChanged}
+                  {...(onOpenProjectDetails ? { onOpenProjectDetails } : {})}
+                  {...(onOpenProjectBoard ? { onOpenProjectBoard } : {})}
+                />
               )}
-            </div>
+            </ChatRoster>
           ) : (
             <>
               {/* Legacy fallback when rail is not supplied */}

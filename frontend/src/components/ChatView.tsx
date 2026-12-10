@@ -147,7 +147,6 @@ import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
-  ChatShell,
   ChatShellEmptyState,
   ProjectDetailPanel,
   WorkspaceTopBar,
@@ -3606,12 +3605,14 @@ export default function ChatView({
         )}
         {view === "chat" && (
           <ThreadSidebar
+            roster
             threads={
               activeBot
                 ? threads.filter((t) => threadOwner(t) === activeBot.name)
                 : threads
             }
             threadsLoading={threadsLoading}
+            threadsError={serverHistoryError}
             activeThreadId={activeThreadId}
             scopeLabel={
               activeBot ? activeBot.display_name || activeBot.name : null
@@ -3622,10 +3623,21 @@ export default function ChatView({
               if (!o) return null;
               return bots.find((b) => b.name === o)?.display_name || o;
             }}
+            bots={bots}
+            activeBot={activeBot}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectBot={rememberBot}
             onSelectThread={(id) => {
               openThread(id);
             }}
             onNewChat={() => handleNewChat()}
+            onNewConversation={(projectId) => handleNewChat(projectId)}
+            onPickProject={(projectId) => {
+              void handlePickProject(projectId);
+            }}
+            onOpenView={(target) => setView(target)}
+            onOpenProjectBoard={openProjectBoard}
             onThreadsChanged={() => {
               void reloadThreads().catch((error) =>
                 flash(`Could not refresh chat history. ${errMsg(error)}`),
@@ -3645,39 +3657,6 @@ export default function ChatView({
             onProjectsChanged={async () => {
               setProjects(await listProjects());
             }}
-            // Bot -> Project -> Conversation. Rendered inside the sidebar, above
-            // the conversation list. Nothing that was already in this sidebar was
-            // removed to make room for it: the New Chat button, the scope
-            // summary, the search box, the grouped conversation list, the local
-            // message search and the storage footer are all untouched.
-            rail={
-              <ChatShell
-                bots={bots}
-                activeBot={activeBot}
-                threads={
-                  activeBot
-                    ? threads.filter((t) => threadOwner(t) === activeBot.name)
-                    : threads
-                }
-                projects={projects}
-                activeThreadId={activeThreadId}
-                activeProjectId={activeProjectId}
-                onSelectBot={rememberBot}
-                onSelectThread={(id) => {
-                  openThread(id);
-                }}
-                onNewConversation={(projectId) => handleNewChat(projectId)}
-                onPickProject={(projectId) => {
-                  void handlePickProject(projectId);
-                }}
-                onOpenView={(target) => setView(target)}
-                onOpenProjectDetails={openProjectDetails}
-                onOpenProjectBoard={openProjectBoard}
-                onProjectsChanged={async () => {
-                  setProjects(await listProjects());
-                }}
-              />
-            }
           />
         )}
 
