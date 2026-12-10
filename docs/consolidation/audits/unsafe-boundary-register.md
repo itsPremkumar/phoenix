@@ -150,9 +150,14 @@ watchdog.
 - `01178d11` - **phoenix-security, 1 operation.** The two
   `prctl(PR_SET_DUMPABLE, 0)` blocks were consolidated behind one
   `disable_dumping` helper.
-- `01178d11` - **phoenix-unified-exec, 2 operations.** `OwnedHandle` now owns
-  the job and process handles; the manual `CloseHandle` drop and one handle
-  adoption were deleted.
+- `01178d11` - **phoenix-unified-exec, 2 unsafe operations eliminated; literal
+  blocks 4 to 9.** `mem::zeroed` for the job limits became `Default::default`,
+  and the manual `CloseHandle` of the process handle became `OwnedHandle`
+  ownership. The literal count rose because the single attach block - which
+  performed six unsafe operations - was split into six one-operation blocks
+  (create, adopt, configure, open, adopt, assign), each with its own SAFETY
+  invariant; the workspace denies `multiple_unsafe_ops_per_block`. The file's
+  operation count is unchanged at 4.
 - `01178d11` - **phoenix-superagent, 1 operation.** The watchdog reaps through
   the safe child-handle API instead of `libc::kill`; the crate is fully safe.
 - `87eeb3b4` - **phoenix-outbound-proxy.** The CFNetwork globals became
@@ -313,6 +318,14 @@ without a CI test, and the macOS `ptrace` call is untestable in CI.
 `crates/plugins/tools/phoenix-unified-exec/src/process.rs`. All documented and
 wrapped; the process-tree tests exercise attach, terminate and drop on both
 platforms.
+
+The 9 literals for 4 operations are deliberate: `multiple_unsafe_ops_per_block`
+is denied workspace-wide, so the attach path is six one-operation blocks -
+create, adopt, configure, open, adopt, assign - each carrying its own SAFETY
+invariant, instead of the single six-operation block the file had at
+`dfe044e4` (4 literals). The split adds no boundary; it makes each unsafe
+operation independently auditable. Two unsafe operations (`mem::zeroed` and the
+manual `CloseHandle`) were eliminated in the same change.
 
 - `36` `TerminateJobObject`.
 - `48` `kill(-pgid, SIGKILL)`.
