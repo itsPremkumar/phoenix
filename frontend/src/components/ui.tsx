@@ -153,7 +153,12 @@ export function Btn(props: {
   variant?: "primary" | "ghost" | "danger" | undefined;
   disabled?: boolean | undefined;
   title?: string | undefined;
-  /** Required for an icon-only button; ignored when the button has text. */
+  /**
+   * The accessible name, for a control whose visible text is not the right
+   * name (an icon-only button). `aria-label` overrides the visible text, so it
+   * must never contradict a visible label: when the button has text, that text
+   * is the name.
+   */
   ariaLabel?: string | undefined;
   /**
    * Marks the current view for assistive tech. A selected tab conveyed by

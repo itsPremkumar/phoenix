@@ -877,7 +877,6 @@ export function SettingsSection({
                                       ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
                                       : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted border-border/40"
                                   }`}
-                                  aria-label={`Click to activate ${dm.name}`}
                                 >
                                   {dm.id.replace(/^free:[^:]+:/, "").slice(0, 24)}
                                   {isThisModelSelected && " ✓"}

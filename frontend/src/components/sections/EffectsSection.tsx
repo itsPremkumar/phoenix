@@ -294,7 +294,7 @@ function ReconcilePanel(props: {
               settling it.
             </span>
           </label>
-          <Btn onClick={props.onSubmit} disabled={submitDisabled} ariaLabel="Record the verdict">
+          <Btn onClick={props.onSubmit} disabled={submitDisabled}>
             {props.submitting ? "Recording…" : "Record verdict"}
           </Btn>
         </div>
@@ -421,7 +421,7 @@ export function EffectsSection() {
       title="Effect journal"
       hint="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for. Digests only — arguments and results never cross this API. Recording a verdict never cancels, resumes or replays a run."
       actions={
-        <Btn onClick={() => void load()} disabled={loading} aria-label="Refresh: re-read the summary and the list">
+        <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the summary and the list">
           <RefreshCw className="size-3.5" />
           {loading ? "Refreshing…" : "Refresh"}
         </Btn>

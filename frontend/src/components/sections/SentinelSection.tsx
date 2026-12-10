@@ -520,7 +520,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                           <Btn
                             disabled={pending !== null}
                             onClick={() => void decide(row, "acknowledge")}
-                            aria-label="Acknowledge: marks this handoff as seen. It resolves nothing and repairs nothing."
+                            ariaLabel="Acknowledge: marks this handoff as seen. It resolves nothing and repairs nothing."
                           >
                             Acknowledge
                           </Btn>
@@ -528,7 +528,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                             variant="ghost"
                             disabled={pending !== null}
                             onClick={() => void decide(row, "resolve")}
-                            aria-label="Resolve: records the human decision with a note. It changes no engine state."
+                            ariaLabel="Resolve: records the human decision with a note. It changes no engine state."
                           >
                             Resolve
                           </Btn>
@@ -607,7 +607,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
         <Btn
           disabled={running}
           onClick={runPass}
-          aria-label="Run pass: POST /api/autonomy/sentinel/run - runs on a worker thread and is journaled at the same choke point the supervisor loop uses"
+          ariaLabel={`${running ? "Running" : autoHeal ? "Run repair pass" : "Run observe pass"}: POST /api/autonomy/sentinel/run - runs on a worker thread and is journaled at the same choke point the supervisor loop uses`}
         >
           <Activity className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
         </Btn>

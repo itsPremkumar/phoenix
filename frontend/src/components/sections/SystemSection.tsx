@@ -153,13 +153,25 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
   const online = probes.filter((p) => p.ok === true).length;
 
+  // Why the Open button cannot act, in the operator's words. The accessible
+  // name must start with the visible word "Open" so it never contradicts the
+  // label; a disabled button with no reason is the defect this prevents.
+  const openBlockedReason: string | null =
+    props.browserActive !== true
+      ? "browser control is unavailable in the active Gateway configuration"
+      : !props.threadId
+        ? "a chat must be open first - the browser belongs to a conversation"
+        : !browserUrl.trim()
+          ? "a URL must be entered first"
+          : null;
+
   return (
     <Section
       title="System control center"
       hint="Everything the server can do, checked live. Green means ready — the rest of the app lights up automatically from the same checks."
       actions={
         <>
-          <Btn variant={auto ? "primary" : "ghost"} onClick={() => setAuto((v) => !v)} aria-label="Live re-check every 15 seconds">
+          <Btn variant={auto ? "primary" : "ghost"} onClick={() => setAuto((v) => !v)} ariaLabel={`Live ${auto ? "on" : "off"}: re-check every 15 seconds`}>
             {auto ? <Pause className="size-3.5" /> : <Play className="size-3.5" />} Live {auto ? "on" : "off"}
           </Btn>
           <Btn variant="ghost" onClick={() => { refreshProbes(); refreshSlow(); }}>
@@ -343,7 +355,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
             <Btn
               onClick={onNavigate}
               disabled={!browserUrl.trim() || !props.threadId || props.browserActive !== true}
-              aria-label={props.browserActive === true ? undefined : "Browser control is unavailable in the active Gateway configuration."}
+              ariaLabel={openBlockedReason === null ? undefined : `Open: ${openBlockedReason}.`}
             >
               Open
             </Btn>

@@ -286,7 +286,7 @@ function GateRow(props: {
           {gate.kind === "manual_review" && props.onReview && (
             <Btn
               onClick={props.onReview}
-              aria-label="Review: record a human verdict, attributed to a named reviewer"
+              ariaLabel="Review: record a human verdict, attributed to a named reviewer"
             >
               Review
             </Btn>
@@ -294,7 +294,7 @@ function GateRow(props: {
           {gate.kind !== "manual_review" && props.onRun && (
             <Btn
               onClick={props.onRun}
-              aria-label="Run: execute this gate and record its evidence"
+              ariaLabel="Run: execute this gate and record its evidence"
             >
               Run
             </Btn>
@@ -302,7 +302,7 @@ function GateRow(props: {
           {props.onApprove && (
             <Btn
               onClick={props.onApprove}
-              aria-label="Approve: approve this gate's current definition - bound to its digest"
+              ariaLabel="Approve: approve this gate's current definition - bound to its digest"
             >
               Approve
             </Btn>
@@ -378,7 +378,7 @@ function TaskRow(props: {
           {props.onDispatch && (
             <Btn
               onClick={props.onDispatch}
-              aria-label="Dispatch: request a launch - the task stays READY until a host confirms"
+              ariaLabel="Dispatch: request a launch - the task stays READY until a host confirms"
             >
               Dispatch
             </Btn>
@@ -386,7 +386,7 @@ function TaskRow(props: {
           {props.onVerify && (
             <Btn
               onClick={props.onVerify}
-              aria-label="Verify: run this task's gates and record the evidence"
+              ariaLabel="Verify: run this task's gates and record the evidence"
             >
               Verify
             </Btn>
@@ -394,7 +394,7 @@ function TaskRow(props: {
           {props.onBlock && (
             <Btn
               onClick={props.onBlock}
-              aria-label="Block: mark blocked - dependents are parked rather than bypassed"
+              ariaLabel="Block: mark blocked - dependents are parked rather than bypassed"
             >
               Block
             </Btn>
@@ -738,7 +738,7 @@ export function CompletionSection() {
         <Btn
           onClick={() => void load()}
           disabled={loading}
-          aria-label="Refresh: re-read the posture, the catalog and the scope list"
+          ariaLabel="Refresh: re-read the posture, the catalog and the scope list"
         >
           <RefreshCw className="size-3.5" />
           {loading ? "Refreshing…" : "Refresh"}
@@ -1097,7 +1097,7 @@ function DetailPane(props: {
           onClick={() =>
             p.onAct("Started the scope.", () => startScope(p.scopeId))
           }
-          aria-label="Start: start the work, or resume a parked scope with its reason recorded"
+          ariaLabel="Start: start the work, or resume a parked scope with its reason recorded"
         >
           {p.acting ? "Working…" : "Start"}
         </Btn>
@@ -1106,7 +1106,7 @@ function DetailPane(props: {
           onClick={() =>
             p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))
           }
-          aria-label="Schedule: recompute readiness and report what may start under the ceiling"
+          ariaLabel="Schedule: recompute readiness and report what may start under the ceiling"
         >
           Schedule
         </Btn>
@@ -1117,7 +1117,7 @@ function DetailPane(props: {
               recoverScope(p.scopeId, {}),
             )
           }
-          aria-label="Recover: reconnect reconciliation - folds what a host reports back in, rather than assuming a wave completed"
+          ariaLabel="Recover: reconnect reconciliation - folds what a host reports back in, rather than assuming a wave completed"
         >
           Recover
         </Btn>
@@ -1140,7 +1140,7 @@ function DetailPane(props: {
               cancelScope(p.scopeId, reason),
             )
           }
-          aria-label="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
+          ariaLabel="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
         >
           Cancel
         </Btn>
@@ -1439,7 +1439,7 @@ function DetailPane(props: {
                 finalizeScope(p.scopeId, true),
               )
             }
-            aria-label="Finalize: the completion guard - the only route to complete"
+            ariaLabel="Finalize: the completion guard - the only route to complete"
           >
             Finalize
           </Btn>

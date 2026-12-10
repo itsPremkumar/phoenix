@@ -151,7 +151,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [propEvidence, setPropEvidence] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
+  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; destructive?: boolean; run: () => Promise<void> } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -202,6 +202,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
       title: `Roll back proposal ${p.id}?`,
       description: "The retained pre-promotion body is restored.",
       confirmLabel: "Roll back",
+      destructive: true,
       run: () => runAction(p.id, "Rollback", () => rollbackSkillEvolution(p.id, "rolled back from Forge UI")),
     });
   };
@@ -391,14 +392,14 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                       variant="ghost"
                       disabled={busyId === p.id}
                       onClick={() => onEvaluate(p)}
-                      aria-label="Evaluate: run the offline validation + moderation pass"
+                      ariaLabel="Evaluate: run the offline validation + moderation pass"
                     >
                       Evaluate
                     </Btn>
                     <Btn
                       disabled={busyId === p.id}
                       onClick={() => onPromote(p)}
-                      aria-label="Promote: requires explicit approval; auto-promote is off"
+                      ariaLabel="Promote: requires explicit approval; auto-promote is off"
                     >
                       <Check className="size-3.5" /> Promote
                     </Btn>
@@ -406,7 +407,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                       variant="danger"
                       disabled={busyId === p.id}
                       onClick={() => onRollback(p)}
-                      aria-label="Rollback: restore the retained pre-promotion body"
+                      ariaLabel="Rollback: restore the retained pre-promotion body"
                     >
                       <RotateCcw className="size-3.5" /> Rollback
                     </Btn>
@@ -504,6 +505,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         title={confirming?.title ?? "Confirm action"}
         {...(confirming?.description ? { description: confirming.description } : {})}
         confirmLabel={confirming?.confirmLabel ?? "Confirm"}
+        destructive={confirming?.destructive ?? false}
         onCancel={() => setConfirming(null)}
         onConfirm={async () => {
           if (!confirming) return;
@@ -1007,7 +1009,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                       actor {p.actor} • project {p.project_id}
                     </span>
                     <BasisChips record={p} />
-                    <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} aria-label="Delete this policy">
+                    <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} ariaLabel="Delete this policy">
                       <Trash2 className="size-3.5" />
                     </Btn>
                   </div>
@@ -1196,7 +1198,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                     className="ml-auto"
                     disabled={running !== null}
                     onClick={() => onRun(s.name)}
-                    aria-label="Run every case in this suite now"
+                    ariaLabel="Run every case in this suite now"
                   >
                     <Play className="size-3.5" /> {running === s.name ? "Running…" : "Run"}
                   </Btn>

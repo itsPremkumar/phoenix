@@ -334,7 +334,7 @@ export function IntelligenceSection() {
           <Badge tone={healthStateTone(summary.health_state)} title="The loop-health regime, mirrored from the Gateway">
             {healthStateText(summary.health_state)}
           </Badge>
-          <Btn onClick={() => void refresh()} disabled={busy} aria-label="Refresh: re-read every source">
+          <Btn onClick={() => void refresh()} disabled={busy} ariaLabel="Refresh: re-read every source">
             <RefreshCw className="size-3.5" />
             {busy ? "Refreshing…" : "Refresh"}
           </Btn>

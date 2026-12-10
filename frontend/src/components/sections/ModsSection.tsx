@@ -444,7 +444,7 @@ export function ModsSection() {
       title="Mod kernel"
       hint="The ordered policy chain that runs on every lead-agent tool and model event: what is installed, in what order it dispatches, what each one decided, what it is holding for a human, and what a tool call would touch. Nothing here installs, reorders or removes a mod — registration and its guards own that."
       actions={
-        <Btn onClick={() => void load()} disabled={loading} aria-label="Refresh: re-read the chain, commands, ledger and holds">
+        <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the chain, commands, ledger and holds">
           <RefreshCw className="size-3.5" />
           {loading ? "Refreshing…" : "Refresh"}
         </Btn>
@@ -558,7 +558,7 @@ export function ModsSection() {
                       </Badge>
                     )}
                   </span>
-                  <Btn onClick={() => void runCommand(command)} disabled={running !== null} aria-label="Run: run this command now - no model turn">
+                  <Btn onClick={() => void runCommand(command)} disabled={running !== null} ariaLabel="Run: run this command now - no model turn">
                     <Play className="size-3.5" />
                     {running === command.name ? "Running…" : "Run"}
                   </Btn>
@@ -611,7 +611,7 @@ export function ModsSection() {
               <input className={inputCls} value={toolArgs} onChange={(e) => setToolArgs(e.target.value)} placeholder='{ "cmd": "ls" }' />
             </label>
           </div>
-          <Btn onClick={() => void runPreview()} disabled={previewing || toolName.trim() === ""} aria-label="Preview impact: compute the estimate without running the tool">
+          <Btn onClick={() => void runPreview()} disabled={previewing || toolName.trim() === ""} ariaLabel="Preview impact: compute the estimate without running the tool">
             <Search className="size-3.5" />
             {previewing ? "Computing…" : "Preview impact"}
           </Btn>
@@ -897,10 +897,10 @@ export function ModsSection() {
                         </span>
                       </label>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Btn onClick={() => void submitDecision(hold.hold_id, "approve")} disabled={decisionDisabled} aria-label="Approve: record an approval">
+                        <Btn onClick={() => void submitDecision(hold.hold_id, "approve")} disabled={decisionDisabled} ariaLabel="Approve: record an approval">
                           {submitting ? "Recording…" : "Approve"}
                         </Btn>
-                        <Btn variant="danger" onClick={() => void submitDecision(hold.hold_id, "reject")} disabled={decisionDisabled} aria-label="Reject: record a rejection">
+                        <Btn variant="danger" onClick={() => void submitDecision(hold.hold_id, "reject")} disabled={decisionDisabled} ariaLabel="Reject: record a rejection">
                           {submitting ? "Recording…" : "Reject"}
                         </Btn>
                       </div>
