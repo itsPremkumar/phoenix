@@ -56,7 +56,9 @@ export default defineConfig(({ command, mode }) => {
         "**/test-results/**",
         "**/playwright-report/**",
         "**/*.log",
-        "**/typecheck-errors*.txt",
+        // Tooling redirects typecheck/test output into .txt captures in this
+        // directory; watching one while it is locked crashes Vite.
+        "**/*.txt",
       ],
     },
     proxy: {
