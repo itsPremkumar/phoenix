@@ -422,7 +422,7 @@ impl SubagentControlPlugin {
     pub const ID: &'static str = "phoenix.subagent.control";
 
     pub fn new() -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("delegation", "control"));
         manifest.capabilities.extend([
             "subagent.roster".to_string(),

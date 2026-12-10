@@ -51,7 +51,7 @@ async fn health_check() -> Response {
     Json(json!({
         "status": "healthy",
         "plugin": "phoenix.evolution.core",
-        "version": "0.1.0"
+        "version": env!("CARGO_PKG_VERSION")
     }))
     .into_response()
 }

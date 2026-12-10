@@ -2361,7 +2361,7 @@ impl WorkspacePlugin {
     }
 
     pub fn with_workspace(workspace: Arc<CompanyWorkspace>) -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("work", "company_workspace"));
         manifest.capabilities.extend([
             "company.multi_tenant".to_string(),

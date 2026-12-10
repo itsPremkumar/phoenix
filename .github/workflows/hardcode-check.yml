@@ -74,6 +74,12 @@ jobs:
         with:
           node-version: ${{ steps.versions.outputs.node }}
 
+      - name: Product version single-source check (blocking)
+        # config/versions.json is the only place the Phoenix version is
+        # written; every manifest and product source string is derived from it.
+        # No -ReportOnly and no continue-on-error.
+        run: node scripts/version/sync-version.mjs --check
+
       - name: Validate checked-in config files against the generated schema (blocking)
         # The validation rules live in phoenix-config (Rust) and are emitted to
         # qa/config-schema.json; the checked-in artifact is verified by

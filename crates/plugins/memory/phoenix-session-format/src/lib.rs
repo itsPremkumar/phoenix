@@ -275,7 +275,7 @@ impl SessionFormatPlugin {
     pub const ID: &'static str = "phoenix.session.format";
 
     pub fn new() -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("memory", "session_format"));
         manifest.capabilities.extend([
             "session.format.versioned".to_string(),

@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-sdk-types"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 description = "Shared types for the Phoenix agent SDK"

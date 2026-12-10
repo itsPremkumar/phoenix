@@ -300,7 +300,7 @@ impl SpillPlugin {
     pub const ID: &'static str = "phoenix.spill";
 
     pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("tools", "spill"));
         manifest.capabilities.extend([
             "seam.spill.store".to_string(),
@@ -346,7 +346,7 @@ impl SpillPolicyPlugin {
     pub const ID: &'static str = "phoenix.spill.policy";
 
     pub fn new(config: SpillPolicyConfig) -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("tools", "spill"));
         manifest.dependencies.push(SpillPlugin::ID.to_string());
         manifest

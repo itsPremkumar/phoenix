@@ -36,7 +36,7 @@ pub struct HireEmployeeRequest {
 pub async fn get_plugin_info() -> Response {
     Json(json!({
         "plugin": "phoenix.company.core",
-        "version": "0.1.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "status": "active",
         "capabilities": [
             "company.os",

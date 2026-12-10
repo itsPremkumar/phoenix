@@ -30,7 +30,7 @@ impl CodeIntelPlugin {
 #[async_trait]
 impl PhoenixPlugin for CodeIntelPlugin {
     fn manifest(&self) -> PluginManifest {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("developer", "codeintel"));
         manifest
             .capabilities

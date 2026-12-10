@@ -1,7 +1,7 @@
 [package]
 name = "phoenix-provider-types"
 description = "The provider wire formats and the conversation vocabulary they speak. It owns the provider formats; the agent message vocabulary it also carries is owned by phoenix-agent-types."
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 

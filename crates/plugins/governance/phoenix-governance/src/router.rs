@@ -48,7 +48,7 @@ async fn health_check() -> Response {
     Json(json!({
         "status": "healthy",
         "plugin": "phoenix.governance.core",
-        "version": "0.1.0"
+        "version": env!("CARGO_PKG_VERSION")
     }))
     .into_response()
 }

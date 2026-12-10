@@ -82,7 +82,7 @@ impl PhoenixTool for GovernanceEstopTool {
 #[async_trait]
 impl PhoenixPlugin for GovernancePlugin {
     fn manifest(&self) -> PluginManifest {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("system", "governance"));
         manifest.capabilities.extend([
             "audit.tamper_evident".into(),

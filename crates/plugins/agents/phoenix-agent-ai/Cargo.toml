@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-agent-ai"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 description = "Provider APIs, model registry, and streaming for Phoenix Agent. The wire formats it speaks are owned by phoenix-provider-types."

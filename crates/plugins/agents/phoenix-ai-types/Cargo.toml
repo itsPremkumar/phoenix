@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-ai-types"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 description = "Shared types, models and provider-trait vocabulary extracted from phoenix-agent-ai"

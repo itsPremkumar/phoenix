@@ -104,7 +104,7 @@ impl ChannelsPlugin {
 #[async_trait::async_trait]
 impl phoenix_plugins::PhoenixPlugin for ChannelsPlugin {
     fn manifest(&self) -> phoenix_plugins::PluginManifest {
-        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(phoenix_plugins::PluginCategory::new(
             "integration",
             "channels",

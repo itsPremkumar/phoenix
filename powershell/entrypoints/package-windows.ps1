@@ -24,6 +24,12 @@ Set-Location $repoRoot
 
 Write-Host "=== Packaging Phoenix Windows Desktop App ===" -ForegroundColor Cyan
 
+# The product version lives in config/versions.json only; fail before a long
+# build when a derived manifest was edited by hand or left stale.
+Write-Host "`n0. Verifying the product version is single-sourced..." -ForegroundColor Yellow
+node (Join-Path $repoRoot 'scripts/version/sync-version.mjs') --check
+if ($LASTEXITCODE -ne 0) { throw "product version drift (exit code $LASTEXITCODE); run node scripts/version/sync-version.mjs" }
+
 $tmpDir = Join-Path $repoRoot ".tmp"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 $env:TEMP = $tmpDir

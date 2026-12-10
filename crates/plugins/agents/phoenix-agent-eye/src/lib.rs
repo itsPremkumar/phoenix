@@ -13,7 +13,7 @@ impl AgentEyePlugin {
     pub const ID: &'static str = "phoenix.agent_eye";
 
     pub fn new() -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("tools", "observation"));
         manifest.capabilities.extend([
             "agent_eye.observe".into(),

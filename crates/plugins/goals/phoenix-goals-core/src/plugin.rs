@@ -13,7 +13,7 @@ impl GoalsPlugin {
     pub const ID: &'static str = "phoenix.goals.core";
 
     pub fn new(service: Arc<RepositoryGoalsService>) -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("goals", "core"));
         manifest.capabilities.extend([
             "goals.lifecycle".into(),

@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const APP: &str = "phoenix-link";
-const VERSION: &str = "0.1.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PROFILE_KIND: u16 = 30078;
 const PROFILE_D: &str = "phoenix-link/profile";
 const BOARD_KIND: u16 = 30078;

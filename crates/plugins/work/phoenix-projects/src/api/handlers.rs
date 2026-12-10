@@ -87,7 +87,7 @@ pub struct LockRequest {
 pub async fn get_plugin_info() -> Response {
     Json(json!({
         "plugin": "phoenix.projects.core",
-        "version": "0.1.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "status": "active",
         "capabilities": [
             "projects.manage",

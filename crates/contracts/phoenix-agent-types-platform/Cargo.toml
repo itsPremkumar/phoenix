@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-agent-types-platform"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 description = "Platform/process/transport types extracted from phoenix-agent-types"

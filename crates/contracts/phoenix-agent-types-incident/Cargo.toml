@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-agent-types-incident"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 description = "Incident log parsing/classification extracted from phoenix-agent-types"

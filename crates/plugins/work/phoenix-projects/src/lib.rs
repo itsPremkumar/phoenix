@@ -31,7 +31,7 @@ impl ProjectsPlugin {
     pub const SERVICE: &'static str = "phoenix.projects.service";
 
     pub fn new() -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("workspace", "collaboration"));
         manifest.capabilities.extend([
             "projects.manage".into(),

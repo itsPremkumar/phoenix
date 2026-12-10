@@ -17,7 +17,7 @@ impl GroupChatPlugin {
     pub const ID: &'static str = "phoenix.groupchat";
 
     pub fn new() -> Self {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("collaboration", "chat"));
         manifest.capabilities.extend([
             "chat.group.send".into(),

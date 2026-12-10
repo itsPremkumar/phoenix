@@ -24,7 +24,7 @@ impl FleetPlugin {
 #[async_trait]
 impl PhoenixPlugin for FleetPlugin {
     fn manifest(&self) -> PluginManifest {
-        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("agents", "fleet"));
         manifest.capabilities.extend([
             "fleet.fan_out".into(),

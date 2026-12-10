@@ -50,6 +50,9 @@ jobs:
         with:
           node-version: ${{ steps.versions.outputs.node }}
 
+      - name: Product version single-source check
+        run: node scripts/version/sync-version.mjs --check
+
       - name: Build frontend
         run: |
           bun --cwd frontend install --frozen-lockfile
@@ -113,6 +116,9 @@ jobs:
           toolchain: ${{ steps.versions.outputs.rust }}
           targets: x86_64-pc-windows-msvc
 
+      - name: Product version single-source check
+        run: node scripts/version/sync-version.mjs --check
+
       - name: Build Windows Desktop App (.exe + .msi)
         shell: pwsh
         run: .\powershell\entrypoints\package-windows.ps1
@@ -127,7 +133,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          # The version authority is config/versions.json; the tag must agree
+          # with it, and the winget template is already synced to it (never
+          # regex-patched here, which was a second copy of the version).
+          $version = (Get-Content -Raw config/versions.json | ConvertFrom-Json).phoenix
+          $tag = "${{ github.ref_name }}"
+          if ($tag -ne "v$version") { throw "Release tag $tag does not match config/versions.json phoenix $version" }
           $installer = Get-ChildItem -Path target/release/bundle/nsis -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if (-not $installer) { throw 'No NSIS setup executable found to checksum' }
@@ -138,10 +149,12 @@ jobs:
           $manifestName = "$($metadata.publisher).Phoenix.yaml"
           New-Item -ItemType Directory -Force -Path dist-winget | Out-Null
           $manifest = Get-Content "deploy/winget/$manifestName" -Raw
+          foreach ($needle in @("PackageVersion: $version", "v$version/", "Phoenix_${version}_x64-setup.exe")) {
+            if ($manifest -notmatch [regex]::Escape($needle)) {
+              throw "winget template is stale ($needle missing); run node scripts/version/sync-version.mjs"
+            }
+          }
           $manifest = $manifest -replace 'REPLACE_WITH_RELEASE_SHA256', $sha
-          $manifest = $manifest -replace 'PackageVersion: 0\.1\.0', "PackageVersion: $version"
-          $manifest = $manifest -replace 'v0\.1\.0/', "v$version/"
-          $manifest = $manifest -replace 'Phoenix_0\.1\.0_x64-setup\.exe', "Phoenix_${version}_x64-setup.exe"
           if ($manifest -match 'REPLACE_WITH_RELEASE_SHA256' -or $manifest -notmatch [regex]::Escape($sha)) {
             throw 'Failed to substitute the winget installer checksum'
           }

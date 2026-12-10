@@ -52,6 +52,22 @@ CI runs the verification job on Linux and Windows plus the browser-to-database
 E2E, the Windows package build and the container build; `hardcode-check`
 (model-config invariants, plugin-format) runs on Windows only.
 
+## Versioning
+
+The Phoenix product version is written in exactly one place:
+`config/versions.json` (`phoenix`), next to the toolchain pins. To bump it:
+
+1. Edit `phoenix` in `config/versions.json`.
+2. Run `node scripts/version/sync-version.mjs`.
+3. Commit the authority file and the manifests it rewrote.
+
+Never edit a derived manifest by hand — `Cargo.toml`, `frontend/package.json`,
+`frontend/src-tauri/tauri.conf.json`, `frontend/src-tauri/Cargo.toml`,
+`apps/downloader/Cargo.toml`, the excluded `phoenix-workflow` manifest, and
+`deploy/winget/itsPremkumar.Phoenix.yaml` are all written by that script.
+Rust code reads the version through `env!("CARGO_PKG_VERSION")`; CI blocks a
+reintroduced literal with `node scripts/version/sync-version.mjs --check`.
+
 ## Commits
 
 Write real commit messages: what changed and why, in the imperative mood

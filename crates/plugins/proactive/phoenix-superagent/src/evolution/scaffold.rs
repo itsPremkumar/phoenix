@@ -17,7 +17,7 @@ impl PluginScaffolder {
         let meta = PluginMetadata {
             id: plugin_id.to_string(),
             name: name.to_string(),
-            version: "0.1.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             description: description.to_string(),
             publisher: "phoenix.evolution".to_string(),
             license: "Apache-2.0".to_string(),

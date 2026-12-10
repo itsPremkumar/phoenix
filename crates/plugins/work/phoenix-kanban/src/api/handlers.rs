@@ -94,7 +94,7 @@ pub struct SyncCardsRequest {
 pub async fn get_plugin_info() -> Response {
     Json(json!({
         "plugin": "phoenix.kanban.core",
-        "version": "0.1.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "status": "active",
         "columns": default_columns(),
         "capabilities": [

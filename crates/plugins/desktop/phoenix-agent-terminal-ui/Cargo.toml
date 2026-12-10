@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-agent-terminal-ui"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 description = "Terminal UI for Phoenix Agent. Its theme is owned by phoenix-tui; this crate maps its own theme onto that palette."
