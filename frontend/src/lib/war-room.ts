@@ -1,12 +1,13 @@
 /**
- * War Room API client: the network layer only.
+ * War Room API client: the network layer.
  *
  * The types and the honesty rules live in ./war-room-model, which imports
- * nothing, so their tests run without a bundler. This file adds the reads.
+ * nothing, so their tests run without a bundler. This file adds the reads and
+ * the lifecycle writes a person performs deliberately.
  *
- * Read-mostly by design: the model-facing `war_room` tool is what opens a room,
- * because opening one spends tokens and a human should usually decide that.
- * These calls exist so a person can watch what happened and judge it afterwards.
+ * The model-facing `war_room` tool can also open a room, because deliberation
+ * spends tokens. These calls exist so a human can open one explicitly, watch
+ * what happened, add evidence, judge it, and close it afterwards.
  *
  * A failed read throws. It is never turned into an empty list, because "no runs
  * exist" and "the read failed" are different facts and a dashboard must not
@@ -14,17 +15,20 @@
  */
 
 import { get, send } from "@/lib/http";
-import type {
-  Analytics,
-  MemberReceipt,
-  QuorumDecision,
-  RunListItem,
-  RunStatus,
-  StageResult,
-  Transcript,
-  TriggerDecision,
-  TriggerPolicy,
-  WarRoomRun,
+import {
+  lifecycleFromState,
+  type Analytics,
+  type ContributionDraft,
+  type MemberReceipt,
+  type QuorumDecision,
+  type RunListItem,
+  type RunStatus,
+  type StageResult,
+  type Transcript,
+  type TriggerDecision,
+  type TriggerPolicy,
+  type WarRoomPolicy,
+  type WarRoomRun,
 } from "./war-room-model";
 
 export * from "./war-room-model";
@@ -188,6 +192,7 @@ function mapRecordToRun(
     run_id: record.id,
     room: roomScope,
     status: mapRoomState(record.state),
+    lifecycle: lifecycleFromState(record.state),
     strategy: record.policy ?? "",
     strategy_rationale: "",
     topic: record.question,
@@ -264,4 +269,66 @@ export async function evaluateWarRoom(topic: string, simulateEnabled = true): Pr
     simulate_enabled: simulateEnabled,
   });
   return data.decision;
+}
+
+// --- lifecycle writes ------------------------------------------------------
+
+/**
+ * Open a room explicitly.
+ *
+ * The created record is mapped through the same shape the reads use, so the
+ * view can select it immediately instead of waiting for a list refresh to
+ * agree with the POST.
+ */
+export async function createWarRoom(question: string, policy: WarRoomPolicy = "any"): Promise<WarRoomRun> {
+  const data = await send<{ data?: BackendWarRoomRecord }>("/api/war-rooms", "POST", {
+    question,
+    policy,
+  });
+  if (!data.data) {
+    throw new Error("The war room was created but the server returned no record.");
+  }
+  return mapRecordToRun(data.data, [], undefined);
+}
+
+export interface ContributionReceipt {
+  id: string | null;
+  round: number | null;
+  /** True when this contribution met quorum and the room closed. */
+  agreed: boolean;
+  roomState: string | null;
+}
+
+export async function contributeToWarRoom(
+  runId: string,
+  draft: ContributionDraft,
+): Promise<ContributionReceipt> {
+  const data = await send<{
+    data?: BackendWarContribution;
+    room?: BackendWarRoomRecord | null;
+    agreed?: boolean;
+  }>(`/api/war-rooms/${encodeURIComponent(runId)}/contributions`, "POST", {
+    author: draft.author,
+    stance: draft.stance,
+    body: draft.body,
+  });
+  return {
+    id: data.data?.id ?? null,
+    round: typeof data.data?.round === "number" ? data.data.round : null,
+    agreed: data.agreed === true,
+    roomState: data.room?.state ?? null,
+  };
+}
+
+/** Close an open room. The server refuses a contribution after this. */
+export async function closeWarRoom(runId: string): Promise<WarRoomRun> {
+  const data = await send<{ data?: BackendWarRoomRecord }>(
+    `/api/war-rooms/${encodeURIComponent(runId)}/close`,
+    "POST",
+    {},
+  );
+  if (!data.data) {
+    throw new Error(`War room ${runId} was closed but the server returned no record.`);
+  }
+  return mapRecordToRun(data.data, [], undefined);
 }

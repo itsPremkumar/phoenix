@@ -99,6 +99,8 @@ export interface WarRoomRun {
   run_id: string;
   room: string;
   status: RunStatus | "unreadable";
+  /** Whether the room is still open, from the stored state. */
+  lifecycle: WarRoomLifecycle;
   strategy: string;
   strategy_rationale: string;
   topic?: string | undefined;
@@ -186,6 +188,85 @@ export interface Analytics {
   stages_with_dissent: number;
   total_agreeing_members: number;
   duration_seconds: { count: number; p50: number; p95: number; max: number };
+}
+
+// --- lifecycle -------------------------------------------------------------
+
+/**
+ * Whether a room can still accept contributions.
+ *
+ * Only the states the war-room store actually writes map to a lifecycle.
+ * Everything else is `unknown`, never `closed`: hiding a write control is
+ * safe, but telling an operator a live deliberation is finished is not.
+ */
+export type WarRoomLifecycle = "open" | "closed" | "unknown";
+
+export function lifecycleFromState(state: string | undefined): WarRoomLifecycle {
+  switch (state) {
+    case "open":
+    case "running":
+      return "open";
+    case "closed":
+    case "agreed":
+    case "succeeded":
+      return "closed";
+    default:
+      return "unknown";
+  }
+}
+
+/** The quorum policies the war-room repository accepts. */
+export const WAR_ROOM_POLICIES = ["any", "majority", "supermajority", "all"] as const;
+export type WarRoomPolicy = (typeof WAR_ROOM_POLICIES)[number];
+
+/** The stances a contribution may carry. */
+export const WAR_ROOM_STANCES = ["supports", "opposes", "unsure"] as const;
+export type WarRoomStance = (typeof WAR_ROOM_STANCES)[number];
+
+export interface ContributionDraft {
+  author: string;
+  stance: WarRoomStance;
+  body: string;
+}
+
+export const EMPTY_CONTRIBUTION: ContributionDraft = {
+  author: "",
+  stance: "supports",
+  body: "",
+};
+
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
+ * Client-side mirror of the bounds the war-room repository enforces.
+ *
+ * The server stays the authority; this only stops an obviously invalid draft
+ * before a round trip, and it measures bytes because that is what the server
+ * limits (a 300-character multibyte author can exceed 256 bytes).
+ */
+export function contributionProblems(draft: ContributionDraft): string[] {
+  const problems: string[] = [];
+  const author = draft.author.trim();
+  const body = draft.body.trim();
+  if (author.length === 0 || utf8Length(author) > 256) {
+    problems.push("Author must contain 1 to 256 bytes.");
+  }
+  if (!WAR_ROOM_STANCES.includes(draft.stance)) {
+    problems.push("Stance must be supports, opposes or unsure.");
+  }
+  if (body.length === 0) {
+    problems.push("A contribution needs a body.");
+  } else if (utf8Length(body) > 32 * 1024) {
+    problems.push("A contribution must be at most 32 KiB.");
+  }
+  return problems;
+}
+
+/** The confirmation sentence shown before a room is closed. */
+export function closeRoomConfirmation(topic: string | undefined, roomId: string): string {
+  return `Close war room "${topic || roomId}"? Closing ends the deliberation and refuses further contributions.`;
 }
 
 // --- presentation helpers -------------------------------------------------
