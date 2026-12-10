@@ -310,6 +310,22 @@ test("search filters the room list", () => {
 
 /* ── Forbidden constructs ───────────────────────────────────────────────── */
 
+test("the details overlay owns the whole detail slot on narrow screens", () => {
+  // MasterDetail hides the conversation list below `lg` whenever a detail is
+  // open, so the overlay's containing block is the full-width detail slot. An
+  // offset left over from the old three-column layout would leave the chat
+  // visible and interactive beside a pane that covers only the right part.
+  const aside =
+    MESSAGES_SRC.match(/<aside[\s\S]*?aria-label="Conversation details"/)?.[0] ?? "";
+  assert.ok(aside, "the details pane is still an aside");
+  assert.match(aside, /max-lg:inset-0/, "the overlay is anchored to all four edges");
+  assert.doesNotMatch(
+    aside,
+    /md:max-lg:left-80/,
+    "no viewport-based offset beside a list that MasterDetail already hides",
+  );
+});
+
 test("the migrated file uses semantic tokens and no suppressed or unsafe construct", () => {
   assert.deepEqual(forbiddenFindings(MESSAGES_SRC), []);
 });

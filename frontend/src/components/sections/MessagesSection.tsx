@@ -4527,18 +4527,18 @@ function DetailsPane(props: {
        and a normal column at `lg` and up (so the layout is unchanged where it
        worked).
 
-       Below `lg` it covers the whole conversation area with an OPAQUE surface:
-       the earlier translucent `w-72` strip floated at `bg-card/40` on top of
-       the transcript, so the chat behind it bled through the panel's gaps and
-       the two rendered as one garbled overlapping page. Width below `lg` must
-       be `auto`: an over-constrained absolute drops `right`, so a fixed
-       `w-72`/`w-full` would ignore the left edge — `md:max-lg:left-80` plus
-       `w-auto` is what keeps the conversation list beside the pane at widths
-       where one fits while the pane still ends at the viewport's right edge
-       (a `w-full` pane would overflow it and push the close button
-       off-screen). */
+       Below `lg` it covers the whole detail slot with an OPAQUE surface: the
+       earlier translucent `w-72` strip floated at `bg-card/40` on top of the
+       transcript, so the chat behind it bled through the panel's gaps and the
+       two rendered as one garbled overlapping page. It no longer sits beside
+       the conversation list at any narrow width: `MasterDetail` hides that
+       list below `lg` whenever a detail exists, so `max-lg:inset-0` is the
+       whole containing block and there is no list left to leave uncovered.
+       Width below `lg` must be `auto`: an over-constrained absolute drops
+       `right`, so a fixed `w-72`/`w-full` would ignore the left edge (a
+       `w-full` pane would overflow and push the close button off-screen). */
     <aside
-      className="w-72 shrink-0 border-l border-border bg-card/40 flex flex-col min-h-0 max-lg:absolute max-lg:inset-0 max-lg:w-auto max-lg:border-l-0 max-lg:bg-card max-lg:z-30 max-lg:elev-3 md:max-lg:left-80"
+      className="w-72 shrink-0 border-l border-border bg-card/40 flex flex-col min-h-0 max-lg:absolute max-lg:inset-0 max-lg:w-auto max-lg:border-l-0 max-lg:bg-card max-lg:z-30 max-lg:elev-3"
       aria-label="Conversation details"
     >
       <div className="px-3 py-2.5 border-b border-border/60 flex items-center gap-2 bg-card/60">
