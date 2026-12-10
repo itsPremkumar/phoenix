@@ -109,9 +109,11 @@ export function searchWorkspace(
 /**
  * Which state the panel renders.
  *
- * `error` is checked before `empty`: a read that failed has not established
- * that nothing matches, and rendering "No room or message matches" over it
- * would state a result the client never measured.
+ * `error` is checked before `empty` when nothing was found: a read that failed
+ * has not established that nothing matches, and rendering "No room or message
+ * matches" over it would state a result the client never measured. When hits
+ * DID come back the error is shown above them instead of replacing them, so a
+ * partial source failure does not hide results that were read.
  */
 export function searchState(input: {
   loading: boolean;
@@ -120,7 +122,32 @@ export function searchState(input: {
   roomCount: number;
 }): SearchState {
   if (input.loading) return "loading";
-  if (input.error) return "error";
-  if (input.messageCount === 0 && input.roomCount === 0) return "empty";
+  const noHits = input.messageCount === 0 && input.roomCount === 0;
+  if (input.error && noHits) return "error";
+  if (noHits) return "empty";
   return "results";
+}
+
+/** The shape of the conversation that is open, as far as a hit cares. */
+export type OpenConversation =
+  | { kind: "group"; name: string }
+  | { kind: "dm"; peer: string }
+  | { kind: "link"; remote: string };
+
+/**
+ * Does the open conversation hold the place this hit points at?
+ *
+ * Used to drop a jump request once the operator has navigated elsewhere, so a
+ * stale target cannot scroll a room they are no longer looking at.
+ */
+export function targetIsOpen(
+  target: SearchTarget,
+  open: OpenConversation | null,
+): boolean {
+  if (!open) return false;
+  if (target.kind === "group")
+    return open.kind === "group" && open.name === target.name;
+  if (target.kind === "dm")
+    return open.kind === "dm" && open.peer === target.peer;
+  return open.kind === "link" && open.remote === target.remote;
 }

@@ -34,6 +34,7 @@ const SEARCH = moduleSource("search.ts");
 const PANEL = moduleSource("SearchResults.tsx");
 const HOOK = moduleSource("useMessagesWorkspace.ts");
 const LIST = moduleSource("ConversationList.tsx");
+const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 
 /* -- the pure search rules, driven from the shipped source ----------------- */
 
@@ -52,7 +53,8 @@ new Function("require", "module", "exports", compiled)(
   moduleShim,
   moduleShim.exports,
 );
-const { searchWorkspace, searchState, snippetAround } = moduleShim.exports;
+const { searchWorkspace, searchState, snippetAround, targetIsOpen } =
+  moduleShim.exports;
 
 const message = (id, place, sender, content, target) => ({
   id,
@@ -154,6 +156,7 @@ test("selecting a message or room hit opens it and leaves the mode", () => {
   const messageHandler =
     PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n  \};/)?.[1] ??
     "";
+  assert.match(messageHandler, /requestJump\(target, hit\.id\)/);
   assert.match(messageHandler, /void openRoom\(target\.name\)/);
   assert.match(messageHandler, /openDm\(target\.peer, thread\?\.messages \?\? \[\]\)/);
   assert.match(messageHandler, /openLink\(target\.remote\)/);
@@ -223,6 +226,102 @@ test("a failed search renders the reason and a retry, never the no-match text", 
   assert.match(HOOK, /const searchError =[\s\S]{0,120}roomsError[\s\S]{0,120}dmsError/);
 });
 
+/* -- fix round: every source failure is surfaced --------------------------- */
+
+test("a failed Link inbox read is an error, not an empty search", () => {
+  // Link is one of the three message sources; its failure empties it, so the
+  // panel must not answer "no match" as if it had been searched.
+  assert.match(HOOK, /linkError \? `Phoenix Link: \$\{linkError\}` : null/);
+  assert.equal(
+    searchState({
+      loading: false,
+      error: "Phoenix Link: unreachable",
+      messageCount: 0,
+      roomCount: 0,
+    }),
+    "error",
+  );
+  // With hits from the other sources the failure is disclosed above them
+  // instead of hiding what was read.
+  assert.equal(
+    searchState({
+      loading: false,
+      error: "Phoenix Link: unreachable",
+      messageCount: 2,
+      roomCount: 0,
+    }),
+    "results",
+  );
+  assert.match(PANEL, /Some sources could not be searched\./);
+});
+
+/* -- fix round: a message hit is reachable --------------------------------- */
+
+test("a message hit carries its id into the open conversation", () => {
+  const handler =
+    PANEL.match(/const openMessage = \(hit: MessageHit\) => \{([\s\S]*?)\n  \};/)?.[1] ??
+    "";
+  assert.match(handler, /requestJump\(target, hit\.id\)/);
+  assert.match(
+    HOOK,
+    /const requestJump = \(target: SearchTarget, messageId: string\) => \{[\s\S]{0,200}setRoomSearch\(""\);[\s\S]{0,120}setJumpTarget\(\{ target, messageId \}\);/,
+    "a jump clears the in-room filter that could hide the row, then records the target",
+  );
+  // The request is dropped when the open conversation is no longer its target.
+  assert.match(
+    HOOK,
+    /targetIsOpen\(jumpTarget\.target, sel\)\) setJumpTarget\(null\)/,
+  );
+});
+
+test("the transcript reveals the target row, highlights it, and discloses a miss", () => {
+  assert.match(TRANSCRIPT, /data-message-id=\{m\.id\}/);
+  assert.match(
+    TRANSCRIPT,
+    /row\.scrollIntoView\(\{ behavior: "smooth", block: "center" \}\)/,
+  );
+  assert.match(TRANSCRIPT, /setFlash\(jumpTarget\.messageId\)/);
+  assert.match(TRANSCRIPT, /setJumpMiss\(jumpTarget\.messageId\)/);
+  assert.match(TRANSCRIPT, /data-message-jump-miss/);
+  assert.match(TRANSCRIPT, /clearJumpTarget\(\);/);
+  assert.match(
+    TRANSCRIPT,
+    /window\.setTimeout\(\(\) => setFlash\(null\), 2600\)/,
+    "the highlight is transient",
+  );
+  // A stale highlight cannot survive a room change.
+  assert.match(TRANSCRIPT, /\}, \[openKey\]\);/);
+});
+
+test("targetIsOpen accepts only the conversation the hit belongs to", () => {
+  assert.equal(
+    targetIsOpen(
+      { kind: "group", name: "alpha" },
+      { kind: "group", name: "alpha" },
+    ),
+    true,
+  );
+  assert.equal(
+    targetIsOpen(
+      { kind: "group", name: "alpha" },
+      { kind: "group", name: "beta" },
+    ),
+    false,
+  );
+  assert.equal(
+    targetIsOpen({ kind: "dm", peer: "ada" }, { kind: "dm", peer: "ada" }),
+    true,
+  );
+  assert.equal(
+    targetIsOpen(
+      { kind: "link", remote: "npub1" },
+      { kind: "link", remote: "npub1" },
+    ),
+    true,
+  );
+  assert.equal(targetIsOpen({ kind: "group", name: "alpha" }, null), false);
+});
+
 /* -- house rules --------------------------------------------------------- */
 
 /** Blank out comments before class-name and banned-construct scanning. */
@@ -261,6 +360,7 @@ const TOUCHED = [
   ["messages/SearchResults.tsx", PANEL],
   ["messages/useMessagesWorkspace.ts", HOOK],
   ["messages/ConversationList.tsx", LIST],
+  ["messages/RoomTranscript.tsx", TRANSCRIPT],
 ];
 
 test("the search mode adds no suppressed or unsafe construct", () => {

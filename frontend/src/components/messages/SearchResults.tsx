@@ -32,6 +32,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
     openDm,
     openLink,
     openRoom,
+    requestJump,
     search,
     searchActive,
     searchError,
@@ -60,6 +61,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
    */
   const openMessage = (hit: MessageHit) => {
     const target = hit.target;
+    requestJump(target, hit.id);
     if (target.kind === "group") {
       void openRoom(target.name);
     } else if (target.kind === "dm") {
@@ -117,12 +119,23 @@ export function SearchResults({ model }: { model: MessagesModel }) {
         ) : state === "error" ? (
           <div className="p-3">
             <ErrorBox
-              message={`Search could not read the workspace. The server said: ${searchError ?? "no reason given"}`}
+              message={`Search could not read every source. ${searchError ?? "No reason was given."}`}
               onRetry={() => load()}
             />
           </div>
         ) : (
           <>
+            {/* Hits came back, but a source still failed: disclose it above
+                them rather than hiding what was read or claiming a clean
+                result. */}
+            {searchError && (
+              <div className="p-3">
+                <ErrorBox
+                  message={`Some sources could not be searched. ${searchError}`}
+                  onRetry={() => load()}
+                />
+              </div>
+            )}
             {/* Rooms whose history was never opened cannot be message-searched.
                 Saying how many keeps the empty section below from reading as a
                 clean "nothing there" when part of the workspace was never read. */}

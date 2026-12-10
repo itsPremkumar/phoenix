@@ -23,19 +23,23 @@ import { absoluteStamp } from "@/lib/time";
 import { Btn, EmptyState, ErrorBox } from "@/components/ui";
 import { Avatar } from "./Avatar";
 import { BubbleAction } from "./shared";
+import { targetIsOpen } from "./search";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function RoomTranscript({ model }: { model: MessagesModel }) {
   const {
     activeMsgs,
     answerCard,
+    atBottomRef,
     avatarByName,
     bottomRef,
     busyMsg,
+    clearJumpTarget,
     copied,
     dayLabel,
     editing,
     fmtTime,
+    jumpTarget,
     loading,
     onCopy,
     onReact,
@@ -59,12 +63,91 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     transcriptRef,
   } = model;
 
+  // ── Search-hit jump ──
+  // A search hit carries a message id; this reveals it once (scroll plus a
+  // short highlight), or says so when the loaded transcript does not contain
+  // it. The hooks run before the `!sel` guard below so their order never
+  // depends on whether a conversation is open.
+  const [flash, setFlash] = React.useState<string | null>(null);
+  const [jumpMiss, setJumpMiss] = React.useState<string | null>(null);
+  const openKey = sel
+    ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.kind === "dm" ? sel.peer : sel.remote}`
+    : "";
+
+  // Navigating away ends any highlight or miss notice from the last room.
+  React.useEffect(() => {
+    setFlash(null);
+    setJumpMiss(null);
+  }, [openKey]);
+
+  // The highlight is transient: it marks where the hit landed, it is not a
+  // second selection.
+  React.useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
+  React.useEffect(() => {
+    if (!jumpTarget || !sel) return;
+    if (!targetIsOpen(jumpTarget.target, sel)) return;
+    // A group transcript arrives asynchronously; "not found" is only a fact
+    // once the read has settled. A failed read still settles: the row may be
+    // absent because the fetch failed, and the notice says it could not be
+    // located rather than pretending it was seen.
+    if (
+      sel.kind === "group" &&
+      roomRead?.state !== "ok" &&
+      roomRead?.state !== "failed"
+    )
+      return;
+    const rows = transcriptRef.current?.querySelectorAll<HTMLElement>(
+      "[data-message-id]",
+    );
+    const row = rows
+      ? Array.from(rows).find(
+          (el) => el.dataset.messageId === jumpTarget.messageId,
+        )
+      : undefined;
+    if (row) {
+      // The operator asked for this row, not the newest one: keep the
+      // auto-follow effect from pulling the viewport back to the bottom.
+      atBottomRef.current = false;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      setFlash(jumpTarget.messageId);
+      setJumpMiss(null);
+    } else {
+      setJumpMiss(jumpTarget.messageId);
+    }
+    clearJumpTarget();
+  }, [jumpTarget, sel, roomRead?.state, activeMsgs.length]);
+
   // The shell mounts this transcript only for an open conversation.
   if (!sel) return null;
 
   let lastDay = "";
 
   return (
+    <>
+      {jumpMiss && (
+        <div
+          role="status"
+          data-message-jump-miss
+          className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-xs text-agent-status-attention flex items-start gap-2"
+        >
+          <span className="flex-1">
+            The message this search hit pointed at is not in the loaded
+            transcript, so it could not be located.
+          </span>
+          <button
+            type="button"
+            onClick={() => setJumpMiss(null)}
+            className="underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
               <div
                 ref={transcriptRef}
                 onScroll={onTranscriptScroll}
@@ -167,13 +250,14 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                         className={`flex ${mine ? "justify-end" : "justify-start"} group/bubble`}
                                       >
                                         <div
+                                          data-message-id={m.id}
                                           className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 elev-1 relative ${
                                             mine
                                               ? "bg-primary text-primary-foreground rounded-br-md"
                                               : isA2A
                                                 ? "bg-card border border-agent-status-busy/40 rounded-bl-md"
                                                 : "bg-card border border-border/60 rounded-bl-md"
-                                          }`}
+                                          }${flash === m.id ? " ring-2 ring-primary/70 ring-offset-2 ring-offset-background" : ""}`}
                                         >
                                           {!mine && (showSender || isA2A) && (
                                             <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
@@ -642,5 +726,6 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                 )}
                 <div ref={bottomRef} />
               </div>
+    </>
   );
 }

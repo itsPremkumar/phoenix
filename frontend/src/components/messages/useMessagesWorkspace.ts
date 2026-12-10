@@ -86,8 +86,10 @@ import { asList, errMsg, get } from "@/lib/http";
 import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
 import {
   searchWorkspace,
+  targetIsOpen,
   type SearchableMessage,
   type SearchableRoom,
+  type SearchTarget,
 } from "./search";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
@@ -202,6 +204,17 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [typingWho, setTypingWho] = useState<string | null>(null);
   /** Transcript search inside the open room. */
   const [roomSearch, setRoomSearch] = useState("");
+  /**
+   * The message a search hit asked the open conversation to reveal.
+   *
+   * The transcript clears it once it either scrolls the row into view or
+   * reports that the row is not in the loaded history - a jump is a one-shot
+   * request, not a selection.
+   */
+  const [jumpTarget, setJumpTarget] = useState<{
+    target: SearchTarget;
+    messageId: string;
+  } | null>(null);
   /** The open room's durable polls. */
   const [polls, setPolls] = useState<RoomPoll[]>([]);
   // A failed read is NOT "no polls". Keep the server's reason (or the
@@ -1094,10 +1107,23 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         .map((r) => r.name),
     [rooms, roomMsgs],
   );
-  // What the results panel must report instead of results: the per-list read
-  // failures first, the workspace error as the last resort, so a failed load
-  // is never painted as "no match".
-  const searchError = roomsError ?? dmsError ?? error;
+  /**
+   * What the results panel must report instead of results.
+   *
+   * Every message source is named, Link included: its inbox is one of the
+   * three sources and a failed read there empties it, so leaving it out would
+   * let the panel claim "no match" over a source that never answered. The
+   * workspace error is the last resort.
+   */
+  const searchError =
+    [
+      roomsError ? `Group rooms: ${roomsError}` : null,
+      dmsError ? `A2A threads: ${dmsError}` : null,
+      linkError ? `Phoenix Link: ${linkError}` : null,
+      error ? `Workspace: ${error}` : null,
+    ]
+      .filter((reason): reason is string => Boolean(reason))
+      .join(" · ") || null;
   /** Leave search mode: the mode IS the query, so clearing it is the exit. */
   const exitSearch = () => setSearch("");
   /** Escape in either search field clears the query and leaves the mode. */
@@ -1107,6 +1133,26 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       exitSearch();
     }
   };
+
+  /**
+   * Ask the open conversation to reveal one message.
+   *
+   * The in-room transcript search is cleared first: it can hide the very row
+   * being jumped to, and a jump that landed on "could not be located" because a
+   * filter hid it would be a false report.
+   */
+  const requestJump = (target: SearchTarget, messageId: string) => {
+    setRoomSearch("");
+    setJumpTarget({ target, messageId });
+  };
+  /** The transcript is done with the request: revealed, or reported missing. */
+  const clearJumpTarget = () => setJumpTarget(null);
+
+  // A jump belongs to the conversation it was requested for. Navigating away
+  // drops it, so returning to that room later cannot scroll it unexpectedly.
+  useEffect(() => {
+    if (jumpTarget && !targetIsOpen(jumpTarget.target, sel)) setJumpTarget(null);
+  }, [jumpTarget, sel]);
   /** The rows actually on screen: the active filter plus the search text. */
   const convs = allConvs.filter((c) => matchesFilter(c, filter, query));
   /**
@@ -1815,6 +1861,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     caret,
     chipCounts,
     chooseMention,
+    clearJumpTarget,
     collapsed,
     convListRef,
     convs,
@@ -1847,6 +1894,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     groupsTab,
     groupVisibleTree,
     initLinkIdentity,
+    jumpTarget,
     kind,
     lastMsgId,
     linkContacts,
@@ -1911,6 +1959,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     reactingTo,
     refreshRoom,
     replyTo,
+    requestJump,
     roomLive,
     roomMsgList,
     roomMsgs,
