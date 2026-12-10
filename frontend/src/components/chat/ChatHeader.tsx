@@ -145,9 +145,9 @@ export function ChatHeader(props: ChatHeaderProps) {
                   {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
                 </span>
                 <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground transition-transform" />
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-agent-status-online shrink-0">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-agent-status-online shrink-0">
                   <PresenceDot view={presence} />
-                  <span className="text-[11px]">
+                  <span className="text-xs">
                     {presence.state === "recent"
                       ? "Online"
                       : presence.state === "idle"
@@ -156,7 +156,7 @@ export function ChatHeader(props: ChatHeaderProps) {
                   </span>
                 </span>
               </div>
-              <p className="text-[11px] text-muted-foreground truncate">
+              <p className="text-xs text-muted-foreground truncate">
                 {bot?.role || (bot ? "Autonomous Specialist" : "Orchestrator & Lead Planner")}
               </p>
             </div>
@@ -206,7 +206,7 @@ export function ChatHeader(props: ChatHeaderProps) {
               <PanelRight className="size-3.5" />
               <span>Inspector</span>
               {inspectorBadge !== null && inspectorBadge > 0 && (
-                <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-[11px] tabular-nums text-primary">
+                <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-xs tabular-nums text-primary">
                   {inspectorBadge}
                 </span>
               )}
@@ -227,18 +227,18 @@ export function ChatHeader(props: ChatHeaderProps) {
       </div>
 
       {/* ── Breadcrumb: agent → project → conversation ─────────────────── */}
-      <div className="px-4 pb-2 text-[11px] text-muted-foreground flex items-center gap-1.5 overflow-hidden">
+      <div className="px-4 pb-2 text-xs text-muted-foreground flex items-center gap-1.5 overflow-hidden">
         {bot ? (
           <span className="flex items-center gap-1.5 min-w-0">
             <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
-            <span className="text-[11px] font-semibold truncate max-w-32">{botDisplayName(bot)}</span>
+            <span className="text-xs font-semibold truncate max-w-32">{botDisplayName(bot)}</span>
             <PresenceLine view={presence} />
           </span>
         ) : (
           <span className="flex items-center gap-1.5 min-w-0">
             <LeadGlyph />
-            <span className="text-[11px] font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
-            <span className="text-[11px] text-muted-foreground truncate min-w-0">
+            <span className="text-xs font-semibold shrink-0">{DEFAULT_AGENT_NAME}</span>
+            <span className="text-xs text-muted-foreground truncate min-w-0">
               auto-routes, sees every conversation
             </span>
           </span>
@@ -250,18 +250,18 @@ export function ChatHeader(props: ChatHeaderProps) {
           <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {project ? (
             <span
-              className="text-[11px] font-medium truncate max-w-40"
+              className="text-xs font-medium truncate max-w-40"
               title={`${project.name} — status: ${projectStatusText(project.status)}`}
             >
               {project.name}
             </span>
           ) : projectKnown ? (
-            <span className="text-[11px] text-muted-foreground italic">No project</span>
+            <span className="text-xs text-muted-foreground italic">No project</span>
           ) : (
-            <span className="text-[11px] text-destructive italic">project not in the loaded list</span>
+            <span className="text-xs text-destructive italic">project not in the loaded list</span>
           )}
           {typeof projectThreadCount === "number" ? (
-            <span className="text-[11px] text-muted-foreground/80">
+            <span className="text-xs text-muted-foreground/80">
               · {projectThreadCount} chats
             </span>
           ) : null}
@@ -272,11 +272,11 @@ export function ChatHeader(props: ChatHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {title ? (
-            <span className="text-[11px] truncate max-w-56" title={title}>
+            <span className="text-xs truncate max-w-56" title={title}>
               {title}
             </span>
           ) : (
-            <span className="text-[11px] text-muted-foreground italic">New conversation</span>
+            <span className="text-xs text-muted-foreground italic">New conversation</span>
           )}
         </span>
       </div>

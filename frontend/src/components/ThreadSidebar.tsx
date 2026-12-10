@@ -46,6 +46,7 @@ import { branding } from "@/lib/branding";
 import { BrandLogo, BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
 import { ChatRoster } from "@/components/chat/ChatRoster";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
 // the release the way the hardcoded `v3.0` it replaced had (the app shipped
@@ -182,6 +183,13 @@ export function ThreadSidebar({
   // Collapsed/expanded state per project id. Absent = expanded, so a new
   // project's conversations are visible without a second click.
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // The two destructive actions confirm through the shared ConfirmDialog
+  // instead of blocking the page on window.confirm.
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [eraseOpen, setEraseOpen] = useState(false);
 
   const toggleGroup = (key: string) =>
     setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
@@ -318,7 +326,7 @@ export function ThreadSidebar({
                   {threadTitle(t as unknown as Record<string, unknown>)}
                 </span>
                 {!scopeLabel && ownerLabel(t) && (
-                  <span className="block text-[10px] text-primary/80 font-medium truncate">
+                  <span className="block text-xs text-primary/80 font-medium truncate">
                     {ownerLabel(t)}
                   </span>
                 )}
@@ -329,7 +337,7 @@ export function ThreadSidebar({
             <button
               type="button"
               onClick={doRename}
-              className="text-[11px] font-semibold text-primary px-1.5"
+              className="text-xs font-semibold text-primary px-1.5"
               aria-label="Save name"
             >
               Save
@@ -339,7 +347,6 @@ export function ThreadSidebar({
               type="button"
               onClick={() => setMenuFor(menuOpen ? null : t.thread_id)}
               className={`p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted ${menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-              title="Conversation options"
               aria-label={`Options for ${threadTitle(t as unknown as Record<string, unknown>)}`}
             >
               <MoreHorizontal className="size-3.5" />
@@ -366,7 +373,7 @@ export function ThreadSidebar({
             />
             {moving === t.thread_id ? (
               <div className="p-1.5 space-y-1">
-                <p className="text-[10px] font-semibold text-muted-foreground px-1">
+                <p className="text-xs font-semibold text-muted-foreground px-1">
                   Move to project…
                 </p>
                 <select
@@ -395,10 +402,10 @@ export function ThreadSidebar({
               label="Delete"
               danger
               onClick={() =>
-                doDelete(
-                  t.thread_id,
-                  threadTitle(t as unknown as Record<string, unknown>),
-                )
+                setDeleteTarget({
+                  id: t.thread_id,
+                  title: threadTitle(t as unknown as Record<string, unknown>),
+                })
               }
             />
           </div>
@@ -433,8 +440,7 @@ export function ThreadSidebar({
     onThreadsChanged();
   };
 
-  const doDelete = async (id: string, title: string) => {
-    if (!window.confirm(`Delete "${title}"? This removes its history.`)) return;
+  const doDelete = async (id: string) => {
     try {
       await deleteThread(id);
       await removeLocalThread(id);
@@ -459,6 +465,18 @@ export function ThreadSidebar({
     }
   };
 
+  const doEraseLocalHistory = async () => {
+    try {
+      await clearLocalStore();
+      setStorage(null);
+      setStorageError(null);
+      onThreadsChanged();
+    } catch (err) {
+      setStorageError(errMsg(err));
+      setError(`Local history could not be erased. ${errMsg(err)}`);
+    }
+  };
+
   const doMove = async (threadId: string, projectId: string) => {
     try {
       await moveThread(threadId, projectId || null);
@@ -478,7 +496,6 @@ export function ThreadSidebar({
           type="button"
           onClick={() => setIsOpen(true)}
           className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-          title="Expand sidebar"
           aria-label="Expand sidebar"
         >
           <PanelLeft className="size-4" />
@@ -487,7 +504,6 @@ export function ThreadSidebar({
           type="button"
           onClick={() => onNewChat()}
           className="p-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-          title="New conversation"
           aria-label="New conversation"
         >
           <Plus className="size-4" />
@@ -497,7 +513,6 @@ export function ThreadSidebar({
             type="button"
             onClick={onOpenSettings}
             className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors mt-auto"
-            title="Open Settings"
             aria-label="Open Settings"
           >
             <Settings className="size-4" />
@@ -519,7 +534,7 @@ export function ThreadSidebar({
           type="button"
           aria-label="Close conversation sidebar"
           onClick={() => setIsOpen(false)}
-          className="hidden max-md:block fixed inset-0 z-30 bg-black/40"
+          className="hidden max-md:block fixed inset-0 z-30 bg-agent-surface-canvas/80"
         />
       )}
       {/* `data-dense-controls` puts the invisible 24px hit-area floor on this
@@ -542,7 +557,6 @@ export function ThreadSidebar({
             type="button"
             onClick={() => setIsOpen(false)}
             className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
-            title="Collapse sidebar"
             aria-label="Collapse sidebar"
           >
             <PanelLeftClose className="size-4" />
@@ -617,16 +631,16 @@ export function ThreadSidebar({
                       <span className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center text-xs font-bold overflow-hidden shrink-0">
                         {scopeAvatar || scopeLabel.slice(0, 2).toUpperCase()}
                       </span>
-                      <span className="text-[11px] font-semibold truncate flex-1">
+                      <span className="text-xs font-semibold truncate flex-1">
                         {scopeLabel}'s space
                       </span>
                     </>
                   ) : (
-                    <span className="text-[11px] font-semibold text-muted-foreground">
+                    <span className="text-xs font-semibold text-muted-foreground">
                       All conversations
                     </span>
                   )}
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-bold">
+                  <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-bold">
                     {threadsLoading ? "…" : threads.length}
                   </span>
                 </div>
@@ -645,13 +659,13 @@ export function ThreadSidebar({
                   />
                 </div>
                 {error && (
-                  <p className="text-[11px] text-destructive mt-1.5">{error}</p>
+                  <p className="text-xs text-destructive mt-1.5">{error}</p>
                 )}
               </div>
 
               <div className="p-2 space-y-1">
                 {serverHits !== null && (
-                  <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p className="px-2 pt-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Server results ({serverHits.length})
                   </p>
                 )}
@@ -702,7 +716,7 @@ export function ThreadSidebar({
                                 data-hit-row=""
                                 onClick={() => toggleGroup(group.key)}
                                 aria-expanded={!isCollapsed}
-                                className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
+                                className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
                                 title={
                                   group.isUngrouped
                                     ? "Conversations not in any project"
@@ -731,7 +745,6 @@ export function ThreadSidebar({
                                   type="button"
                                   onClick={() => onOpenProjectDetails(group.key)}
                                   className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted shrink-0 transition-colors"
-                                  title={`Open full details for ${group.name}`}
                                   aria-label={`Open full project details for ${group.name}`}
                                 >
                                   <FolderSearch className="size-3.5" />
@@ -750,7 +763,7 @@ export function ThreadSidebar({
                 )}
                 {messageHits.length > 0 && (
                   <>
-                    <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <p className="px-2 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       In messages ({messageHits.length})
                     </p>
                     {messageHits.map((h) => (
@@ -765,7 +778,7 @@ export function ThreadSidebar({
                           <span className="block truncate text-xs font-medium">
                             {h.title}
                           </span>
-                          <span className="block truncate text-[11px] opacity-80">
+                          <span className="block truncate text-xs opacity-80">
                             {h.snippet}
                           </span>
                         </span>
@@ -786,7 +799,7 @@ export function ThreadSidebar({
             className="p-3 border-t border-border/60 space-y-2"
           >
             <p
-              className={`text-[11px] ${storageError ? "text-destructive" : "text-muted-foreground"}`}
+              className={`text-xs ${storageError ? "text-destructive" : "text-muted-foreground"}`}
               title={
                 storageError
                   ? `Local history storage error: ${storageError}`
@@ -809,13 +822,13 @@ export function ThreadSidebar({
                   : "bounded local copy"}
             </p>
             {importMsg && (
-              <p className="text-[11px] text-emerald-600">{importMsg}</p>
+              <p className="text-xs text-agent-status-online">{importMsg}</p>
             )}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void onExportHistory()}
-                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-border text-[11px] font-medium hover:bg-muted"
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted"
                 title="Download the complete local history as a file"
               >
                 <Download className="size-3.5" /> Backup
@@ -823,7 +836,7 @@ export function ThreadSidebar({
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-border text-[11px] font-medium hover:bg-muted"
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted"
                 title="Restore history from a backup file"
               >
                 <Upload className="size-3.5" /> Restore
@@ -852,7 +865,7 @@ export function ThreadSidebar({
                 }}
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <div className="flex items-center gap-1.5">
                 <span>{branding.name}</span>
                 {onOpenSettings && (
@@ -864,42 +877,20 @@ export function ThreadSidebar({
                     title="Open Settings"
                   >
                     <Settings className="size-3" />
-                    <span className="text-[10px]">Settings</span>
+                    <span className="text-xs">Settings</span>
                   </button>
                 )}
               </div>
               <span className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    void (async () => {
-                      if (
-                        !window.confirm(
-                          serverOnline
-                            ? "Erase the COMPLETE local copy of ALL chats? Server copies are kept."
-                            : "Erase ALL local chats? (No server connection — this cannot be undone.)",
-                        )
-                      )
-                        return;
-                      try {
-                        await clearLocalStore();
-                        setStorage(null);
-                        setStorageError(null);
-                        onThreadsChanged();
-                      } catch (err) {
-                        setStorageError(errMsg(err));
-                        setError(
-                          `Local history could not be erased. ${errMsg(err)}`,
-                        );
-                      }
-                    })();
-                  }}
+                  onClick={() => setEraseOpen(true)}
                   className="min-h-6 inline-flex items-center font-semibold text-destructive/80 hover:text-destructive"
                   title="Erase this browser's saved history (server copies are kept)"
                 >
                   Erase local history
                 </button>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/80">
+                <span className="text-xs px-1.5 py-0.5 rounded bg-muted/80">
                   v{packageJson.version}
                 </span>
               </span>
@@ -907,6 +898,45 @@ export function ThreadSidebar({
           </div>
         </div>
       </aside>
+
+      {deleteTarget !== null && (
+        <ConfirmDialog
+          open
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={async () => {
+            const target = deleteTarget;
+            setDeleteTarget(null);
+            await doDelete(target.id);
+          }}
+          title="Delete conversation?"
+          description={`Delete "${deleteTarget.title}"? This removes its history.`}
+          confirmLabel="Delete"
+          destructive
+        />
+      )}
+
+      {eraseOpen && (
+        <ConfirmDialog
+          open
+          onCancel={() => setEraseOpen(false)}
+          onConfirm={async () => {
+            setEraseOpen(false);
+            await doEraseLocalHistory();
+          }}
+          title={
+            serverOnline
+              ? "Erase the complete local copy of all chats?"
+              : "Erase all local chats?"
+          }
+          description={
+            serverOnline
+              ? "Server copies are kept."
+              : "No server connection - this cannot be undone."
+          }
+          confirmLabel="Erase local history"
+          destructive
+        />
+      )}
     </>
   );
 }

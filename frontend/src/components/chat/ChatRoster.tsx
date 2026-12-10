@@ -104,7 +104,7 @@ export function ChatRoster({
           />
         </div>
         {searchError && (
-          <p role="alert" className="text-[11px] text-destructive mt-1">
+          <p role="alert" className="text-xs text-destructive mt-1">
             {searchError}
           </p>
         )}
@@ -115,7 +115,7 @@ export function ChatRoster({
           <p
             role="alert"
             data-roster-error=""
-            className="text-[11px] text-destructive mt-1"
+            className="text-xs text-destructive mt-1"
           >
             Conversations could not be read. {threadsError}
           </p>
@@ -197,7 +197,7 @@ export function ChatRoster({
                 <span className="block truncate text-xs font-medium">
                   {hit.title}
                 </span>
-                <span className="block truncate text-[11px] opacity-80">
+                <span className="block truncate text-xs opacity-80">
                   {hit.snippet}
                 </span>
               </span>

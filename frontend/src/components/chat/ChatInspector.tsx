@@ -145,7 +145,7 @@ export function ChatInspector({
               id={`chat-inspector-tab-${id}`}
               aria-selected={selected}
               onClick={() => onTabChange(id)}
-              className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-medium transition-colors dur-fast ${
+              className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium transition-colors dur-fast ${
                 selected
                   ? "bg-agent-surface-raised text-agent-ink-primary"
                   : "text-agent-ink-tertiary hover:bg-agent-surface-raised/60 hover:text-agent-ink-primary"

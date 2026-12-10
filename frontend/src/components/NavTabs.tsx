@@ -220,8 +220,8 @@ export function NavTabs(props: {
             {t.label}
             {typeof count === "number" && count > 0 && (
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                  active ? "bg-white/20" : "bg-muted text-muted-foreground"
+                className={`text-xs px-1.5 py-0.2 rounded-full font-bold ${
+                  active ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"
                 }`}
               >
                 {count}
@@ -308,7 +308,7 @@ export function NavTabs(props: {
                 reading as the whole list: 5 rows shown under "28 views" is how
                 an operator concludes the other 23 were removed. */}
             <p
-              className="px-2.5 text-[10px] text-muted-foreground"
+              className="px-2.5 text-xs text-muted-foreground"
               aria-live="polite"
               data-view-match-count={matchedCount}
             >
@@ -329,7 +329,7 @@ export function NavTabs(props: {
                   key={entry.group.category}
                   className={index === 0 ? undefined : "pt-1 border-t border-border/50"}
                 >
-                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <div className="px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     {entry.group.heading}
                   </div>
                   <div className="space-y-0.5">
@@ -367,8 +367,8 @@ export function NavTabs(props: {
                           <div className="flex-1 min-w-0">
                             <span className="block truncate">{t.label}</span>
                             <span
-                              className={`block text-[10px] truncate ${
-                                active ? "text-white/80" : "text-muted-foreground"
+                              className={`block text-xs truncate ${
+                                active ? "text-primary-foreground/80" : "text-muted-foreground"
                               }`}
                             >
                               {t.blurb}

@@ -211,7 +211,7 @@ export function ComposerModes({
               <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">Execution mode</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     One home for every mode; the composer stays quiet.
                   </p>
                 </div>
@@ -220,7 +220,6 @@ export function ComposerModes({
                   onClick={closeSheet}
                   className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                   aria-label="Close execution modes"
-                  title="Close"
                 >
                   <X className="size-4" aria-hidden="true" />
                 </button>
@@ -246,7 +245,7 @@ export function ComposerModes({
 
               <div className="max-h-[min(52vh,28rem)] overflow-y-auto px-1">
                 {matches === 0 ? (
-                  <p className="px-2 py-3 text-[11px] text-muted-foreground">
+                  <p className="px-2 py-3 text-xs text-muted-foreground">
                     No mode matches “{query.trim()}”. Clear the search to see all {CHAT_MODES.length} modes.
                   </p>
                 ) : (
@@ -266,7 +265,6 @@ export function ComposerModes({
                               disabled={modeDisabled}
                               aria-pressed={selected}
                               onClick={() => choose(mode)}
-                              title={mode.description}
                               className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                                 selected
                                   ? "bg-primary/10 text-primary"
@@ -278,7 +276,7 @@ export function ComposerModes({
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-xs font-medium">{mode.label}</span>
-                                <span className="block text-[11px] leading-snug text-muted-foreground">
+                                <span className="block text-xs leading-snug text-muted-foreground">
                                   {mode.description}
                                 </span>
                               </span>
@@ -289,7 +287,7 @@ export function ComposerModes({
                       {section.group === "swarm" && (
                         <div className="mt-1 space-y-1 rounded-lg border border-border/60 bg-muted/30 p-1.5">
                           {!swarmAvailable && (
-                            <p className="px-1 text-[11px] text-muted-foreground">
+                            <p className="px-1 text-xs text-muted-foreground">
                               Swarm dispatch is not wired on this surface.
                             </p>
                           )}

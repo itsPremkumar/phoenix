@@ -82,7 +82,7 @@ export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
             type="button"
             onClick={clear}
             aria-label={clearLabel}
-            className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-agent-ink-tertiary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+            className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-agent-ink-tertiary hover:bg-agent-surface-raised hover:text-agent-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas"
           >
             <X aria-hidden="true" className="size-3.5" />
           </button>
