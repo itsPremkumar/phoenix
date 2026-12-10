@@ -1,9 +1,9 @@
 # Unsafe-boundary register
 
-Date: 2026-12-09 (round-5 recount). Read-only source audit: no `cargo` command
-was run and no test was executed. Every "tested" verdict below means a test that
-exercises the safe contract exists in the source; it is not a passing-test
-claim.
+Date: 2026-12-10 (final recount on `6f71e0d2`). Read-only source audit: no
+`cargo` command was run and no test was executed. Every "tested" verdict below
+means a test that exercises the safe contract exists in the source; it is not a
+passing-test claim.
 
 Baseline and triage trail:
 
@@ -21,6 +21,11 @@ Baseline and triage trail:
   state, safe callback types).
 - Round 5: `87eeb3b4` (proxy), `cfe2b9b6` (sandbox/computer), `01178d11`
   (vitals, security, unified-exec, superagent).
+- Final recount 2026-12-10 (`6f71e0d2`): last eliminations - `OpenProcess`/
+  `CloseHandle` replaced by `OwnedHandle`, console modes declared `safe fn`,
+  `MaybeUninit` for the `sigaction`/`termios` out-parameters,
+  `kCFRunLoopDefaultMode` as a safe static, and the `SetHandleInformation`
+  calls consolidated behind `make_inheritable`.
 - Test coverage: `7a9b0d78` added safe-contract tests (no site or wrapper
   changed). Later test rounds added pure-helper tests in
   `phoenix-outbound-proxy`, argument-validation tests in
@@ -30,11 +35,22 @@ Baseline and triage trail:
   DACL-query error-path test, and `phoenix-superagent` watchdog tests; no site
   or wrapper changed.
 
-**Current total: 91 operations / 117 literal occurrences in 9 crates**
-(round-5 recount, 2026-12-09). The `dfe044e4` baseline was 100 operations / 211
-literal occurrences. The two numbers differ because the workspace forbids
-multiple unsafe operations per block: one operation can now be several literal
-blocks, and one `unsafe extern` block declares several operations.
+**Final total: 85 operations / 109 literal occurrences in 9 crates**
+(independent re-read, 2026-12-10, tree at `6f71e0d2`). The 109 literals are 106
+three-alternative occurrences plus 3 `unsafe extern` blocks. The reduction lane
+reported **86** operations; this re-read counts **85**. The one-operation
+difference is one of two judgment calls in the reduction arithmetic: the Win32
+process-handle path (the previous register counted the `CloseHandle`
+`unsafe extern` declaration and its call as two operations, so converting them
+to `OwnedHandle` nets -2 here; the lane's 86 implies -1), or the now-safe
+`kCFRunLoopDefaultMode` read (counted as -1 here, and as no reduction if the
+lane still counts the OS read as an operation). The console-mode change is -3
+either way (three call blocks removed, extern declarations unchanged). The
+`dfe044e4`
+baseline was 100 operations / 211 literal occurrences. The two numbers differ
+because the workspace forbids multiple unsafe operations per block: one
+operation can now be several literal blocks, and one `unsafe extern` block
+declares several operations.
 
 ## Counting rule and justification classes
 
@@ -55,19 +71,20 @@ original register, which counted `unsafe extern` declarations individually
 (macos.rs 6, computer_windows.rs 2, process.rs 1, windows_console.rs 1 = 10).
 An `unsafe impl`/`unsafe fn` type declaration is one operation.
 
-Recount command (2026-12-09):
+Recount command (2026-12-10):
 
 ```powershell
 rg --count-matches 'unsafe\s*\{|unsafe\s+fn|unsafe\s+impl' crates -g '*.rs'
 rg --count-matches 'unsafe\s+extern' crates -g '*.rs'
 ```
 
-The three-alternative pattern matches **114** occurrences; `unsafe extern`
-adds **3** blocks (macos.rs, process.rs, windows_console.rs) for **117**
+The three-alternative pattern matches **106** occurrences; `unsafe extern`
+adds **3** blocks (macos.rs, process.rs, windows_console.rs) for **109**
 literal occurrences. Per area: plugins/tools 36 (unified-exec 9, computer 27),
-platform/security 34 (sandbox 29, security 5), agent-types-platform 25,
-platform/network 17 (outbound-proxy), agent-types 2, supervisor 2,
-tui-palette 1. `phoenix-vitals` and `phoenix-superagent` have none.
+platform/security 33 (sandbox 28, security 5), agent-types-platform 19
+(17 + 2 `unsafe extern`), platform/network 16 (outbound-proxy; 15 + 1
+`unsafe extern`), agent-types 2, supervisor 2, tui-palette 1.
+`phoenix-vitals` and `phoenix-superagent` have none.
 
 Every remaining site is **class A**: an unavoidable platform/vendor boundary
 (FFI/OS call, C ABI declaration or callback, a raw-pointer operation required
@@ -148,13 +165,13 @@ watchdog.
   narrowed to one unsafe call each (the `INPUT` construction is safe); the
   literal blocks were re-partitioned, the operations are unchanged.
 
-## 2. Site register (round-5 recount)
+## 2. Site register (final recount)
 
 Line numbers refer to the current working tree. Justification classes and the
 SAFETY/wrapper/test verdicts are stated per crate; every operation below is
 class A.
 
-### phoenix-outbound-proxy - 19 operations (17 literal blocks)
+### phoenix-outbound-proxy - 18 operations (16 literal occurrences)
 
 `crates/platform/network/phoenix-outbound-proxy/src/outbound_proxy/macos.rs`
 (CFNetwork/CoreFoundation, macOS only) and `windows.rs` (WinHTTP, Windows
@@ -163,20 +180,20 @@ tested (section 8).
 
 Operation groups (`macos.rs` unless noted):
 
-- `59` `unsafe extern "C"` block - three declared functions = 3 operations:
+- `60` `unsafe extern "C"` block - three declared functions = 3 operations:
   `CFNetworkCopyProxiesForURL`, `CFNetworkExecuteProxyAutoConfigurationURL`,
-  `CFNetworkExecuteProxyAutoConfigurationScript` (the CFNetwork globals are
-  `safe static` reads).
-- `135` read `kCFRunLoopDefaultMode`.
-- `203` `CFNetworkCopyProxiesForURL` and the create-rule adoption of its array.
-- `286` `CFNetworkExecuteProxyAutoConfigurationScript`.
-- `330` `CFNetworkExecuteProxyAutoConfigurationURL`.
-- `363` adopt the create-rule run-loop source.
-- `376` `CFRunLoopSourceInvalidate`.
-- `389` dereference the callback's `PacRunLoopState`.
-- `395` retain the callback array under the get rule.
-- `455` `CFEqual`.
-- `463` `CFURLCreateWithString` and the create-rule adoption.
+  `CFNetworkExecuteProxyAutoConfigurationScript` (the CFNetwork globals,
+  including `kCFRunLoopDefaultMode`, are `safe static` reads and add no
+  operation).
+- `204` `CFNetworkCopyProxiesForURL` and the create-rule adoption of its array.
+- `287` `CFNetworkExecuteProxyAutoConfigurationScript`.
+- `331` `CFNetworkExecuteProxyAutoConfigurationURL`.
+- `364` adopt the create-rule run-loop source.
+- `377` `CFRunLoopSourceInvalidate`.
+- `390` dereference the callback's `PacRunLoopState`.
+- `396` retain the callback array under the get rule.
+- `456` `CFEqual`.
+- `464` `CFURLCreateWithString` and the create-rule adoption.
 - `windows.rs:65` `WinHttpGetProxyForUrl`.
 - `windows.rs:118` `WinHttpGetIEProxyConfigForCurrentUser`.
 - `windows.rs:177` scan and slice the WinHTTP-owned wide string.
@@ -190,7 +207,7 @@ configuration, `WinHttpGetProxyForUrl` argument rejection, and the WinHTTP
 session open/close wrapper. The successful proxy query and the CFNetwork
 proxy/PAC calls are untestable in CI (section 8).
 
-### phoenix-agent-types-platform - 29 operations (25 literal blocks)
+### phoenix-agent-types-platform - 24 operations (19 literal occurrences)
 
 `crates/contracts/phoenix-agent-types-platform/src/platform/`. All documented
 and wrapped (test-only operations are `n/a`); the tty success path is not
@@ -198,30 +215,28 @@ tested in CI.
 
 - `process.rs:54` `gmtime_r`.
 - `process.rs:60` `strftime_l`.
-- `process.rs:112` `proc_pidpath`.
-- `process.rs:172` `kill` in `send_signal`.
-- `process.rs:184` `signal(SIGINT, handler)`.
-- `process.rs:331` `sysctl(KERN_PROC_PID)`.
-- `process.rs:373` `unsafe extern "system"` block - five declared functions =
-  5 operations: `OpenProcess`, `CloseHandle`, `QueryFullProcessImageNameW`,
+- `process.rs:111` `proc_pidpath`.
+- `process.rs:170` `kill` in `send_signal`.
+- `process.rs:182` `signal(SIGINT, handler)`.
+- `process.rs:329` `sysctl(KERN_PROC_PID)`.
+- `process.rs:375` `unsafe extern "system"` block - four declared functions =
+  4 operations: `OpenProcess` (now a `safe fn`), `QueryFullProcessImageNameW`,
   `GetExitCodeProcess`, `GetProcessTimes`.
-- `process.rs:400` `OpenProcess`.
-- `process.rs:407` `CloseHandle`.
-- `process.rs:417` `QueryFullProcessImageNameW`.
-- `process.rs:427` `GetProcessTimes`.
-- `process.rs:447` `GetExitCodeProcess`.
-- `process.rs:629` `waitid` (test).
-- `process.rs:656` + `659` zeroed `sigaction` and the query (test) = 1
+- `process.rs:404` adopt the `OpenProcess` handle as `OwnedHandle` = 1
+  operation (the call itself is safe; `OwnedHandle` closes it once).
+- `process.rs:414` `QueryFullProcessImageNameW`.
+- `process.rs:424` `GetProcessTimes`.
+- `process.rs:445` `GetExitCodeProcess`.
+- `process.rs:628` `waitid` (test).
+- `process.rs:657` zeroed `sigaction` out-parameter and the query (test) = 1
   operation.
-- `terminal.rs:73` + `76` zeroed `termios` and `tcgetattr` = 1 operation.
-- `terminal.rs:85` `tcsetattr`.
-- `windows_console.rs:21` extern block - four declared functions = 4
-  operations: `GetConsoleMode`, `SetConsoleMode`, `GetConsoleOutputCP`,
-  `GetConsoleCP`.
-- `windows_console.rs:44` `GetConsoleMode`.
-- `windows_console.rs:50` `SetConsoleMode`.
-- `windows_console.rs:56` `GetConsoleOutputCP` (test).
-- `windows_console.rs:62` `GetConsoleCP` (test).
+- `terminal.rs:75` zeroed `termios` out-parameter and `tcgetattr` = 1
+  operation.
+- `terminal.rs:86` `tcsetattr`.
+- `windows_console.rs:23` extern block - four declared functions = 4
+  operations: `GetConsoleMode`; `SetConsoleMode`, `GetConsoleOutputCP` and
+  `GetConsoleCP` are declared `safe fn` and add no unsafe call.
+- `windows_console.rs:46` `GetConsoleMode`.
 - `dirs.rs:149` + `153` `set_var`/`remove_var` in the test helper = 1
   operation.
 
@@ -230,7 +245,7 @@ Darwin process records, the Win32 wrappers and argument-validation paths;
 Windows console; `read_attrs`/`write_attrs` on a non-tty pipe (the success
 path needs a live controlling terminal); `dirs.rs` is test-only.
 
-### phoenix-sandbox - 18 operations (29 literal blocks)
+### phoenix-sandbox - 18 operations (28 literal occurrences)
 
 `crates/platform/security/phoenix-sandbox/src/windows.rs` (Windows only). All
 documented and wrapped; Windows tests cover the elevation probe, a real
@@ -243,22 +258,22 @@ invalid-SID, missing-root and DACL-query error paths.
 - `102` `ConvertStringSidToSidW`.
 - `120` `GetLengthSid` and the SID byte slice.
 - `301` `GetTokenInformation` elevation query.
-- `615` + `636` `CreateRestrictedToken` and the token adoption = 1 operation.
-- `659` + `681` `SetHandleInformation` for inherited standard handles = 1
-  operation.
-- `698` + `725` + `728` `CreateProcessAsUserW` and the process/thread handle
+- `628` + `649` `CreateRestrictedToken` and the token adoption = 1 operation.
+- `604` `SetHandleInformation` through the single `make_inheritable` helper
+  (pipe write end and inherited standard handles) = 1 operation.
+- `701` + `728` + `731` `CreateProcessAsUserW` and the process/thread handle
   adoptions = 1 operation.
-- `732` + `739` + `751` + `762` job creation, adoption, limit configuration
+- `735` + `742` + `754` + `765` job creation, adoption, limit configuration
   and process assignment = 1 operation.
-- `775` `ResumeThread`.
-- `794` `WaitForSingleObject`.
-- `798` `GetExitCodeProcess`.
-- `845` + `873` + `901` `GetNamedSecurityInfoW`, `GetAclInformation` and the
+- `778` `ResumeThread`.
+- `797` `WaitForSingleObject`.
+- `801` `GetExitCodeProcess`.
+- `848` + `876` + `904` `GetNamedSecurityInfoW`, `GetAclInformation` and the
   ACL byte slice = 1 operation.
-- `943` + `963` `AddAce` and `SetNamedSecurityInfoW` (grant) = 1 operation.
-- `991` `InitializeAcl`.
-- `1000` `AddAce` (rewrite).
-- `1016` `SetNamedSecurityInfoW` (rewrite).
+- `946` + `966` `AddAce` and `SetNamedSecurityInfoW` (grant) = 1 operation.
+- `994` `InitializeAcl`.
+- `1003` `AddAce` (rewrite).
+- `1019` `SetNamedSecurityInfoW` (rewrite).
 
 ### phoenix-computer - 11 operations (27 literal blocks)
 
@@ -345,21 +360,21 @@ No `unsafe` remains.
 
 ## 3. Per-crate summary
 
-| Crate | Operations | Literal blocks | All documented | All wrapped | All tested |
+| Crate | Operations | Literal occurrences | All documented | All wrapped | All tested |
 |---|---:|---:|---|---|---|
-| phoenix-outbound-proxy | 19 | 17 | yes | yes | **no** |
-| phoenix-agent-types-platform | 29 | 25 | yes | yes | yes |
-| phoenix-sandbox | 18 | 29 | yes | yes | yes |
+| phoenix-outbound-proxy | 18 | 16 | yes | yes | **no** |
+| phoenix-agent-types-platform | 24 | 19 | yes | yes | yes |
+| phoenix-sandbox | 18 | 28 | yes | yes | yes |
 | phoenix-computer | 11 | 27 | yes | yes | **no** |
 | phoenix-security | 5 | 5 | yes | **no** (bubblewrap binary) | **no** |
 | phoenix-unified-exec | 4 | 9 | yes | yes | yes |
 | phoenix-agent-types | 2 | 2 | yes | yes | yes |
 | phoenix-supervisor | 2 | 2 | yes | yes | yes |
 | phoenix-tui-palette | 1 | 1 | yes | yes | yes |
-| **Total** | **91** | **117** | **91/91 (100%)** | **90/91 (98.9%)** | see notes |
+| **Total** | **85** | **109** | **85/85 (100%)** | **84/85 (98.8%)** | see notes |
 
 Exactly one operation (the bubblewrap binary entry point) has no safe API, so
-the wrapper column is 90/91. Test-only operations are `n/a` and are treated as
+the wrapper column is 84/85. Test-only operations are `n/a` and are treated as
 wrapped. "All tested" treats `n/a` test-only operations as passing. Crates
 marked **no** have documented untestable OS paths (section 8);
 `phoenix-security` is also the crate with the unwrapped operation.
@@ -372,8 +387,8 @@ marked **no** have documented untestable OS paths (section 8);
   `unsafe` in their own source.** `phoenix-cli` and `phoenix-file-search` each
   expose a lib and a bin root, hence 157 roots in 155 crates.
 - Five further crates have zero unsafe but no forbid root: `phoenix-tools`
-  (a workspace-member facade whose `lib.rs` starts with a crate-level
-  `allow(unused_imports, unused_variables, dead_code)` rather than a forbid),
+  (a workspace-member facade whose `lib.rs` carries no crate-level allow or
+  forbid attribute),
   the two vendored third-party path dependencies `swiftide-core` and
   `swiftide-indexing` under `phoenix-graph-engine/vendor`, and `phoenix-vitals`
   and `phoenix-superagent`, which reached zero in round 5.
@@ -388,8 +403,8 @@ gap per crate:
 
 | Crate | Operations | Upstream gap |
 |---|---:|---|
-| phoenix-outbound-proxy | 19 | No safe CFNetwork proxy/PAC API in the dependency graph (`system-configuration` exposes CoreFoundation wrappers, not the CFNetwork proxy functions), and `windows-sys` exposes WinHTTP as raw `unsafe extern`. Removing the calls removes system-proxy discovery (PAC, IE settings). |
-| phoenix-agent-types-platform | 29 | No safe `std` API for termios, `kill`/`signal`, `sysctl`/`proc_pidpath`, or the Win32 process/console calls; `windows-sys` is raw bindings. Removing them removes tty repair, suspend/resume, liveness, process identity and console mode. |
+| phoenix-outbound-proxy | 18 | No safe CFNetwork proxy/PAC API in the dependency graph (`system-configuration` exposes CoreFoundation wrappers, not the CFNetwork proxy functions), and `windows-sys` exposes WinHTTP as raw `unsafe extern`. Removing the calls removes system-proxy discovery (PAC, IE settings). |
+| phoenix-agent-types-platform | 24 | No safe `std` API for termios, `kill`/`signal`, `sysctl`/`proc_pidpath`, or the Win32 process/console calls; `windows-sys` is raw bindings. Removing them removes tty repair, suspend/resume, liveness, process identity and console mode. |
 | phoenix-sandbox | 18 | Restricted-token creation, SID/DACL editing and `CreateProcessAsUserW` are Win32 security APIs; `windows-sys` provides only raw bindings and there is no verified safe wrapper in the graph. |
 | phoenix-computer | 11 | `EnumWindows`, GDI capture (`BitBlt`/`GetDIBits`) and `SendInput` are Win32 user32/gdi32 APIs exposed raw by `windows-sys`; no safe wrapper. |
 | phoenix-security | 5 | `prctl`, `ptrace` and `setrlimit` are OS process-control syscalls with no safe `std` equivalent; the bubblewrap binary exposes only the C `bwrap_main` entry point. |
@@ -413,27 +428,33 @@ does not mean an unsafe-free binary.
 
 | Metric | Baseline | Current | Evidence |
 |---|---:|---:|---|
-| `unsafe` sites | 137 | **91 operations / 117 literal occurrences** | recount commands above plus the per-crate reading in section 2; down from the 100-operation / 211-literal `dfe044e4` baseline |
-| `allow`/`expect` attributes | 1,177 | **984** | `rg --count-matches '#!?\[(allow\|expect)\b' crates -g '*.rs'`; 9 more are `cfg_attr`-wrapped and not counted (993 with them) |
+| `unsafe` sites | 137 | **85 operations / 109 literal occurrences (2026-12-10, `6f71e0d2`)** | recount commands above plus the per-crate reading in section 2; down from the 100-operation / 211-literal `dfe044e4` baseline. The reduction lane reported 86 operations; the independent re-read counts 85 (one-operation difference, see the total paragraph) |
+| `allow`/`expect` attributes | 1,177 | **102** | `rg --count-matches '#!?\[(allow\|expect)\b' crates -g '*.rs'` (2026-12-10); 9 more are `cfg_attr`-wrapped and not counted (111 with them) |
 | `#![forbid(unsafe_code)]` roots | not recorded | **157 in 155 crates** | `rg -l '#!\[forbid\(unsafe_code\)\]' crates -g '*.rs'` |
 | Clippy-verified crates | - | **phoenix-provider-contracts** | `cargo clippy -D warnings` green at `3883a300` (last recorded) |
 
 The `allow`/`expect` count uses
 `rg --count-matches '#!?\[(allow|expect)\b' crates -g '*.rs'`; adding the 9
-`cfg_attr`-wrapped occurrences would give 993. The `unsafe` count uses the
+`cfg_attr`-wrapped occurrences would give 111. The `unsafe` count uses the
 literal and operation rules in "Counting rule and justification classes".
 
-Recount 2026-12-09: **117 literal occurrences** (114 three-alternative + 3
-`unsafe extern`) measured on the working tree, grouped into **91 operations**
-by reading every block (section 2). The earlier 2026-12-08 drift note (211
-literal occurrences after the one-operation-per-block split) is superseded:
-rounds 4a/4b and round 5 removed most of those blocks. The per-crate tables in
-section 2 are no longer the `dfe044e4` row list; they are the current operation
-groups.
+Final recount 2026-12-10 (`6f71e0d2`): **109 literal occurrences** (106
+three-alternative + 3 `unsafe extern`) measured on the working tree, grouped
+into **85 operations** by reading every block (section 2). The earlier
+2026-12-08 drift note (211 literal occurrences after the one-operation-per-block
+split) is superseded: rounds 4a/4b, round 5 and the final reduction removed most
+of those blocks. The per-crate tables in section 2 are no longer the
+`dfe044e4` row list; they are the current operation groups.
+
+Verification status (2026-12-10): this recount is source-only. Two items
+remain unverified from the final reduction pass: the `cargo check` gates for
+`phoenix-agent-types-platform`, `phoenix-sandbox` and `phoenix-outbound-proxy`
+are queued, and `phoenix-computer` was skipped as a dirty tree in the last
+pass.
 
 ## 6. `#![forbid(unsafe_code)]` coverage by area
 
-Measured on 2026-12-09: **157 crate roots in 155 crates** (157 files; two
+Measured on 2026-12-10: **157 crate roots in 155 crates** (157 files; two
 crates, `phoenix-cli` and `phoenix-file-search`, expose both a lib and a bin
 root).
 
@@ -441,14 +462,14 @@ root).
 |---|---:|---|
 | `crates/plugins` | 83 | tools (16), memory (13), desktop (9), work (8), agents (8), delegation (6), scheduling (5), governance/learning (4 each), proactive/protocols (3 each), models (2), integrations/goals (1 each) |
 | `crates/platform` | 36 | storage (21), durable (7), runtime (4), security (2), speech (1), observability (1) |
-| `crates/hosts` | 23 | CLI (2 roots), API family (17), web, host-composition, shared helpers |
+| `crates/hosts` | 23 | CLI (2 roots), API family (18), web, host-composition, shared helpers |
 | `crates/contracts` | 8 | provider formats/types/contracts, TUI session, usage types, SDK types, model config, agent-types-incident |
 | `crates/kernel` | 7 | core, config, contracts, plugins, events, plugin-sdk, arch-tests |
 | **Total** | **157** | |
 
 ## 7. Ranked gap list (next work items)
 
-1. **phoenix-outbound-proxy - 19 operations, OS-path FFI partly tested.** The
+1. **phoenix-outbound-proxy - 18 operations, OS-path FFI partly tested.** The
    largest boundary surface: WinHTTP proxy discovery/PAC on Windows and
    CFNetwork proxy/PAC on macOS. Pure helpers and the WinHTTP
    argument-rejection/current-user configuration paths are tested. The
@@ -486,18 +507,18 @@ root).
   only the platform-refusal `main` compiles.
 - `phoenix-security` macOS `ptrace(PT_DENY_ATTACH)` (77): needs a macOS host
   and permanently disables debugging of the calling process.
-- `phoenix-agent-types-platform` `terminal.rs` success path (73, 76, 85):
+- `phoenix-agent-types-platform` `terminal.rs` success path (75, 86):
   needs a live controlling terminal; a pty test would require unsafe `libc`
   calls.
 - `phoenix-outbound-proxy` WinHTTP/CFNetwork OS paths (`windows.rs` 177, 198;
-  `macos.rs` 59, 135, 203, 286, 330, 363, 376, 389, 395, 455, 463): the
+  `macos.rs` 60, 204, 287, 331, 364, 377, 390, 396, 456, 464): the
   successful WinHTTP proxy query and the macOS proxy/PAC calls need a live
   system proxy or PAC endpoint plus network access; the WinHTTP-owned strings
   and the macOS CFNetwork globals/functions only exist on their real host, and
   the macOS PAC run loop needs a macOS host with configured proxies. The
   invalid-PAC failure path of `WinHttpGetProxyForUrl` (65) and the
   current-user configuration read (118) are tested. The PAC result callback
-  (389, 395) is only reached from the execute functions inside a running
+  (390, 396) is only reached from the execute functions inside a running
   CFRunLoop on macOS.
 - `phoenix-computer` synthetic input (`computer_windows.rs` 257, 263, 271,
   289, 295, 311, 343, 366): needs an interactive desktop session;
