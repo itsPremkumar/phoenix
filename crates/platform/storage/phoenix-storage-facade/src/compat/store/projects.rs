@@ -6,8 +6,6 @@ use crate::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn assign_project_member(
         &self,
         project_id: &str,
@@ -56,7 +54,6 @@ impl Store {
         })
     }
 
-    #[allow(unused_variables)]
     pub async fn project_lead(
         &self,
         project_id: &str,
@@ -67,7 +64,6 @@ impl Store {
             .find(|m| m.role == crate::bot_led::ROLE_LEAD))
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_members(
         &self,
         project_id: &str,
@@ -100,7 +96,6 @@ impl Store {
             .collect())
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_project_member(
         &self,
         project_id: &str,
@@ -112,7 +107,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_groups_by_project(
         &self,
         project_id: &str,
@@ -123,7 +117,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_group_project(
         &self,
         id: &str,
@@ -135,67 +128,59 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_project_instruction(
         &self,
-        id: &str,
-        project_id: &str,
-        owner_id: Option<&str>,
-        body: &str,
+        _id: &str,
+        _project_id: &str,
+        _owner_id: Option<&str>,
+        _body: &str,
     ) -> phoenix_core::Result<crate::project_instructions::ProjectInstructionRow> {
         unavailable("upsert_project_instruction")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_instructions(
         &self,
-        project_id: &str,
-        owner_id: Option<&str>,
+        _project_id: &str,
+        _owner_id: Option<&str>,
     ) -> phoenix_core::Result<Vec<crate::project_instructions::ProjectInstructionRow>> {
         unavailable("list_project_instructions")
     }
 
-    #[allow(unused_variables)]
-    pub async fn remove_project_instruction(&self, id: &str) -> phoenix_core::Result<bool> {
+    pub async fn remove_project_instruction(&self, _id: &str) -> phoenix_core::Result<bool> {
         unavailable("remove_project_instruction")
     }
 
-    #[allow(unused_variables)]
     pub async fn attach_project_thread(
         &self,
-        project_id: &str,
-        thread_id: &str,
-        owner_id: Option<&str>,
+        _project_id: &str,
+        _thread_id: &str,
+        _owner_id: Option<&str>,
     ) -> phoenix_core::Result<crate::project_instructions::ProjectThreadRow> {
         unavailable("attach_project_thread")
     }
 
-    #[allow(unused_variables)]
     pub async fn detach_project_thread(
         &self,
-        project_id: &str,
-        thread_id: &str,
+        _project_id: &str,
+        _thread_id: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("detach_project_thread")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_threads(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::project_instructions::ProjectThreadRow>> {
         unavailable("list_project_threads")
     }
 
-    #[allow(unused_variables)]
     pub async fn project_for_thread(
         &self,
-        thread_id: &str,
+        _thread_id: &str,
     ) -> phoenix_core::Result<Option<crate::project_instructions::ProjectThreadRow>> {
         unavailable("project_for_thread")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project(
         &self,
         project: &crate::projects::ProjectRow,
@@ -203,7 +188,6 @@ impl Store {
         self.repositories.projects.create_project(project).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_project(
         &self,
         id: &str,
@@ -211,7 +195,6 @@ impl Store {
         self.repositories.projects.get_project(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_project_by_name(
         &self,
         name: &str,
@@ -219,7 +202,6 @@ impl Store {
         self.repositories.projects.get_project_by_name(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_projects(
         &self,
         limit: usize,
@@ -227,7 +209,6 @@ impl Store {
         self.repositories.projects.list_projects(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_project(
         &self,
         id: &str,
@@ -243,7 +224,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_project_archived(
         &self,
         id: &str,
@@ -255,7 +235,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_decision(
         &self,
         decision: &crate::projects::ProjectDecisionRow,
@@ -268,7 +247,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_decisions(
         &self,
         project_id: &str,
@@ -286,285 +264,250 @@ impl Store {
             .collect()
     }
 
-    #[allow(unused_variables)]
     pub async fn decide_project_decision(
         &self,
-        id: &str,
-        state: &str,
+        _id: &str,
+        _state: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("decide_project_decision")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_lock(
         &self,
-        lock: &crate::projects::ProjectLockRow,
+        _lock: &crate::projects::ProjectLockRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_lock")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_locks(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectLockRow>> {
         unavailable("list_project_locks")
     }
 
-    #[allow(unused_variables)]
-    pub async fn release_project_lock(&self, id: &str) -> phoenix_core::Result<bool> {
+    pub async fn release_project_lock(&self, _id: &str) -> phoenix_core::Result<bool> {
         unavailable("release_project_lock")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_lock_request(
         &self,
-        request: &crate::projects::ProjectLockRequestRow,
+        _request: &crate::projects::ProjectLockRequestRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_lock_request")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_lock_requests(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectLockRequestRow>> {
         unavailable("list_project_lock_requests")
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_project_lock_request(
         &self,
-        id: &str,
-        state: &str,
+        _id: &str,
+        _state: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("resolve_project_lock_request")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_handoff(
         &self,
-        handoff: &crate::projects::ProjectHandoffRow,
+        _handoff: &crate::projects::ProjectHandoffRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_handoff")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_handoffs(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectHandoffRow>> {
         unavailable("list_project_handoffs")
     }
 
-    #[allow(unused_variables)]
-    pub async fn accept_project_handoff(&self, id: &str) -> phoenix_core::Result<bool> {
+    pub async fn accept_project_handoff(&self, _id: &str) -> phoenix_core::Result<bool> {
         unavailable("accept_project_handoff")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_conflict(
         &self,
-        conflict: &crate::projects::ProjectConflictRow,
+        _conflict: &crate::projects::ProjectConflictRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_conflict")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_conflicts(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectConflictRow>> {
         unavailable("list_project_conflicts")
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_project_conflict(
         &self,
-        id: &str,
-        resolution: &str,
+        _id: &str,
+        _resolution: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("resolve_project_conflict")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_checkpoint(
         &self,
-        checkpoint: &crate::projects::ProjectCheckpointRow,
+        _checkpoint: &crate::projects::ProjectCheckpointRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_checkpoint")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_checkpoints(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectCheckpointRow>> {
         unavailable("list_project_checkpoints")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_claim(
         &self,
-        claim: &crate::projects::ProjectClaimRow,
+        _claim: &crate::projects::ProjectClaimRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_claim")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_claims(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectClaimRow>> {
         unavailable("list_project_claims")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_evidence(
         &self,
-        evidence: &crate::projects::ProjectEvidenceRow,
+        _evidence: &crate::projects::ProjectEvidenceRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_evidence")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_evidence(
         &self,
-        claim_id: &str,
+        _claim_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectEvidenceRow>> {
         unavailable("list_project_evidence")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_approval(
         &self,
-        approval: &crate::projects::ProjectApprovalRow,
+        _approval: &crate::projects::ProjectApprovalRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_approval")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_approvals(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectApprovalRow>> {
         unavailable("list_project_approvals")
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_project_approval(
         &self,
-        id: &str,
-        decision: &str,
-        decided_by: &str,
+        _id: &str,
+        _decision: &str,
+        _decided_by: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("resolve_project_approval")
     }
 
-    #[allow(unused_variables)]
     pub async fn add_project_crew(
         &self,
-        project_id: &str,
-        agent: &str,
-        role: Option<&str>,
+        _project_id: &str,
+        _agent: &str,
+        _role: Option<&str>,
     ) -> phoenix_core::Result<()> {
         unavailable("add_project_crew")
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_project_crew(
         &self,
-        project_id: &str,
-        agent: &str,
+        _project_id: &str,
+        _agent: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("remove_project_crew")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_crew(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectCrewRow>> {
         unavailable("list_project_crew")
     }
 
-    #[allow(unused_variables)]
     pub async fn set_project_presence(
         &self,
-        project_id: &str,
-        agent: &str,
-        status: &str,
+        _project_id: &str,
+        _agent: &str,
+        _status: &str,
     ) -> phoenix_core::Result<()> {
         unavailable("set_project_presence")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_presence(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectPresenceRow>> {
         unavailable("list_project_presence")
     }
 
-    #[allow(unused_variables)]
     pub async fn append_project_event(
         &self,
-        event: &crate::projects::ProjectEventRow,
+        _event: &crate::projects::ProjectEventRow,
     ) -> phoenix_core::Result<i64> {
         unavailable("append_project_event")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_events(
         &self,
-        project_id: &str,
-        limit: usize,
+        _project_id: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectEventRow>> {
         unavailable("list_project_events")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_goal(
         &self,
-        goal: &crate::projects::ProjectGoalRow,
+        _goal: &crate::projects::ProjectGoalRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_goal")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_goals(
         &self,
-        project_id: &str,
+        _project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectGoalRow>> {
         unavailable("list_project_goals")
     }
 
-    #[allow(unused_variables)]
     pub async fn update_project_goal_state(
         &self,
-        id: &str,
-        state: &str,
+        _id: &str,
+        _state: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("update_project_goal_state")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_project_trajectory(
         &self,
-        trajectory: &crate::projects::ProjectTrajectoryRow,
+        _trajectory: &crate::projects::ProjectTrajectoryRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_project_trajectory")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_project_trajectories(
         &self,
-        project_id: &str,
-        goal_id: &str,
+        _project_id: &str,
+        _goal_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectTrajectoryRow>> {
         unavailable("list_project_trajectories")
     }
-
 }
 
 #[async_trait::async_trait]

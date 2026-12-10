@@ -6,104 +6,91 @@ use crate::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn record_affective(
         &self,
-        scope: &str,
-        mood: &str,
-        intensity: f64,
-        reason: Option<&str>,
-        source_kind: Option<&str>,
+        _scope: &str,
+        _mood: &str,
+        _intensity: f64,
+        _reason: Option<&str>,
+        _source_kind: Option<&str>,
     ) -> phoenix_core::Result<crate::affective::AffectiveRow> {
         unavailable("record_affective")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_affective(
         &self,
-        scope: &str,
-        limit: usize,
+        _scope: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::affective::AffectiveRow>> {
         unavailable("list_affective")
     }
 
-    #[allow(unused_variables)]
-    pub async fn mean_mood(&self, scope: &str) -> phoenix_core::Result<(f64, usize)> {
+    pub async fn mean_mood(&self, _scope: &str) -> phoenix_core::Result<(f64, usize)> {
         unavailable("mean_mood")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_scenario(
         &self,
-        scope: &str,
-        situation: &str,
-        response: &str,
-        outcome: Option<&str>,
+        _scope: &str,
+        _situation: &str,
+        _response: &str,
+        _outcome: Option<&str>,
     ) -> phoenix_core::Result<crate::affective::ScenarioRow> {
         unavailable("insert_scenario")
     }
 
-    #[allow(unused_variables)]
     pub async fn recall_scenarios(
         &self,
-        scope: &str,
-        text: &str,
-        limit: usize,
+        _scope: &str,
+        _text: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::affective::ScenarioRow>> {
         unavailable("recall_scenarios")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_scenarios(
         &self,
-        scope: &str,
-        limit: usize,
+        _scope: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::affective::ScenarioRow>> {
         unavailable("list_scenarios")
     }
 
-    #[allow(unused_variables)]
     pub async fn replace_memory_chunks(
         &self,
-        memory_id: &str,
-        content: &str,
-        size: usize,
-        overlap: usize,
+        _memory_id: &str,
+        _content: &str,
+        _size: usize,
+        _overlap: usize,
     ) -> phoenix_core::Result<usize> {
         unavailable("replace_memory_chunks")
     }
 
-    #[allow(unused_variables)]
     pub async fn search_memory_chunks(
         &self,
-        query: &str,
-        limit: usize,
+        _query: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<(String, f64)>> {
         unavailable("search_memory_chunks")
     }
 
-    #[allow(unused_variables)]
     pub async fn memory_chunk_count(&self) -> phoenix_core::Result<usize> {
         unavailable("memory_chunk_count")
     }
 
-    #[allow(unused_variables)]
     pub async fn append_daily_log(
         &self,
-        directory: &std::path::Path,
-        day: &str,
-        entry: &str,
+        _directory: &std::path::Path,
+        _day: &str,
+        _entry: &str,
     ) -> phoenix_core::Result<()> {
         unavailable("append_daily_log")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_daily_logs(&self) -> phoenix_core::Result<Vec<(String, String, i64)>> {
         unavailable("list_daily_logs")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_episodic(
         &self,
         row: &crate::cognitive::EpisodicRow,
@@ -111,7 +98,6 @@ impl Store {
         self.repositories.memory.insert_episodic(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_episodic(
         &self,
         scope: &str,
@@ -120,12 +106,10 @@ impl Store {
         self.repositories.memory.list_episodic(scope, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_episodic(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_episodic(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_semantic(
         &self,
         row: &crate::cognitive::SemanticRow,
@@ -133,7 +117,6 @@ impl Store {
         self.repositories.memory.insert_semantic(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_semantic(
         &self,
         scope: &str,
@@ -142,7 +125,6 @@ impl Store {
         self.repositories.memory.list_semantic(scope, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_semantic(
         &self,
         id: &str,
@@ -155,7 +137,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_semantic_states(
         &self,
         scope: &str,
@@ -168,7 +149,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_semantic_conflicts(
         &self,
         scope: &str,
@@ -180,12 +160,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_semantic(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_semantic(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_procedural(
         &self,
         row: &crate::cognitive::ProceduralRow,
@@ -193,7 +171,6 @@ impl Store {
         self.repositories.memory.insert_procedural(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_procedural(
         &self,
         scope: &str,
@@ -201,12 +178,10 @@ impl Store {
         self.repositories.memory.list_procedural(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_procedural(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_procedural(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_working(
         &self,
         id: &str,
@@ -222,7 +197,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_working(
         &self,
         scope: &str,
@@ -230,17 +204,14 @@ impl Store {
         self.repositories.memory.list_working(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn clear_working(&self, scope: &str) -> phoenix_core::Result<usize> {
         self.repositories.memory.clear_working(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_working(&self, scope: &str, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_working(scope, id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_prospective(
         &self,
         row: &crate::cognitive::ProspectiveRow,
@@ -248,7 +219,6 @@ impl Store {
         self.repositories.memory.insert_prospective(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_prospective(
         &self,
         scope: &str,
@@ -256,7 +226,6 @@ impl Store {
         self.repositories.memory.list_prospective(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_prospective(&self, id: &str, state: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .memory
@@ -264,16 +233,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn consolidate(
         &self,
-        scope: &str,
-        threshold: f64,
+        _scope: &str,
+        _threshold: f64,
     ) -> phoenix_core::Result<(usize, Vec<String>)> {
         unavailable("consolidate")
     }
 
-    #[allow(unused_variables)]
     pub async fn journal_consolidation(
         &self,
         scope: &str,
@@ -288,7 +255,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn journal_recall(
         &self,
         scope: &str,
@@ -302,7 +268,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn cognitive_overview(
         &self,
         scope: &str,
@@ -310,7 +275,6 @@ impl Store {
         self.repositories.memory.cognitive_overview(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn prune_context_windows(
         &self,
         thread_id: &str,
@@ -322,74 +286,66 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_memory_utility(
         &self,
-        memory_id: &str,
-        helpful: bool,
+        _memory_id: &str,
+        _helpful: bool,
     ) -> phoenix_core::Result<crate::engines::MemoryUtility> {
         unavailable("record_memory_utility")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_utility(
         &self,
-        limit: usize,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::engines::MemoryUtility>> {
         unavailable("list_memory_utility")
     }
 
-    #[allow(unused_variables)]
     pub async fn record_procedure_verdict(
         &self,
-        id: &str,
-        success: bool,
+        _id: &str,
+        _success: bool,
     ) -> phoenix_core::Result<bool> {
         unavailable("record_procedure_verdict")
     }
 
-    #[allow(unused_variables)]
     pub async fn recall_procedures(
         &self,
-        scope: &str,
-        task: &str,
-        limit: usize,
+        _scope: &str,
+        _task: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::cognitive::ProceduralRow>> {
         unavailable("recall_procedures")
     }
 
-    #[allow(unused_variables)]
     pub async fn capture_reminder(
         &self,
-        scope: &str,
-        intent: &str,
-        due_at: Option<&str>,
-        source_id: &str,
+        _scope: &str,
+        _intent: &str,
+        _due_at: Option<&str>,
+        _source_id: &str,
     ) -> phoenix_core::Result<(crate::cognitive::ProspectiveRow, bool)> {
         unavailable("capture_reminder")
     }
 
-    #[allow(unused_variables)]
     pub async fn record_extraction_health(
         &self,
-        scope: &str,
-        status: &str,
-        source: Option<&str>,
-        model: Option<&str>,
-        captured: bool,
+        _scope: &str,
+        _status: &str,
+        _source: Option<&str>,
+        _model: Option<&str>,
+        _captured: bool,
     ) -> phoenix_core::Result<crate::engines::ExtractionHealth> {
         unavailable("record_extraction_health")
     }
 
-    #[allow(unused_variables)]
     pub async fn get_extraction_health(
         &self,
-        scope: &str,
+        _scope: &str,
     ) -> phoenix_core::Result<Option<crate::engines::ExtractionHealth>> {
         unavailable("get_extraction_health")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_belief(
         &self,
         row: &crate::epistemic::BeliefRow,
@@ -397,7 +353,6 @@ impl Store {
         self.repositories.memory.insert_belief(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_belief(
         &self,
         id: &str,
@@ -405,7 +360,6 @@ impl Store {
         self.repositories.memory.get_belief(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_beliefs(
         &self,
         scope: &str,
@@ -418,7 +372,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn revise_belief(
         &self,
         id: &str,
@@ -434,7 +387,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_experience(
         &self,
         row: &crate::epistemic::ExperienceRow,
@@ -442,7 +394,6 @@ impl Store {
         self.repositories.memory.insert_experience(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_experiences(
         &self,
         scope: &str,
@@ -454,7 +405,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_experience_outcome(
         &self,
         id: &str,
@@ -467,7 +417,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn retire_weak_experiences(&self, scope: &str) -> phoenix_core::Result<usize> {
         self.repositories
             .memory
@@ -475,7 +424,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_all_experiences(
         &self,
         limit: usize,
@@ -483,7 +431,6 @@ impl Store {
         self.repositories.memory.list_all_experiences(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_all_beliefs(
         &self,
         limit: usize,
@@ -491,7 +438,6 @@ impl Store {
         self.repositories.memory.list_all_beliefs(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn store_belief(
         &self,
         belief: &crate::feedback::StoredBelief,
@@ -499,7 +445,6 @@ impl Store {
         self.repositories.learning.store_belief(belief).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_stored_beliefs(
         &self,
         confidence: Option<&str>,
@@ -511,17 +456,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn touch_belief(&self, key: &str) -> phoenix_core::Result<bool> {
         self.repositories.learning.touch_belief(key).await
     }
 
-    #[allow(unused_variables)]
     pub async fn clear_beliefs(&self) -> phoenix_core::Result<usize> {
         unavailable("clear_beliefs")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_memory_record(
         &self,
         row: &crate::store::MemoryRow,
@@ -533,7 +475,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_records(
         &self,
         filter: &crate::memory_records::MemoryRecordFilter,
@@ -545,7 +486,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_memory_records(
         &self,
         kind: &str,
@@ -557,7 +497,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_memory_records_by_kind(
         &self,
         scope: &str,
@@ -568,7 +507,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_memory_record(
         &self,
         id: &str,
@@ -580,12 +518,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn reinforce_memory_record(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.reinforce_memory_record(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_procedure_outcome(
         &self,
         id: &str,
@@ -597,7 +533,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn supersede_memory_record(
         &self,
         id: &str,
@@ -609,12 +544,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn touch_memory_record(&self, id: &str) -> phoenix_core::Result<()> {
         self.repositories.memory.touch_memory_record(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_memory_record_embedding(
         &self,
         id: &str,
@@ -627,12 +560,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_memory_record(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_memory_record(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_memory_fts(
         &self,
         match_expression: &str,
@@ -645,7 +576,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_memory_fts(&self, record_id: &str, body: &str) -> phoenix_core::Result<()> {
         self.repositories
             .memory
@@ -653,12 +583,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_memory_fts(&self, record_id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_memory_fts(record_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn reindex_memory_record(&self, record_id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .memory
@@ -666,12 +594,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn rebuild_memory_fts(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.rebuild_memory_fts().await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_vectors(
         &self,
         scope: Option<&str>,
@@ -684,7 +610,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_memory_relation(
         &self,
         row: &crate::memory_records::MemoryRelationRow,
@@ -692,7 +617,6 @@ impl Store {
         self.repositories.memory.insert_memory_relation(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_relations(
         &self,
         from_id: &str,
@@ -703,7 +627,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_relations_at(
         &self,
         from_id: &str,
@@ -715,15 +638,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_incoming_memory_relations(
         &self,
-        to_id: &str,
+        _to_id: &str,
     ) -> phoenix_core::Result<Vec<crate::memory_records::MemoryRelationRow>> {
         unavailable("list_incoming_memory_relations")
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_memory_preference(
         &self,
         row: &crate::memory_records::MemoryPreferenceRow,
@@ -731,7 +652,6 @@ impl Store {
         self.repositories.memory.upsert_memory_preference(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_preferences(
         &self,
         scope: &str,
@@ -743,12 +663,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_memory_preference(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.memory.delete_memory_preference(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_memory_summary(
         &self,
         row: &crate::memory_records::MemorySummaryRow,
@@ -756,7 +674,6 @@ impl Store {
         self.repositories.memory.insert_memory_summary(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_summaries(
         &self,
         scope: &str,
@@ -769,7 +686,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_memory_conflict(
         &self,
         row: &crate::memory_records::MemoryConflictRow,
@@ -777,7 +693,6 @@ impl Store {
         self.repositories.memory.insert_memory_conflict(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_conflicts(
         &self,
         scope: &str,
@@ -790,7 +705,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_memory_conflict(
         &self,
         id: &str,
@@ -803,27 +717,23 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_memory_lifecycle(
         &self,
     ) -> phoenix_core::Result<Vec<crate::memory_records::MemoryLifecycleRow>> {
         unavailable("list_memory_lifecycle")
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_memory_lifecycle(
         &self,
-        row: &crate::memory_records::MemoryLifecycleRow,
+        _row: &crate::memory_records::MemoryLifecycleRow,
     ) -> phoenix_core::Result<()> {
         unavailable("upsert_memory_lifecycle")
     }
 
-    #[allow(unused_variables)]
     pub async fn expire_memory_records(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.expire_memory_records().await
     }
 
-    #[allow(unused_variables)]
     pub async fn oldest_memory_records(
         &self,
         kind: &str,
@@ -836,7 +746,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_memory_record_by_key(
         &self,
         scope: &str,
@@ -848,7 +757,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn memory_health(
         &self,
         scope: &str,
@@ -856,7 +764,6 @@ impl Store {
         self.repositories.memory.memory_health(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn memory_age_profile(
         &self,
         scope: &str,
@@ -864,7 +771,6 @@ impl Store {
         self.repositories.memory.memory_age_profile(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn memory_capture_profile(
         &self,
         scope: &str,
@@ -876,7 +782,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_consolidation_proposal(
         &self,
         row: &crate::memory_records::ConsolidationProposalRow,
@@ -887,7 +792,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_consolidation_proposal(
         &self,
         id: &str,
@@ -898,7 +802,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_consolidation_proposals(
         &self,
         scope: &str,
@@ -911,7 +814,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_consolidation_proposal(
         &self,
         id: &str,
@@ -924,47 +826,41 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_memory_fts_ranked(
         &self,
-        query: &str,
-        scope: Option<&str>,
-        limit: usize,
+        _query: &str,
+        _scope: Option<&str>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::store::MemoryRow>> {
         unavailable("search_memory_fts_ranked")
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_memory_vector(
         &self,
-        memory_id: &str,
-        dim: usize,
-        vector: &[f32],
-        model: Option<&str>,
+        _memory_id: &str,
+        _dim: usize,
+        _vector: &[f32],
+        _model: Option<&str>,
     ) -> phoenix_core::Result<()> {
         unavailable("upsert_memory_vector")
     }
 
-    #[allow(unused_variables)]
     pub async fn memory_vectors(
         &self,
-        scope: Option<&str>,
-        limit: usize,
+        _scope: Option<&str>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<(crate::store::MemoryRow, Vec<f32>, Option<String>)>> {
         unavailable("memory_vectors")
     }
 
-    #[allow(unused_variables)]
-    pub async fn delete_memory_vector(&self, memory_id: &str) -> phoenix_core::Result<bool> {
+    pub async fn delete_memory_vector(&self, _memory_id: &str) -> phoenix_core::Result<bool> {
         unavailable("delete_memory_vector")
     }
 
-    #[allow(unused_variables)]
     pub async fn rebuild_memory_search(&self) -> phoenix_core::Result<usize> {
         unavailable("rebuild_memory_search")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_pending_memory_proposal(
         &self,
         proposal: &crate::store::PendingMemoryProposalRow,
@@ -975,7 +871,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_pending_memory_proposals(
         &self,
     ) -> phoenix_core::Result<Vec<crate::store::PendingMemoryProposalRow>> {
@@ -985,7 +880,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_pending_memory_proposal(
         &self,
         id: &str,
@@ -996,7 +890,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn reject_pending_memory_proposal(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .memory
@@ -1004,21 +897,18 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn approve_pending_memory_proposal(
         &self,
-        id: &str,
-        item: &crate::store::MemoryRow,
+        _id: &str,
+        _item: &crate::store::MemoryRow,
     ) -> phoenix_core::Result<bool> {
         unavailable("approve_pending_memory_proposal")
     }
 
-    #[allow(unused_variables)]
-    pub async fn insert_memory(&self, item: &crate::store::MemoryRow) -> phoenix_core::Result<()> {
+    pub async fn insert_memory(&self, _item: &crate::store::MemoryRow) -> phoenix_core::Result<()> {
         unavailable("insert_memory")
     }
 
-    #[allow(unused_variables)]
     pub async fn search_memory(
         &self,
         query: &str,
@@ -1031,7 +921,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_memory(
         &self,
         id: &str,
@@ -1039,7 +928,6 @@ impl Store {
         self.repositories.memory.get_memory(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_memory_terms(
         &self,
         terms: &[String],
@@ -1052,21 +940,17 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
-    pub async fn delete_memory(&self, id: &str) -> phoenix_core::Result<()> {
+    pub async fn delete_memory(&self, _id: &str) -> phoenix_core::Result<()> {
         unavailable("delete_memory")
     }
 
-    #[allow(unused_variables)]
     pub async fn prune_expired_memories(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.prune_expired_memories().await
     }
 
-    #[allow(unused_variables)]
     pub async fn prune_duplicate_memories(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.prune_duplicate_memories().await
     }
-
 }
 
 #[async_trait::async_trait]

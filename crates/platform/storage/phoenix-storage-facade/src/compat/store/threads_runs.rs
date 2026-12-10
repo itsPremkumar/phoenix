@@ -6,8 +6,6 @@ use crate::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn set_thread_bot(
         &self,
         thread_id: &str,
@@ -26,35 +24,31 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_bot_scoped_threads(
         &self,
-        bot_id: &str,
-        limit: usize,
+        _bot_id: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<(String, String, String)>> {
         unavailable("list_bot_scoped_threads")
     }
 
-    #[allow(unused_variables)]
     pub async fn prepare_browser_resume(
         &self,
-        approval: phoenix_core::ApprovalId,
+        _approval: phoenix_core::ApprovalId,
     ) -> phoenix_core::Result<(phoenix_core::RunId, bool)> {
         unavailable("prepare_browser_resume")
     }
 
-    #[allow(unused_variables)]
     pub async fn prepare_browser_run(
         &self,
-        run: phoenix_core::RunId,
-        thread: phoenix_core::ThreadId,
-        content: &str,
-        model: &str,
+        _run: phoenix_core::RunId,
+        _thread: phoenix_core::ThreadId,
+        _content: &str,
+        _model: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("prepare_browser_run")
     }
 
-    #[allow(unused_variables)]
     pub async fn set_run_model(
         &self,
         run: phoenix_core::RunId,
@@ -63,7 +57,6 @@ impl Store {
         self.repositories.runs.set_run_model(run, model).await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_run_event_kind(
         &self,
         run: phoenix_core::RunId,
@@ -72,7 +65,6 @@ impl Store {
         self.repositories.runs.latest_event_kind(run, kind).await
     }
 
-    #[allow(unused_variables)]
     pub async fn task_for_run(
         &self,
         run: phoenix_core::RunId,
@@ -80,7 +72,6 @@ impl Store {
         self.repositories.tasks.task_for_run(run).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_resumable_approvals(
         &self,
         limit: usize,
@@ -91,7 +82,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_thread_messages(&self, thread_id: &str) -> phoenix_core::Result<i64> {
         self.repositories
             .context_windows
@@ -99,22 +89,19 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn classify_run_failure(
         &self,
-        run_id: &str,
-        kind: &str,
-        detail: Option<&str>,
+        _run_id: &str,
+        _kind: &str,
+        _detail: Option<&str>,
     ) -> phoenix_core::Result<bool> {
         unavailable("classify_run_failure")
     }
 
-    #[allow(unused_variables)]
     pub async fn failure_counts(&self) -> phoenix_core::Result<Vec<(String, usize)>> {
         self.repositories.memory.failure_counts().await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_recipe_run(
         &self,
         id: &str,
@@ -129,7 +116,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_recipe_run(
         &self,
         id: &str,
@@ -137,7 +123,6 @@ impl Store {
         self.repositories.runs.get_recipe_run(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_recipe_run(
         &self,
         id: &str,
@@ -153,7 +138,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_recipe_runs_for_thread(
         &self,
         thread_id: &str,
@@ -165,7 +149,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_resumable_recipe_runs(
         &self,
         limit: usize,
@@ -176,12 +159,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_run_outcomes(&self) -> phoenix_core::Result<(i64, i64)> {
         self.repositories.runs.count_run_outcomes().await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_run_outcomes_for_owner(
         &self,
         owner_id: &str,
@@ -193,7 +174,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_thread(
         &self,
         id: phoenix_core::ThreadId,
@@ -206,7 +186,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_thread(
         &self,
         id: phoenix_core::ThreadId,
@@ -214,7 +193,6 @@ impl Store {
         self.repositories.conversations.get_thread(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_threads(
         &self,
         limit: usize,
@@ -222,27 +200,25 @@ impl Store {
         self.repositories.conversations.list_threads(limit).await
     }
 
-    #[allow(unused_variables)]
-    pub async fn archive_thread(&self, id: phoenix_core::ThreadId) -> phoenix_core::Result<bool> {
+    pub async fn archive_thread(&self, _id: phoenix_core::ThreadId) -> phoenix_core::Result<bool> {
         unavailable("archive_thread")
     }
 
-    #[allow(unused_variables)]
-    pub async fn unarchive_thread(&self, id: phoenix_core::ThreadId) -> phoenix_core::Result<bool> {
+    pub async fn unarchive_thread(
+        &self,
+        _id: phoenix_core::ThreadId,
+    ) -> phoenix_core::Result<bool> {
         unavailable("unarchive_thread")
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_thread(&self, id: phoenix_core::ThreadId) -> phoenix_core::Result<bool> {
         self.repositories.conversations.delete_thread(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_message(&self, msg: &crate::store::MessageRow) -> phoenix_core::Result<()> {
         self.repositories.conversations.insert_message(msg).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_messages(
         &self,
         thread_id: phoenix_core::ThreadId,
@@ -254,7 +230,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_messages_for_run(
         &self,
         run_id: &str,
@@ -266,7 +241,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_run(
         &self,
         id: phoenix_core::RunId,
@@ -279,7 +253,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_run_with_parent(
         &self,
         id: phoenix_core::RunId,
@@ -293,7 +266,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_tool_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -340,7 +312,6 @@ impl Store {
             })
     }
 
-    #[allow(unused_variables)]
     pub async fn get_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -351,7 +322,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_approval_for_call(
         &self,
         run_id: &phoenix_core::RunId,
@@ -363,7 +333,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_pending_approvals(
         &self,
         limit: usize,
@@ -374,7 +343,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn decide_tool_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -389,7 +357,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn consume_tool_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -400,7 +367,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn revoke_tool_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -412,7 +378,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn expire_tool_approval(
         &self,
         id: phoenix_core::ApprovalId,
@@ -423,7 +388,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn link_task_run_claim(
         &self,
         task_id: phoenix_core::TaskId,
@@ -436,7 +400,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_task_run_ids(
         &self,
         task_id: phoenix_core::TaskId,
@@ -444,7 +407,6 @@ impl Store {
         self.repositories.tasks.list_task_run_ids(task_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_turn_diff(
         &self,
         run_id: phoenix_core::RunId,
@@ -456,7 +418,6 @@ impl Store {
             .map(|event| event.map(|event| event.payload))
     }
 
-    #[allow(unused_variables)]
     pub async fn update_run_state(
         &self,
         id: phoenix_core::RunId,
@@ -468,7 +429,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn transition_run_state(
         &self,
         id: phoenix_core::RunId,
@@ -480,7 +440,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn complete_run_with_output(
         &self,
         id: phoenix_core::RunId,
@@ -492,7 +451,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn transition_run_state_with_error(
         &self,
         id: phoenix_core::RunId,
@@ -505,7 +463,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn request_run_cancellation(
         &self,
         id: phoenix_core::RunId,
@@ -513,14 +470,12 @@ impl Store {
         self.repositories.runs.request_run_cancellation(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn recover_in_flight_runs(
         &self,
     ) -> phoenix_core::Result<crate::store::RunRecoverySummary> {
         self.repositories.runs.recover_in_flight_runs().await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_run(
         &self,
         id: phoenix_core::RunId,
@@ -528,7 +483,6 @@ impl Store {
         self.repositories.runs.get_run(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_run_failure_class(
         &self,
         id: phoenix_core::RunId,
@@ -537,7 +491,6 @@ impl Store {
         self.repositories.runs.classify_run_failure(id, class).await
     }
 
-    #[allow(unused_variables)]
     pub async fn subtree_tool_call_count(
         &self,
         id: phoenix_core::RunId,
@@ -545,23 +498,20 @@ impl Store {
         self.repositories.runs.subtree_tool_call_count(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn is_resumable_root_chat(
         &self,
-        id: phoenix_core::RunId,
+        _id: phoenix_core::RunId,
     ) -> phoenix_core::Result<bool> {
         unavailable("is_resumable_root_chat")
     }
 
-    #[allow(unused_variables)]
     pub async fn is_resumable_subagent(
         &self,
-        id: phoenix_core::RunId,
+        _id: phoenix_core::RunId,
     ) -> phoenix_core::Result<bool> {
         unavailable("is_resumable_subagent")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_child_runs(
         &self,
         parent_run_id: phoenix_core::RunId,
@@ -574,7 +524,6 @@ impl Store {
             .map(|children| children.into_iter().map(|child| child.run).collect())
     }
 
-    #[allow(unused_variables)]
     pub async fn list_child_run_activity(
         &self,
         parent_run_id: phoenix_core::RunId,
@@ -586,7 +535,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_child_run_activity_page(
         &self,
         parent_run_id: phoenix_core::RunId,
@@ -599,17 +547,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_runs(&self, limit: usize) -> phoenix_core::Result<Vec<crate::store::RunRow>> {
         self.repositories.runs.list_runs(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_active_runs(&self) -> phoenix_core::Result<Vec<crate::store::RunRow>> {
         self.repositories.runs.list_active_runs().await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_runs_for_thread(
         &self,
         thread_id: phoenix_core::ThreadId,
@@ -621,17 +566,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
-    pub async fn insert_event(&self, event: &crate::store::EventRow) -> phoenix_core::Result<()> {
+    pub async fn insert_event(&self, _event: &crate::store::EventRow) -> phoenix_core::Result<()> {
         unavailable("insert_event")
     }
 
-    #[allow(unused_variables)]
     pub async fn append_event(&self, event: &crate::store::EventRow) -> phoenix_core::Result<i64> {
         self.repositories.runs.append_event(event).await
     }
 
-    #[allow(unused_variables)]
     pub async fn append_agent_progress(
         &self,
         run_id: phoenix_core::RunId,
@@ -643,7 +585,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_events(
         &self,
         run_id: phoenix_core::RunId,
@@ -655,7 +596,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_events_after(
         &self,
         run_id: phoenix_core::RunId,
@@ -668,17 +608,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_event_seq(&self, run_id: phoenix_core::RunId) -> phoenix_core::Result<i64> {
         self.repositories.runs.latest_event_seq(run_id).await
     }
 
-    #[allow(unused_variables)]
-    pub async fn next_event_seq(&self, run_id: phoenix_core::RunId) -> phoenix_core::Result<i64> {
+    pub async fn next_event_seq(&self, _run_id: phoenix_core::RunId) -> phoenix_core::Result<i64> {
         unavailable("next_event_seq")
     }
 
-    #[allow(unused_variables)]
     pub async fn update_thread(
         &self,
         id: phoenix_core::ThreadId,
@@ -691,7 +628,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_thread_state(
         &self,
         thread_id: &str,
@@ -704,7 +640,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_state(
         &self,
         thread_id: &str,
@@ -715,7 +650,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn append_thread_history(
         &self,
         entry: &crate::threads::ThreadHistoryRow,
@@ -726,7 +660,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_history(
         &self,
         thread_id: &str,
@@ -738,7 +671,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_branch(
         &self,
         branch: &crate::threads::ThreadBranchRow,
@@ -749,15 +681,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_branches(
         &self,
-        thread_id: &str,
+        _thread_id: &str,
     ) -> phoenix_core::Result<Vec<crate::threads::ThreadBranchRow>> {
         unavailable("list_thread_branches")
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_feedback(
         &self,
         feedback: &crate::threads::ThreadFeedbackRow,
@@ -768,7 +698,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_feedback(
         &self,
         thread_id: &str,
@@ -780,12 +709,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
-    pub async fn delete_thread_feedback(&self, id: &str) -> phoenix_core::Result<bool> {
+    pub async fn delete_thread_feedback(&self, _id: &str) -> phoenix_core::Result<bool> {
         unavailable("delete_thread_feedback")
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_thread_feedback_for_thread(
         &self,
         thread_id: &str,
@@ -797,7 +724,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_upload(
         &self,
         upload: &crate::threads::ThreadUploadRow,
@@ -808,7 +734,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_uploads(
         &self,
         thread_id: &str,
@@ -819,7 +744,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_thread_upload(
         &self,
         thread_id: &str,
@@ -831,7 +755,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_artifact(
         &self,
         artifact: &crate::threads::ThreadArtifactRow,
@@ -842,7 +765,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_artifacts(
         &self,
         thread_id: &str,
@@ -854,15 +776,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_suggestion(
         &self,
-        suggestion: &crate::threads::ThreadSuggestionRow,
+        _suggestion: &crate::threads::ThreadSuggestionRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_thread_suggestion")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_suggestions(
         &self,
         thread_id: &str,
@@ -873,7 +793,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_scheduled_task(
         &self,
         task: &crate::threads::ThreadScheduledTaskRow,
@@ -884,7 +803,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_scheduled_tasks(
         &self,
         thread_id: &str,
@@ -895,7 +813,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_thread_agent_message(
         &self,
         message: &crate::threads::ThreadAgentMessageRow,
@@ -906,7 +823,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_agent_messages(
         &self,
         thread_id: &str,
@@ -918,16 +834,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_thread_agent_message_status(
         &self,
-        id: &str,
-        status: &str,
+        _id: &str,
+        _status: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("set_thread_agent_message_status")
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_thread_agent_roster(
         &self,
         thread_id: &str,
@@ -941,7 +855,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_thread_agent_roster(
         &self,
         thread_id: &str,
@@ -952,7 +865,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn thread_mode(&self, thread_id: &str) -> phoenix_core::Result<String> {
         self.repositories
             .conversations
@@ -960,7 +872,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_thread_mode(&self, thread_id: &str, mode: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .conversations
@@ -968,7 +879,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn thread_session_name(
         &self,
         thread_id: &str,
@@ -979,7 +889,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_thread_session_name(
         &self,
         thread_id: &str,
@@ -991,7 +900,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn fork_thread(
         &self,
         source: &str,
@@ -1005,7 +913,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn begin_tool_invocation(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1020,7 +927,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn finish_tool_invocation(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1033,7 +939,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn find_indeterminate_invocation(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1046,7 +951,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_invocation_for_digest(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1059,7 +963,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_pending_tool_invocations_indeterminate(&self) -> phoenix_core::Result<usize> {
         self.repositories
             .tool_ledger
@@ -1067,7 +970,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_pending_tool_invocations_indeterminate_for_run(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1078,7 +980,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_tool_invocations(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1089,41 +990,36 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_tool_permission(
         &self,
-        row: &crate::tool_permissions::ToolPermissionRow,
+        _row: &crate::tool_permissions::ToolPermissionRow,
     ) -> phoenix_core::Result<()> {
         unavailable("set_tool_permission")
     }
 
-    #[allow(unused_variables)]
     pub async fn get_tool_permission(
         &self,
-        owner_id: &str,
-        capability: &str,
+        _owner_id: &str,
+        _capability: &str,
     ) -> phoenix_core::Result<Option<crate::tool_permissions::ToolPermissionRow>> {
         unavailable("get_tool_permission")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_tool_permissions(
         &self,
-        owner_id: &str,
+        _owner_id: &str,
     ) -> phoenix_core::Result<Vec<crate::tool_permissions::ToolPermissionRow>> {
         unavailable("list_tool_permissions")
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_tool_permission(
         &self,
-        owner_id: &str,
-        capability: &str,
+        _owner_id: &str,
+        _capability: &str,
     ) -> phoenix_core::Result<bool> {
         unavailable("remove_tool_permission")
     }
 
-    #[allow(unused_variables)]
     pub async fn set_run_agent(
         &self,
         run_id: phoenix_core::RunId,
@@ -1131,7 +1027,6 @@ impl Store {
     ) -> phoenix_core::Result<()> {
         self.repositories.runs.set_run_agent(run_id, agent_id).await
     }
-
 }
 
 #[async_trait::async_trait]

@@ -6,8 +6,6 @@ use crate::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn list_swarm_tasks(
         &self,
         swarm_id: &str,
@@ -15,7 +13,6 @@ impl Store {
         self.repositories.swarms.list_swarm_tasks(swarm_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_swarm_task_checkpoint(
         &self,
         swarm_id: &str,
@@ -30,7 +27,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn reassign_swarm_task(
         &self,
         swarm_id: &str,
@@ -46,7 +42,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_swarm(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -72,7 +67,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_swarm_with_strategy(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -99,7 +93,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_swarm(
         &self,
         id: &str,
@@ -107,15 +100,13 @@ impl Store {
         self.repositories.swarms.get_swarm(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_swarm(
         &self,
-        swarm: &crate::workforce::SwarmRow,
+        _swarm: &crate::workforce::SwarmRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_swarm")
     }
 
-    #[allow(unused_variables)]
     pub async fn task_swarm_budget(
         &self,
         task_id: phoenix_core::TaskId,
@@ -123,7 +114,6 @@ impl Store {
         self.repositories.tasks.task_swarm_budget(task_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_swarms(
         &self,
         goal_id: Option<phoenix_core::GoalId>,
@@ -136,7 +126,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_swarm_plan_revisions(
         &self,
         swarm_id: &str,
@@ -148,7 +137,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn propose_swarm_plan(
         &self,
         swarm_id: &str,
@@ -163,7 +151,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn review_swarm_plan(
         &self,
         swarm_id: &str,
@@ -178,7 +165,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn approve_swarm_plan_with_tasks(
         &self,
         swarm_id: &str,
@@ -218,7 +204,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_swarm_members(
         &self,
         swarm_id: &str,
@@ -226,7 +211,6 @@ impl Store {
         self.repositories.swarms.list_swarm_members(swarm_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_swarm_member(
         &self,
         swarm_id: &str,
@@ -240,7 +224,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_swarm_member(
         &self,
         swarm_id: &str,
@@ -252,7 +235,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn start_swarm(
         &self,
         swarm_id: &str,
@@ -261,7 +243,6 @@ impl Store {
         self.repositories.swarms.start_swarm(swarm_id, actor).await
     }
 
-    #[allow(unused_variables)]
     pub async fn transition_swarm_state(
         &self,
         swarm_id: &str,
@@ -275,7 +256,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn settle_swarms_for_goal(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -286,7 +266,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn swarm_events(
         &self,
         swarm_id: &str,
@@ -295,22 +274,19 @@ impl Store {
         self.repositories.swarms.swarm_events(swarm_id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_swarm_incident(
         &self,
-        row: &crate::workforce_surface::SwarmIncidentRow,
+        _row: &crate::workforce_surface::SwarmIncidentRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_swarm_incident")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_swarm_incidents(
         &self,
-        swarm_id: &str,
+        _swarm_id: &str,
     ) -> phoenix_core::Result<Vec<crate::workforce_surface::SwarmIncidentRow>> {
         unavailable("list_swarm_incidents")
     }
-
 }
 
 #[async_trait::async_trait]

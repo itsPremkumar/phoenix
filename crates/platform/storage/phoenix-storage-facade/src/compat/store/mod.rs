@@ -218,11 +218,9 @@ impl Store {
             owner_id: owner_id.into(),
         }
     }
-    #[allow(unused_variables)]
-    pub fn new_at_version(path: &std::path::Path, version: i64) -> phoenix_core::Result<Self> {
+    pub fn new_at_version(_path: &std::path::Path, _version: i64) -> phoenix_core::Result<Self> {
         unavailable("new_at_version")
     }
-    #[allow(unused_variables)]
     pub fn new(path: &std::path::Path) -> phoenix_core::Result<Self> {
         if path.is_file() {
             return Err(phoenix_core::PhoenixError::Unavailable(format!(
@@ -278,7 +276,6 @@ impl Store {
             rt.block_on(open_fut)
         }
     }
-    #[allow(unused_variables)]
     pub async fn health_check(&self) -> phoenix_core::Result<()> {
         self.repositories.health.health_check().await
     }
@@ -286,7 +283,6 @@ impl Store {
     /// typed store, and accepting arbitrary statements would bypass owner
     /// scoping. Use a typed method instead. In particular, `PRAGMA
     /// wal_checkpoint(...)` is SQLite syntax — call `checkpoint_database()`.
-    #[allow(unused_variables)]
     pub async fn execute_statement(&self, sql: &str) -> phoenix_core::Result<usize> {
         if sql.to_ascii_lowercase().contains("wal_checkpoint") {
             return Err(PhoenixError::Invalid(
@@ -325,23 +321,18 @@ impl Store {
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))
     }
-    #[allow(unused_variables)]
     pub async fn schema_version(&self) -> phoenix_core::Result<i64> {
         unavailable("schema_version")
     }
-    #[allow(unused_variables)]
-    pub async fn vacuum_into(&self, target: &std::path::Path) -> phoenix_core::Result<()> {
+    pub async fn vacuum_into(&self, _target: &std::path::Path) -> phoenix_core::Result<()> {
         unavailable("vacuum_into")
     }
-    #[allow(unused_variables)]
     pub async fn kv_get(&self, key: &str) -> phoenix_core::Result<Option<String>> {
         self.repositories.identity.kv_get(key).await
     }
-    #[allow(unused_variables)]
     pub async fn kv_set(&self, key: &str, value: &str) -> phoenix_core::Result<()> {
         self.repositories.identity.kv_set(key, value).await
     }
-    #[allow(unused_variables)]
     pub async fn kv_del(&self, key: &str) -> phoenix_core::Result<bool> {
         self.repositories.identity.kv_del(key).await
     }

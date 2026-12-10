@@ -6,8 +6,6 @@ use crate::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn create_subagent_batch(
         &self,
         goal_id: Option<phoenix_core::GoalId>,
@@ -20,7 +18,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_subagent_batch_state(
         &self,
         id: &str,
@@ -33,7 +30,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_subagent_batches(
         &self,
         state_filter: Option<&str>,
@@ -42,7 +38,6 @@ impl Store {
         self.repositories.batches.list(state_filter, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_subagent_batch(
         &self,
         id: &str,
@@ -50,7 +45,6 @@ impl Store {
         self.repositories.batches.get(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn append_agent_heartbeat(
         &self,
         run_id: phoenix_core::RunId,
@@ -62,7 +56,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,
@@ -138,7 +131,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_bot(
         &self,
         name: &str,
@@ -175,7 +167,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_bot(
         &self,
         id: &str,
@@ -183,12 +174,10 @@ impl Store {
         self.repositories.bots.get_bot(id).await
     }
 
-    #[allow(unused_variables)]
-    pub async fn insert_bot(&self, bot: &crate::workforce::BotRow) -> phoenix_core::Result<()> {
+    pub async fn insert_bot(&self, _bot: &crate::workforce::BotRow) -> phoenix_core::Result<()> {
         unavailable("insert_bot")
     }
 
-    #[allow(unused_variables)]
     pub async fn get_bot_by_name(
         &self,
         name: &str,
@@ -196,7 +185,6 @@ impl Store {
         self.repositories.bots.get_bot_by_name(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_bots(
         &self,
         state: Option<&str>,
@@ -209,7 +197,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn patch_bot(
         &self,
         id: &str,
@@ -219,18 +206,16 @@ impl Store {
         self.repositories.bots.patch_bot(id, patch, actor).await
     }
 
-    #[allow(unused_variables)]
     pub async fn transition_bot_state(
         &self,
-        id: &str,
-        next: phoenix_core::BotState,
-        actor: &str,
-        reason: Option<&str>,
+        _id: &str,
+        _next: phoenix_core::BotState,
+        _actor: &str,
+        _reason: Option<&str>,
     ) -> phoenix_core::Result<crate::workforce::BotRow> {
         unavailable("transition_bot_state")
     }
 
-    #[allow(unused_variables)]
     pub async fn wake_bot(
         &self,
         id: &str,
@@ -239,7 +224,6 @@ impl Store {
         self.repositories.bots.wake_bot(id, actor).await
     }
 
-    #[allow(unused_variables)]
     pub async fn pause_bot(
         &self,
         id: &str,
@@ -249,7 +233,6 @@ impl Store {
         self.repositories.bots.pause_bot(id, reason, actor).await
     }
 
-    #[allow(unused_variables)]
     pub async fn resume_bot(
         &self,
         id: &str,
@@ -258,7 +241,6 @@ impl Store {
         self.repositories.bots.resume_bot(id, actor).await
     }
 
-    #[allow(unused_variables)]
     pub async fn heartbeat_bot(
         &self,
         id: &str,
@@ -271,7 +253,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn bot_events(
         &self,
         id: &str,
@@ -280,12 +261,10 @@ impl Store {
         self.repositories.bots.bot_events(id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_kill_switch(&self) -> phoenix_core::Result<crate::workforce::KillSwitchRow> {
         self.repositories.bots.get_kill_switch().await
     }
 
-    #[allow(unused_variables)]
     pub async fn kill_switch_active(&self) -> phoenix_core::Result<bool> {
         self.repositories
             .bots
@@ -294,7 +273,6 @@ impl Store {
             .map(|state| state.active)
     }
 
-    #[allow(unused_variables)]
     pub async fn set_kill_switch(
         &self,
         active: bool,
@@ -307,7 +285,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn bot_usage_totals(
         &self,
         id: &str,
@@ -315,7 +292,6 @@ impl Store {
         self.repositories.bots.bot_usage_totals(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn send_agent_message(
         &self,
         swarm_id: Option<&str>,
@@ -342,7 +318,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_agent_messages(
         &self,
         swarm_id: Option<&str>,
@@ -355,7 +330,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn bot_inbox(
         &self,
         bot_id: &str,
@@ -368,7 +342,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn bot_inbox_unread_count(&self, bot_id: &str) -> phoenix_core::Result<i64> {
         let count = self
             .repositories
@@ -378,7 +351,6 @@ impl Store {
         i64::try_from(count).map_err(|_| PhoenixError::Storage("bot inbox count overflowed".into()))
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_agent_message_read(
         &self,
         message_id: &str,
@@ -390,7 +362,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn ack_agent_message(
         &self,
         message_id: &str,
@@ -402,7 +373,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_bot_routine(
         &self,
         row: &crate::workforce_surface::BotRoutineRow,
@@ -410,7 +380,6 @@ impl Store {
         self.repositories.bot_config.insert_routine(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_bot_routines(
         &self,
         bot_name: &str,
@@ -418,7 +387,6 @@ impl Store {
         self.repositories.bot_config.list_routines(bot_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_bot_routine(
         &self,
         bot_name: &str,
@@ -430,7 +398,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_bot_model_config(
         &self,
         row: &crate::workforce_surface::BotModelConfigRow,
@@ -438,7 +405,6 @@ impl Store {
         self.repositories.bot_config.set_model_config(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_bot_model_config(
         &self,
         bot_name: &str,
@@ -449,7 +415,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_bot_model_config(&self, bot_name: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .bot_config
@@ -457,7 +422,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_managed_subagent(
         &self,
         row: &crate::workforce_surface::ManagedSubagentRow,
@@ -465,7 +429,6 @@ impl Store {
         self.repositories.managed_subagents.upsert(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_managed_subagent(
         &self,
         name: &str,
@@ -473,14 +436,12 @@ impl Store {
         self.repositories.managed_subagents.get(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_managed_subagents(
         &self,
     ) -> phoenix_core::Result<Vec<crate::workforce_surface::ManagedSubagentRow>> {
         self.repositories.managed_subagents.list().await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_managed_subagent_state(
         &self,
         name: &str,
@@ -492,7 +453,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_managed_subagent_checkpoint(
         &self,
         name: &str,
@@ -504,7 +464,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_managed_subagent_result(
         &self,
         name: &str,
@@ -515,7 +474,6 @@ impl Store {
             .set_result(name, result)
             .await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -620,7 +578,12 @@ impl crate::AgentMessageRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::BotConfigRepository for Store {
-    async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> phoenix_core::Result<()> {
+    async fn mark_routine_run(
+        &self,
+        bot_name: &str,
+        name: &str,
+        ran_at: &str,
+    ) -> phoenix_core::Result<()> {
         self.repositories
             .bot_config
             .mark_routine_run(bot_name, name, ran_at)
@@ -776,7 +739,14 @@ impl crate::BotRepository for Store {
     ) -> phoenix_core::Result<crate::BotProfileProposalRow> {
         self.repositories
             .bots
-            .create_bot_profile_proposal(bot_id, base_version, proposed_soul, rationale, evidence, proposer)
+            .create_bot_profile_proposal(
+                bot_id,
+                base_version,
+                proposed_soul,
+                rationale,
+                evidence,
+                proposer,
+            )
             .await
     }
     async fn list_bot_profile_proposals(
@@ -816,10 +786,7 @@ impl crate::BotRepository for Store {
             .await
     }
     forward_scoped_to!(bots, BotRepository);
-    async fn create_bot(
-        &self,
-        spec: crate::BotSpec<'_>,
-    ) -> phoenix_core::Result<crate::BotRow> {
+    async fn create_bot(&self, spec: crate::BotSpec<'_>) -> phoenix_core::Result<crate::BotRow> {
         self.repositories.bots.create_bot(spec).await
     }
     async fn get_bot(&self, id: &str) -> phoenix_core::Result<Option<crate::BotRow>> {

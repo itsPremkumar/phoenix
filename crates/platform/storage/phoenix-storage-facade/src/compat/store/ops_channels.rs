@@ -2,9 +2,9 @@
 // `super::*` re-exposes the parent's items: Store, parse_key, unavailable,
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
-use sha2::Digest;
 use crate::*;
 use phoenix_core::PhoenixError;
+use sha2::Digest;
 
 // Channel compatibility rows live in the owner-scoped capability ledger. These
 // names are deliberately different from the parity REST ledger collections
@@ -123,8 +123,6 @@ fn delivery_is_due(entry: &crate::channels::OutboxEntry, now: i64) -> bool {
 }
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn append_audit_event(
         &self,
         event: &phoenix_core::AuditEvent,
@@ -135,7 +133,6 @@ impl Store {
     // S-07: the store is scoped to one owner, so every audit read must pass
     // that owner to the typed repository. An unscoped read can jump the global
     // seq cursor into another tenant's rows.
-    #[allow(unused_variables)]
     pub async fn list_audit_events(
         &self,
         after: i64,
@@ -148,7 +145,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_recent_audit_events(
         &self,
         limit: usize,
@@ -159,7 +155,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_audit_cursor(&self) -> phoenix_core::Result<i64> {
         self.repositories
             .audit
@@ -167,7 +162,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_audit_event(
         &self,
         id: &str,
@@ -203,11 +197,11 @@ impl Store {
             .await
     }
 
-    pub async fn latest_audit_cursor_for_owner(
-        &self,
-        owner_id: &str,
-    ) -> phoenix_core::Result<i64> {
-        self.repositories.audit.latest_cursor_for_owner(owner_id).await
+    pub async fn latest_audit_cursor_for_owner(&self, owner_id: &str) -> phoenix_core::Result<i64> {
+        self.repositories
+            .audit
+            .latest_cursor_for_owner(owner_id)
+            .await
     }
 
     pub async fn get_audit_event_for_owner(
@@ -218,7 +212,6 @@ impl Store {
         self.repositories.audit.get_for_owner(owner_id, id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn post_board_message(
         &self,
         thread_id: Option<phoenix_core::ThreadId>,
@@ -239,7 +232,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_board_messages(
         &self,
         thread_id: Option<phoenix_core::ThreadId>,
@@ -256,12 +248,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_board_message_read(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.board.mark_board_message_read(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_capability_profile(
         &self,
         bot_name: &str,
@@ -269,7 +259,6 @@ impl Store {
         self.repositories.capabilities.get_profile(bot_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_capability_profile(
         &self,
         bot_name: &str,
@@ -282,7 +271,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_capability_record(
         &self,
         record: &crate::capability::CapabilityRecordRow,
@@ -290,7 +278,6 @@ impl Store {
         self.repositories.capabilities.upsert_record(record).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_capability_records(
         &self,
         bot_name: Option<&str>,
@@ -298,7 +285,6 @@ impl Store {
         self.repositories.capabilities.list_records(bot_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_capability_composition(
         &self,
         composition: &crate::capability::CapabilityCompositionRow,
@@ -309,14 +295,12 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_capability_compositions(
         &self,
     ) -> phoenix_core::Result<Vec<crate::capability::CapabilityCompositionRow>> {
         self.repositories.capabilities.list_compositions().await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_capability_composition(
         &self,
         name: &str,
@@ -372,13 +356,7 @@ impl Store {
         });
         let version = existing.as_ref().map(|record| record.version);
         let record = ledger
-            .put(
-                CHANNEL_BINDINGS_COLLECTION,
-                &id,
-                "active",
-                body,
-                version,
-            )
+            .put(CHANNEL_BINDINGS_COLLECTION, &id, "active", body, version)
             .await?;
         Ok(binding_from_body(&record.body))
     }
@@ -453,11 +431,7 @@ impl Store {
             }
             _ => channel_ledger_id(
                 "chanmsg",
-                &[
-                    channel,
-                    chat_id,
-                    uuid::Uuid::new_v4().to_string().as_str(),
-                ],
+                &[channel, chat_id, uuid::Uuid::new_v4().to_string().as_str()],
             ),
         };
         if let Some(existing) = ledger.get(CHANNEL_MESSAGES_COLLECTION, &id).await? {
@@ -553,11 +527,7 @@ impl Store {
         let records = self
             .repositories
             .capability_ledger
-            .list(
-                CHANNEL_MESSAGES_COLLECTION,
-                None,
-                CHANNEL_LEDGER_SCAN_LIMIT,
-            )
+            .list(CHANNEL_MESSAGES_COLLECTION, None, CHANNEL_LEDGER_SCAN_LIMIT)
             .await?;
         let mut messages: Vec<crate::channels::ChannelMessage> = records
             .into_iter()
@@ -576,11 +546,7 @@ impl Store {
         let records = self
             .repositories
             .capability_ledger
-            .list(
-                CHANNEL_OUTBOX_COLLECTION,
-                None,
-                CHANNEL_LEDGER_SCAN_LIMIT,
-            )
+            .list(CHANNEL_OUTBOX_COLLECTION, None, CHANNEL_LEDGER_SCAN_LIMIT)
             .await?;
         let now = chrono::Utc::now().timestamp();
         let mut entries: Vec<crate::channels::OutboxEntry> = records
@@ -624,9 +590,9 @@ impl Store {
             match retry_in_secs {
                 Some(secs) if secs > 0 => {
                     body["status"] = serde_json::json!("retry");
-                    body["next_attempt_at"] = serde_json::json!(
-                        (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()
-                    );
+                    body["next_attempt_at"] = serde_json::json!((chrono::Utc::now()
+                        + chrono::Duration::seconds(secs))
+                    .to_rfc3339());
                 }
                 _ => {
                     body["status"] = serde_json::json!("failed");
@@ -649,7 +615,6 @@ impl Store {
         Ok(())
     }
 
-    #[allow(unused_variables)]
     pub async fn create_company(
         &self,
         name: &str,
@@ -679,7 +644,6 @@ impl Store {
         })
     }
 
-    #[allow(unused_variables)]
     pub async fn company_by_slug(
         &self,
         slug: &str,
@@ -690,7 +654,6 @@ impl Store {
             .find(|c| c.slug == slug || c.id == slug))
     }
 
-    #[allow(unused_variables)]
     pub async fn list_companies(
         &self,
         limit: usize,
@@ -731,7 +694,6 @@ impl Store {
         Ok(rows)
     }
 
-    #[allow(unused_variables)]
     pub async fn hire_employee(
         &self,
         company_id: &str,
@@ -777,7 +739,6 @@ impl Store {
         })
     }
 
-    #[allow(unused_variables)]
     pub async fn list_employees(
         &self,
         company_id: &str,
@@ -808,7 +769,6 @@ impl Store {
         Ok(vec![])
     }
 
-    #[allow(unused_variables)]
     pub async fn record_figure(
         &self,
         company_id: &str,
@@ -832,17 +792,15 @@ impl Store {
         Ok(row)
     }
 
-    #[allow(unused_variables)]
     pub async fn list_figures(
         &self,
-        company_id: &str,
-        basis: Option<crate::companies::MeasurementBasis>,
-        limit: usize,
+        _company_id: &str,
+        _basis: Option<crate::companies::MeasurementBasis>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyFigureRow>> {
         Ok(vec![])
     }
 
-    #[allow(unused_variables)]
     pub async fn record_delivery(
         &self,
         run_id: phoenix_core::RunId,
@@ -856,7 +814,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_deliveries(
         &self,
         run_id: phoenix_core::RunId,
@@ -864,7 +821,6 @@ impl Store {
         self.repositories.jobs.deliveries(run_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn raise_estop(
         &self,
         scope: &str,
@@ -877,7 +833,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn active_estop(
         &self,
         scope: &str,
@@ -885,17 +840,14 @@ impl Store {
         self.repositories.estops.active_estop(scope).await
     }
 
-    #[allow(unused_variables)]
     pub async fn global_estop(&self) -> phoenix_core::Result<Option<crate::estop::Estop>> {
         self.repositories.estops.global_estop().await
     }
 
-    #[allow(unused_variables)]
     pub async fn is_estopped(&self) -> phoenix_core::Result<bool> {
         self.repositories.estops.is_estopped().await
     }
 
-    #[allow(unused_variables)]
     pub async fn clear_estop(
         &self,
         id: &str,
@@ -908,7 +860,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_estops(
         &self,
         limit: usize,
@@ -916,15 +867,13 @@ impl Store {
         self.repositories.estops.list_estops(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_harness_run(
         &self,
-        run: &crate::harness::HarnessRunRow,
+        _run: &crate::harness::HarnessRunRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_harness_run")
     }
 
-    #[allow(unused_variables)]
     pub async fn get_harness_run(
         &self,
         id: &str,
@@ -936,25 +885,22 @@ impl Store {
         Ok(None)
     }
 
-    #[allow(unused_variables)]
     pub async fn list_harness_runs(
         &self,
-        task_id: Option<&str>,
-        mode: Option<&str>,
-        limit: usize,
+        _task_id: Option<&str>,
+        _mode: Option<&str>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::harness::HarnessRunRow>> {
         Ok(Vec::new())
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_harness_selection(
         &self,
-        selection: &crate::harness::HarnessSelectionRow,
+        _selection: &crate::harness::HarnessSelectionRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_harness_selection")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_harness_selections(
         &self,
         run_id: &str,
@@ -963,15 +909,13 @@ impl Store {
         Ok(Vec::new())
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_harness_lesson(
         &self,
-        lesson: &crate::harness::HarnessLessonRow,
+        _lesson: &crate::harness::HarnessLessonRow,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_harness_lesson")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_harness_lessons(
         &self,
         domain: &str,
@@ -981,7 +925,6 @@ impl Store {
         Ok(Vec::new())
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_notification(
         &self,
         row: &crate::operations::NotificationRow,
@@ -992,7 +935,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_notifications(
         &self,
         state: Option<&str>,
@@ -1004,12 +946,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn read_notification(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.notifications.read_notification(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn read_all_notifications(&self) -> phoenix_core::Result<usize> {
         self.repositories
             .notifications
@@ -1017,7 +957,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_unread_notifications(&self) -> phoenix_core::Result<usize> {
         self.repositories
             .notifications
@@ -1025,7 +964,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_notification_preferences(
         &self,
     ) -> phoenix_core::Result<Vec<crate::operations::NotificationPreferenceRow>> {
@@ -1035,7 +973,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_notification_preference(
         &self,
         kind: &str,
@@ -1048,7 +985,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_repair_attempt(
         &self,
         loop_id: &str,
@@ -1064,7 +1000,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_repair_attempts(
         &self,
         loop_id: &str,
@@ -1073,7 +1008,6 @@ impl Store {
         self.repositories.repair.list_attempts(loop_id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn open_repair_handoff(
         &self,
         loop_id: &str,
@@ -1087,7 +1021,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_repair_handoffs(
         &self,
         state_filter: Option<&str>,
@@ -1099,7 +1032,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_repair_handoff(
         &self,
         id: &str,
@@ -1131,7 +1063,10 @@ impl Store {
     ) -> Vec<String> {
         let mut notes = Vec::new();
         if export.truncated {
-            notes.push("source export was truncated; only the recorded messages can be restored".to_string());
+            notes.push(
+                "source export was truncated; only the recorded messages can be restored"
+                    .to_string(),
+            );
         }
         if !export.runs.is_empty() {
             notes.push(format!(
@@ -1193,13 +1128,15 @@ impl Store {
         Ok(crate::restore::RestoreReport {
             thread_id: report.thread_id.to_string(),
             messages_restored: report.messages_restored,
-            messages_skipped: export.messages.len().saturating_sub(report.messages_restored),
+            messages_skipped: export
+                .messages
+                .len()
+                .saturating_sub(report.messages_restored),
             dry_run: false,
             degraded,
         })
     }
 
-    #[allow(unused_variables)]
     pub async fn record_rsi_prediction(
         &self,
         predicted: f64,
@@ -1211,7 +1148,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_rsi_prediction(
         &self,
         id: &str,
@@ -1223,7 +1159,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_rsi_predictions(
         &self,
         limit: usize,
@@ -1234,15 +1169,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_usage(
         &self,
-        record: &crate::store::UsageRecord,
+        _record: &crate::store::UsageRecord,
     ) -> phoenix_core::Result<()> {
         unavailable("insert_usage")
     }
 
-    #[allow(unused_variables)]
     pub async fn apply_provider_usage(
         &self,
         record: &crate::store::UsageRecord,
@@ -1254,7 +1187,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_usage_records(
         &self,
         run_id: Option<String>,
@@ -1266,7 +1198,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn usage_totals(
         &self,
         run_id: Option<String>,
@@ -1274,7 +1205,6 @@ impl Store {
         self.repositories.usage.usage_totals(run_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn usage_by_model(
         &self,
         since: Option<chrono::DateTime<chrono::Utc>>,
@@ -1286,7 +1216,6 @@ impl Store {
             .map(|dashboard| dashboard.by_model)
     }
 
-    #[allow(unused_variables)]
     pub async fn usage_by_day(
         &self,
         since: Option<chrono::DateTime<chrono::Utc>>,
@@ -1298,7 +1227,6 @@ impl Store {
             .map(|dashboard| dashboard.by_day)
     }
 
-    #[allow(unused_variables)]
     pub async fn session_usage(
         &self,
         since: Option<chrono::DateTime<chrono::Utc>>,
@@ -1311,7 +1239,6 @@ impl Store {
             .map(|dashboard| dashboard.sessions)
     }
 
-    #[allow(unused_variables)]
     pub async fn export_legacy_war_rooms(
         &self,
     ) -> phoenix_core::Result<(
@@ -1321,7 +1248,6 @@ impl Store {
         unavailable("export_legacy_war_rooms")
     }
 
-    #[allow(unused_variables)]
     pub async fn create_war_room(
         &self,
         question: &str,
@@ -1333,7 +1259,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_war_room(
         &self,
         id: &str,
@@ -1341,7 +1266,6 @@ impl Store {
         self.repositories.war_rooms.get_war_room(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_war_rooms(
         &self,
         state_filter: Option<&str>,
@@ -1353,7 +1277,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_war_contributions(
         &self,
         room_id: &str,
@@ -1365,7 +1288,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_war_contribution(
         &self,
         room_id: &str,
@@ -1383,14 +1305,12 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn close_war_room(
         &self,
         id: &str,
     ) -> phoenix_core::Result<crate::war_rooms::WarRoom> {
         self.repositories.war_rooms.close_war_room(id).await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -1515,10 +1435,16 @@ impl crate::AuditReadRepository for Store {
         owner_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::AuditRow>> {
-        self.repositories.audit.list_recent_for_owner(owner_id, limit).await
+        self.repositories
+            .audit
+            .list_recent_for_owner(owner_id, limit)
+            .await
     }
     async fn latest_cursor_for_owner(&self, owner_id: &str) -> phoenix_core::Result<i64> {
-        self.repositories.audit.latest_cursor_for_owner(owner_id).await
+        self.repositories
+            .audit
+            .latest_cursor_for_owner(owner_id)
+            .await
     }
     async fn get_for_owner(
         &self,
@@ -1733,7 +1659,11 @@ impl crate::CompanyOsRepository for Store {
     ) -> phoenix_core::Result<()> {
         self.repositories.company_os.save_company_doc(doc).await
     }
-    async fn delete_company_doc(&self, owner_id: &str, company_id: &str) -> phoenix_core::Result<bool> {
+    async fn delete_company_doc(
+        &self,
+        owner_id: &str,
+        company_id: &str,
+    ) -> phoenix_core::Result<bool> {
         self.repositories
             .company_os
             .delete_company_doc(owner_id, company_id)
@@ -2412,8 +2342,14 @@ mod tests {
     use phoenix_core::{AuditEvent, AuditKind, AuditOutcome};
 
     fn audit_event(action: &str, source: &str) -> AuditEvent {
-        AuditEvent::new(AuditKind::AgentRun, AuditOutcome::Started, action, source, 0)
-            .with_summary(action)
+        AuditEvent::new(
+            AuditKind::AgentRun,
+            AuditOutcome::Started,
+            action,
+            source,
+            0,
+        )
+        .with_summary(action)
     }
 
     fn sample_export() -> crate::export::ThreadExport {
@@ -2544,8 +2480,14 @@ mod tests {
         let owner_b = store.scoped_to("owner-b");
         let event_a = audit_event("a.action", "source-a");
         let event_b = audit_event("b.action", "source-b");
-        owner_a.append_audit_event(&event_a).await.expect("append a");
-        owner_b.append_audit_event(&event_b).await.expect("append b");
+        owner_a
+            .append_audit_event(&event_a)
+            .await
+            .expect("append a");
+        owner_b
+            .append_audit_event(&event_b)
+            .await
+            .expect("append b");
 
         let rows = AuditReadRepository::list_after(&owner_b, 0, 10, None)
             .await
