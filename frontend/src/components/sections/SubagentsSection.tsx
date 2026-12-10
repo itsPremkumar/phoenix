@@ -52,6 +52,7 @@ import {
   inputCls,
 } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Play, Ban, RefreshCw, Eye, Pause, RotateCcw } from "lucide-react";
 import { DelegatedWorkPanel } from "@/components/sections/DelegatedWorkPanel";
 
@@ -82,6 +83,8 @@ export function SubagentsSection(props: { threadId: string | null }) {
   const [spawning, setSpawning] = useState(false);
   /** Subagent ids with a lifecycle request in flight. */
   const [busyId, setBusyId] = useState<string | null>(null);
+  /** The helper staged for stopping; the ConfirmDialog owns the decision. */
+  const [stopTarget, setStopTarget] = useState<LiveSubagent | null>(null);
   /** True while a result read is in flight, so its own error is attributable. */
   const [readingId, setReadingId] = useState<string | null>(null);
 
@@ -176,7 +179,6 @@ export function SubagentsSection(props: { threadId: string | null }) {
   /** Stop one helper, locked for the round trip. */
   const onCancel = async (s: LiveSubagent) => {
     if (busyId) return;
-    if (!window.confirm("Stop this helper?")) return;
     setBusyId(s.id);
     setError(null);
     try {
@@ -273,18 +275,18 @@ export function SubagentsSection(props: { threadId: string | null }) {
                       {s.status || "status not reported"}
                     </Badge>
                     {s.status && !isKnownSubagentStatus(s.status) && (
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         not a status this build knows — shown exactly as the
                         server reported it
                       </span>
                     )}
                   </div>
                   {s.objective ? (
-                    <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">
+                    <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
                       {s.objective}
                     </p>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Objective not reported by the server.
                     </p>
                   )}
@@ -299,7 +301,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
                     </Btn>
                     <Btn
                       variant="danger"
-                      onClick={() => onCancel(s)}
+                      onClick={() => setStopTarget(s)}
                       disabled={busy}
                     >
                       <Ban className="size-3.5" aria-hidden="true" />{" "}
@@ -323,7 +325,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
               Close
             </Btn>
           </div>
-          <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">
+          <pre className="text-xs font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">
             {result.text}
           </pre>
         </div>
@@ -336,6 +338,20 @@ export function SubagentsSection(props: { threadId: string | null }) {
         loading={loading}
         error={catalogError}
         onRetry={load}
+      />
+
+      <ConfirmDialog
+        open={stopTarget !== null}
+        onCancel={() => setStopTarget(null)}
+        onConfirm={async () => {
+          const target = stopTarget;
+          if (!target) return;
+          await onCancel(target);
+          setStopTarget(null);
+        }}
+        title="Stop this helper?"
+        confirmLabel="Stop"
+        destructive
       />
     </Section>
   );
@@ -425,7 +441,7 @@ function CatalogPanel(props: {
         <h3 className="text-xs font-semibold">Available subagents</h3>
         {/* The count is a measurement. While the read is in flight, or after it
             failed, it is not zero — nothing was measured. */}
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {loading
             ? "reading…"
             : error
@@ -458,7 +474,7 @@ function CatalogPanel(props: {
                 count with no evidence: the reader cannot tell "this one matched"
                 from "this is everything". */}
             {hidden > 0 && (
-              <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+              <span className="text-xs text-muted-foreground whitespace-nowrap">
                 {hidden} of {counts.total} hidden by the filter
               </span>
             )}
@@ -470,7 +486,7 @@ function CatalogPanel(props: {
               {loading && catalog.length === 0 ? (
                 <SkeletonList rows={3} />
               ) : visibleGroups.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground px-2 py-3">
+                <p className="text-xs text-muted-foreground px-2 py-3">
                   No definition matches “{query.trim()}”. {counts.total} are in
                   the catalog.
                 </p>
@@ -479,7 +495,7 @@ function CatalogPanel(props: {
                   <div key={g.source} className="mb-2 last:mb-0">
                     <div className="flex items-center gap-1.5 px-2 py-1">
                       <Badge tone={g.tone}>{g.label}</Badge>
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {g.items.length}
                       </span>
                     </div>
@@ -503,13 +519,13 @@ function CatalogPanel(props: {
                             }`}
                           >
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-mono font-semibold truncate flex-1">
+                              <span className="text-xs font-mono font-semibold truncate flex-1">
                                 {c.name || "(unnamed)"}
                               </span>
                               {/* An unreported flag gets a written label, never the
                                   green "on" this badge used to draw for absent. */}
                               {en.tone === "muted" ? (
-                                <span className="text-[9px] text-muted-foreground px-1.5 py-0.5 rounded-full bg-muted whitespace-nowrap">
+                                <span className="text-xs text-muted-foreground px-1.5 py-0.5 rounded-full bg-muted whitespace-nowrap">
                                   {en.label}
                                 </span>
                               ) : (
@@ -521,14 +537,14 @@ function CatalogPanel(props: {
                               )}
                               {c.conflict && (
                                 <span
-                                  className="text-[9px] text-amber-600 dark:text-amber-400"
+                                  className="text-xs text-agent-status-attention"
                                   title="Another definition uses this name"
                                 >
                                   ⚠
                                 </span>
                               )}
                             </div>
-                            <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                            <p className="text-xs text-muted-foreground truncate mt-0.5">
                               {rowCapabilityLine(c)}
                             </p>
                           </button>
@@ -545,7 +561,7 @@ function CatalogPanel(props: {
               {selectedDef ? (
                 <SubagentDetail def={selectedDef} />
               ) : (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Select a subagent to see its full definition.
                 </p>
               )}
@@ -564,9 +580,9 @@ function Chips(props: { values: string[]; tone?: "gray" | "amber" | "blue" }) {
       {props.values.map((v) => (
         <span
           key={v}
-          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+          className={`text-xs font-mono px-1.5 py-0.5 rounded-md ${
             props.tone === "amber"
-              ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+              ? "bg-agent-status-attention/10 text-agent-status-attention"
               : props.tone === "blue"
                 ? "bg-primary/10 text-primary"
                 : "bg-muted text-muted-foreground"
@@ -597,7 +613,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
         <div className="min-w-0 flex-1">
           <h4 className="text-sm font-semibold font-mono break-all">{title}</h4>
           {fromDisplayName && (
-            <p className="text-[10px] text-muted-foreground font-mono">
+            <p className="text-xs text-muted-foreground font-mono">
               display_name · name {def.name}
             </p>
           )}
@@ -606,7 +622,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
           <Badge tone={src.tone}>{src.label}</Badge>
           {en.tone === "muted" ? (
             <span
-              className="text-[10px] text-muted-foreground px-2 py-0.5 rounded-full bg-muted"
+              className="text-xs text-muted-foreground px-2 py-0.5 rounded-full bg-muted"
               title={en.reason}
             >
               {en.label}
@@ -622,12 +638,12 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
         </div>
       </div>
 
-      <p className="text-[10px] text-muted-foreground mt-1">{src.blurb}</p>
+      <p className="text-xs text-muted-foreground mt-1">{src.blurb}</p>
       {en.tone === "muted" && (
-        <p className="text-[10px] text-muted-foreground mt-1">{en.reason}</p>
+        <p className="text-xs text-muted-foreground mt-1">{en.reason}</p>
       )}
       {conflict && (
-        <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5">
+        <p className="text-xs text-agent-status-attention mt-2 rounded-lg bg-agent-status-attention/10 px-2.5 py-1.5">
           {conflict}
         </p>
       )}
@@ -635,7 +651,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
       {/* Purpose, in full. The old card clamped this to two lines, which hid
           the "when NOT to use this" half of every builtin description — the
           part that decides whether a delegation is worth its context cost. */}
-      <p className="text-[11px] mt-3 whitespace-pre-wrap">
+      <p className="text-xs mt-3 whitespace-pre-wrap">
         {def.description ||
           "The server reported no description for this definition."}
       </p>
@@ -661,7 +677,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
 
       <div className="mt-4 space-y-3">
         <div>
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             Tools{" "}
             <span className="font-normal text-muted-foreground">
               · {tools.summary}
@@ -671,7 +687,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
         </div>
         {denied.state !== "absent" && (
           <div>
-            <p className="text-[11px] font-semibold">
+            <p className="text-xs font-semibold">
               Blocked tools{" "}
               <span className="font-normal text-muted-foreground">
                 · {denied.summary}
@@ -681,7 +697,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
           </div>
         )}
         <div>
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             Skills{" "}
             <span className="font-normal text-muted-foreground">
               · {skills.summary}
@@ -690,7 +706,7 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
           <Chips values={skills.chips} tone="blue" />
         </div>
         <div>
-          <p className="text-[11px] font-semibold">
+          <p className="text-xs font-semibold">
             config.yaml overrides{" "}
             <span className="font-normal text-muted-foreground">
               · {overrides.rows.length} set
@@ -699,19 +715,19 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
           {overrides.rows.length > 0 && (
             <div className="mt-1.5 space-y-0.5">
               {overrides.rows.map((r) => (
-                <p key={r.key} className="text-[10px] font-mono">
+                <p key={r.key} className="text-xs font-mono">
                   {r.key}:{" "}
                   <span className="text-muted-foreground">{r.value}</span>
                 </p>
               ))}
             </div>
           )}
-          <p className="text-[10px] text-muted-foreground mt-1">
+          <p className="text-xs text-muted-foreground mt-1">
             {overrides.note}
           </p>
         </div>
         <div>
-          <p className="text-[11px] font-semibold">System prompt</p>
+          <p className="text-xs font-semibold">System prompt</p>
           {prompt.present ? (
             <>
               <div className="flex items-center gap-2 mt-1">
@@ -720,18 +736,18 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
                     ? "Hide prompt"
                     : `Show prompt (${def.systemPrompt?.length ?? 0} chars)`}
                 </Btn>
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   admin-visible
                 </span>
               </div>
               {showPrompt && (
-                <pre className="text-[10px] font-mono whitespace-pre-wrap max-h-72 overflow-y-auto rounded-xl bg-muted/40 p-3 mt-2">
+                <pre className="text-xs font-mono whitespace-pre-wrap max-h-72 overflow-y-auto rounded-xl bg-muted/40 p-3 mt-2">
                   {def.systemPrompt}
                 </pre>
               )}
             </>
           ) : (
-            <p className="text-[10px] text-muted-foreground mt-1">
+            <p className="text-xs text-muted-foreground mt-1">
               {prompt.reason}
             </p>
           )}
@@ -744,14 +760,14 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
 function Detail(props: { label: string; value: string; note?: string | undefined }) {
   return (
     <div className="rounded-xl bg-muted/40 px-2.5 py-2">
-      <p className="text-[9px] uppercase tracking-wide text-muted-foreground">
+      <p className="text-xs uppercase tracking-wide text-muted-foreground">
         {props.label}
       </p>
-      <p className="text-[11px] font-mono font-semibold break-all mt-0.5">
+      <p className="text-xs font-mono font-semibold break-all mt-0.5">
         {props.value}
       </p>
       {props.note && (
-        <p className="text-[9px] text-muted-foreground mt-0.5">{props.note}</p>
+        <p className="text-xs text-muted-foreground mt-0.5">{props.note}</p>
       )}
     </div>
   );
@@ -780,6 +796,8 @@ function BatchesBlock(props: {
   const [listError, setListError] = useState<string | null>(null);
   /** Batch with a lifecycle request in flight — a double-click must not double-post. */
   const [busyBatch, setBusyBatch] = useState<string | null>(null);
+  /** The batch staged for cancellation; the ConfirmDialog owns the decision. */
+  const [cancelTarget, setCancelTarget] = useState<Batch | null>(null);
 
   const load = async () => {
     if (!props.threadId) return;
@@ -886,7 +904,11 @@ function BatchesBlock(props: {
                   onClick={() => openBatch(b)}
                   role="button"
                   tabIndex={0}
-                  onKeyDown={(e) => e.key === "Enter" && openBatch(b)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    openBatch(b);
+                  }}
                 >
                   <p
                     className="text-xs font-mono flex-1 min-w-24 break-all"
@@ -899,7 +921,7 @@ function BatchesBlock(props: {
                   <Badge tone={batchStatusTone(b.status)}>
                     {b.status || "status not reported"}
                   </Badge>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {open === b.id ? "Hide" : "Items"}
                   </span>
                 </div>
@@ -912,18 +934,18 @@ function BatchesBlock(props: {
                         onRetry={() => openBatch(b)}
                       />
                     ) : !batchItems ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Reading items…
                       </p>
                     ) : batchItems.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         The server reported no items in this batch.
                       </p>
                     ) : (
                       batchItems.map((it) => (
                         <div key={it.id} className="rounded-lg bg-muted/40 px-2.5 py-1.5">
                           <div className="flex items-center gap-2">
-                            <span className="text-[11px] flex-1 min-w-0 truncate">
+                            <span className="text-xs flex-1 min-w-0 truncate">
                               {it.label || it.id || "(unnamed item)"}
                             </span>
                             <Badge tone={batchItemStatusTone(it.status)}>
@@ -963,12 +985,12 @@ function BatchesBlock(props: {
                               )}
                           </div>
                           {it.resultPreview && (
-                            <p className="mt-1 whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+                            <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
                               {it.resultPreview}
                             </p>
                           )}
                           {it.error && (
-                            <p role="status" className="mt-1 break-words text-[10px] text-destructive">
+                            <p role="status" className="mt-1 break-words text-xs text-destructive">
                               {it.error}
                             </p>
                           )}
@@ -1004,12 +1026,7 @@ function BatchesBlock(props: {
                         <Btn
                           variant="danger"
                           disabled={busy}
-                          onClick={() =>
-                            window.confirm("Cancel this whole batch?") &&
-                            act(b, () =>
-                              cancelBatch(props.threadId as string, b.id),
-                            )
-                          }
+                          onClick={() => setCancelTarget(b)}
                         >
                           <Ban className="size-3.5" aria-hidden="true" /> Cancel
                         </Btn>
@@ -1022,6 +1039,20 @@ function BatchesBlock(props: {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={cancelTarget !== null}
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={async () => {
+          const b = cancelTarget;
+          if (!b) return;
+          await act(b, () => cancelBatch(props.threadId as string, b.id));
+          setCancelTarget(null);
+        }}
+        title="Cancel this whole batch?"
+        confirmLabel="Cancel batch"
+        destructive
+      />
     </div>
   );
 }

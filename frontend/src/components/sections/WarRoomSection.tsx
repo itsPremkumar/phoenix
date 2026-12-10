@@ -69,8 +69,8 @@ import {
  * "preview" is amber.
  */
 const CHIP_CLASS: Record<string, string> = {
-  blue: "bg-blue-500/15 text-blue-500 dark:text-blue-400",
-  amber: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+  blue: "bg-primary/15 text-primary",
+  amber: "bg-agent-status-attention/15 text-agent-status-attention",
 };
 
 /** One icon per tab, so the bar reads as six destinations rather than six words. */
@@ -296,7 +296,7 @@ export function WarRoomSection() {
       actions={
         <div className="flex items-center gap-2">
           <Btn variant="primary" onClick={handleHeartbeat} disabled={actionLoading}>
-            <Activity className={`size-3.5 ${actionLoading ? "animate-spin" : "animate-pulse text-emerald-400"}`} />
+            <Activity className={`size-3.5 ${actionLoading ? "animate-spin" : "animate-pulse text-agent-status-online"}`} />
             Step Heartbeat Cycle
           </Btn>
           <Btn variant="ghost" onClick={loadAll} disabled={loading}>
@@ -353,7 +353,7 @@ export function WarRoomSection() {
                 {tab.label}
                 {badge !== null && (
                   <span
-                    className={`text-[9px] px-1.5 py-px rounded-full font-mono leading-relaxed ${
+                    className={`text-xs px-1.5 py-px rounded-full font-mono leading-relaxed ${
                       active ? "bg-primary-foreground/25" : "bg-muted text-foreground/70"
                     }`}
                   >
@@ -363,14 +363,14 @@ export function WarRoomSection() {
               </span>
               <span className="inline-flex items-center gap-1">
                 <span
-                  className={`text-[9px] px-1 py-px rounded font-bold uppercase tracking-wider ${
+                  className={`text-xs px-1 py-px rounded font-bold uppercase tracking-wider ${
                     active ? "bg-primary-foreground/20" : CHIP_CLASS[provenanceTone(tab.provenance)] ?? CHIP_CLASS.blue
                   }`}
                 >
                   {tab.provenanceLabel}
                 </span>
                 {unread && (
-                  <span className="text-[9px] px-1 py-px rounded font-bold uppercase tracking-wider bg-destructive/20 text-destructive">
+                  <span className="text-xs px-1 py-px rounded font-bold uppercase tracking-wider bg-destructive/20 text-destructive">
                     unread
                   </span>
                 )}
@@ -379,7 +379,7 @@ export function WarRoomSection() {
           );
         })}
       </div>
-      <p className="mt-1.5 text-[10px] text-muted-foreground">
+      <p className="mt-1.5 text-xs text-muted-foreground">
         measured = live execution · preview = synthetic enterprise model
       </p>
 
@@ -395,18 +395,18 @@ export function WarRoomSection() {
           opened itself when telemetry arrived would change height underneath
           them between renders, which is how a closed panel comes to be read as
           an open one. */}
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5">
+      <div className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5">
         <button
           type="button"
           onClick={() => setPreviewOpen((open) => !open)}
           aria-expanded={previewOpen}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-colors hover:bg-amber-500/10"
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-colors hover:bg-agent-status-attention/10"
         >
-          <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
-          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+          <AlertTriangle className="size-3.5 shrink-0 text-agent-status-attention" />
+          <span className="text-xs font-medium text-agent-status-attention">
             {telemetryStripProvenance(telemetry != null)}
           </span>
-          <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-600/80 dark:text-amber-400/80 shrink-0">
+          <span className="ml-auto inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-agent-status-attention/80 shrink-0">
             {previewOpen ? "hide preview" : "show preview"}
             <Layers className={`size-3 transition-transform ${previewOpen ? "rotate-180" : ""}`} />
           </span>
@@ -447,7 +447,7 @@ export function WarRoomSection() {
               />
             </div>
           ) : (
-            <p className="px-3 pb-2.5 text-[11px] text-muted-foreground">
+            <p className="px-3 pb-2.5 text-xs text-muted-foreground">
               No telemetry payload arrived, so there is no preview metric to show.
             </p>
           ))}
@@ -479,7 +479,7 @@ export function WarRoomSection() {
               {/* C-Suite Leadership Swarm */}
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Sparkles className="size-4 text-amber-400" />
+                  <Sparkles className="size-4 text-agent-status-attention" />
                   C-Suite Autonomous Leadership Swarm
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -491,7 +491,7 @@ export function WarRoomSection() {
                       <div className="flex items-start justify-between">
                         <div>
                           <p className="font-semibold text-xs text-foreground">{leader.title}</p>
-                          <p className="text-[11px] font-mono text-primary">{leader.bot_name}</p>
+                          <p className="text-xs font-mono text-primary">{leader.bot_name}</p>
                         </div>
                         <Badge tone="indigo">{leader.contract.clearance}</Badge>
                       </div>
@@ -499,7 +499,7 @@ export function WarRoomSection() {
                         {leader.contract.decision_authority.map((auth) => (
                           <span
                             key={auth}
-                            className="text-[9px] px-1.5 py-0.5 rounded bg-primary/10 text-primary font-mono"
+                            className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-primary font-mono"
                           >
                             {auth}
                           </span>
@@ -513,7 +513,7 @@ export function WarRoomSection() {
               {/* Synthesized Departments Tree */}
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Layers className="size-4 text-emerald-400" />
+                  <Layers className="size-4 text-agent-status-online" />
                   Synthesized Sub-Departments & Specialist Workforce
                 </h3>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -525,7 +525,7 @@ export function WarRoomSection() {
                       <div className="flex items-center justify-between border-b border-border/50 pb-2">
                         <div>
                           <h4 className="font-semibold text-xs text-foreground">{dept.name}</h4>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             Lead: <span className="font-mono text-foreground">{dept.lead_bot_name}</span> ({dept.lead_title})
                           </p>
                         </div>
@@ -536,14 +536,14 @@ export function WarRoomSection() {
 
                       {/* Department Capabilities */}
                       <div className="space-y-1">
-                        <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
+                        <span className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
                           Department Capabilities
                         </span>
                         <div className="flex flex-wrap gap-1">
                           {dept.capabilities.map((cap) => (
                             <span
                               key={cap}
-                              className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-mono"
+                              className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-mono"
                             >
                               {cap}
                             </span>
@@ -553,7 +553,7 @@ export function WarRoomSection() {
 
                       {/* Specialist Workers Reporting Tree */}
                       <div className="space-y-1.5 pt-1">
-                        <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
+                        <span className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
                           Reporting Workforce ({dept.workers.length})
                         </span>
                         <div className="space-y-1">
@@ -563,13 +563,13 @@ export function WarRoomSection() {
                               className="flex items-center justify-between rounded-lg bg-muted/40 px-2.5 py-1.5 text-xs"
                             >
                               <div className="flex items-center gap-2">
-                                <span className="size-1.5 rounded-full bg-emerald-500" />
-                                <span className="font-medium text-[11px] text-foreground">{worker.title}</span>
-                                <span className="font-mono text-[10px] text-muted-foreground">({worker.bot_name})</span>
+                                <span className="size-1.5 rounded-full bg-agent-status-online" />
+                                <span className="font-medium text-xs text-foreground">{worker.title}</span>
+                                <span className="font-mono text-xs text-muted-foreground">({worker.bot_name})</span>
                               </div>
                               <div className="flex items-center gap-1">
                                 {worker.contract.capabilities.slice(0, 2).map((c) => (
-                                  <span key={c} className="text-[9px] px-1 rounded bg-muted text-muted-foreground">
+                                  <span key={c} className="text-xs px-1 rounded bg-muted text-muted-foreground">
                                     {c}
                                   </span>
                                 ))}
@@ -579,7 +579,7 @@ export function WarRoomSection() {
                                     the same disclosure held_paths already makes. */}
                                 {worker.contract.capabilities.length > 2 && (
                                   <span
-                                    className="text-[9px] px-1 rounded bg-muted text-muted-foreground/70"
+                                    className="text-xs px-1 rounded bg-muted text-muted-foreground/70"
                                     title={worker.contract.capabilities.join(", ")}
                                   >
                                     +{worker.contract.capabilities.length - 2} more
@@ -657,14 +657,14 @@ export function WarRoomSection() {
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
-                        <span className="font-mono text-[10px] text-muted-foreground">{rfc.rfc_id}</span>
+                        <span className="font-mono text-xs text-muted-foreground">{rfc.rfc_id}</span>
                         <Badge tone={rfc.gating_passed ? "green" : rfc.status === "debating" ? "amber" : "gray"}>
                           {rfc.status.toUpperCase()}
                         </Badge>
                       </div>
                       <p className="font-semibold text-xs text-foreground line-clamp-1">{rfc.title}</p>
-                      <p className="text-[11px] text-muted-foreground line-clamp-2 mt-1">{rfc.summary}</p>
-                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40 text-[10px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{rfc.summary}</p>
+                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40 text-xs text-muted-foreground">
                         <span>Author: {rfc.author_bot}</span>
                         <span>Consensus: {typeof rfc.consensus_score === "number" && Number.isFinite(rfc.consensus_score) ? `${(rfc.consensus_score * 100).toFixed(0)}%` : "—"}</span>
                       </div>
@@ -695,15 +695,15 @@ export function WarRoomSection() {
                       <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1">
                         <div className="flex items-center gap-2">
                           {selectedRfc.gating_passed ? (
-                            <CheckCircle2 className="size-4 text-emerald-500" />
+                            <CheckCircle2 className="size-4 text-agent-status-online" />
                           ) : (
-                            <AlertTriangle className="size-4 text-amber-500" />
+                            <AlertTriangle className="size-4 text-agent-status-attention" />
                           )}
                           <span className="text-xs font-semibold">
                             {selectedRfc.gating_passed ? "Consensus Gating PASSED" : "Consensus Gating PENDING"}
                           </span>
                         </div>
-                        <p className="text-[11px] text-muted-foreground">{selectedRfc.gating_reason}</p>
+                        <p className="text-xs text-muted-foreground">{selectedRfc.gating_reason}</p>
                       </div>
 
                       {/* Multi-Agent Reviews */}
@@ -725,7 +725,7 @@ export function WarRoomSection() {
                                   {rev.verdict.toUpperCase()} ({typeof rev.epistemic_confidence === "number" && Number.isFinite(rev.epistemic_confidence) ? `${(rev.epistemic_confidence * 100).toFixed(0)}% conf` : "conf n/a"})
                                 </Badge>
                               </div>
-                              <p className="text-[11px] text-muted-foreground">{rev.argument}</p>
+                              <p className="text-xs text-muted-foreground">{rev.argument}</p>
                             </div>
                           ))}
                         </div>
@@ -750,9 +750,9 @@ export function WarRoomSection() {
                                   {arg.stance.toUpperCase()}
                                 </Badge>
                               </div>
-                              <p className="text-[11px] font-medium text-foreground">{arg.claim}</p>
+                              <p className="text-xs font-medium text-foreground">{arg.claim}</p>
                               {arg.evidence && (
-                                <p className="text-[10px] text-muted-foreground bg-muted/40 p-1.5 rounded font-mono">
+                                <p className="text-xs text-muted-foreground bg-muted/40 p-1.5 rounded font-mono">
                                   Evidence: {arg.evidence}
                                 </p>
                               )}
@@ -781,7 +781,7 @@ export function WarRoomSection() {
 
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Flame className="size-4 text-orange-400" />
+                  <Flame className="size-4 text-agent-accent-5" />
                   Department Token Burn & Circuit Breaker Controls
                 </h3>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -797,7 +797,7 @@ export function WarRoomSection() {
                         <div className="flex items-center justify-between">
                           <div>
                             <h4 className="font-semibold text-xs text-foreground">{dept.department_name}</h4>
-                            <p className="text-[11px] font-mono text-muted-foreground">{dept.dept_id}</p>
+                            <p className="text-xs font-mono text-muted-foreground">{dept.dept_id}</p>
                           </div>
                           <Badge tone={dept.circuit_breaker_active ? "red" : "green"}>
                             {dept.circuit_breaker_active ? "CIRCUIT BREAKER TRIPPED" : "NOMINAL"}
@@ -806,14 +806,14 @@ export function WarRoomSection() {
 
                         {/* Progress Bar */}
                         <div className="space-y-1">
-                          <div className="flex justify-between text-[10px] text-muted-foreground">
+                          <div className="flex justify-between text-xs text-muted-foreground">
                             <span>Consumed: {dept.spent_tokens.toLocaleString()} tokens</span>
                             <span>{pctSpent}%</span>
                           </div>
                           <div className="h-2 rounded-full bg-muted overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
-                                dept.circuit_breaker_active ? "bg-destructive" : pctSpent > 80 ? "bg-amber-500" : "bg-primary"
+                                dept.circuit_breaker_active ? "bg-destructive" : pctSpent > 80 ? "bg-agent-status-attention" : "bg-primary"
                               }`}
                               style={{ width: `${pctSpent}%` }}
                             />
@@ -822,11 +822,11 @@ export function WarRoomSection() {
 
                         <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                           <div className="rounded-lg bg-muted/40 p-2">
-                            <span className="text-[10px] text-muted-foreground block">Burn Rate</span>
+                            <span className="text-xs text-muted-foreground block">Burn Rate</span>
                             <span className="font-semibold font-mono">{dept.burn_rate_tpm} TPM</span>
                           </div>
                           <div className="rounded-lg bg-muted/40 p-2">
-                            <span className="text-[10px] text-muted-foreground block">ROI Velocity</span>
+                            <span className="text-xs text-muted-foreground block">ROI Velocity</span>
                             <span className="font-semibold font-mono">{dept.roi_velocity}x</span>
                           </div>
                         </div>
@@ -863,12 +863,12 @@ export function WarRoomSection() {
                   <div className="flex items-center justify-between border-b border-border/50 pb-3">
                     <div>
                       <h4 className="font-bold text-xs text-foreground">{sprint.title}</h4>
-                      <p className="text-[11px] text-muted-foreground">Sprint ID: {sprint.sprint_id}</p>
+                      <p className="text-xs text-muted-foreground">Sprint ID: {sprint.sprint_id}</p>
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="text-right">
                         <span className="text-xs font-bold">{sprint.progress_percent}%</span>
-                        <span className="text-[10px] text-muted-foreground block">Completion</span>
+                        <span className="text-xs text-muted-foreground block">Completion</span>
                       </div>
                       <Btn variant="primary" onClick={() => handleStepDAG(sprint.sprint_id)} disabled={actionLoading}>
                         <Play className="size-3.5" /> Step Sprint DAG
@@ -878,7 +878,7 @@ export function WarRoomSection() {
 
                   {/* DAG Tasks with Topological Layers */}
                   <div className="space-y-3">
-                    <h5 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Dynamic DAG Tasks ({sprint.tasks.length})
                     </h5>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -887,7 +887,7 @@ export function WarRoomSection() {
                           key={task.task_id}
                           className={`rounded-xl border p-3 space-y-2 text-xs transition-colors ${
                             task.status === "completed"
-                              ? "border-emerald-500/40 bg-emerald-500/5"
+                              ? "border-agent-status-online/40 bg-agent-status-online/5"
                               : "border-border/60 bg-muted/20"
                           }`}
                         >
@@ -897,18 +897,18 @@ export function WarRoomSection() {
                               {task.status.toUpperCase()}
                             </Badge>
                           </div>
-                          <p className="text-[10px] text-muted-foreground font-mono">
+                          <p className="text-xs text-muted-foreground font-mono">
                             Assigned: {task.assigned_bot} ({task.department})
                           </p>
                           {task.dependencies.length > 0 && (
-                            <p className="text-[10px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               Deps: {task.dependencies.length} task(s)
                             </p>
                           )}
                           {task.definition_of_done.length > 0 && (
                             <div className="pt-1 border-t border-border/30">
-                              <span className="text-[9px] text-muted-foreground font-bold uppercase">DoD:</span>
-                              <p className="text-[10px] text-muted-foreground line-clamp-1">
+                              <span className="text-xs text-muted-foreground font-bold uppercase">DoD:</span>
+                              <p className="text-xs text-muted-foreground line-clamp-1">
                                 {task.definition_of_done[0]}
                               </p>
                             </div>
@@ -958,21 +958,21 @@ export function WarRoomSection() {
 
                       {/* 3 Cryptographic Signatures Seals */}
                       <div>
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground block mb-2">
                           Preview Signature Records (not cryptographic proof)
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           {/* 1. Lead Architect CTO */}
                           <div
                             className={`rounded-xl border p-3 space-y-2 text-xs ${
-                              hasCTO ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/60 bg-muted/20"
+                              hasCTO ? "border-agent-status-online/40 bg-agent-status-online/5" : "border-border/60 bg-muted/20"
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-foreground">1. Lead Architect Sign-off</span>
                               <Badge tone={hasCTO ? "green" : "gray"}>{hasCTO ? "SIGNED" : "PENDING"}</Badge>
                             </div>
-                            <p className="text-[10px] text-muted-foreground">CTO_ARCH attestation</p>
+                            <p className="text-xs text-muted-foreground">CTO_ARCH attestation</p>
                             {!hasCTO && (
                               <Btn
                                 variant="ghost"
@@ -988,7 +988,7 @@ export function WarRoomSection() {
                           {/* 2. SWE Benchmark */}
                           <div
                             className={`rounded-xl border p-3 space-y-2 text-xs ${
-                              hasSWE ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/60 bg-muted/20"
+                              hasSWE ? "border-agent-status-online/40 bg-agent-status-online/5" : "border-border/60 bg-muted/20"
                             }`}
                           >
                             <div className="flex items-center justify-between">
@@ -997,7 +997,7 @@ export function WarRoomSection() {
                                 {hasSWE ? `${rel.holdout_benchmark_score}%` : "PENDING"}
                               </Badge>
                             </div>
-                            <p className="text-[10px] text-muted-foreground">Holdout suite score &gt;= 90%</p>
+                            <p className="text-xs text-muted-foreground">Holdout suite score &gt;= 90%</p>
                             {!hasSWE && (
                               <Btn
                                 variant="ghost"
@@ -1013,14 +1013,14 @@ export function WarRoomSection() {
                           {/* 3. CISO Astra Security */}
                           <div
                             className={`rounded-xl border p-3 space-y-2 text-xs ${
-                              hasCISO ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/60 bg-muted/20"
+                              hasCISO ? "border-agent-status-online/40 bg-agent-status-online/5" : "border-border/60 bg-muted/20"
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-foreground">3. Security & AST Audit</span>
                               <Badge tone={hasCISO ? "green" : "gray"}>{hasCISO ? "SIGNED" : "PENDING"}</Badge>
                             </div>
-                            <p className="text-[10px] text-muted-foreground">CISO_ASTRA attestation</p>
+                            <p className="text-xs text-muted-foreground">CISO_ASTRA attestation</p>
                             {!hasCISO && (
                               <Btn
                                 variant="ghost"

@@ -18,6 +18,7 @@ import {
   SkeletonList,
 } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 import {
   Upload,
@@ -44,6 +45,8 @@ export function FilesSection(props: { threadId: string | null }) {
   const [preview, setPreview] = useState<{ name: string; text: string } | null>(
     null,
   );
+  /** The file staged for deletion; the ConfirmDialog owns the decision. */
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const load = async () => {
     if (!props.threadId) return;
@@ -85,7 +88,6 @@ export function FilesSection(props: { threadId: string | null }) {
 
   const onDelete = async (name: string) => {
     if (!props.threadId) return;
-    if (!window.confirm(`Delete "${name}"?`)) return;
     try {
       await deleteUpload(props.threadId, name);
       setFiles((prev) => prev.filter((f) => f.name !== name));
@@ -144,7 +146,7 @@ export function FilesSection(props: { threadId: string | null }) {
         />
       ) : (
         <>
-          {notice && <p className="text-xs text-emerald-600">{notice}</p>}
+          {notice && <p className="text-xs text-agent-status-online">{notice}</p>}
           {error && <ErrorBox message={error} onRetry={load} />}
           {loading ? (
             <SkeletonList rows={4} />
@@ -163,7 +165,7 @@ export function FilesSection(props: { threadId: string | null }) {
                   <FileText className="size-4 text-primary shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-medium truncate">{f.name}</p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {fmtSize(f.size)}
                       {f.type ? ` • ${f.type}` : ""}
                     </p>
@@ -172,7 +174,7 @@ export function FilesSection(props: { threadId: string | null }) {
                     type="button"
                     onClick={() => onPreview(f.name)}
                     className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                    title="Preview"
+                    aria-label="Preview"
                   >
                     <Eye className="size-4" />
                   </button>
@@ -183,15 +185,15 @@ export function FilesSection(props: { threadId: string | null }) {
                         : "#"
                     }
                     className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                    title="Download"
+                    aria-label="Download"
                   >
                     <Download className="size-4" />
                   </a>
                   <button
                     type="button"
-                    onClick={() => onDelete(f.name)}
+                    onClick={() => setPendingDelete(f.name)}
                     className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive"
-                    title="Delete"
+                    aria-label="Delete"
                   >
                     <Trash2 className="size-4" />
                   </button>
@@ -208,12 +210,26 @@ export function FilesSection(props: { threadId: string | null }) {
           onClose={() => setPreview(null)}
         >
           <div className="flex-1 overflow-auto p-4">
-            <pre className="whitespace-pre-wrap font-mono text-[11px]">
+            <pre className="whitespace-pre-wrap font-mono text-xs">
               {preview.text.slice(0, 50000)}
             </pre>
           </div>
         </Modal>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          const name = pendingDelete;
+          if (!name) return;
+          await onDelete(name);
+          setPendingDelete(null);
+        }}
+        title={pendingDelete ? `Delete "${pendingDelete}"?` : "Delete file?"}
+        confirmLabel="Delete"
+        destructive
+      />
     </Section>
   );
 }

@@ -93,6 +93,7 @@ import {
 } from "@/components/ui";
 import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import {
   RefreshCw,
   Plus,
@@ -188,7 +189,7 @@ function SubTabs(props: {
           key={t.id}
           type="button"
           onClick={() => props.onChange(t.id)}
-          className={`px-3 py-1.5 min-h-6 inline-flex items-center rounded-lg text-[11px] font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+          className={`px-3 py-1.5 min-h-6 inline-flex items-center rounded-lg text-xs font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
         >
           {t.label}
         </button>
@@ -712,7 +713,7 @@ function WorkflowsPanel(props: {
             {dynamicExecuting ? "Executing…" : "Execute dynamic graph"}
           </Btn>
         </div>
-        <div className="flex gap-1.5 flex-wrap text-[11px]">
+        <div className="flex gap-1.5 flex-wrap text-xs">
           <span className="text-muted-foreground py-0.5">Quick presets:</span>
           {[
             "boost Build and verify end-to-end workflow automation",
@@ -726,7 +727,7 @@ function WorkflowsPanel(props: {
                 setDynamicPrompt(preset);
                 void onPerceive(preset);
               }}
-              className="rounded-md border border-border/60 bg-muted/40 hover:bg-muted px-2 py-0.5 font-mono text-[10px] transition"
+              className="rounded-md border border-border/60 bg-muted/40 hover:bg-muted px-2 py-0.5 font-mono text-xs transition"
             >
               {preset}
             </button>
@@ -766,20 +767,20 @@ function WorkflowsPanel(props: {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               <div className="rounded-md border border-border/40 bg-background/60 p-2 space-y-1">
-                <p className="text-[11px] font-semibold">
+                <p className="text-xs font-semibold">
                   Execution Waves &amp; Saga Compensations
                 </p>
                 {dynamicPreview.goal.execution_waves.map((wave, idx) => (
                   <div
                     key={idx}
-                    className="text-[11px] flex items-center gap-1.5 flex-wrap"
+                    className="text-xs flex items-center gap-1.5 flex-wrap"
                   >
                     <Badge tone="purple">Wave {idx + 1}</Badge>
                     <span className="font-mono">{wave.join(" → ")}</span>
                   </div>
                 ))}
                 {dynamicPreview.goal.saga_compensations.length > 0 && (
-                  <p className="text-[10px] text-muted-foreground pt-1">
+                  <p className="text-xs text-muted-foreground pt-1">
                     Compensations:{" "}
                     {dynamicPreview.goal.saga_compensations
                       .map((c) => c.action_id)
@@ -792,10 +793,10 @@ function WorkflowsPanel(props: {
                     "Assembled" is a claim about provisioning; the live payload
                     returns `metadata.provisioned: false`, so the honest heading
                     says "Planned". */}
-                <p className="text-[11px] font-semibold">
+                <p className="text-xs font-semibold">
                   {planResources.heading}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Specialists:{" "}
                   <span className="font-mono text-foreground">
                     {Object.keys(dynamicPreview.resources.bots).join(", ") ||
@@ -807,11 +808,11 @@ function WorkflowsPanel(props: {
                     `metadata.unavailable_tools` listed the rest. It read as a
                     capability list and was a wish list. The shortfall is now the
                     sentence, and only the resolvable names are listed as tools. */}
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {planResources.tools.sentence}
                 </p>
                 {planResources.tools.available.length > 0 && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Available:{" "}
                     <span className="font-mono text-foreground">
                       {planResources.tools.available.join(", ")}
@@ -819,20 +820,20 @@ function WorkflowsPanel(props: {
                   </p>
                 )}
                 {planResources.tools.blocked.length > 0 && (
-                  <p className="text-[11px] text-amber-600 dark:text-amber-500">
+                  <p className="text-xs text-agent-status-attention">
                     Unavailable:{" "}
                     <span className="font-mono">{planResources.tools.blocked.join(", ")}</span>
                   </p>
                 )}
-                <p className="text-[10px] text-muted-foreground">{planResources.provisioning.sentence}</p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">{planResources.provisioning.sentence}</p>
+                <p className="text-xs text-muted-foreground">
                   Skills: {planResources.provisioning.skillSentence}
                 </p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   MCP: {planResources.provisioning.mcpSentence}
                 </p>
                 {dynamicPreview.resources.mcp_servers.length > 0 && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     MCP servers:{" "}
                     <span className="font-mono text-foreground">
                       {dynamicPreview.resources.mcp_servers.join(", ")}
@@ -852,10 +853,10 @@ function WorkflowsPanel(props: {
             className={`rounded-lg border p-3 space-y-1.5 text-xs ${
               dynamicResult.status === "completed" &&
               dynamicResult.metadata.acceptance_passed === true
-                ? "border-emerald-500/30 bg-emerald-500/5"
+                ? "border-agent-status-online/30 bg-agent-status-online/5"
                 : dynamicResult.status === "failed"
-                  ? "border-red-500/30 bg-red-500/5"
-                  : "border-amber-500/30 bg-amber-500/5"
+                  ? "border-destructive/30 bg-destructive/5"
+                  : "border-agent-status-attention/30 bg-agent-status-attention/5"
             }`}
           >
             <div className="flex items-center gap-2 flex-wrap">
@@ -900,42 +901,42 @@ function WorkflowsPanel(props: {
                   <p
                     className={
                       verification.acceptance.tone === "green"
-                        ? "text-emerald-600 dark:text-emerald-400"
+                        ? "text-agent-status-online"
                         : verification.acceptance.tone === "amber"
-                          ? "text-amber-600 dark:text-amber-400"
+                          ? "text-agent-status-attention"
                           : "text-muted-foreground"
                     }
                   >
                     {verification.acceptance.sentence}
                   </p>
                   {verification.acceptance.executionLabel && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       executor: <span className="font-mono">{verification.acceptance.executionLabel}</span>
                     </p>
                   )}
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Verification: {verification.posture.sentence}
                   </p>
                   {verification.posture.declaredNodes.length > 0 && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Declared on:{" "}
                       <span className="font-mono">{verification.posture.declaredNodes.join(", ")}</span>
                     </p>
                   )}
                   {verification.declaredNote && (
-                    <p className="text-[11px] text-muted-foreground">{verification.declaredNote}</p>
+                    <p className="text-xs text-muted-foreground">{verification.declaredNote}</p>
                   )}
                   {verification.nodes.map((n, i) => (
                     <p
                       key={`${n.nodeId ?? "unknown"}-${i}`}
                       className={
                         n.tone === "green"
-                          ? "text-[11px] text-emerald-600 dark:text-emerald-400"
+                          ? "text-xs text-agent-status-online"
                           : n.tone === "red"
-                            ? "text-[11px] text-destructive"
+                            ? "text-xs text-destructive"
                             : n.tone === "amber"
-                              ? "text-[11px] text-amber-600 dark:text-amber-500"
-                              : "text-[11px] text-muted-foreground"
+                              ? "text-xs text-agent-status-attention"
+                              : "text-xs text-muted-foreground"
                       }
                     >
                       <span className="font-mono">{n.nodeId ?? "unknown node"}</span>
@@ -980,7 +981,7 @@ function WorkflowsPanel(props: {
           />
         )}
         {durability && (
-          <div className="space-y-1 text-[11px] text-muted-foreground">
+          <div className="space-y-1 text-xs text-muted-foreground">
             <p className="font-mono break-all">
               store: {durability.store.store_dir || "—"}
             </p>
@@ -1010,7 +1011,7 @@ function WorkflowsPanel(props: {
           </Btn>
         </div>
         {hydrateReport && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-[11px]">
+          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
             <p className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold">Hydration report:</span>
               <Badge tone={statusTone(hydrateReport.status)}>
@@ -1034,7 +1035,7 @@ function WorkflowsPanel(props: {
             ].map((line, i) => (
               <p
                 key={i}
-                className="text-amber-600 dark:text-amber-400 break-all"
+                className="text-agent-status-attention break-all"
               >
                 {line}
               </p>
@@ -1133,11 +1134,11 @@ function WorkflowsPanel(props: {
                 <Badge tone="blue">v{w.version}</Badge>
                 <Badge tone="gray">{w.node_count} node(s)</Badge>
               </div>
-              <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
+              <p className="text-xs font-mono text-muted-foreground mt-0.5">
                 {w.id}
               </p>
               {w.description && (
-                <p className="text-[11px] text-muted-foreground mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   {w.description}
                 </p>
               )}
@@ -1156,7 +1157,7 @@ function WorkflowsPanel(props: {
                 </Btn>
               </div>
               {plan && (
-                <p className="text-[11px] text-muted-foreground mt-2">
+                <p className="text-xs text-muted-foreground mt-2">
                   revisions:{" "}
                   {plan.versions.length > 0
                     ? plan.versions.join(", ")
@@ -1166,7 +1167,7 @@ function WorkflowsPanel(props: {
               )}
               {definition && definition.id === w.id && (
                 <div className="mt-2 rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1">
-                  <p className="text-[11px] font-semibold">
+                  <p className="text-xs font-semibold">
                     Graph v{definition.graph.version} —{" "}
                     {Object.keys(definition.graph.nodes).length} node(s),{" "}
                     {definition.graph.edges.length} edge(s)
@@ -1174,7 +1175,7 @@ function WorkflowsPanel(props: {
                   {Object.values(definition.graph.nodes).map((n) => (
                     <p
                       key={n.id}
-                      className="text-[11px] font-mono text-muted-foreground"
+                      className="text-xs font-mono text-muted-foreground"
                     >
                       {n.id} · {n.type}
                       {n.requires_approval ? " · requires approval" : ""}
@@ -1262,7 +1263,7 @@ function WorkflowsPanel(props: {
           <Zap className="size-3.5" /> Run turn
         </Btn>
         {turnOutcome && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-[11px]">
+          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
             <p className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold">Turn outcome</span>
               <Badge tone={statusTone(turnOutcome.status)}>
@@ -1280,7 +1281,7 @@ function WorkflowsPanel(props: {
               </p>
             )}
             {turnOutcome.reason && (
-              <p className="text-amber-600 dark:text-amber-400">
+              <p className="text-agent-status-attention">
                 reason: {turnOutcome.reason}
               </p>
             )}
@@ -1306,7 +1307,7 @@ function WorkflowsPanel(props: {
                 key={id}
                 type="button"
                 onClick={() => loadRun(id)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border ${activeRunId === id ? "border-primary/50 bg-primary/10" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono border ${activeRunId === id ? "border-primary/50 bg-primary/10" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
                 title="Load this run"
               >
                 {id}
@@ -1338,15 +1339,15 @@ function WorkflowsPanel(props: {
                 </Badge>
                 <Badge tone="gray">graph v{activeRun.graph_version}</Badge>
               </div>
-              <p className="text-[11px] text-muted-foreground font-mono">
+              <p className="text-xs text-muted-foreground font-mono">
                 {activeRun.workflow_id} · updated {fmtIso(activeRun.updated_at)}
               </p>
               {activeRun.waiting_reason && (
-                <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                <p className="rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 px-2.5 py-1.5 text-xs text-agent-status-attention">
                   {activeRun.waiting_reason}
                 </p>
               )}
-              <div className="flex gap-2 flex-wrap text-[11px] text-muted-foreground">
+              <div className="flex gap-2 flex-wrap text-xs text-muted-foreground">
                 <span>{activeRun.completed_nodes.length} completed</span>
                 <span>{activeRun.failed_nodes.length} failed</span>
                 <span>{activeRun.waiting_nodes.length} waiting</span>
@@ -1392,8 +1393,8 @@ function WorkflowsPanel(props: {
               {/* Human approvals — POST /workflows/runs/{id}/approvals/{node} */}
               {activeRun.waiting_nodes.length > 0 &&
                 activeRun.status === "waiting_approval" && (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-2">
-                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  <div className="rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 p-2.5 space-y-2">
+                    <p className="text-xs font-semibold text-agent-status-attention">
                       Waiting for approval: {activeRun.waiting_nodes.join(", ")}
                     </p>
                     <input
@@ -1431,7 +1432,7 @@ function WorkflowsPanel(props: {
                   ([nodeId, state]) => (
                     <span
                       key={nodeId}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-[10px] font-mono"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-xs font-mono"
                     >
                       {nodeId}
                       <Badge tone={statusTone(state)}>{state}</Badge>
@@ -1443,11 +1444,11 @@ function WorkflowsPanel(props: {
               {/* Run history — status transitions journaled by the engine */}
               {activeRun.history.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="text-[11px] font-semibold">History</p>
+                  <p className="text-xs font-semibold">History</p>
                   {activeRun.history.map((h, i) => (
                     <p
                       key={i}
-                      className="text-[11px] font-mono text-muted-foreground break-all"
+                      className="text-xs font-mono text-muted-foreground break-all"
                     >
                       {String(h.from ?? "?")} → {String(h.to ?? "?")}
                       {typeof h.reason === "string" ? ` — ${h.reason}` : ""}
@@ -1461,11 +1462,11 @@ function WorkflowsPanel(props: {
 
               {/* Patch — JSON operations, server validates and refuses bad patches */}
               <details className="rounded-lg border border-border/50 p-2.5">
-                <summary className="text-[11px] font-semibold cursor-pointer">
+                <summary className="text-xs font-semibold cursor-pointer">
                   Patch run graph (advanced)
                 </summary>
                 <div className="mt-2 space-y-2">
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Provide {"{"} "reason", "operations" [ …] {"}"}. run id and
                     base graph version are filled from the live run; the server
                     rejects invalid patches with its exact reason.
@@ -1486,7 +1487,7 @@ function WorkflowsPanel(props: {
               {/* Event log (in-memory) */}
               {events && (
                 <div className="space-y-1">
-                  <p className="text-[11px] font-semibold">
+                  <p className="text-xs font-semibold">
                     Events: {events.count} recorded
                   </p>
                   {[...events.events]
@@ -1495,14 +1496,14 @@ function WorkflowsPanel(props: {
                     .map((e) => (
                       <p
                         key={e.event_id}
-                        className="text-[11px] font-mono text-muted-foreground break-all"
+                        className="text-xs font-mono text-muted-foreground break-all"
                         title={JSON.stringify(e.payload)}
                       >
                         {fmtIso(e.timestamp)} · {e.event_type}
                       </p>
                     ))}
                   {events.count > 50 && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       showing newest 50 of {events.count}
                     </p>
                   )}
@@ -1512,14 +1513,14 @@ function WorkflowsPanel(props: {
               {/* Durable (JSONL) event log + corrupt-tail disclosures */}
               {durableEvents && (
                 <div className="space-y-1">
-                  <p className="text-[11px] font-semibold">
+                  <p className="text-xs font-semibold">
                     Durable log: {durableEvents.count} record(s)
                   </p>
                   {durableEvents.corrupt_tail.length > 0 &&
                     durableEvents.corrupt_tail.map((c, i) => (
                       <p
                         key={i}
-                        className="text-[11px] text-destructive break-all"
+                        className="text-xs text-destructive break-all"
                       >
                         corrupt tail
                         {typeof c.line_number === "number"
@@ -1534,7 +1535,7 @@ function WorkflowsPanel(props: {
                     .map((e, i) => (
                       <p
                         key={i}
-                        className="text-[11px] font-mono text-muted-foreground break-all"
+                        className="text-xs font-mono text-muted-foreground break-all"
                         title={JSON.stringify(e)}
                       >
                         {JSON.stringify(e).slice(0, 160)}
@@ -1561,7 +1562,7 @@ function WorkflowsPanel(props: {
 
               {/* Replay verification */}
               {replay && (
-                <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-[11px]">
+                <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
                   <p className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold">Replay check</span>
                     <Badge tone={replay.matches_live ? "green" : "red"}>
@@ -1587,7 +1588,7 @@ function WorkflowsPanel(props: {
 
               {/* Projection report */}
               {project && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Projection: status {project.status} · last seq{" "}
                   {project.last_seq} · {project.event_count} event(s) · graphs [
                   {project.graph_versions.join(", ")}] · definition recorded:{" "}
@@ -1846,7 +1847,7 @@ function GoalsPanel(props: {
                   </p>
                   <Badge tone={statusTone(c.status)}>{c.status}</Badge>
                 </div>
-                <p className="text-[10px] font-mono text-muted-foreground">
+                <p className="text-xs font-mono text-muted-foreground">
                   {c.id} · created {fmtEpoch(c.created_at)}
                 </p>
 
@@ -1856,14 +1857,14 @@ function GoalsPanel(props: {
                     key={p.id}
                     className="rounded-md border border-border/40 bg-muted/20 p-2 space-y-1.5"
                   >
-                    <p className="text-[11px] flex items-center gap-2 flex-wrap">
+                    <p className="text-xs flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-semibold">
                         plan v{p.version}
                       </span>
                       <Badge tone={statusTone(p.status)}>{p.status}</Badge>
                     </p>
                     <p
-                      className="text-[10px] font-mono text-muted-foreground break-all"
+                      className="text-xs font-mono text-muted-foreground break-all"
                       title={JSON.stringify(p.content)}
                     >
                       {JSON.stringify(p.content).slice(0, 140)}
@@ -1902,7 +1903,7 @@ function GoalsPanel(props: {
                     {(attemptsByPlan[p.id] ?? []).map((a) => (
                       <div
                         key={a.id}
-                        className="flex items-center gap-2 flex-wrap text-[11px]"
+                        className="flex items-center gap-2 flex-wrap text-xs"
                       >
                         <span className="font-mono">{a.id}</span>
                         <Badge tone={statusTone(a.status)}>{a.status}</Badge>
@@ -1964,7 +1965,7 @@ function GoalsPanel(props: {
                 </div>
               </div>
             ))}
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Note: the API exposes no “list plans/attempts” route
               (goal_contracts.py has no GET for them), so plans and attempts
               appear here only after you create them in this session — ids come
@@ -1977,7 +1978,7 @@ function GoalsPanel(props: {
       {/* Goal integrity audit — POST /goal-integrity/audit */}
       <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
         <p className="text-sm font-semibold">Goal-integrity audit</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Check proposed subtasks against a mission for semantic drift, scope
           creep and overengineering — scored by the server (0.0 aligned → 1.0
           diverged).
@@ -2006,7 +2007,7 @@ function GoalsPanel(props: {
           {auditing ? "Auditing…" : "Audit subtasks"}
         </Btn>
         {report && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1.5 text-[11px]">
+          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1.5 text-xs">
             <p className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold">Report</span>
               <Badge tone={report.is_aligned ? "green" : "red"}>
@@ -2033,7 +2034,7 @@ function GoalsPanel(props: {
               </p>
             ))}
             {report.recommendations.map((r, i) => (
-              <p key={`r${i}`} className="text-amber-600 dark:text-amber-400">
+              <p key={`r${i}`} className="text-agent-status-attention">
                 → {r}
               </p>
             ))}
@@ -2089,13 +2090,13 @@ function GoalsPanel(props: {
                   </p>
                   <Badge tone={statusTone(m.status)}>{m.status}</Badge>
                 </div>
-                <p className="text-[10px] font-mono text-muted-foreground">
+                <p className="text-xs font-mono text-muted-foreground">
                   {m.mission_id} · {m.thread_ids.length} thread(s) ·{" "}
                   {m.artifacts.length} artifact(s) · created{" "}
                   {fmtEpoch(m.created_at)}
                 </p>
                 {m.thread_ids.length > 0 && (
-                  <p className="text-[10px] font-mono text-muted-foreground break-all">
+                  <p className="text-xs font-mono text-muted-foreground break-all">
                     threads: {m.thread_ids.join(", ")}
                   </p>
                 )}
@@ -2144,7 +2145,7 @@ function GoalsPanel(props: {
                 </div>
               </div>
             ))}
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               The server answers 404 when a transition is illegal for the
               mission’s current status (missions.py refuses outside its
               documented state machine) — nothing is applied client-side.
@@ -2179,6 +2180,8 @@ function OpsPanel(props: {
     timeout: 300,
   });
   const [actionError, setActionError] = useState<string | null>(null);
+  /** The checkpoint staged for rollback; the ConfirmDialog owns the decision. */
+  const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
 
   const loadCheckpoints = async () => {
     setCpLoading(true);
@@ -2249,12 +2252,6 @@ function OpsPanel(props: {
 
   const onRollback = (checkpointId: string) =>
     act(async () => {
-      if (
-        !window.confirm(
-          `Roll the workspace back to ${checkpointId}? Current files covered by that checkpoint will be overwritten.`,
-        )
-      )
-        return;
       const result = await rollbackCheckpoint(
         checkpointId,
         checkpointRoot(checkpointId),
@@ -2372,7 +2369,7 @@ function OpsPanel(props: {
                         : "tests not run"}
                   </Badge>
                 </div>
-                <p className="text-[10px] font-mono text-muted-foreground break-all">
+                <p className="text-xs font-mono text-muted-foreground break-all">
                   {c.checkpoint_id} · {fmtEpoch(c.created_at)}
                   {c.git_ref ? ` · ${c.git_ref}` : " · no git ref"}
                 </p>
@@ -2382,7 +2379,7 @@ function OpsPanel(props: {
                   </Btn>
                   <Btn
                     variant="danger"
-                    onClick={() => onRollback(c.checkpoint_id)}
+                    onClick={() => setRollbackTarget(c.checkpoint_id)}
                     title="Overwrites current files covered by this checkpoint"
                   >
                     <RotateCcw className="size-3.5" /> Roll back
@@ -2390,7 +2387,7 @@ function OpsPanel(props: {
                 </div>
                 {diff && (
                   <div className="space-y-1">
-                    <p className="text-[11px] font-semibold">
+                    <p className="text-xs font-semibold">
                       {diff.diff_count} file(s) differ from
                       current workspace
                     </p>
@@ -2400,10 +2397,10 @@ function OpsPanel(props: {
                           key={file}
                           className="rounded border border-border/40 p-1.5"
                         >
-                          <summary className="text-[11px] font-mono cursor-pointer">
+                          <summary className="text-xs font-mono cursor-pointer">
                             {file}
                           </summary>
-                          <pre className="text-[10px] font-mono text-muted-foreground whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
+                          <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
                             {diff}
                           </pre>
                         </details>
@@ -2448,7 +2445,7 @@ function OpsPanel(props: {
             <RefreshCw className="size-3.5" /> Reload
           </Btn>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Submitting a host job requires an authenticated operator session — the
           server enforces this (jobs.py) and the API answers 403 otherwise.
         </p>
@@ -2538,12 +2535,12 @@ function OpsPanel(props: {
                     <Badge tone="gray">{j.execution_seconds.toFixed(1)}s</Badge>
                   )}
                 </div>
-                <p className="text-[10px] font-mono text-muted-foreground break-all">
+                <p className="text-xs font-mono text-muted-foreground break-all">
                   {j.job_id} · started {fmtEpoch(j.started_at)} · finished{" "}
                   {fmtEpoch(j.completed_at)}
                 </p>
                 {j.error && (
-                  <p className="text-[11px] text-destructive break-all">
+                  <p className="text-xs text-destructive break-all">
                     {j.error}
                   </p>
                 )}
@@ -2559,17 +2556,17 @@ function OpsPanel(props: {
                 </div>
                 {log && (
                   <div className="rounded border border-border/40 bg-muted/20 p-2 space-y-1">
-                    <p className="text-[11px] font-semibold">
+                    <p className="text-xs font-semibold">
                       logs · {log.status}
                       {log.exit_code !== null
                         ? ` · exit ${log.exit_code}`
                         : ""}
                     </p>
-                    <pre className="text-[10px] font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
+                    <pre className="text-xs font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
                       {log.stdout || "(no stdout)"}
                     </pre>
                     {log.stderr && (
-                      <pre className="text-[10px] font-mono text-destructive whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                      <pre className="text-xs font-mono text-destructive whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
                         {log.stderr}
                       </pre>
                     )}
@@ -2581,6 +2578,25 @@ function OpsPanel(props: {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={rollbackTarget !== null}
+        onCancel={() => setRollbackTarget(null)}
+        onConfirm={async () => {
+          const target = rollbackTarget;
+          if (!target) return;
+          await onRollback(target);
+          setRollbackTarget(null);
+        }}
+        title={
+          rollbackTarget
+            ? `Roll the workspace back to ${rollbackTarget}?`
+            : "Roll back this checkpoint?"
+        }
+        description="Current files covered by that checkpoint will be overwritten."
+        confirmLabel="Roll back"
+        destructive
+      />
     </div>
   );
 }

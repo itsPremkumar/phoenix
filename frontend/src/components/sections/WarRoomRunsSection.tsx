@@ -318,21 +318,21 @@ export function WarRoomRunsSection() {
                         type="button"
                         onClick={() => void openRun(item)}
                         className={`w-full rounded-md border px-3 py-2 text-left ${
-                          active ? "border-slate-400 bg-slate-50 dark:bg-slate-900" : "border-slate-200 hover:border-slate-300 dark:border-slate-800"
+                          active ? "border-primary/60 bg-primary/5" : "border-border hover:border-primary/40"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-medium">{item.topic || item.run_id}</span>
                           <Badge tone={toneFor(item.status)}>{item.status}</Badge>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span className="inline-flex items-center gap-1">
                             <Clock className="size-3" />
                             {item.started_at || "no timestamp"}
                           </span>
                           {item.strategy && item.strategy !== "legacy_fixed" && <span>{item.strategy}</span>}
                           {item.tainted && (
-                            <span className="inline-flex items-center gap-1 text-red-500">
+                            <span className="inline-flex items-center gap-1 text-destructive">
                               <ShieldAlert className="size-3" /> tainted
                             </span>
                           )}
@@ -375,11 +375,11 @@ export function WarRoomRunsSection() {
       {subTab === "trigger" && (
         <div className="space-y-4">
           <TriggerPolicyPanel policy={policy} />
-          <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+          <div className="rounded-md border border-border p-3">
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
               <Scale className="size-3.5" /> Would a room open on this?
             </h3>
-            <p className="mb-2 text-[11px] text-slate-500">
+            <p className="mb-2 text-xs text-muted-foreground">
               Read-only. Simulates the auto-trigger with it switched on, and changes no stored policy.
             </p>
             <Field label="Prompt">
@@ -388,7 +388,7 @@ export function WarRoomRunsSection() {
                   value={probe}
                   onChange={(e) => setProbe(e.target.value)}
                   placeholder="e.g. should we drop the prod table vs roll back"
-                  className="flex-1 rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+                  className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
                 />
                 <Btn onClick={runProbe} disabled={probing || !probe.trim()}>
                   {probing ? "Evaluating..." : "Evaluate"}
@@ -435,12 +435,12 @@ function CreateRoomForm(props: {
     <form
       onSubmit={props.onSubmit}
       aria-label="Open a war room"
-      className="space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-800"
+      className="space-y-2 rounded-md border border-border p-3"
     >
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
         <Plus className="size-3.5" /> Open a war room
       </h3>
-      <p className="text-[11px] text-slate-500">
+      <p className="text-xs text-muted-foreground">
         Records a real room through <code className="font-mono">POST /api/war-rooms</code>. The quorum policy decides
         when contributions close it.
       </p>
@@ -450,7 +450,7 @@ function CreateRoomForm(props: {
           value={props.question}
           onChange={(e) => props.onQuestion(e.target.value)}
           placeholder="What should be deliberated?"
-          className="flex-1 rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+          className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
         />
         <select
           aria-label="Quorum policy"
@@ -459,7 +459,7 @@ function CreateRoomForm(props: {
             const next = WAR_ROOM_POLICIES.find((policy) => policy === e.target.value);
             if (next) props.onPolicy(next);
           }}
-          className="rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+          className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
         >
           {WAR_ROOM_POLICIES.map((policy) => (
             <option key={policy} value={policy}>
@@ -508,7 +508,7 @@ function ContributionForm(props: {
           value={draft.author}
           onChange={(e) => set({ author: e.target.value })}
           placeholder="author"
-          className="rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+          className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
         />
         <select
           aria-label="Contribution stance"
@@ -517,7 +517,7 @@ function ContributionForm(props: {
             const next = WAR_ROOM_STANCES.find((stance) => stance === e.target.value);
             if (next) set({ stance: next });
           }}
-          className="rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+          className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
         >
           {WAR_ROOM_STANCES.map((stance) => (
             <option key={stance} value={stance}>
@@ -541,10 +541,10 @@ function ContributionForm(props: {
         value={draft.body}
         onChange={(e) => set({ body: e.target.value })}
         placeholder="Evidence, an objection, or a position…"
-        className="w-full rounded-md border border-slate-300 bg-transparent px-2 py-1 text-sm dark:border-slate-700"
+        className="w-full rounded-md border border-border bg-transparent px-2 py-1 text-sm"
       />
       {touched && problems.length > 0 && (
-        <ul className="space-y-0.5 text-[10px] text-red-500">
+        <ul className="space-y-0.5 text-xs text-destructive">
           {problems.map((problem) => (
             <li key={problem}>{problem}</li>
           ))}
@@ -579,7 +579,7 @@ function RunDetail({
 
   return (
     <div className="space-y-3">
-      <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+      <div className="rounded-md border border-border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">{run.topic || run.run_id}</h3>
           <div className="flex items-center gap-1.5">
@@ -590,30 +590,30 @@ function RunDetail({
             {run.verification && <Badge tone="blue">{run.verification as Verification}</Badge>}
           </div>
         </div>
-        <p className="mt-1 text-[11px] text-slate-500">{summariseRun(run)}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{summariseRun(run)}</p>
         {run.strategy && run.strategy !== "legacy_fixed" && (
-          <p className="mt-1 text-[11px] text-slate-500">
+          <p className="mt-1 text-xs text-muted-foreground">
             <span className="font-medium">strategy:</span> {run.strategy}
             {run.strategy_rationale ? ` - ${run.strategy_rationale}` : ""}
           </p>
         )}
         {unmet.length > 0 && (
-          <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
+          <p className="mt-1 flex items-center gap-1 text-xs text-agent-status-attention">
             <AlertTriangle className="size-3" /> quorum not met at: {unmet.join(", ")}
           </p>
         )}
-        {run.failure_reason && <p className="mt-1 text-[11px] text-red-500">{run.failure_reason}</p>}
+        {run.failure_reason && <p className="mt-1 text-xs text-destructive">{run.failure_reason}</p>}
         {(run.transcript_errors?.length ?? 0) > 0 && (
-          <p className="mt-1 text-[11px] text-amber-600">transcript faults recorded: {run.transcript_errors.length}</p>
+          <p className="mt-1 text-xs text-agent-status-attention">transcript faults recorded: {run.transcript_errors.length}</p>
         )}
         {(run.receipt_loss?.length ?? 0) > 0 && (
-          <p className="mt-1 text-[11px] text-amber-600">receipts that could not be persisted: {run.receipt_loss.length}</p>
+          <p className="mt-1 text-xs text-agent-status-attention">receipts that could not be persisted: {run.receipt_loss.length}</p>
         )}
       </div>
 
-      <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+      <div className="rounded-md border border-border p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Lifecycle</h4>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Lifecycle</h4>
           {lifecycle === "open" && (
             <Btn
               variant="ghost"
@@ -628,11 +628,11 @@ function RunDetail({
         {lifecycle === "open" ? (
           <ContributionForm busy={busy === "contribute"} onSubmit={onContribute} />
         ) : lifecycle === "closed" ? (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-muted-foreground">
             This room is closed. The server refuses further contributions, and the transcript stays readable.
           </p>
         ) : (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-muted-foreground">
             The room&apos;s lifecycle was not reported, so no write control is shown. Re-read the run to try again.
           </p>
         )}
@@ -641,28 +641,28 @@ function RunDetail({
       </div>
 
       {run.synthesis && (
-        <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
-          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Synthesis</h4>
+        <div className="rounded-md border border-border p-3">
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Synthesis</h4>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap text-xs">{run.synthesis}</pre>
         </div>
       )}
 
       {tainted.length > 0 && (
-        <div className="rounded-md border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30">
-          <h4 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-red-600 dark:text-red-400">
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
+          <h4 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-destructive">
             <ShieldAlert className="size-3.5" /> {tainted.length} contribution(s) matched an injection heuristic
           </h4>
-          <p className="mb-2 text-[11px] text-red-600/80 dark:text-red-400/80">
+          <p className="mb-2 text-xs text-destructive/80">
             These were redacted before re-entering another participant&apos;s prompt. The run cannot report a clean
             success while one is unaddressed.
           </p>
           <ul className="space-y-1">
             {tainted.map((receipt) => (
-              <li key={`${receipt.stage}/${receipt.participant}`} className="text-[11px]">
+              <li key={`${receipt.stage}/${receipt.participant}`} className="text-xs">
                 <span className="font-medium">{receipt.participant}</span> @ {receipt.stage}:{" "}
                 <span className={TAINT_BADGE[receipt.taint]}>{receipt.taint}</span>
                 {receipt.taint_categories.length > 0 && (
-                  <span className="ml-1 text-slate-500">({receipt.taint_categories.join(", ")})</span>
+                  <span className="ml-1 text-muted-foreground">({receipt.taint_categories.join(", ")})</span>
                 )}
               </li>
             ))}
@@ -671,18 +671,18 @@ function RunDetail({
       )}
 
       {dissentStages.length > 0 && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
-          <h4 className="mb-1 text-xs font-semibold text-amber-700 dark:text-amber-400">Preserved minority views</h4>
-          <p className="mb-2 text-[11px] text-amber-700/80 dark:text-amber-400/80">
+        <div className="rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 p-3">
+          <h4 className="mb-1 text-xs font-semibold text-agent-status-attention">Preserved minority views</h4>
+          <p className="mb-2 text-xs text-agent-status-attention/80">
             Non-agreeing positions are kept verbatim. A consensus number with the objection deleted is a quieter lie
             than no number at all.
           </p>
           <div className="space-y-2">
             {dissentStages.map(([stage, members]) => (
               <div key={stage}>
-                <div className="text-[11px] font-medium">{stage}</div>
+                <div className="text-xs font-medium">{stage}</div>
                 {Object.entries(members).map(([member, text]) => (
-                  <pre key={member} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[11px] text-slate-600 dark:text-slate-300">
+                  <pre key={member} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">
                     {`@${member}: ${text}`}
                   </pre>
                 ))}
@@ -693,7 +693,7 @@ function RunDetail({
       )}
 
       {agreeing.length > 0 && (
-        <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Users className="size-3" /> agreed at least once: {agreeing.join(", ")}
         </p>
       )}
@@ -704,23 +704,23 @@ function RunDetail({
         ))}
       </div>
 
-      <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
-        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Transcript</h4>
+      <div className="rounded-md border border-border p-3">
+        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcript</h4>
         {!transcript ? (
-          <p className="text-[11px] text-slate-500">No transcript available for this run.</p>
+          <p className="text-xs text-muted-foreground">No transcript available for this run.</p>
         ) : (
           <>
-            <p className="mb-2 text-[11px] text-slate-500">
+            <p className="mb-2 text-xs text-muted-foreground">
               {transcript.count} message(s)
               {transcript.gap_free ? " - sequence verified" : " - SEQUENCE GAP DETECTED"}
             </p>
             <ol className="max-h-72 space-y-1 overflow-auto">
               {transcript.messages.map((message, index) => (
-                <li key={message.seq ?? index} className="text-[11px]">
-                  <span className="text-slate-400">#{message.seq ?? index + 1}</span>{" "}
+                <li key={message.seq ?? index} className="text-xs">
+                  <span className="text-muted-foreground">#{message.seq ?? index + 1}</span>{" "}
                   <span className="font-medium">{message.author ?? "?"}</span>{" "}
-                  <span className="text-slate-400">[{message.kind ?? "?"}]</span>
-                  <pre className="whitespace-pre-wrap text-slate-600 dark:text-slate-300">
+                  <span className="text-muted-foreground">[{message.kind ?? "?"}]</span>
+                  <pre className="whitespace-pre-wrap text-muted-foreground">
                     {message.body ?? message.unparsed ?? ""}
                   </pre>
                 </li>
@@ -736,7 +736,7 @@ function RunDetail({
 function StageCard({ stage }: { stage: StageResult }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="rounded-md border border-slate-200 dark:border-slate-800">
+    <div className="rounded-md border border-border">
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left">
         <span className="flex items-center gap-2 text-sm font-medium">
           <Activity className="size-3.5" /> {stage.name}
@@ -751,16 +751,16 @@ function StageCard({ stage }: { stage: StageResult }) {
         </span>
       </button>
       {open && (
-        <div className="space-y-2 border-t border-slate-200 px-3 py-2 dark:border-slate-800">
+        <div className="space-y-2 border-t border-border px-3 py-2">
           {stage.quorum && <QuorumCard quorum={stage.quorum} />}
-          {stage.error && <p className="text-[11px] text-red-500">{stage.error}</p>}
+          {stage.error && <p className="text-xs text-destructive">{stage.error}</p>}
           <ul className="space-y-1.5">
             {(stage.receipts ?? []).map((receipt) => (
               <ReceiptRow key={`${receipt.participant}-${receipt.seq}`} receipt={receipt} />
             ))}
           </ul>
           {stage.synthesis && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[11px]">{stage.synthesis}</pre>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">{stage.synthesis}</pre>
           )}
         </div>
       )}
@@ -771,7 +771,7 @@ function StageCard({ stage }: { stage: StageResult }) {
 function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
   const c = quorum.consensus;
   return (
-    <div className="rounded border border-slate-200 p-2 text-[11px] dark:border-slate-800">
+    <div className="rounded border border-border p-2 text-xs">
       <div className="mb-1 font-medium">
         policy {quorum.policy}, {quorum.agree} of {quorum.required_votes} required
         {quorum.engine_agrees_with_policy ? "" : " - ENGINE DISAGREES WITH POLICY"}
@@ -779,16 +779,16 @@ function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
       {c && (
         <>
           <div className="flex flex-wrap gap-3">
-            <span className="text-emerald-600 dark:text-emerald-400">agreeing: {c.agreeing.join(", ") || "-"}</span>
-            <span className="text-amber-600 dark:text-amber-400">dissenting: {c.dissenting.join(", ") || "-"}</span>
-            <span className="text-slate-500">isolated: {c.isolated.join(", ") || "-"}</span>
-            <span className="text-slate-400">unparsed: {c.unparsed.join(", ") || "-"}</span>
+            <span className="text-agent-status-online">agreeing: {c.agreeing.join(", ") || "-"}</span>
+            <span className="text-agent-status-attention">dissenting: {c.dissenting.join(", ") || "-"}</span>
+            <span className="text-muted-foreground">isolated: {c.isolated.join(", ") || "-"}</span>
+            <span className="text-muted-foreground">unparsed: {c.unparsed.join(", ") || "-"}</span>
           </div>
           {c.agreed_claims.length > 0 && (
-            <p className="mt-1 text-slate-500">agreed claims: {c.agreed_claims.join(" | ")}</p>
+            <p className="mt-1 text-muted-foreground">agreed claims: {c.agreed_claims.join(" | ")}</p>
           )}
           {c.correlation_adjusted && (
-            <p className="mt-1 text-slate-500">
+            <p className="mt-1 text-muted-foreground">
               correlated voters collapsed:{" "}
               {Object.entries(c.correlated_groups)
                 .map(([model, members]) => `${model} (${members.join("+")})`)
@@ -798,7 +798,7 @@ function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
         </>
       )}
       {quorum.collusion?.flagged && (
-        <p className="mt-1 text-amber-600 dark:text-amber-400">
+        <p className="mt-1 text-agent-status-attention">
           collusion signal: {quorum.collusion.reasons.join("; ")}
         </p>
       )}
@@ -809,14 +809,14 @@ function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
 function ReceiptRow({ receipt }: { receipt: MemberReceipt }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="rounded border border-slate-200 dark:border-slate-800">
+    <li className="rounded border border-border">
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left">
-        <span className="flex items-center gap-1.5 text-[11px]">
+        <span className="flex items-center gap-1.5 text-xs">
           <Bot className="size-3" /> {receipt.participant}
           {receipt.taint !== "clean" && <span className={TAINT_BADGE[receipt.taint]}>{receipt.taint}</span>}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="text-[10px] text-slate-400">{formatDuration(receipt.duration_ms)}</span>
+          <span className="text-xs text-muted-foreground">{formatDuration(receipt.duration_ms)}</span>
           <Badge tone={receipt.status === "contributed" ? "green" : receipt.status === "failed" || receipt.status === "timeout" ? "red" : "amber"}>
             {receipt.status}
           </Badge>
@@ -825,12 +825,12 @@ function ReceiptRow({ receipt }: { receipt: MemberReceipt }) {
       {open && (
         <div className="px-2 pb-2">
           {receipt.claims.length > 0 && (
-            <p className="mb-1 text-[10px] text-slate-500">
+            <p className="mb-1 text-xs text-muted-foreground">
               claims: {receipt.claims.join(" | ")}
               {receipt.self_confidence != null && ` (self-reported ${receipt.self_confidence})`}
             </p>
           )}
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[11px]">{receipt.output || receipt.error}</pre>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">{receipt.output || receipt.error}</pre>
         </div>
       )}
     </li>
@@ -863,22 +863,22 @@ function Distribution({ title, data }: { title: string; data: Record<string, num
   const entries = Object.entries(data ?? {}).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((sum, [, count]) => sum + count, 0) || 1;
   return (
-    <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
-      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+    <div className="rounded-md border border-border p-3">
+      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         <BarChart3 className="size-3.5" /> {title}
       </h4>
       {entries.length === 0 ? (
-        <p className="text-[11px] text-slate-500">No runs recorded yet.</p>
+        <p className="text-xs text-muted-foreground">No runs recorded yet.</p>
       ) : (
         <ul className="space-y-1.5">
           {entries.map(([label, count]) => (
-            <li key={label} className="text-[11px]">
+            <li key={label} className="text-xs">
               <div className="flex justify-between">
                 <span>{label}</span>
-                <span className="text-slate-500">{count}</span>
+                <span className="text-muted-foreground">{count}</span>
               </div>
-              <div className="mt-0.5 h-1.5 rounded bg-slate-200 dark:bg-slate-800">
-                <div className="h-1.5 rounded bg-slate-400" style={{ width: `${Math.round((count / total) * 100)}%` }} />
+              <div className="mt-0.5 h-1.5 rounded bg-muted">
+                <div className="h-1.5 rounded bg-muted-foreground" style={{ width: `${Math.round((count / total) * 100)}%` }} />
               </div>
             </li>
           ))}
@@ -891,9 +891,9 @@ function Distribution({ title, data }: { title: string; data: Record<string, num
 function TriggerPolicyPanel({ policy }: { policy: TriggerPolicy | null }) {
   if (!policy) return <SkeletonList rows={3} />;
   return (
-    <div className="rounded-md border border-slate-200 p-3 dark:border-slate-800">
+    <div className="rounded-md border border-border p-3">
       <h3 className="mb-2 text-sm font-semibold">Auto-trigger policy</h3>
-      <p className="mb-2 text-[11px] text-slate-500">
+      <p className="mb-2 text-xs text-muted-foreground">
         Default off. Auto-opening a panel on every turn is worse than never opening one, so the thresholds are
         deliberately conservative and every refusal carries a named reason.
       </p>
@@ -906,7 +906,7 @@ function TriggerPolicyPanel({ policy }: { policy: TriggerPolicy | null }) {
         <StatCard label="Rooms per turn" value={String(policy.max_rooms_per_turn)} />
       </div>
       {policy.human_only_strategies.length > 0 && (
-        <p className="mt-2 text-[11px] text-slate-500">human-only strategies: {policy.human_only_strategies.join(", ")}</p>
+        <p className="mt-2 text-xs text-muted-foreground">human-only strategies: {policy.human_only_strategies.join(", ")}</p>
       )}
     </div>
   );
@@ -915,22 +915,22 @@ function TriggerPolicyPanel({ policy }: { policy: TriggerPolicy | null }) {
 function DecisionCard({ decision }: { decision: TriggerDecision }) {
   return (
     <div
-      className={`mt-3 rounded-md border p-3 text-[11px] ${
-        decision.open_room ? "border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30" : "border-slate-300 dark:border-slate-700"
+      className={`mt-3 rounded-md border p-3 text-xs ${
+        decision.open_room ? "border-agent-status-online/40 bg-agent-status-online/5" : "border-border"
       }`}
     >
       <div className="mb-1 flex items-center gap-2">
         <Badge tone={decision.open_room ? "green" : "gray"}>{decision.open_room ? "would open" : "would not open"}</Badge>
         <span className="font-medium">gate: {decision.gate}</span>
       </div>
-      <p className="text-slate-600 dark:text-slate-300">{decision.rationale}</p>
-      <p className="mt-1 text-slate-500">
+      <p className="text-muted-foreground">{decision.rationale}</p>
+      <p className="mt-1 text-muted-foreground">
         difficulty {decision.difficulty}, risk {decision.risk}, strategy {decision.strategy}
         {decision.needs_confirmation && ", human confirmation required"}
         {decision.duplicate_of && `, reusing "${decision.duplicate_of}"`}
       </p>
       {decision.roster_models.length > 0 && (
-        <p className="mt-1 text-slate-500">roster: {decision.roster_models.join(", ")}</p>
+        <p className="mt-1 text-muted-foreground">roster: {decision.roster_models.join(", ")}</p>
       )}
     </div>
   );

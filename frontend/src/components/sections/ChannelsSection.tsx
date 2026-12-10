@@ -173,11 +173,11 @@ export function ChannelsSection() {
               Channels ({channels.length}) — {runningChannels} running
             </p>
             {channels.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 The Gateway reports no channels at all. Connect a provider below.
               </p>
             ) : runningChannels === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 None of these {channels.length} channels is running. Enable one in{" "}
                 <code>config.yaml</code> to receive messages there.
               </p>
@@ -232,7 +232,7 @@ export function ChannelsSection() {
                       <p className="text-xs font-semibold flex-1">{p.name || p.id}</p>
                       <Badge tone={p.configured ? "green" : "gray"}>{p.configured ? "linked" : "not linked"}</Badge>
                     </div>
-                    {p.description && <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{p.description}</p>}
+                    {p.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{p.description}</p>}
                     <div className="mt-2 flex items-center gap-2">
                       <Btn variant="ghost" onClick={() => onConnect(p.id)} disabled={isBusy(busyKey("connect", p.id))}>
                         <PlugZap className="size-3.5" />{" "}
@@ -246,7 +246,7 @@ export function ChannelsSection() {
                       {p.credentialFields.length > 0 && (
                         <button
                           type="button"
-                          className="text-[11px] underline decoration-border/60 underline-offset-2 hover:text-foreground text-muted-foreground"
+                          className="text-xs underline decoration-border/60 underline-offset-2 hover:text-foreground text-muted-foreground"
                           onClick={() => openConfigure(p)}
                         >
                           {configuringId === p.id ? "Hide credentials" : p.configured ? "Edit credentials" : "Add credentials"}
@@ -262,7 +262,7 @@ export function ChannelsSection() {
                         }}
                       >
                         {p.credentialFields.map((f) => (
-                          <label key={f.name} className="block text-[11px]">
+                          <label key={f.name} className="block text-xs">
                             <span className="text-muted-foreground">
                               {f.label}
                               {f.required ? "" : " (optional)"}
@@ -280,7 +280,7 @@ export function ChannelsSection() {
                           <Btn type="submit" variant="primary" disabled={isBusy(busyKey("configure", p.id))}>
                             {busyAction === busyKey("configure", p.id) ? "Saving…" : "Save credentials"}
                           </Btn>
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             Stored on the Gateway. A field left as shown keeps its saved value.
                           </span>
                         </div>
@@ -307,7 +307,7 @@ export function ChannelsSection() {
                       disabled={isBusy(busyKey("unplug", c.id))}
                       onClick={() => window.confirm("Remove this link?") && onDisconnect(c.id)}
                       className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive disabled:opacity-40"
-                      title="Remove link"
+                      aria-label="Remove link"
                     >
                       <Unplug className="size-3.5" />
                     </button>
@@ -320,7 +320,7 @@ export function ChannelsSection() {
           {lark && (
             <div className="rounded-2xl border border-border/60 bg-card p-4">
               <p className="text-xs font-semibold mb-1.5">Feishu / Lark</p>
-              <pre className="text-[11px] font-mono whitespace-pre-wrap rounded-xl bg-muted/40 p-3">{JSON.stringify(lark, null, 2).slice(0, 2000)}</pre>
+              <pre className="text-xs font-mono whitespace-pre-wrap rounded-xl bg-muted/40 p-3">{JSON.stringify(lark, null, 2).slice(0, 2000)}</pre>
             </div>
           )}
         </>
