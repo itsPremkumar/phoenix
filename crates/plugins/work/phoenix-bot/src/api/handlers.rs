@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{rejection::JsonRejection, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -9,7 +9,9 @@ use serde_json::json;
 use std::sync::Arc;
 
 use crate::domain::{BotPatch, BotState, NewBot};
-use crate::services::BotService;
+use crate::services::{
+    BotLogLine, BotService, BotSettingView, BotSettingsError, DEFAULT_BOT_LOG_LINES,
+};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -374,5 +376,107 @@ pub(crate) async fn get_inbox(
         }))
         .into_response(),
         Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PutBotSettingRequest {
+    pub value: serde_json::Value,
+    pub expected_version: Option<i64>,
+}
+
+fn settings_error_response(error: &BotSettingsError) -> Response {
+    match error {
+        BotSettingsError::BotNotFound => error_response(StatusCode::NOT_FOUND, "bot not found"),
+        BotSettingsError::UnknownSection(section) => error_response(
+            StatusCode::NOT_FOUND,
+            &format!("unknown bot settings section `{section}`"),
+        ),
+        BotSettingsError::InvalidValue(message) => error_response(StatusCode::BAD_REQUEST, message),
+        BotSettingsError::Conflict(message) => error_response(StatusCode::CONFLICT, message),
+        BotSettingsError::Storage(message) => {
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, message)
+        }
+    }
+}
+
+fn setting_entry_response(entry: BotSettingView) -> Response {
+    Json(json!({
+        "ok": true,
+        "section": entry.section,
+        "value": entry.value,
+        "version": entry.version,
+        "updated_at": entry.updated_at,
+    }))
+    .into_response()
+}
+
+pub(crate) async fn get_bot_settings(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.service.list_bot_settings(&id).await {
+        Ok(index) => Json(json!({
+            "ok": true,
+            "sections": index.sections,
+            "versions": index.versions,
+        }))
+        .into_response(),
+        Err(error) => settings_error_response(&error),
+    }
+}
+
+pub(crate) async fn get_bot_setting(
+    State(state): State<ApiState>,
+    Path((id, section)): Path<(String, String)>,
+) -> Response {
+    match state.service.get_bot_setting(&id, &section).await {
+        Ok(entry) => setting_entry_response(entry),
+        Err(error) => settings_error_response(&error),
+    }
+}
+
+pub(crate) async fn put_bot_setting(
+    State(state): State<ApiState>,
+    Path((id, section)): Path<(String, String)>,
+    payload: Result<Json<PutBotSettingRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(payload) => payload,
+        // The rejection's own text can echo the submitted value, so the answer
+        // states the expected shape without repeating anything the body held.
+        Err(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "the settings body must be a JSON object with a `value` field and an optional integer `expected_version`",
+            );
+        }
+    };
+    match state
+        .service
+        .put_bot_setting(&id, &section, request.value, request.expected_version)
+        .await
+    {
+        Ok(entry) => setting_entry_response(entry),
+        Err(error) => settings_error_response(&error),
+    }
+}
+
+pub(crate) async fn get_bot_logs(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    Query(query): Query<BotLimitQuery>,
+) -> Response {
+    match state
+        .service
+        .list_bot_logs(&id, query.limit.unwrap_or(DEFAULT_BOT_LOG_LINES))
+        .await
+    {
+        Ok(events) => {
+            let lines: Vec<BotLogLine> = events.iter().map(BotLogLine::from_event).collect();
+            Json(json!({ "lines": lines, "next_cursor": null })).into_response()
+        }
+        Err(error) => settings_error_response(&error),
     }
 }

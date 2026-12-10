@@ -30,6 +30,12 @@ pub fn create_bot_router(service: Arc<BotService>) -> Router {
         .route("/{id}/routines", get(get_routines))
         .route("/{id}/model-config", get(get_model_config))
         .route("/{id}/state", get(get_state))
+        .route("/{id}/settings", get(get_bot_settings))
+        .route(
+            "/{id}/settings/{section}",
+            get(get_bot_setting).put(put_bot_setting),
+        )
+        .route("/{id}/logs", get(get_bot_logs))
         .route("/{id}/capabilities", get(get_capabilities))
         .route("/{id}/performance", get(get_performance))
         .route("/{id}/inbox", get(get_inbox))

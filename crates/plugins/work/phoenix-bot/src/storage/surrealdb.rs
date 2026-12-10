@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
 
-use super::repository::BotProfileRepository;
+use super::repository::{BotProfileRepository, SETTINGS_CONFLICT_PREFIX};
 use crate::domain::*;
 use crate::domain::HEARTBEAT_STALE_SECONDS;
 use crate::presets::{get_role_preset, RolePreset};
@@ -628,5 +628,61 @@ impl BotProfileRepository for SurrealBotStore {
                 total_runs: row.runs.max(0) as u64,
             })
             .collect())
+    }
+
+    async fn list_bot_settings(
+        &self,
+        bot_name: &str,
+    ) -> Result<Vec<phoenix_storage_surrealdb::BotSettingsRow>, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.list_bot_settings(bot_name)
+            .await
+            .map_err(settings_store_error)
+    }
+
+    async fn get_bot_setting(
+        &self,
+        bot_name: &str,
+        section: &str,
+    ) -> Result<Option<phoenix_storage_surrealdb::BotSettingsRow>, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.get_bot_setting(bot_name, section)
+            .await
+            .map_err(settings_store_error)
+    }
+
+    async fn put_bot_setting(
+        &self,
+        bot_name: &str,
+        bot_id: &str,
+        section: &str,
+        value: &serde_json::Value,
+        expected_version: Option<i64>,
+    ) -> Result<phoenix_storage_surrealdb::BotSettingsRow, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.put_bot_setting(bot_name, bot_id, section, value, expected_version)
+            .await
+            .map_err(settings_store_error)
+    }
+}
+
+/// The settings API is only honest when the repository is really mounted: a
+/// missing one is an error, never an empty settings index.
+const SETTINGS_REPOSITORY_UNMOUNTED: &str = "the bot settings repository is not mounted";
+
+/// Keep a repository conflict recognizable across the `String`-error trait
+/// boundary; the service maps the prefix back to its typed conflict.
+fn settings_store_error(error: phoenix_core::PhoenixError) -> String {
+    match error {
+        phoenix_core::PhoenixError::Conflict(detail) => {
+            format!("{SETTINGS_CONFLICT_PREFIX}{detail}")
+        }
+        other => other.to_string(),
     }
 }

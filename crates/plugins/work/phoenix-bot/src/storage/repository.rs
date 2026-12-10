@@ -1,5 +1,12 @@
 use crate::domain::*;
 use async_trait::async_trait;
+use phoenix_storage_surrealdb::BotSettingsRow;
+
+/// Prefix a settings-store conflict carries across the `String`-error trait
+/// boundary. The real repository rejects a stale optimistic-concurrency token
+/// with `PhoenixError::Conflict`, whose message already starts with
+/// `conflict: `; the service maps the prefix back to its typed conflict.
+pub const SETTINGS_CONFLICT_PREFIX: &str = "conflict: ";
 
 #[async_trait]
 pub trait BotProfileRepository: Send + Sync {
@@ -79,4 +86,23 @@ pub trait BotProfileRepository: Send + Sync {
     async fn set_model_config(&self, config: BotModelConfig) -> Result<BotModelConfig, String>;
     async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String>;
+
+    /// Every stored settings section for one bot, ordered by section name.
+    async fn list_bot_settings(&self, bot_name: &str) -> Result<Vec<BotSettingsRow>, String>;
+    /// One stored settings section, or `None` when the bot never wrote it.
+    async fn get_bot_setting(
+        &self,
+        bot_name: &str,
+        section: &str,
+    ) -> Result<Option<BotSettingsRow>, String>;
+    /// Store one section. A stale `expected_version` is a conflict, never a
+    /// silent overwrite.
+    async fn put_bot_setting(
+        &self,
+        bot_name: &str,
+        bot_id: &str,
+        section: &str,
+        value: &serde_json::Value,
+        expected_version: Option<i64>,
+    ) -> Result<BotSettingsRow, String>;
 }
