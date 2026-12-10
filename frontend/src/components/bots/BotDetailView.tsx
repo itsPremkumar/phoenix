@@ -32,7 +32,7 @@ import { useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 
 import { botDisplayName, type BotProfile } from "@/types/bots";
-import { deleteBot, runBotSmoke, botSmokeBadge } from "@/lib/bots";
+import { archiveBot, deleteBot, runBotSmoke, botSmokeBadge } from "@/lib/bots";
 import {
   fetchBotDetail,
   fetchBotEvents,
@@ -220,6 +220,14 @@ export function BotDetailView({ name }: { name: string }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Archive is additive beside delete: it keeps the profile for history, so it
+  // gets its own confirmation, its own busy flag and its own refusal line
+  // instead of sharing delete's (a failed archive must not read as a failed
+  // delete, and vice versa).
+  const [confirmingArchive, setConfirmingArchive] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<HubTabId>("overview");
   const navigate = useNavigate();
 
@@ -277,6 +285,28 @@ export function BotDetailView({ name }: { name: string }) {
       setDeleteBusy(false);
     }
   }, [name, navigate]);
+
+  const runArchive = useCallback(async () => {
+    setArchiveError(null);
+    setArchiveNotice(null);
+    setArchiveBusy(true);
+    try {
+      const result = await archiveBot(name);
+      setArchiveNotice(
+        result.bot
+          ? `Archived ${result.bot.display_name || name}. The profile is kept for history; delete removes it.`
+          : `Archived ${name}. The profile is kept for history; delete removes it.`,
+      );
+      setConfirmingArchive(false);
+      window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+      await load();
+    } catch (err) {
+      setArchiveError(errText(err));
+      setConfirmingArchive(false);
+    } finally {
+      setArchiveBusy(false);
+    }
+  }, [name, load]);
 
   useEffect(() => {
     let alive = true;
@@ -393,6 +423,8 @@ export function BotDetailView({ name }: { name: string }) {
         smokeBusy={smokeBusy}
         deleteBusy={deleteBusy}
         confirmingDelete={confirmingDelete}
+        archiveBusy={archiveBusy}
+        confirmingArchive={confirmingArchive}
         onOpenChat={() => navigate(workspaceViewUrl("chat"))}
         onEdit={() => setEditing(true)}
         onRunSmoke={() => void runSmoke()}
@@ -400,6 +432,9 @@ export function BotDetailView({ name }: { name: string }) {
         onRequestDelete={() => setConfirmingDelete(true)}
         onConfirmDelete={() => void runDelete()}
         onCancelDelete={() => setConfirmingDelete(false)}
+        onRequestArchive={() => setConfirmingArchive(true)}
+        onConfirmArchive={() => void runArchive()}
+        onCancelArchive={() => setConfirmingArchive(false)}
       />
 
       {smokeError && (
@@ -415,6 +450,15 @@ export function BotDetailView({ name }: { name: string }) {
           unchanged, and nothing was removed.
         </p>
       )}
+
+      {archiveError && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          The archive was refused: <span className="font-mono">{archiveError}</span>. The profile is
+          unchanged, and nothing was removed.
+        </p>
+      )}
+
+      {archiveNotice && <Notice tone="good">{archiveNotice}</Notice>}
 
       <AgentHubSummary items={summary} />
 

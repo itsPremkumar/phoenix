@@ -38,6 +38,7 @@ import {
   approvePlan,
   candidateDecision,
   createCandidate,
+  deleteGoalTask,
   digestPlan,
   fetchCandidateEvents,
   fetchCandidateOutcomes,
@@ -145,6 +146,8 @@ export function ProactiveSection() {
   const [planPreviews, setPlanPreviews] = useState<
     Record<string, { tasks: GoalTaskPreview[]; workflow: unknown }>
   >({});
+  /** The task whose delete is awaiting its second click (by task id). */
+  const [confirmingTask, setConfirmingTask] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -310,6 +313,35 @@ export function ProactiveSection() {
       setError(errMsg(failure));
     } finally {
       setBusy(null);
+    }
+  }, []);
+
+  /**
+   * Delete one task from the reviewed plan and re-read the plan's tasks.
+   *
+   * The delete route is goal-scoped and removes only the task row, so the
+   * preview is refreshed from the server instead of splicing the array
+   * locally: what remains is what the Gateway now reports, not what this
+   * component assumed.
+   */
+  const removeTask = useCallback(async (item: ProactiveCandidate, task: GoalTaskPreview) => {
+    const goalId = item.promoted_goal_id;
+    if (!goalId) return;
+    setBusy(`task:${task.id}`);
+    setError(null);
+    try {
+      await deleteGoalTask(goalId, task.id);
+      const tasks = await fetchGoalTasks(goalId);
+      setPlanPreviews((current) => {
+        const existing = current[item.id];
+        return existing ? { ...current, [item.id]: { ...existing, tasks } } : current;
+      });
+      setNotice(`Deleted task ${task.title || task.id} from the reviewed plan.`);
+    } catch (failure) {
+      setError(errMsg(failure));
+    } finally {
+      setBusy(null);
+      setConfirmingTask(null);
     }
   }, []);
 
@@ -889,8 +921,42 @@ export function ProactiveSection() {
                               <ol className="mt-1 space-y-1">
                                 {planPreviews[item.id].tasks.map((task) => (
                                   <li key={task.id} className="rounded-lg border border-border/50 px-2 py-1">
-                                    <strong>{task.title}</strong> · {task.role ?? "general"} · priority{" "}
-                                    {task.priority}
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span>
+                                        <strong>{task.title}</strong> · {task.role ?? "general"} · priority{" "}
+                                        {task.priority}
+                                      </span>
+                                      {confirmingTask === task.id ? (
+                                        <span className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={busy !== null}
+                                            onClick={() => void removeTask(item, task)}
+                                            className="rounded-md border border-destructive/40 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                          >
+                                            {busy === `task:${task.id}` ? "Deleting…" : "Confirm delete"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={busy !== null}
+                                            onClick={() => setConfirmingTask(null)}
+                                            className="rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] hover:bg-muted/40 disabled:opacity-50"
+                                          >
+                                            Keep
+                                          </button>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={busy !== null}
+                                          onClick={() => setConfirmingTask(task.id)}
+                                          className="rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted/40 hover:text-destructive disabled:opacity-50"
+                                          title="Delete this task from the goal's plan (children are detached, the goal stays)"
+                                        >
+                                          Delete
+                                        </button>
+                                      )}
+                                    </div>
                                     <p className="text-muted-foreground">
                                       {task.acceptance ?? "No acceptance criteria"}
                                     </p>

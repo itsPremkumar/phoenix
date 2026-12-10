@@ -98,6 +98,60 @@ test("a decided call can confirm a continuation pause, but cancelled or complete
   }
 });
 
+test("revoke posts the trimmed reason and only claims the server's confirmation", async (t) => {
+  const calls = runtime(t, () => Response.json({ id: row.id, revoked: true }));
+  assert.deepEqual(await client.revokeApproval(row.id, "  operator withdrew it  "), {
+    id: row.id,
+    revoked: true,
+  });
+  assert.equal(calls[0].path, "/api/approvals/apr_fixture/revoke");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { reason: "operator withdrew it" });
+});
+
+test("revoke refuses a blank reason before any request is made", async (t) => {
+  const calls = runtime(t, () => Response.json({}));
+  await assert.rejects(client.revokeApproval(row.id, "   "), /reason/i);
+  assert.equal(calls.length, 0);
+});
+
+test("revoke never claims success from a mismatched or unconfirmed answer", async (t) => {
+  runtime(t, () => Response.json({ id: "someone-else", revoked: true }));
+  await assert.rejects(client.revokeApproval(row.id, "withdrawn"), /did not confirm/i);
+  runtime(t, () => Response.json({ id: row.id, revoked: false }));
+  await assert.rejects(client.revokeApproval(row.id, "withdrawn"), /did not confirm/i);
+  runtime(t, () => Response.json(null));
+  await assert.rejects(client.revokeApproval(row.id, "withdrawn"), /did not confirm/i);
+});
+
+test("expire posts to the expire route and requires the server's confirmation", async (t) => {
+  const calls = runtime(t, () => Response.json({ id: row.id, expired: true }));
+  assert.deepEqual(await client.expireApproval(row.id), { id: row.id, expired: true });
+  assert.equal(calls[0].path, "/api/approvals/apr_fixture/expire");
+  assert.equal(calls[0].init.method, "POST");
+  runtime(t, () => Response.json({ id: row.id, expired: false }));
+  await assert.rejects(client.expireApproval(row.id), /did not confirm/i);
+});
+
+test("an expiry that is not due yet surfaces the server's own conflict text", async (t) => {
+  runtime(t, () => Response.json({ detail: "approval is not past its expiry" }, { status: 409 }));
+  await assert.rejects(client.expireApproval(row.id), /not past its expiry/);
+});
+
+test("the approval panel offers revoke and expire beside every existing action", () => {
+  const source = readFileSync(
+    new URL("../../src/components/sections/UtilitiesSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /revokeApproval\(/);
+  assert.match(source, /expireApproval\(/);
+  // Existing actions are not replaced.
+  assert.match(source, /Allow once/);
+  assert.match(source, /Allow for session/);
+  assert.match(source, /Deny/);
+  assert.match(source, /Resume run/);
+});
+
 test("missing, mismatched or unreadable pause evidence never invents a suspension", async () => {
   assert.equal(await client.confirmApprovalPause("foreign-thread", row.run_id, async () => ({ data: [row] })), null);
   assert.equal(await client.confirmApprovalPause(row.thread_id, "foreign-run", async () => ({ data: [row] })), null);

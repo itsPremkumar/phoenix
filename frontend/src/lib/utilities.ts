@@ -269,3 +269,63 @@ export async function resumeApproval(id: string): Promise<{ run_id: string; thre
   }
   return { run_id: message.run_id, thread_id: message.thread_id };
 }
+
+export interface ApprovalRevoked {
+  id: string;
+  revoked: true;
+}
+
+export interface ApprovalExpired {
+  id: string;
+  expired: true;
+}
+
+/**
+ * A revoke/expire answer is only believed when it names this exact approval and
+ * carries the matching flag. A 200 with someone else's id (or no flag) would
+ * otherwise let the panel retire the wrong row.
+ */
+function confirmedApprovalRetirement(
+  response: unknown,
+  id: string,
+  flag: "revoked" | "expired",
+): Record<string, unknown> {
+  const row = response && typeof response === "object" ? (response as Record<string, unknown>) : null;
+  if (!row || row.id !== id || row[flag] !== true) {
+    throw new Error(`The runtime did not confirm the approval ${flag === "revoked" ? "revocation" : "expiry"}.`);
+  }
+  return row;
+}
+
+/**
+ * Revoke an approved call (`POST /api/approvals/{id}/revoke`).
+ *
+ * Revocation is for an already-approved call that must not run: the server
+ * refuses a pending one (conflict) and requires a 1–1024 byte reason. The
+ * reason is trimmed and checked here so an empty one never reaches the route.
+ */
+export async function revokeApproval(id: string, reason: string): Promise<ApprovalRevoked> {
+  const trimmed = reason.trim();
+  if (!trimmed) throw new Error("A reason is required to revoke an approval.");
+  confirmedApprovalRetirement(
+    await send(`/approvals/${encodeURIComponent(id)}/revoke`, "POST", { reason: trimmed }),
+    id,
+    "revoked",
+  );
+  return { id, revoked: true };
+}
+
+/**
+ * Expire a pending or approved call (`POST /api/approvals/{id}/expire`).
+ *
+ * The server only expires a call whose recorded expiry has passed; an early
+ * request is a 409 whose text is surfaced by the caller, never a silent no-op.
+ */
+export async function expireApproval(id: string): Promise<ApprovalExpired> {
+  confirmedApprovalRetirement(
+    await send(`/approvals/${encodeURIComponent(id)}/expire`, "POST"),
+    id,
+    "expired",
+  );
+  return { id, expired: true };
+}

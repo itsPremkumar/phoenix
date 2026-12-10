@@ -26,6 +26,7 @@ import {
   decideApproval,
   canDecideApproval,
   canResumeApproval,
+  expireApproval,
   fetchApprovalReview,
   fetchLearningGraph,
   fetchRecoveryRuns,
@@ -34,6 +35,7 @@ import {
   fetchVisibleTools,
   resumeApproval,
   resumeRun,
+  revokeApproval,
   searchSessions,
 } from "@/lib/utilities";
 
@@ -201,6 +203,8 @@ function ApprovalsPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  /** Revoke reasons, keyed by approval id; revoke is refused without one. */
+  const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -250,6 +254,45 @@ function ApprovalsPanel() {
           throw new Error("The runtime returned continuation for a different run. Refresh before retrying.");
         }
         setNotice(`The runtime completed continuation for \`${row.tool}\`. Inspect the run for its authoritative result.`);
+        await load();
+      } catch (failure) {
+        setError(errMsg(failure));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [load],
+  );
+
+  const revoke = useCallback(
+    async (row: PendingApproval) => {
+      setBusy(row.id);
+      setError(null);
+      try {
+        await revokeApproval(row.id, revokeReasons[row.id] ?? "");
+        setRevokeReasons((previous) => {
+          const next = { ...previous };
+          delete next[row.id];
+          return next;
+        });
+        setNotice(`Approval \`${row.tool}\` was revoked; the call will not run.`);
+        await load();
+      } catch (failure) {
+        setError(errMsg(failure));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [load, revokeReasons],
+  );
+
+  const expire = useCallback(
+    async (row: PendingApproval) => {
+      setBusy(row.id);
+      setError(null);
+      try {
+        await expireApproval(row.id);
+        setNotice(`Approval \`${row.tool}\` was marked expired.`);
         await load();
       } catch (failure) {
         setError(errMsg(failure));
@@ -333,7 +376,38 @@ function ApprovalsPanel() {
                   <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
                     Resume run
                   </Btn>
+                  {(row.state === "pending" || row.state === "approved") && (
+                    <Btn
+                      variant="ghost"
+                      disabled={busy !== null}
+                      onClick={() => void expire(row)}
+                      title="Mark this approval expired; the server refuses until its recorded expiry has passed"
+                    >
+                      Expire
+                    </Btn>
+                  )}
                 </div>
+                {row.state === "approved" && (
+                  <div className="flex flex-wrap items-end gap-2 border-t border-border/40 pt-1.5">
+                    <Field label="Revocation reason (required)" className="flex-1 min-w-48">
+                      <input
+                        className={inputCls}
+                        value={revokeReasons[row.id] ?? ""}
+                        onChange={(event) =>
+                          setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
+                        }
+                        placeholder="Why this approved call must not run"
+                      />
+                    </Field>
+                    <Btn
+                      variant="danger"
+                      disabled={busy !== null || !(revokeReasons[row.id] ?? "").trim()}
+                      onClick={() => void revoke(row)}
+                    >
+                      Revoke
+                    </Btn>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

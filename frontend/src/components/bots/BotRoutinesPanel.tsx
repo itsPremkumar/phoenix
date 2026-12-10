@@ -1,14 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Loader2, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
   createBotRoutine,
   deleteBotRoutine,
   deletionNote,
+  getBotRoutine,
   routineScheduleLine,
+  updateBotRoutine,
+  type BotRoutinePatch,
   type BotRoutines,
 } from "@/lib/bot-routines";
 import { browserTimezone } from "@/lib/time";
@@ -55,6 +58,18 @@ export function BotRoutinesPanel({
   }));
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  /**
+   * The routine being edited, seeded from the single-routine GET rather than
+   * from the list projection (the list is a joined view; steps/state are the
+   * stored record). `original*` is what makes the save send only real changes.
+   */
+  const [editing, setEditing] = useState<{
+    name: string;
+    steps: string;
+    state: string;
+    originalSteps: string[];
+    originalState: string;
+  } | null>(null);
   /** The routine whose "run now" delivery just went out (row highlight). */
   const [ranNow, setRanNow] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -111,6 +126,54 @@ export function BotRoutinesPanel({
 
   const remove = (routineName: string) =>
     act(`delete:${routineName}`, async () => deletionNote(await deleteBotRoutine(name, routineName)));
+
+  /** Seed the editor from the stored record (GET), not from the list row. */
+  const startEdit = async (routineName: string) => {
+    if (busy !== null) return;
+    setBusy(`edit:${routineName}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const routine = await getBotRoutine(name, routineName);
+      const steps = routine.steps ?? [];
+      setEditing({
+        name: routineName,
+        steps: steps.join("\n"),
+        state: routine.state ?? "",
+        originalSteps: steps,
+        originalState: routine.state ?? "",
+      });
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** PATCH only what changed, then let onChanged re-read the server's answer. */
+  const saveEdit = async () => {
+    if (!editing) return;
+    const steps = editing.steps.split("\n").map((step) => step.trim()).filter(Boolean);
+    const state = editing.state.trim();
+    const patch: BotRoutinePatch = {};
+    if (steps.join("\n") !== editing.originalSteps.join("\n")) patch.steps = steps;
+    if (state !== editing.originalState) {
+      if (!state) {
+        setError("The routine state cannot be blank.");
+        return;
+      }
+      patch.state = state;
+    }
+    if (Object.keys(patch).length === 0) {
+      setError("Nothing changed yet.");
+      return;
+    }
+    await act(`save:${editing.name}`, async () => {
+      await updateBotRoutine(name, editing.name, patch);
+      setEditing(null);
+      return `Updated ${editing.name}.`;
+    });
+  };
 
   const create = async () => {
     if (busy !== null) return;
@@ -242,6 +305,45 @@ export function BotRoutinesPanel({
             </Btn>
             <span className="text-[10px] text-muted-foreground">
               A duplicate name is refused — delete the old routine first so one name never points at two schedules.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {editing && (
+        <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5" data-routine-edit={editing.name}>
+          <p className="text-[11px] font-semibold">
+            Editing <span className="font-mono">{editing.name}</span> from the stored record
+          </p>
+          <label className="block">
+            <span className="mb-0.5 block text-[11px] text-muted-foreground">Steps (one per line)</span>
+            <textarea
+              value={editing.steps}
+              onChange={(event) => setEditing({ ...editing, steps: event.target.value })}
+              rows={3}
+              disabled={busy !== null}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-0.5 block text-[11px] text-muted-foreground">State (verbatim)</span>
+            <input
+              value={editing.state}
+              onChange={(event) => setEditing({ ...editing, state: event.target.value })}
+              disabled={busy !== null}
+              className={inputCls}
+            />
+          </label>
+          <div className="flex items-center gap-2">
+            <Btn onClick={() => void saveEdit()} disabled={busy !== null}>
+              {busy === `save:${editing.name}` ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Save changes
+            </Btn>
+            <Btn variant="ghost" onClick={() => setEditing(null)} disabled={busy !== null}>
+              Cancel
+            </Btn>
+            <span className="text-[10px] text-muted-foreground">
+              Only changed fields are sent; the table re-reads after the save.
             </span>
           </div>
         </div>
@@ -383,6 +485,20 @@ export function BotRoutinesPanel({
                           </>
                         ) : (
                           <>
+                          <button
+                            type="button"
+                            disabled={busy !== null || !routine.name}
+                            onClick={() => void startEdit(routine.name)}
+                            title="Edit the stored steps and state of this routine"
+                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] hover:bg-muted/40 disabled:opacity-50"
+                          >
+                            {busy === `edit:${rowKey}` ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <Pencil className="size-3" />
+                            )}
+                            Edit
+                          </button>
                           <button
                             type="button"
                             disabled={busy !== null}

@@ -55,6 +55,10 @@ export interface BotRoutine {
   task: BotRoutineTask | null;
   /** The server's own words when the joined task read failed. */
   task_error: string | null;
+  /** Ordered steps the routine delivers, or `null` when the server omitted them. */
+  steps: string[] | null;
+  /** The stored routine state verbatim (`active` / `paused` / ...), or `null`. */
+  state: string | null;
 }
 
 export interface BotRoutines {
@@ -116,8 +120,12 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
   const action = optStr(row.action) ?? (Array.isArray(steps) ? optStr(steps[0]) : undefined);
   const trigger = asRecord(row.trigger) ?? {};
   const spec = asRecord(trigger.spec) ?? asRecord(row.schedule_spec);
+  // The flat row may carry schedule_type; routines created by this panel put it
+  // inside the trigger (`{schedule_type, spec, timezone}`), so read that too
+  // before deriving from the spec or the trigger kind.
   const scheduleType =
     optStr(row.schedule_type) ??
+    optStr(trigger.schedule_type) ??
     (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : optStr(trigger.kind));
   return {
     // A nameless row is kept rather than dropped so a malformed entry cannot
@@ -135,6 +143,10 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
     timezone: optStr(row.timezone) ?? optStr(trigger.timezone) ?? null,
     task: normalizeRoutineTask(row.task),
     task_error: optStr(row.task_error),
+    // The flat routine_json carries these; an absent field is null, never a
+    // fabricated empty step list or an invented "active" state.
+    steps: Array.isArray(row.steps) ? row.steps.map((step) => String(step)) : null,
+    state: optStr(row.state),
   };
 }
 
@@ -189,6 +201,74 @@ export async function deleteBotRoutine(name: string, routine: string): Promise<B
     removed: row === null ? null : optBool(row.removed),
     task_deletion: row === null ? null : optStr(row.task_deletion),
   };
+}
+
+/** The keys `PATCH /api/bots/{bot}/routines/{name}` accepts (UpdateRoutine). */
+export interface BotRoutinePatch {
+  steps?: string[];
+  trigger?: Record<string, unknown>;
+  state?: string;
+}
+
+/**
+ * Unwrap one routine record from the envelopes the route can answer with:
+ * the live flat `routine_json`, `{routine: {...}}`, or `{data: {...}}`.
+ * Returns null for anything that is not a record, so callers can refuse an
+ * unreadable answer instead of inventing an empty routine.
+ */
+function routineFromEnvelope(raw: unknown): BotRoutine | null {
+  const envelope = asRecord(raw);
+  if (envelope === null) return null;
+  const nested = asRecord(envelope.routine) ?? asRecord(envelope.data);
+  return normalizeBotRoutine(nested ?? envelope);
+}
+
+/**
+ * Read one routine (`GET /api/bots/{bot}/routines/{name}`).
+ *
+ * The list route is a projection; this is the stored record, including the
+ * ordered `steps` and the routine's own `state`, which is what an edit form
+ * must start from. An unreadable answer rejects rather than rendering a
+ * blank-but-valid routine.
+ */
+export async function getBotRoutine(name: string, routineName: string): Promise<BotRoutine> {
+  const raw = await get<unknown>(
+    `/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routineName)}`,
+  );
+  const routine = routineFromEnvelope(raw);
+  if (routine === null) throw new Error("The server returned an unreadable routine.");
+  return routine;
+}
+
+/**
+ * Update one routine (`PATCH /api/bots/{bot}/routines/{name}`).
+ *
+ * Only the keys the caller actually changed are sent: the route's `UpdateRoutine`
+ * denies unknown fields, so a `state: undefined` must never reach the body. An
+ * empty patch is refused locally because the Gateway would reject it anyway and
+ * a silent no-op would look like a successful save. The server's answer is
+ * mapped back, so the caller shows what was stored rather than what was typed.
+ */
+export async function updateBotRoutine(
+  name: string,
+  routineName: string,
+  patch: BotRoutinePatch,
+): Promise<BotRoutine> {
+  const body: Record<string, unknown> = {};
+  if (patch.steps !== undefined) body.steps = patch.steps;
+  if (patch.trigger !== undefined) body.trigger = patch.trigger;
+  if (patch.state !== undefined) body.state = patch.state;
+  if (Object.keys(body).length === 0) {
+    throw new Error("Refusing to send an empty routine update: the Gateway rejects it as invalid.");
+  }
+  const raw = await send<unknown>(
+    `/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routineName)}`,
+    "PATCH",
+    body,
+  );
+  const routine = routineFromEnvelope(raw);
+  if (routine === null) throw new Error("The server returned an unreadable routine.");
+  return routine;
 }
 
 /**

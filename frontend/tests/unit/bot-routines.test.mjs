@@ -192,3 +192,126 @@ test("deletionNote says so when the Gateway reported no disposal at all", () => 
     /did not report the task's disposal/,
   );
 });
+
+// ------------------------------------------------------------ get / update
+
+function loadWithHttp(http) {
+  return load({ "./http": http, "./api-envelope": stubModuleExports("./api-envelope") });
+}
+
+function recordingHttp(answer) {
+  const calls = [];
+  const http = {
+    get: async (path, timeoutMs) => {
+      calls.push({ method: "GET", path, payload: undefined, timeoutMs });
+      return answer(path, "GET", undefined);
+    },
+    send: async (path, method, payload, timeoutMs) => {
+      calls.push({ method, path, payload, timeoutMs });
+      return answer(path, method, payload);
+    },
+  };
+  return { calls, http };
+}
+
+test("getBotRoutine reads the single routine route and maps the flat record", async () => {
+  const { calls, http } = recordingHttp(() => ({
+    id: "brtn_1",
+    name: "standup",
+    steps: ["collect", "summarize"],
+    trigger: { schedule_type: "interval", spec: { every_seconds: 60 } },
+    state: "active",
+    updated_at: "2026-12-09T00:00:00Z",
+  }));
+  const client = loadWithHttp(http);
+  const routine = await client.getBotRoutine("quill", "standup");
+  assert.deepEqual(calls, [
+    { method: "GET", path: "/bots/quill/routines/standup", payload: undefined, timeoutMs: undefined },
+  ]);
+  assert.deepEqual(routine.steps, ["collect", "summarize"]);
+  assert.equal(routine.state, "active");
+  assert.equal(routine.schedule_type, "interval");
+});
+
+test("getBotRoutine tolerates {routine} and {data} envelopes and encodes both ids", async () => {
+  const { calls, http } = recordingHttp(() => ({ routine: { name: "nightly" } }));
+  const wrapped = loadWithHttp(http);
+  assert.equal((await wrapped.getBotRoutine("a/b", "night ly")).name, "nightly");
+  assert.equal(calls[0].path, "/bots/a%2Fb/routines/night%20ly");
+  const { http: dataHttp } = recordingHttp(() => ({ data: { name: "under-data" } }));
+  assert.equal((await loadWithHttp(dataHttp).getBotRoutine("quill", "x")).name, "under-data");
+});
+
+test("getBotRoutine refuses an unreadable answer instead of inventing a routine", async () => {
+  for (const answer of [null, "routine", 7, []]) {
+    const { http } = recordingHttp(() => answer);
+    await assert.rejects(loadWithHttp(http).getBotRoutine("quill", "standup"), /unreadable routine/i);
+  }
+});
+
+test("updateBotRoutine PATCHes only the provided fields", async () => {
+  const { calls, http } = recordingHttp((path, method, payload) => ({
+    name: "standup",
+    steps: payload.steps ?? [],
+    state: payload.state ?? "active",
+  }));
+  const client = loadWithHttp(http);
+  const updated = await client.updateBotRoutine("quill", "standup", {
+    steps: ["collect", "summarize"],
+    state: "paused",
+  });
+  assert.deepEqual(calls, [
+    {
+      method: "PATCH",
+      path: "/bots/quill/routines/standup",
+      payload: { steps: ["collect", "summarize"], state: "paused" },
+      timeoutMs: undefined,
+    },
+  ]);
+  assert.deepEqual(updated.steps, ["collect", "summarize"]);
+  assert.equal(updated.state, "paused");
+});
+
+test("updateBotRoutine keeps a trigger object intact and never sends undefined keys", async () => {
+  const { calls, http } = recordingHttp(() => ({ name: "standup" }));
+  await loadWithHttp(http).updateBotRoutine("quill", "standup", {
+    trigger: { cron: "0 9 * * *" },
+    state: undefined,
+  });
+  assert.deepEqual(calls[0].payload, { trigger: { cron: "0 9 * * *" } });
+});
+
+test("updateBotRoutine refuses an empty patch without calling the server", async () => {
+  const { calls, http } = recordingHttp(() => ({ name: "standup" }));
+  await assert.rejects(loadWithHttp(http).updateBotRoutine("quill", "standup", {}), /empty/i);
+  assert.equal(calls.length, 0);
+});
+
+test("updateBotRoutine surfaces the server's refusal and unreadable answers", async () => {
+  const { http: refusing } = recordingHttp(() => {
+    throw new Error("routine state must contain 1 to 64 bytes");
+  });
+  await assert.rejects(
+    loadWithHttp(refusing).updateBotRoutine("quill", "standup", { state: "  " }),
+    /1 to 64 bytes/,
+  );
+  const { http: unreadable } = recordingHttp(() => null);
+  await assert.rejects(
+    loadWithHttp(unreadable).updateBotRoutine("quill", "standup", { state: "paused" }),
+    /unreadable routine/i,
+  );
+});
+
+test("the routines panel wires edit through get then update and re-reads the page", () => {
+  const panel = readFileSync(
+    new URL("../../src/components/bots/BotRoutinesPanel.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(panel, /getBotRoutine\(/);
+  assert.match(panel, /updateBotRoutine\(/);
+  assert.match(panel, /await onChanged\(\)/);
+  // The existing create/delete/run actions stay.
+  assert.match(panel, /createBotRoutine\(/);
+  assert.match(panel, /deleteBotRoutine\(/);
+  assert.match(panel, /\/run`/);
+});

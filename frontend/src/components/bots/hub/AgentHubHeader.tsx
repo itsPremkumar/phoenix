@@ -1,4 +1,4 @@
-import { ArrowUpRight, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
+import { Archive, ArrowUpRight, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/primitives/Button";
@@ -19,6 +19,8 @@ export interface AgentHubHeaderProps {
   smokeBusy: boolean;
   deleteBusy: boolean;
   confirmingDelete: boolean;
+  archiveBusy: boolean;
+  confirmingArchive: boolean;
   onOpenChat: () => void;
   onEdit: () => void;
   onRunSmoke: () => void;
@@ -26,6 +28,9 @@ export interface AgentHubHeaderProps {
   onRequestDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
+  onRequestArchive: () => void;
+  onConfirmArchive: () => void;
+  onCancelArchive: () => void;
 }
 
 /**
@@ -44,6 +49,8 @@ export function AgentHubHeader({
   smokeBusy,
   deleteBusy,
   confirmingDelete,
+  archiveBusy,
+  confirmingArchive,
   onOpenChat,
   onEdit,
   onRunSmoke,
@@ -51,6 +58,9 @@ export function AgentHubHeader({
   onRequestDelete,
   onConfirmDelete,
   onCancelDelete,
+  onRequestArchive,
+  onConfirmArchive,
+  onCancelArchive,
 }: AgentHubHeaderProps) {
   return (
     <header className="flex flex-wrap items-start gap-4">
@@ -104,6 +114,37 @@ export function AgentHubHeader({
         <Button size="sm" variant="ghost" onClick={onRefresh}>
           <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
         </Button>
+        {confirmingArchive ? (
+          <span className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onConfirmArchive}
+              loading={archiveBusy}
+              title="Archive this bot: keep the profile and its history instead of deleting it"
+            >
+              <Archive className="size-3.5" aria-hidden="true" />
+              {archiveBusy ? "Archiving…" : "Confirm archive"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
+              Keep
+            </Button>
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={onRequestArchive}
+            disabled={!bot || archiveBusy}
+            title={
+              bot
+                ? "Archive this bot: keep the profile for history (delete removes it)"
+                : "The profile could not be read, so there is nothing to archive"
+            }
+          >
+            <Archive className="size-3.5" aria-hidden="true" /> Archive
+          </Button>
+        )}
         {confirmingDelete ? (
           <span className="flex items-center gap-1.5">
             <Button

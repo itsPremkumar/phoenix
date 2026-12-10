@@ -149,3 +149,22 @@ test("both counts travel together on every group row", () => {
   assert.match(view, /room\.direct_count/);
   assert.match(view, /room\.effective_count/);
 });
+
+test("archive is wired next to delete without replacing it", () => {
+  // Archive keeps the profile for history; delete removes it. Both controls
+  // must exist, each with its own confirmation and its own refusal line.
+  assert.match(view, /archiveBot/);
+  assert.match(view, /const runArchive/);
+  assert.match(view, /confirmingArchive/);
+  assert.match(view, /archiveError/);
+  assert.match(view, /confirmingDelete/);
+  assert.match(view, /deleteBot\(name\)/);
+  const header = readFileSync(
+    new URL("../../src/components/bots/hub/AgentHubHeader.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(header, /onConfirmArchive/);
+  assert.match(header, /onConfirmDelete/);
+  assert.match(header, /Archive/);
+  assert.match(header, /Delete/);
+});
