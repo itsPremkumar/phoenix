@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { RefreshCw, Plug, PlugZap, Unplug } from "lucide-react";
 
 export function ChannelsSection() {
@@ -17,6 +18,8 @@ export function ChannelsSection() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [connectInfo, setConnectInfo] = useState<string | null>(null);
+  /** The connection staged for unlinking; the ConfirmDialog owns the decision. */
+  const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -305,7 +308,7 @@ export function ChannelsSection() {
                       // A second DELETE for a link the server already removed 404s,
                       // so the unlink is guarded like the other mutations.
                       disabled={isBusy(busyKey("unplug", c.id))}
-                      onClick={() => window.confirm("Remove this link?") && onDisconnect(c.id)}
+                      onClick={() => setPendingUnlink(c.id)}
                       className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive disabled:opacity-40"
                       aria-label="Remove link"
                     >
@@ -325,6 +328,20 @@ export function ChannelsSection() {
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={pendingUnlink !== null}
+        onCancel={() => setPendingUnlink(null)}
+        onConfirm={async () => {
+          const id = pendingUnlink;
+          if (!id) return;
+          await onDisconnect(id);
+          setPendingUnlink(null);
+        }}
+        title="Remove this link?"
+        confirmLabel="Remove link"
+        destructive
+      />
     </Section>
   );
 }
