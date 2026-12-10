@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchOpsVersion, ConsoleStats, ConsoleRun } from "@/lib/workspace";
+import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, ConsoleStats, ConsoleRun, UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
 import { fetchFleetWorkers, fetchAnomaliesStrict, FleetWorker, recoverWorker } from "@/lib/supervision";
+import { formatCost, formatTokenCount } from "@/lib/runs";
 import { AgentStatusPanel } from "@/components/AgentStatusPanel";
 import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
@@ -176,7 +177,121 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
           </div>
         </>
       )}
+
+      {/* Its own endpoint and its own states, so it stays visible even when the
+          aggregate dashboard read fails. */}
+      <UsageRecordsTable />
     </Section>
+  );
+}
+
+/** Records per page in the usage table. */
+const USAGE_PAGE_SIZE = 10;
+
+/**
+ * The individual usage records behind the aggregate dashboard.
+ *
+ * `GET /api/usage` has no cursor, so one read returns the newest
+ * `USAGE_RECORD_LIMIT` rows and this table pages through them. A failed read is
+ * an error, never an empty table; an unpriced row says "unpriced" instead of
+ * showing a zero the server never measured.
+ */
+function UsageRecordsTable() {
+  const [rows, setRows] = useState<UsageRecordRow[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await fetchConsoleUsageRecords();
+      setRows(next);
+      setPage(0);
+    } catch (e) {
+      // A failed read is not an empty list: clear the rows so stale data is
+      // never presented as the answer to this request.
+      setRows(null);
+      setError(errMsg(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
+  const current = Math.min(page, pageCount - 1);
+  const visible = rows ? rows.slice(current * USAGE_PAGE_SIZE, (current + 1) * USAGE_PAGE_SIZE) : [];
+
+  const costCell = (row: UsageRecordRow): string => {
+    if (row.costMicros === null) return "unpriced";
+    const text = formatCost(row.costMicros / 1_000_000, null);
+    if (text === null) return "unpriced";
+    return row.costUnknown ? `${text} (partial)` : text;
+  };
+
+  return (
+    <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
+      <div className="flex items-center gap-2">
+        <p className="text-xs font-semibold flex-1">Usage records</p>
+        <Btn variant="ghost" onClick={() => void load()}>
+          <RefreshCw className="size-3.5" /> Reload
+        </Btn>
+      </div>
+      {error ? (
+        <ErrorBox message={`Usage records unavailable — ${error}`} onRetry={() => void load()} />
+      ) : loading ? (
+        <p className="text-xs text-muted-foreground">Loading usage records…</p>
+      ) : !rows || rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No usage records yet.</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-3">When</th>
+                  <th className="py-1 pr-3">Model</th>
+                  <th className="py-1 pr-3">Provider</th>
+                  <th className="py-1 pr-3">Run</th>
+                  <th className="py-1 pr-3">Tokens in</th>
+                  <th className="py-1 pr-3">Tokens out</th>
+                  <th className="py-1 pr-3">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((row, index) => (
+                  <tr key={row.id ?? `${current}-${index}`} className="border-t border-border/60 align-top">
+                    <td className="py-1.5 pr-3 whitespace-nowrap">{row.at ?? "not reported"}</td>
+                    <td className="py-1.5 pr-3 font-mono">{row.model ?? "not reported"}</td>
+                    <td className="py-1.5 pr-3">{row.provider ?? "not reported"}</td>
+                    <td className="py-1.5 pr-3 font-mono">{row.runId ?? "no run"}</td>
+                    <td className="py-1.5 pr-3 tabular-nums">{formatTokenCount(row.inputTokens)}</td>
+                    <td className="py-1.5 pr-3 tabular-nums">{formatTokenCount(row.outputTokens)}</td>
+                    <td className="py-1.5 pr-3 tabular-nums">{costCell(row)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="flex-1">
+              Rows {current * USAGE_PAGE_SIZE + 1}–{Math.min(rows.length, (current + 1) * USAGE_PAGE_SIZE)} of {rows.length}
+              {rows.length >= USAGE_RECORD_LIMIT
+                ? ` (the newest ${USAGE_RECORD_LIMIT}; older records are not shown)`
+                : ""}
+            </span>
+            <Btn variant="ghost" disabled={current === 0} onClick={() => setPage(current - 1)}>Prev</Btn>
+            <Btn variant="ghost" disabled={current >= pageCount - 1} onClick={() => setPage(current + 1)}>Next</Btn>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

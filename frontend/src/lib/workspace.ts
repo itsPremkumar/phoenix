@@ -185,6 +185,81 @@ export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byMod
   return { series, byModel };
 }
 
+/**
+ * One row of `GET /api/usage`'s `data[]`.
+ *
+ * Every field is nullable because the mapping never invents a value: a field
+ * the server omitted stays `null` and the view says "not reported" instead of
+ * printing a plausible model name or a zero token count. `costMicros` is the
+ * persisted micro-USD price; `costUnknown` is the server's explicit marker
+ * (AL-06) that the row was unpriced, so an absent cost and a measured `0` stay
+ * distinguishable.
+ */
+export interface UsageRecordRow {
+  id: string | null;
+  at: string | null;
+  runId: string | null;
+  provider: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costMicros: number | null;
+  costUnknown: boolean;
+}
+
+/**
+ * How many usage records the view asks for. The route clamps to 1..500 and
+ * returns the newest rows first, so this is also the disclosure threshold:
+ * at exactly this many rows the view says older records were not fetched.
+ */
+export const USAGE_RECORD_LIMIT = 100;
+
+function textOrNull(raw: unknown): string | null {
+  return typeof raw === "string" && raw.length > 0 ? raw : null;
+}
+
+function numberOrNull(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The individual usage records behind the dashboard aggregate.
+ *
+ * `GET /api/usage` is owner-scoped by the API and answers the compatibility
+ * envelope `{scope, totals, data}`; only `data` is read here. The route has no
+ * cursor or offset, so the caller receives the most recent `limit` rows and
+ * pages through them locally rather than pretending to walk the whole table.
+ */
+export async function fetchConsoleUsageRecords(
+  limit = USAGE_RECORD_LIMIT,
+  runId?: string,
+): Promise<UsageRecordRow[]> {
+  const bounded = Number.isFinite(limit)
+    ? Math.min(500, Math.max(1, Math.round(limit)))
+    : USAGE_RECORD_LIMIT;
+  const params = new URLSearchParams({ limit: String(bounded) });
+  if (runId) params.set("run_id", runId);
+  const d = await get<Record<string, unknown>>(`/usage?${params.toString()}`);
+  return asList(d, ["data", "records"]).map((row) => ({
+    id: textOrNull(row.id),
+    at: textOrNull(row.ts ?? row.at ?? row.created_at),
+    runId: textOrNull(row.run_id),
+    provider: textOrNull(row.provider),
+    model: textOrNull(row.model),
+    inputTokens: numberOrNull(row.input_tokens),
+    outputTokens: numberOrNull(row.output_tokens),
+    costMicros: numberOrNull(row.cost_micros),
+    // A missing cost is unknown, never a measured zero. The server's explicit
+    // marker wins when it is present.
+    costUnknown:
+      row.cost_unknown === true ||
+      row.cost_micros === null ||
+      row.cost_micros === undefined,
+  }));
+}
+
 export interface OpsStatus {
   version: string;
   uptime: string;

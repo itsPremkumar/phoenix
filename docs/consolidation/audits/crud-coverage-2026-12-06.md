@@ -231,7 +231,7 @@ Thread messages are intentionally immutable; edits go through
 | --- | --- | --- | --- | --- |
 | Create | – internal `apply_provider_usage` | `apply_provider_usage` (usage_repository.rs:18) | – | – |
 | Read one | **no route** | **no method** | – | ✕ |
-| Read list | `GET /api/usage` (lib.rs:448) | `list_usage_records` (:19) | only aggregate: `fetchConsoleUsage` (workspace.ts:155) in DashboardSection | ◐ |
+| Read list | `GET /api/usage` (lib.rs:448) | `list_usage_records` (:19) | `fetchConsoleUsageRecords` (workspace.ts) + `UsageRecordsTable` (DashboardSection.tsx) | ✅ |
 | Update | – append-only | – | – | – |
 | Delete | – | – | – | – |
 | Archive | – | – | – | – |
@@ -262,9 +262,9 @@ Thread messages are intentionally immutable; edits go through
 
 ## Summary counts
 
-Overall per entity (16 entities): **✅ 6** (project, run, thread, group,
-audit_event, event) · **◐ 10** (bot, task, message, memory_item, company,
-war_room, skill, routine, approval, usage_record) · **✕ 0**.
+Overall per entity (16 entities): **✅ 7** (project, run, thread, group,
+audit_event, event, usage_record) · **◐ 9** (bot, task, message, memory_item, company,
+war_room, skill, routine, approval) · **✕ 0**.
 
 Per operation across the 16 entities (96 cells):
 
@@ -272,11 +272,11 @@ Per operation across the 16 entities (96 cells):
 | --- | ---: | ---: | ---: | ---: |
 | Create | 10 | 3 | 0 | 3 |
 | Read (single) | 8 | 4 | 3 | 1 |
-| Read (list) | 15 | 1 | 0 | 0 |
+| Read (list) | 16 | 0 | 0 | 0 |
 | Update | 7 | 5 | 1 | 3 |
 | Delete | 7 | 2 | 3 | 4 |
 | Archive | 3 | 4 | 0 | 9 |
-| **Total** | **50** | **19** | **7** | **20** |
+| **Total** | **51** | **18** | **7** | **20** |
 
 The weak spots are not list reads (15/16 full) but single-entity reads,
 updates and deletes on secondary entities (task, routine, war_room, approval,
@@ -287,7 +287,7 @@ usage_record, skill).
 | Table | Rows | Gap | Evidence |
 | --- | ---: | --- | --- |
 | `audit_event` | 185 | No client or view read `GET /api/audit` at all. **Fixed in this audit.** | `frontend/src/lib/audit.ts`, `AuditLogPanel.tsx` |
-| `usage_record` | 92 | Only the aggregate dashboard is shown; individual records are never listed. | `workspace.ts:155`; no `/usage` records table |
+| `usage_record` | 92 | Only the aggregate dashboard was shown; individual records were never listed. **Fixed:** `UsageRecordsTable` pages the newest 100 records from `GET /api/usage`. | `fetchConsoleUsageRecords` (`workspace.ts`), `DashboardSection.tsx` |
 | `war_room` | 4 | Rooms can be read but not created, contributed to, or closed from the UI. | `war-room.ts` has no create/contribute/close |
 | `phoenix_company_document` | 2 | Archive exists server-side but has no UI control. | `company.ts` has delete but no archive |
 | `bot` | 11 | Archive exists only in the repository; the UI only offers hard delete. | `bots.ts:424`; `archive_bot` unused |
@@ -313,8 +313,9 @@ cases are already disclosed honestly in the shell:
 ## Ranked fix list
 
 1. **audit_event UI** (185 rows invisible) — *done in this audit*.
-2. **usage_record table** (92 rows) — add a record table under the dashboard
-   using the existing `GET /api/usage`; frontend-only.
+2. **usage_record table** (92 rows) — *done*: `UsageRecordsTable` in
+   DashboardSection pages the newest 100 rows from the existing
+   `GET /api/usage`; frontend-only.
 3. **task management** (35 rows) — no delete route despite
    `TaskRepository::delete_task`, no single-task UI, no goal-task create/update
    UI. Needs a product decision on delete semantics (cascade vs detach) before
