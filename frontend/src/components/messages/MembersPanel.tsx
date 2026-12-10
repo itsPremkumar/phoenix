@@ -1,0 +1,394 @@
+"use client";
+
+// The Members tab: the measured roster, the membership split (direct /
+// inherited / rule-matched / excluded / expired), the add/remove controls, the
+// room icon and the subgroups nested under this room.
+//
+// Moved out of the old details pane. Every read keeps its own state: a failed
+// presence read names its reason and never blanks the roster split, and a
+// failed roster read never blanks the presence list.
+
+import { useState } from "react";
+import { FolderPlus, Users } from "lucide-react";
+import {
+  addRoomMember,
+  removeRoomMember,
+  setMemberExcluded,
+  senderColor,
+  type MemberPresence,
+} from "@/lib/comm";
+import { acceptsSubgroups, buildTree, membershipHeadline } from "@/lib/groups-tree";
+import { updateGroupProfile } from "@/lib/groups-profile";
+import { errMsg } from "@/lib/http";
+import { EntityLink } from "@/components/common/EntityLink";
+import {
+  Btn,
+  EmptyState,
+  ErrorBox,
+  SkeletonList,
+  inputCls,
+} from "@/components/ui";
+import { MemberRow } from "./MemberRow";
+import { SubgroupList } from "./SubgroupList";
+import { presenceDotClass } from "./roster";
+import { railReadState } from "./context-rail";
+import type { MessagesModel } from "./useMessagesWorkspace";
+
+export function MembersPanel(props: {
+  model: MessagesModel;
+  /** Profile pictures, keyed by agent name; absent one renders initials. */
+  avatars: Record<string, string> | undefined;
+}) {
+  const {
+    activeBuckets,
+    activeMembers,
+    activeMembersError: presenceError,
+    activePresence,
+    activeRoster,
+    activeRosterError,
+    load,
+    loadMembers,
+    openRoom,
+    props: workspaceProps,
+    sel,
+    setError,
+    setSubgroupFor,
+    tree,
+  } = props.model;
+  /** The bot currently picked in the add-member select. */
+  const [addMemberDraft, setAddMemberDraft] = useState("");
+
+  if (!sel) return null;
+  const isGroup = sel.kind === "group";
+  const roomName = isGroup ? sel.name : null;
+  const headline = membershipHeadline(activeRoster, activeRosterError);
+  const treeEntry = isGroup
+    ? (buildTree(tree, {}).find((entry) => entry.node.name === sel.name) ?? null)
+    : null;
+  const canNest = acceptsSubgroups(treeEntry);
+
+  // Presence and the roster are two reads, so they get two states. Presence is
+  // "loading" only while a non-empty member list has no answer yet; a room
+  // with no members is honestly empty, and a failed read is an error.
+  const presenceState = railReadState({
+    error: presenceError,
+    loading: activePresence.length === 0 && activeMembers.length > 0,
+    count: activePresence.length,
+  });
+
+  /** The presence dot - the shared vocabulary, so no two lists disagree. */
+  const dot = presenceDotClass;
+
+  /** Human label for a member row; always says something the server supports. */
+  const stateLabel = (entry: MemberPresence) => {
+    if (!entry.state) return "state not reported";
+    return entry.detail || entry.state;
+  };
+
+  return (
+    <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
+      <p className="text-xs font-bold flex items-center gap-1.5">
+        <Users className="size-3" aria-hidden="true" />
+        Members in this group
+        <span className="font-normal text-muted-foreground">· {headline}</span>
+      </p>
+
+      {isGroup && activeRosterError && (
+        <ErrorBox
+          message={`Membership could not be read — who is here is unknown, not empty. (${activeRosterError})`}
+          onRetry={() => void loadMembers(roomName ?? "")}
+        />
+      )}
+
+      {presenceState === "error" ? (
+        <ErrorBox
+          message={`Group roster unavailable — failed to load, not empty. (${presenceError ?? ""})`}
+          onRetry={() => void loadMembers(roomName ?? "")}
+        />
+      ) : presenceState === "loading" ? (
+        <SkeletonList rows={2} />
+      ) : presenceState === "empty" ? (
+        <EmptyState
+          title="This room has no members."
+          hint="Nobody is enrolled yet. Add a bot below, or check the room's roster read."
+        />
+      ) : (
+        <div className="space-y-1">
+          {activePresence.map((entry) => (
+            <div key={entry.name} className="flex items-center gap-1">
+              <MemberRow
+                name={entry.name}
+                avatars={props.avatars}
+                displayName={entry.displayName}
+                role={entry.role}
+                state={entry.state}
+                dotClass={dot(entry.state)}
+                detail={stateLabel(entry)}
+                title={
+                  entry.source === "unresolved"
+                    ? `${entry.name}: no registry or attendance record`
+                    : `${entry.name} — ${stateLabel(entry)} (reported by ${entry.source.replace(/\+/g, " + ")})`
+                }
+                muted={false}
+              />
+              <EntityLink
+                entity={{ kind: "bot", id: entry.name }}
+                className="text-xs text-primary hover:underline"
+                title={`Open ${entry.name}'s bot profile`}
+              >
+                profile
+              </EntityLink>
+              <span className="flex-1" />
+              {roomName && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void removeRoomMember(roomName, entry.name)
+                      .then(() => {
+                        void loadMembers(roomName);
+                        void load(true);
+                      })
+                      .catch((e: unknown) => setError(errMsg(e)))
+                  }
+                  className="rounded p-0.5 text-xs text-muted-foreground hover:text-destructive cursor-pointer"
+                  title={`Remove ${entry.name} from this room`}
+                  aria-label={`Remove ${entry.name} from this room`}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Add a bot to the room. The picker lists registry bots that are not
+          members yet; adding one is live to every open room via the stream. */}
+      {workspaceProps.botNames.length > 0 && (
+        <div className="flex items-center gap-1.5 pt-1">
+          <select
+            value={addMemberDraft}
+            onChange={(e) => setAddMemberDraft(e.target.value)}
+            aria-label="Bot to add to this room"
+            className={`${inputCls} !w-auto flex-1 min-w-0 text-xs`}
+          >
+            <option value="">Add a bot…</option>
+            {workspaceProps.botNames
+              .filter((name) => !activeMembers.includes(name))
+              .map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              if (!roomName || !addMemberDraft) return;
+              void addRoomMember(roomName, addMemberDraft)
+                .then(() => {
+                  setAddMemberDraft("");
+                  void loadMembers(roomName);
+                })
+                .catch((e: unknown) => setError(errMsg(e)));
+            }}
+            disabled={!addMemberDraft || !roomName}
+            className="rounded-md border border-border/60 px-2 py-1 text-xs hover:bg-muted/40 cursor-pointer disabled:opacity-40"
+          >
+            Add
+          </button>
+        </div>
+      )}
+
+      {/* Room identity: emoji/color avatar presets that write the room's own
+          profile, so the room reads as a place, not a filename. */}
+      {roomName && (
+        <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-border/50">
+          <span className="text-xs text-muted-foreground">Room icon:</span>
+          {["🚀", "🛠️", "🧠", "📣", "🔥", "🌱"].map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => {
+                void updateGroupProfile(roomName, { avatar_url: emoji })
+                  .then(() => openRoom(roomName))
+                  .catch((e: unknown) => setError(errMsg(e)));
+              }}
+              className="rounded-md border border-border/50 px-1.5 py-0.5 text-xs hover:bg-muted/40 cursor-pointer"
+              title={`Set the room icon to ${emoji}`}
+              aria-label={`Set the room icon to ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
+          {["#35cd71", "#00a0f4", "#e542a3", "#ff8c00"].map((color) => (
+            <button
+              key={color}
+              type="button"
+              onClick={() => {
+                void updateGroupProfile(roomName, { avatar_color: color })
+                  .then(() => openRoom(roomName))
+                  .catch((e: unknown) => setError(errMsg(e)));
+              }}
+              className="size-4 rounded-full border border-border/50 cursor-pointer"
+              style={{ backgroundColor: color }}
+              title={`Set the room color to ${color}`}
+              aria-label={`Set the room color to ${color}`}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Inherited members: present here, owned by a parent. Never rendered in
+          the direct list, because they were not added to this group. */}
+      {activeBuckets.inherited.length > 0 && (
+        <div className="space-y-1 mt-2">
+          <p className="text-xs font-bold text-muted-foreground">
+            INHERITED ({activeBuckets.inherited.length})
+          </p>
+          {activeBuckets.inherited.map((b) => (
+            <MemberRow
+              key={`inh-${b.name}`}
+              name={b.name}
+              avatars={props.avatars}
+              state={
+                activePresence.find((p) => p.name === b.name)?.state ?? null
+              }
+              dotClass={dot(
+                activePresence.find((p) => p.name === b.name)?.state ?? null,
+              )}
+              detail={`via ${b.via}`}
+              title={`${b.name} is in this group because ${b.via} includes them — not added here.`}
+              muted
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Rule-matched members: the output of a declared rule, resolved live.
+          The rule that granted them is named so a room can be read. */}
+      {activeBuckets.ruleMatched.length > 0 && (
+        <div className="space-y-1 mt-2">
+          <p className="text-xs font-bold text-muted-foreground">
+            RULE MATCHED ({activeBuckets.ruleMatched.length})
+          </p>
+          {activeBuckets.ruleMatched.map((b) => {
+            const rule = activeRoster?.rules?.find((r) => r.id === b.rule);
+            return (
+              <MemberRow
+                key={`rule-${b.name}`}
+                name={b.name}
+                avatars={props.avatars}
+                state={
+                  activePresence.find((p) => p.name === b.name)?.state ?? null
+                }
+                dotClass={dot(
+                  activePresence.find((p) => p.name === b.name)?.state ?? null,
+                )}
+                detail={
+                  rule
+                    ? rule.label || `${rule.field} ${rule.op} ${rule.value}`
+                    : "matched a rule"
+                }
+                title={
+                  rule
+                    ? `${b.name} matches ${rule.field} ${rule.op} "${rule.value}" — remove the rule to change this.`
+                    : `${b.name} is present by a membership rule.`
+                }
+                muted
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {/* Excluded members are named rather than silently absent: "in this group
+          but pulled out here" is a real state an operator made. */}
+      {activeBuckets.excluded.length > 0 && (
+        <div className="space-y-1 mt-2">
+          <p className="text-xs font-bold text-muted-foreground">
+            EXCLUDED ({activeBuckets.excluded.length})
+          </p>
+          {activeBuckets.excluded.map((name) => (
+            <div
+              key={`exc-${name}`}
+              className="flex items-center gap-2 text-xs px-1.5 py-1 opacity-70"
+            >
+              <span
+                className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
+                aria-hidden="true"
+              />
+              <span
+                className="flex-1 truncate font-semibold"
+                style={{ color: senderColor(name) }}
+              >
+                {name}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!roomName) return;
+                  void setMemberExcluded(roomName, name, false)
+                    .then(() => loadMembers(roomName))
+                    .catch((e: unknown) => setError(errMsg(e)));
+                }}
+                className="text-xs text-primary hover:underline shrink-0"
+              >
+                Include again
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {activeBuckets.expired.length > 0 && (
+        <div className="space-y-1 mt-2">
+          <p className="text-xs font-bold text-muted-foreground">
+            EXPIRED ({activeBuckets.expired.length})
+          </p>
+          {activeBuckets.expired.map((name) => (
+            <p
+              key={`exp-${name}`}
+              className="text-xs text-muted-foreground px-1.5 py-1"
+            >
+              {name} — borrowed here and past its expiry, so no longer
+              participating.
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* A room can list a member the roster cannot resolve. Naming that gap is
+          the difference between "this bot is down" and "we have no record of
+          this bot". */}
+      {activePresence.length > 0 &&
+        activeMembers
+          .filter((m) => !activePresence.some((p) => p.name === m))
+          .map((m) => (
+            <p key={m} className="text-xs text-muted-foreground mt-1">
+              {m} is listed as a member but was not in the roster read.
+            </p>
+          ))}
+
+      {isGroup && (
+        <div className="space-y-2 pt-2 border-t border-border/50">
+          <p className="text-xs font-bold flex items-center gap-1.5">
+            <FolderPlus className="size-3.5 text-primary" aria-hidden="true" />
+            Groups inside this one
+          </p>
+          {canNest && (
+            <Btn variant="ghost" onClick={() => setSubgroupFor(roomName ?? "")}>
+              <FolderPlus className="size-3.5" aria-hidden="true" /> Add a group
+              inside
+            </Btn>
+          )}
+          <SubgroupList
+            roomName={roomName ?? ""}
+            tree={tree}
+            onOpen={(name) => void openRoom(name)}
+          />
+        </div>
+      )}
+    </section>
+  );
+}

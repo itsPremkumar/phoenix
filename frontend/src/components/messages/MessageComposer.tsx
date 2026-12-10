@@ -16,17 +16,13 @@ import {
   DM_MESSAGE_KINDS,
   MESSAGE_KINDS,
   OPERATOR,
-  closeRoomPoll,
-  createRoomPoll,
   escalateRoom,
-  listRoomPolls,
   senderColor,
   setRoomMode,
-  voteRoomPoll,
 } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { countMentionTokens } from "@/lib/agent-mentions";
-import { Badge, Btn, inputCls } from "@/components/ui";
+import { Btn, inputCls } from "@/components/ui";
 import { initials } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -34,10 +30,8 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
   const {
     activeMention,
     activeTitle,
-    applyPolls,
     chooseMention,
     draft,
-    failPolls,
     forwarding,
     forwardingBusy,
     forwardRoom,
@@ -47,12 +41,6 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     mentionRows,
     onComposerKeyDown,
     onForward,
-    pollBusy,
-    pollOptions,
-    pollQuestion,
-    polls,
-    pollsError,
-    pollsOpen,
     replyTo,
     roomMsgs,
     rooms,
@@ -71,11 +59,6 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     setKind,
     setMentionDismissed,
     setMentionIndex,
-    setPollBusy,
-    setPollOptions,
-    setPollQuestion,
-    setPolls,
-    setPollsOpen,
     setReplyTo,
     tagStrip,
     tagStripFromMirror,
@@ -247,21 +230,6 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                       <button
                         type="button"
                         onClick={() => {
-                          setPollsOpen((prev) => !prev);
-                          if (!pollsOpen && sel) {
-                            const name = sel.name;
-                            void listRoomPolls(name)
-                              .then((rows) => applyPolls(name, rows))
-                              .catch((cause) => failPolls(name, cause));
-                          }
-                        }}
-                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
-                      >
-                        Polls {polls.length > 0 ? `(${polls.length})` : ""}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
                           if (!sel) return;
                           void setRoomMode(sel.name, "broadcast")
                             .then(() => setError(null))
@@ -322,130 +290,6 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                       </button>
                     </div>
                   )}
-                  {sel?.kind === "group" && pollsOpen && (
-                    <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-2 mb-2">
-                      {pollsError && (
-                        <p className="text-xs text-destructive" role="status">
-                          Polls could not be read: {pollsError}
-                        </p>
-                      )}
-                      {!pollsError && polls.length === 0 && (
-                        <p className="text-xs text-muted-foreground">
-                          No polls yet — ask the room a question with two or more options.
-                        </p>
-                      )}
-                      {polls.map((poll) => {
-                        const counts = poll.options.map(
-                          (_, index) =>
-                            Object.values(poll.votes).filter((choice) => choice === index).length,
-                        );
-                        return (
-                          <div key={poll.id} className="rounded-lg border border-border/50 p-2 space-y-1">
-                            <p className="text-xs font-semibold flex items-center gap-2">
-                              {poll.question}
-                              {poll.closed && <Badge tone="gray">closed</Badge>}
-                            </p>
-                            {poll.options.map((option, index) => (
-                              <button
-                                key={index}
-                                type="button"
-                                disabled={poll.closed || pollBusy}
-                                onClick={() => {
-                                  if (!sel) return;
-                                  setPollBusy(true);
-                                  void voteRoomPoll(sel.name, poll.id, index, OPERATOR)
-                                    .then((updated) => {
-                                      if (updated) {
-                                        setPolls((prev) =>
-                                          prev.map((row) => (row.id === updated.id ? updated : row)),
-                                        );
-                                      }
-                                    })
-                                    .catch((e) => setError(errMsg(e)))
-                                    .finally(() => setPollBusy(false));
-                                }}
-                                className={`w-full text-left text-xs rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
-                              >
-                                {option}
-                                <span className="ml-1 text-muted-foreground">
-                                  {counts[index]} vote{counts[index] === 1 ? "" : "s"}
-                                </span>
-                              </button>
-                            ))}
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs text-muted-foreground">
-                                {Object.keys(poll.votes).length} voted · by {poll.created_by}
-                              </span>
-                              <span className="flex-1" />
-                              {!poll.closed && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!sel) return;
-                                    void closeRoomPoll(sel.name, poll.id, OPERATOR)
-                                      .then((updated) => {
-                                        if (updated) {
-                                          setPolls((prev) =>
-                                            prev.map((row) => (row.id === updated.id ? updated : row)),
-                                          );
-                                        }
-                                      })
-                                      .catch((e) => setError(errMsg(e)));
-                                  }}
-                                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                                >
-                                  Close poll
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-border/50">
-                        <input
-                          value={pollQuestion}
-                          onChange={(e) => setPollQuestion(e.target.value)}
-                          placeholder="Ask the room…"
-                          aria-label="Poll question"
-                          className={`${inputCls} flex-1 min-w-40`}
-                        />
-                        <input
-                          value={pollOptions}
-                          onChange={(e) => setPollOptions(e.target.value)}
-                          placeholder="Option A, Option B, Option C"
-                          aria-label="Poll options, comma-separated"
-                          className={`${inputCls} flex-1 min-w-48`}
-                        />
-                        <Btn
-                          variant="ghost"
-                          disabled={pollBusy || !pollQuestion.trim()}
-                          onClick={() => {
-                            if (!sel) return;
-                            const options = pollOptions
-                              .split(",")
-                              .map((part) => part.trim())
-                              .filter(Boolean);
-                            if (options.length < 2) {
-                              setError("A poll needs at least two options.");
-                              return;
-                            }
-                            setPollBusy(true);
-                            void createRoomPoll(sel.name, pollQuestion.trim(), options, OPERATOR)
-                              .then((created) => {
-                                setPolls((prev) => [created, ...prev]);
-                                setPollQuestion("");
-                                setPollOptions("");
-                              })
-                              .catch((e) => setError(errMsg(e)))
-                              .finally(() => setPollBusy(false));
-                          }}
-                        >
-                          Ask
-                        </Btn>
-                      </div>
-                    </div>
-                  )}
-
                   {/* The composer reads as ONE raised field: the kind picker,
                       the input and send inside a single focus-ring card, so
                       the keyboard focus state is the whole control rather

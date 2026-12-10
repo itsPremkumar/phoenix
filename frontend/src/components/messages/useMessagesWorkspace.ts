@@ -233,7 +233,28 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     if (pollsRoom.current !== name) return;
     setPollsError(errMsg(cause));
   };
-  const [pollsOpen, setPollsOpen] = useState(false);
+  // An unread list is not an empty one: the Polls tab shows a skeleton while
+  // this is true and only claims "no polls yet" once the read answered.
+  const [pollsLoading, setPollsLoading] = useState(false);
+  /**
+   * Read one room's polls.
+   *
+   * The one path used by the room switch, the poll stream frames and the tab's
+   * Retry, so a failure is recorded with its reason in every case. The
+   * `pollsRoom` guard makes a superseded answer a no-op.
+   */
+  const loadPolls = async (name: string) => {
+    if (pollsRoom.current !== name) return;
+    setPollsLoading(true);
+    try {
+      const rows = await listRoomPolls(name);
+      applyPolls(name, rows);
+    } catch (cause) {
+      failPolls(name, cause);
+    } finally {
+      if (pollsRoom.current === name) setPollsLoading(false);
+    }
+  };
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState("");
   const [pollBusy, setPollBusy] = useState(false);
@@ -266,15 +287,50 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [deletingMsg, setDeletingMsg] = useState<ChatMsg | null>(null);
   /** The group staged for a subgroup merge; the ConfirmDialog owns the decision. */
   const [mergingRoom, setMergingRoom] = useState<string | null>(null);
-  const [showDetails, setShowDetails] = useState(true);
-  /* Below `lg` the details pane is a full-coverage overlay (see `DetailsPane`),
-     so landing on the section with it open would hide the list and transcript
-     behind a page the operator never asked for. Start closed at those widths
-     only; the `true` default still gives `lg`+ its column on first paint. This
-     runs after hydration, so server and client markup stay identical. */
+  /**
+   * Whether the context rail is open, remembered per room for this mount.
+   *
+   * The rail is a column at `lg`+ and a sheet below it, so a room's first visit
+   * defaults to open on a wide viewport and closed on a narrow one. Once the
+   * operator toggles it, that choice sticks for THAT room while this state
+   * lives; there is deliberately no persistence beyond it.
+   */
+  const [railOpenByRoom, setRailOpenByRoom] = useState<Record<string, boolean>>({});
+  /** Whether the viewport is wide enough for the rail to be a column. */
+  const [railWide, setRailWide] = useState(true);
   useEffect(() => {
-    if (window.innerWidth < 1024) setShowDetails(false);
+    // Below `lg` the rail is a sheet, so landing on the section with it open
+    // would cover the conversation the operator never asked to hide. This runs
+    // after hydration, so server and client markup stay identical.
+    if (typeof window.matchMedia !== "function") {
+      setRailWide(window.innerWidth >= 1024);
+      return;
+    }
+    const query = window.matchMedia("(min-width: 1024px)");
+    const apply = () => setRailWide(query.matches);
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
   }, []);
+  /** The room a rail toggle addresses; every conversation gets its own entry. */
+  const railRoomKey = sel
+    ? sel.kind === "group"
+      ? `group:${sel.name}`
+      : sel.kind === "dm"
+        ? `dm:${sel.peer}`
+        : `link:${sel.remote}`
+    : null;
+  const showDetails = railRoomKey
+    ? (railOpenByRoom[railRoomKey] ?? railWide)
+    : false;
+  const setShowDetails = (next: boolean | ((open: boolean) => boolean)) => {
+    if (!railRoomKey) return;
+    setRailOpenByRoom((prev) => {
+      const current = prev[railRoomKey] ?? railWide;
+      const open = typeof next === "function" ? next(current) : next;
+      return { ...prev, [railRoomKey]: open };
+    });
+  };
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [newGroup, setNewGroup] = useState({ name: "", members: "" });
   /** Company scope for the new group. Empty means an unscoped group. */
@@ -588,11 +644,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     const current = sel;
     if (!current || current.kind !== "group") {
       pollsRoom.current = null;
+      setPolls([]);
+      setPollsError(null);
+      setPollsLoading(false);
       setRoomLive(false);
       return;
     }
     const name = current.name;
-    let cancelled = false;
     if (pollsRoom.current !== name) {
       pollsRoom.current = name;
       setPolls([]);
@@ -621,13 +679,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         return;
       }
       if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
-        void listRoomPolls(name)
-          .then((rows) => {
-            if (!cancelled) applyPolls(name, rows);
-          })
-          .catch((cause) => {
-            if (!cancelled) failPolls(name, cause);
-          });
+        void loadPolls(name);
         return;
       }
       reloadRoom();
@@ -635,15 +687,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       setRoomStreamStatus(status);
       setRoomLive(status === "online");
     }, reloadRoom);
-    void listRoomPolls(name)
-      .then((rows) => {
-        if (!cancelled) applyPolls(name, rows);
-      })
-      .catch((cause) => {
-        if (!cancelled) failPolls(name, cause);
-      });
+    void loadPolls(name);
     return () => {
-      cancelled = true;
       close();
       setRoomLive(false);
       setRoomStreamStatus("offline");
@@ -1855,7 +1900,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     activityRoom,
     allConvs,
     answerCard,
-    applyPolls,
     atBottomRef,
     authoritativeStatus,
     avatarByName,
@@ -1886,7 +1930,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     exitSearch,
     events,
     eventsError,
-    failPolls,
     filter,
     fmtTime,
     forwarding,
@@ -1916,6 +1959,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     loadActivity,
     loading,
     loadMembers,
+    loadPolls,
     loadPresence,
     markBusy,
     matchesFilter,
@@ -1955,14 +1999,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     pollQuestion,
     polls,
     pollsError,
-    pollsOpen,
-    pollsRoom,
+    pollsLoading,
     postingVerdict,
     postVerdict,
     previewEnabled,
     previewRoomName,
     query,
     quoted,
+    railWide,
     reactingTo,
     refreshRoom,
     replyTo,
@@ -2047,8 +2091,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setPollOptions,
     setPollQuestion,
     setPolls,
-    setPollsError,
-    setPollsOpen,
     setPostingVerdict,
     setReactingTo,
     setReplyTo,
