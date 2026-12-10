@@ -65,6 +65,7 @@ import {
   Brain,
   Folder,
   FileText,
+  ArrowLeft,
 } from "lucide-react";
 import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
@@ -250,10 +251,11 @@ export function ProjectsSection(props: {
   const [draftFolder, setDraftFolder] = useState("");
   /** The folder picker dialog, and which field it is choosing for. */
   const [folderPickerFor, setFolderPickerFor] = useState<"create" | "edit" | null>(null);
-  /** Files of the expanded project's bound folder. */
+  /** Files of the expanded project's bound folder, kept per project. */
   const [filesFor, setFilesFor] = useState<string | null>(null);
-  const [projectFiles, setProjectFiles] = useState<Array<{ name: string; kind: string }>>([]);
-  const [filesError, setFilesError] = useState<string | null>(null);
+  const [filesByProject, setFilesByProject] = useState<Record<string, Array<{ name: string; kind: string }>>>({});
+  const [filesLoading, setFilesLoading] = useState<Record<string, boolean>>({});
+  const [filesErrors, setFilesErrors] = useState<Record<string, string | null>>({});
   const [draftCompanyId, setDraftCompanyId] = useState("");
   /** Every remaining field the project-create route accepts. */
   const [draftDescription, setDraftDescription] = useState("");
@@ -757,11 +759,18 @@ export function ProjectsSection(props: {
     }
   };
 
-  const readProjectFiles = (folder: string) => {
-    setFilesError(null);
+  const readProjectFiles = (projectId: string, folder: string) => {
+    setFilesLoading((previous) => ({ ...previous, [projectId]: true }));
+    setFilesErrors((previous) => ({ ...previous, [projectId]: null }));
     listWorkspaceDir(folder)
-      .then((result) => setProjectFiles(result.entries))
-      .catch((e) => setFilesError(e instanceof Error ? e.message : String(e)));
+      .then((result) => setFilesByProject((previous) => ({ ...previous, [projectId]: result.entries })))
+      .catch((e) =>
+        setFilesErrors((previous) => ({
+          ...previous,
+          [projectId]: e instanceof Error ? e.message : String(e),
+        })),
+      )
+      .finally(() => setFilesLoading((previous) => ({ ...previous, [projectId]: false })));
   };
 
   const refreshSelected = async (projectId: string) => {
@@ -1393,10 +1402,29 @@ export function ProjectsSection(props: {
                     const groups = groupsFor(p.id);
                     const total = groups.reduce((n, g) => n + g.items.length, 0);
                     const members = membersByProject[p.id] ?? [];
+                    // An unread roster is not an empty one: undefined, loading
+                    // and errored all mean "not reported", never zero.
+                    const membersKnown =
+                      membersByProject[p.id] !== undefined &&
+                      !teamLoading[p.id] &&
+                      !teamErrors[p.id];
+                    const firstMember = members[0];
                     const teamError = teamErrors[p.id];
                     const selectedCount = (selectedBots[p.id] || []).length;
                     const shapeMeta = SHAPE_META[shapeOf(p.id)];
+                    const indexedCompanies = companiesByProject?.get(p.id) ?? [];
                     const firstCompany = companiesByProject?.get(p.id)?.[0];
+                    // Every company the index knows, plus the project's own
+                    // company_id when the reverse read did not list it: a second
+                    // company must stay reachable, not just the first.
+                    const companyTargets = Array.from(
+                      new Map([
+                        ...indexedCompanies.map(
+                          (company) => [company.company_id, company.name || company.company_id] as const,
+                        ),
+                        ...(p.company_id ? ([[p.company_id, p.company_id]] as const) : []),
+                      ]).entries(),
+                    ).map(([company_id, name]) => ({ company_id, name }));
                     const companyLabel =
                       firstCompany?.name || firstCompany?.company_id || p.company_id || null;
                     const addable = staffRows(
@@ -1416,6 +1444,9 @@ export function ProjectsSection(props: {
                       .slice(0, 3);
                     const serverOnly = serverOnlyThreads(p.id);
                     const presentationCount = Object.keys(p.presentation).length;
+                    const fileEntries = filesByProject[p.id] ?? [];
+                    const fileError = filesErrors[p.id];
+                    const fileLoading = Boolean(filesLoading[p.id]);
                     const companyNote = companyIndexError
                       ? "company attribution unavailable"
                       : companiesByProject === null
@@ -1450,38 +1481,44 @@ export function ProjectsSection(props: {
                             value: roomLoading ? "reading…" : roomError ? "unreadable" : "no room yet",
                             note: roomError ?? "A shared room opens once two agents are on the project.",
                           },
-                      companyLabel
-                        ? {
-                            key: "company",
-                            label: "Company",
-                            value: companyLabel,
-                            href: firstCompany
-                              ? companyViewUrl(firstCompany.company_id)
-                              : p.company_id
-                                ? companyViewUrl(p.company_id)
-                                : "",
-                            note: "Open this project's company.",
-                          }
-                        : {
-                            key: "company",
-                            label: "Company",
-                            value: "not linked",
-                            note: companyNote,
-                          },
-                      members[0]
+                      ...companyTargets.map((company) => ({
+                        key: `company-${company.company_id}`,
+                        label: "Company",
+                        value: company.name,
+                        href: companyViewUrl(company.company_id),
+                        note: `Open ${company.name} in Companies.`,
+                      })),
+                      ...(companyTargets.length === 0
+                        ? [
+                            {
+                              key: "company",
+                              label: "Company",
+                              value: "not linked",
+                              note: companyNote,
+                            },
+                          ]
+                        : []),
+                      !membersKnown
                         ? {
                             key: "agents",
                             label: "Agents",
-                            value: members[0].bot_name,
-                            href: botDetailUrl(members[0].bot_name),
-                            note: "Open the first agent's page.",
+                            value: teamLoading[p.id] ? "reading…" : "not reported",
+                            note: teamError ?? "The project team has not been read.",
                           }
-                        : {
-                            key: "agents",
-                            label: "Agents",
-                            value: "none yet",
-                            note: "No agents are attached to this project.",
-                          },
+                        : firstMember
+                          ? {
+                              key: "agents",
+                              label: "Agents",
+                              value: firstMember.bot_name,
+                              href: botDetailUrl(firstMember.bot_name),
+                              note: "Open the first agent's page.",
+                            }
+                          : {
+                              key: "agents",
+                              label: "Agents",
+                              value: "none yet",
+                              note: "No agents are attached to this project.",
+                            },
                     ];
                     return (
                       <div key={p.id} className="space-y-3">
@@ -1496,6 +1533,14 @@ export function ProjectsSection(props: {
                           companyNote={companyNote}
                           actions={
                             <>
+                              <Btn
+                                variant="ghost"
+                                className="lg:hidden"
+                                onClick={() => setOpen(null)}
+                                title="Back to the project list"
+                              >
+                                <ArrowLeft className="size-3.5" /> Back to projects
+                              </Btn>
                               <Btn
                                 variant="ghost"
                                 onClick={() => props.onOpenProjectBoard?.(p.id)}
@@ -1650,7 +1695,7 @@ export function ProjectsSection(props: {
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-agent-ink-primary">
                                   <Users className="size-3.5 text-agent-ink-secondary" /> Staff &amp; agents{" "}
-                                  {teamLoading[p.id] ? "(loading…)" : `(${members.length})`}
+                                  {teamLoading[p.id] ? "(loading…)" : membersKnown ? `(${members.length})` : "(not reported)"}
                                 </p>
                                 <Btn variant="ghost" onClick={() => void refreshTeam(p.id)} disabled={teamLoading[p.id]}>
                                   <RefreshCw className="size-3.5" /> {teamLoading[p.id] ? "Loading…" : "Refresh team"}
@@ -1668,6 +1713,11 @@ export function ProjectsSection(props: {
 
                               {teamLoading[p.id] ? (
                                 <LoadingRows what="the project team" rows={2} />
+                              ) : !membersKnown ? (
+                                <p className="text-xs text-agent-ink-secondary">
+                                  The project team is not reported
+                                  {teamError ? " — the reason is above." : "."}
+                                </p>
                               ) : members.length === 0 ? (
                                 <p className="text-xs text-agent-ink-secondary">
                                   No agents are attached yet — open <strong>Add agent</strong> to pick some.
@@ -2158,7 +2208,7 @@ export function ProjectsSection(props: {
                                         return;
                                       }
                                       setFilesFor(p.id);
-                                      readProjectFiles(folder);
+                                      readProjectFiles(p.id, folder);
                                     }}
                                   >
                                     <Folder className="size-3.5" /> Files{filesFor === p.id ? " (open)" : ""}
@@ -2168,37 +2218,39 @@ export function ProjectsSection(props: {
                               {filesFor === p.id && (
                                 <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5">
                                   <p className="break-all text-xs text-agent-ink-tertiary">{p.folder}</p>
-                                  {filesError && (
+                                  {fileLoading ? (
+                                    <LoadingRows what="the project folder" rows={1} />
+                                  ) : fileError ? (
                                     <div className="flex flex-wrap items-center gap-2">
-                                      <p className="text-xs text-agent-status-error" role="alert">{filesError}</p>
+                                      <p className="text-xs text-agent-status-error" role="alert">{fileError}</p>
                                       <Btn
                                         variant="ghost"
                                         onClick={() => {
                                           const folder = p.folder;
-                                          if (folder) readProjectFiles(folder);
+                                          if (folder) readProjectFiles(p.id, folder);
                                         }}
                                       >
                                         <RefreshCw className="size-3.5" /> Retry
                                       </Btn>
                                     </div>
-                                  )}
-                                  {projectFiles.length === 0 && !filesError && (
+                                  ) : fileEntries.length === 0 ? (
                                     <p className="text-xs text-agent-ink-tertiary">
                                       The folder is empty — the agent&apos;s work products will appear here.
                                     </p>
+                                  ) : (
+                                    <ul className="space-y-0.5">
+                                      {fileEntries.map((entry) => (
+                                        <li key={entry.name} className="flex items-center gap-2 text-xs">
+                                          {entry.kind === "dir" ? (
+                                            <Folder aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
+                                          ) : (
+                                            <FileText aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
+                                          )}
+                                          <span className="truncate">{entry.name}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
                                   )}
-                                  <ul className="space-y-0.5">
-                                    {projectFiles.map((entry) => (
-                                      <li key={entry.name} className="flex items-center gap-2 text-xs">
-                                        {entry.kind === "dir" ? (
-                                          <Folder aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                        ) : (
-                                          <FileText aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                        )}
-                                        <span className="truncate">{entry.name}</span>
-                                      </li>
-                                    ))}
-                                  </ul>
                                 </div>
                               )}
                             </ProjectCard>

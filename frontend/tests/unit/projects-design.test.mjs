@@ -222,3 +222,81 @@ test("no forbidden construct in the redesigned surface", () => {
     assert.deepEqual(offenders, [], `${file.name} asserts non-null: ${offenders.join(", ")}`);
   }
 });
+
+// ------------------------------------------------------- review round 1 fixes
+
+test("narrow screens can return from the detail to the list", () => {
+  // MasterDetail hides the list below `lg` as soon as a detail exists, and its
+  // own toggle cannot override that class. The detail therefore owns a
+  // narrow-only way back that clears the selection.
+  assert.match(
+    section,
+    /className="lg:hidden"[\s\S]{0,160}setOpen\(null\)/,
+    "a narrow-only back action clears the selection",
+  );
+  assert.match(section, /Back to projects/);
+});
+
+test("a failed or unread roster is never painted as an empty crew", () => {
+  assert.match(
+    section,
+    /const membersKnown =\s*membersByProject\[p\.id\] !== undefined &&\s*!teamLoading\[p\.id\] &&\s*!teamErrors\[p\.id\]/,
+    "the roster's known state is the same rule the list row uses",
+  );
+  assert.match(
+    section,
+    /membersKnown \? `\(\$\{members\.length\}\)` : "\(not reported\)"/,
+    "the heading reports a count only when it was read",
+  );
+  assert.match(
+    section,
+    /!membersKnown \? \(\s*<p className="text-xs text-agent-ink-secondary">\s*The project team is not reported/,
+    "the empty-crew sentence is gated on a successful read",
+  );
+  assert.match(
+    section,
+    /value: teamLoading\[p\.id\] \? "reading…" : "not reported"/,
+    "the Agents relation says what it knows",
+  );
+  assert.match(section, /note: teamError \?\? "The project team has not been read\."/);
+});
+
+test("files are held per project and never shown across a switch", () => {
+  assert.doesNotMatch(
+    section,
+    /const \[projectFiles, setProjectFiles\]/,
+    "one global file array let another project's entries render under this folder",
+  );
+  assert.match(
+    section,
+    /const \[filesByProject, setFilesByProject\] = useState<Record<string, Array<\{ name: string; kind: string \}>>>\(\{\}\)/,
+    "entries are keyed by the project they were read for",
+  );
+  assert.match(section, /const \[filesLoading, setFilesLoading\] = useState<Record<string, boolean>>\(\{\}\)/);
+  assert.match(section, /const fileEntries = filesByProject\[p\.id\] \?\? \[\]/);
+  assert.match(section, /const fileError = filesErrors\[p\.id\]/);
+  assert.match(section, /const fileLoading = Boolean\(filesLoading\[p\.id\]\)/);
+  assert.match(section, /readProjectFiles\(p\.id, folder\)/);
+  const controls = section.slice(
+    section.indexOf('title="Project controls"'),
+    section.indexOf('<ProjectCard title="Live project state"'),
+  );
+  const loadingAt = controls.indexOf("fileLoading ? (");
+  const errorAt = controls.indexOf("fileError ? (");
+  const emptyAt = controls.indexOf("fileEntries.length === 0 ? (");
+  const listAt = controls.indexOf("fileEntries.map");
+  assert.ok(loadingAt !== -1, "the files card has a loading state");
+  assert.ok(
+    loadingAt < errorAt && errorAt < emptyAt && emptyAt < listAt,
+    "loading and failure are decided before empty or entries, so stale entries never render",
+  );
+});
+
+test("every indexed company is a destination, not only the first", () => {
+  assert.match(section, /const indexedCompanies = companiesByProject\?\.get\(p\.id\) \?\? \[\]/);
+  assert.match(section, /const companyTargets = Array\.from\(\s*new Map\(\[/);
+  assert.match(section, /\.\.\.indexedCompanies\.map\(/, "the whole index is carried");
+  assert.match(section, /\.\.\.\(p\.company_id \?/, "and the project's own company id is not dropped");
+  assert.match(section, /\.\.\.companyTargets\.map\(\(company\) => \(\{/, "one relation per company");
+  assert.match(section, /href: companyViewUrl\(company\.company_id\)/, "each one is a real company link");
+});
