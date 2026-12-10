@@ -275,11 +275,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     // snapshot so the dump cannot straddle an in-flight write batch.
     engine.checkpoint().await?;
     let row_counts = capture_row_counts(engine).await?;
-    engine
-        .db()
-        .export(&partial_snapshot)
-        .await
-        .map_err(|error| SurrealError::Backup(format!("cannot export the database: {error}")))?;
+    engine.export_database(&partial_snapshot).await?;
 
     let hash_path = partial_snapshot.clone();
     let (bytes, digest) = tokio::task::spawn_blocking(move || {
@@ -579,11 +575,7 @@ pub async fn restore_backup_detailed(
     refuse_active_target(&target)?;
     let engine = SurrealEngine::create_restore_target(&target).await?;
 
-    engine
-        .db()
-        .import(&backup.snapshot)
-        .await
-        .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))?;
+    engine.import_database(&backup.snapshot).await?;
 
     // Verify the imported data *before* apply_schema can create new migration
     // rows. A wrong-namespace/owner snapshot that imports as an empty store

@@ -284,6 +284,11 @@ pub struct SurrealEngine {
     endpoint: crate::config::SurrealEndpoint,
     namespace: String,
     database: String,
+    /// Credentials of the configured connection. Kept so the backup transfer
+    /// can authenticate its own short-lived HTTP connection: the pinned
+    /// WebSocket engine does not implement SurrealDB's export/import RPCs.
+    username: Option<String>,
+    password: Option<String>,
 }
 
 /// Read-only migration state for preflight checks (`phoenix db status`).
@@ -478,6 +483,8 @@ impl SurrealEngine {
             endpoint: config.endpoint.clone(),
             namespace: config.namespace.clone(),
             database: config.database.clone(),
+            username: config.username.clone(),
+            password: config.password.clone(),
         })
     }
 
@@ -553,9 +560,66 @@ impl SurrealEngine {
                     endpoint: config.endpoint.clone(),
                     namespace: config.namespace.clone(),
                     database: config.database.clone(),
+                    username: config.username.clone(),
+                    password: config.password.clone(),
                 })
             }
         }
+    }
+
+    /// Export this database to `path` for a backup.
+    ///
+    /// The pinned client's WebSocket engine does not implement SurrealDB's
+    /// export RPC (only HTTP and local engines do), so a remote engine opens a
+    /// short-lived HTTP connection to the same server authority. SurrealDB
+    /// serves both protocols on one port, so no extra configuration is needed.
+    pub async fn export_database(&self, path: &Path) -> SurrealResult<()> {
+        let db = self.backup_connection().await?;
+        db.export(path)
+            .await
+            .map_err(|error| SurrealError::Backup(format!("cannot export the database: {error}")))
+    }
+
+    /// Import a snapshot produced by [`Self::export_database`].
+    pub async fn import_database(&self, path: &Path) -> SurrealResult<()> {
+        let db = self.backup_connection().await?;
+        db.import(path)
+            .await
+            .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))
+    }
+
+    /// A connection that can carry SurrealDB's export/import RPCs.
+    async fn backup_connection(&self) -> SurrealResult<Db> {
+        let crate::config::SurrealEndpoint::Remote { url } = &self.endpoint else {
+            return Err(SurrealError::Backup(
+                "backup requires a remote SurrealDB endpoint; the local datastore is \
+                 served by the Phoenix CLI-managed SurrealDB server"
+                    .into(),
+            ));
+        };
+        let http = http_endpoint(url)?;
+        let db = open_url(&http).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot open the HTTP backup connection: {error}"))
+        })?;
+        if let (Some(username), Some(password)) = (&self.username, &self.password) {
+            db.signin(Root {
+                username: username.clone(),
+                password: password.clone(),
+            })
+            .await
+            .map_err(|error| {
+                SurrealError::Backup(format!(
+                    "cannot sign in to the HTTP backup connection: {error}"
+                ))
+            })?;
+        }
+        db.use_ns(&self.namespace).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot select the backup namespace: {error}"))
+        })?;
+        db.use_db(&self.database).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot select the backup database: {error}"))
+        })?;
+        Ok(db)
     }
 
     pub fn namespace(&self) -> &str {
@@ -1610,6 +1674,10 @@ async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> Surrea
 }
 
 async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surrealdb::Error> {
+    open_url(&endpoint.as_url()).await
+}
+
+async fn open_url(url: &str) -> Result<Db, surrealdb::Error> {
     use surrealdb::engine::any::connect;
 
     let mut opt_config = surrealdb::opt::Config::new();
@@ -1622,7 +1690,31 @@ async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surr
         }
     }
 
-    connect((endpoint.as_url(), opt_config)).await
+    connect((url.to_string(), opt_config)).await
+}
+
+/// The HTTP(S) form of a WebSocket SurrealDB endpoint. SurrealDB serves both
+/// protocols on the same authority, and only the HTTP engine implements the
+/// export/import RPCs the backup transfer needs.
+fn http_endpoint(url: &str) -> SurrealResult<String> {
+    let mut parsed = url::Url::parse(url).map_err(|error| {
+        SurrealError::Backup(format!(
+            "the SurrealDB endpoint `{url}` is not a valid URL: {error}"
+        ))
+    })?;
+    let scheme = match parsed.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        other => {
+            return Err(SurrealError::Backup(format!(
+                "backup requires a ws:// or wss:// SurrealDB endpoint, not `{other}://`"
+            )))
+        }
+    };
+    parsed.set_scheme(scheme).map_err(|()| {
+        SurrealError::Backup(format!("cannot map the SurrealDB endpoint `{url}` to HTTP"))
+    })?;
+    Ok(parsed.to_string())
 }
 
 fn retry_delay(attempt: u32) -> std::time::Duration {
@@ -1763,6 +1855,19 @@ mod tests {
     fn retention_policy_has_finite_defaults() {
         let policy = RetentionPolicy::default();
         assert!(policy.event_days > 0 && policy.message_days >= policy.event_days);
+    }
+
+    #[test]
+    fn backup_transfer_maps_the_websocket_endpoint_to_http() {
+        assert_eq!(
+            http_endpoint("ws://127.0.0.1:8000").expect("ws maps to http"),
+            "http://127.0.0.1:8000/"
+        );
+        assert_eq!(
+            http_endpoint("wss://database.example").expect("wss maps to https"),
+            "https://database.example/"
+        );
+        assert!(http_endpoint("surrealkv:///tmp/db").is_err());
     }
 
     #[test]
