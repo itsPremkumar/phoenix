@@ -138,6 +138,13 @@ import {
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import { BubbleAction, initials } from "@/components/messages/shared";
+import type {
+  Conv,
+  Filter,
+  GroupsTab,
+  Selection,
+} from "@/components/messages/types";
 import { MasterDetail, PageHeader } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { asList, errMsg, get } from "@/lib/http";
@@ -175,8 +182,6 @@ import {
   Pin,
 } from "lucide-react";
 
-type Filter = "all" | "unread" | "groups" | "direct" | "a2u" | "decisions" | "blockers" | "external";
-
 /**
  * The chip labels, one place, because the key is not always the word.
  *
@@ -198,16 +203,6 @@ const FILTER_LABELS: Record<Filter, string> = {
   external: "External",
 };
 
-
-/**
- * Which lens of the GROUPS section is on screen.
- *
- * `all` — the flat list of every group with its live bots — is the default
- * because "who is here, and what are they doing" is the question the list
- * answers; the nested `tree` and the live `working` lens are one click away.
- * Exactly one renders at a time, so a room is still listed once.
- */
-type GroupsTab = "all" | "tree" | "working";
 
 /**
  * Map a Phoenix Link row onto the shared ChatMsg shape the transcript renders.
@@ -241,14 +236,6 @@ function linkCounterparty(m: PhoenixLinkMessage): string {
   );
 }
 
-type Selection =
-  | { kind: "group"; name: string }
-  | { kind: "dm"; peer: string }
-  // `peer` mirrors `remote` so the shared DM fallbacks (presence, mention
-  // palette, header title) read the conversation counterpart the same way they
-  // do for a local DM; `remote` is the address the composer sends to.
-  | { kind: "link"; peer: string; remote: string };
-
 /**
  * The roster headline for a room header.
  *
@@ -269,42 +256,6 @@ function busySummary(entries: MemberPresence[]): string {
     return "none working now";
   }
   return `${busy} of ${entries.length} working now`;
-}
-
-/** One icon-only per-message control in the floating hover toolbar. */
-function BubbleAction(props: {
-  title: string;
-  onClick: () => void;
-  danger?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={props.onClick}
-      title={props.title}
-      className={`p-1.5 rounded-full transition-colors dur-fast hover:bg-muted ${
-        props.danger
-          ? "text-destructive"
-          : "text-muted-foreground hover:text-foreground"
-      }`}
-    >
-      {props.children}
-    </button>
-  );
-}
-
-/** The two-character mark a name collapses to: "backend-dev" -> "BD". */
-function initials(name: string): string {
-  const parts = name
-    .replace(/^#\s*/, "")
-    .trim()
-    .split(/[\s_\-.]+/)
-    .filter(Boolean);
-  const [first, second] = parts;
-  if (!first) return "••";
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 /**
@@ -393,20 +344,6 @@ function presenceDotClass(state: PresenceState | null): string {
   if (state === "idle") return "bg-muted-foreground";
   if (state === "offline") return "bg-destructive";
   return "bg-muted-foreground/40";
-}
-
-interface Conv {
-  id: string;
-  kind: "group" | "dm";
-  title: string;
-  subtitle: string;
-  lastText: string;
-  lastAt: string | null;
-  unread: number;
-  members: string[];
-  /** Phoenix Link remote conversations render as dm rows with this origin. */
-  origin?: "local" | "phoenix-link";
-  remoteName?: string;
 }
 
 export function MessagesSection(props: {
