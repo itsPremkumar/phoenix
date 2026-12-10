@@ -486,3 +486,54 @@ settings for `com.phoenix.agent` / `com.phoenix.watchdog` /
 commands were run, so every “verification command” above is a proposal for the
 fixing change, per the audit brief. Findings PR-01, PR-02 and PR-15 depend on
 live-host state and should be re-measured after any fix.
+
+## Restore drill (verified 2026-12-10)
+
+The file-level backup/restore fallback named in PR-02 and in
+`PHOENIX_BOTTLENECKS.md` was proved end-to-end on the isolated SurrealDB test
+store (SurrealDB 4.0.1, SurrealKV storage, never the production store or port
+8000). `surreal export` remains unusable over the WebSocket transport with
+SurrealKV on this build; this drill verifies the documented alternative: stop
+the store, copy its data directory, start a server on the copy.
+
+Repeatable script: `powershell/tests/Test-RestoreDrill.ps1`.
+
+Exact command of the recorded run (defaults are 18000/18001/18002; this run
+used 18100-18102 because another test store already held port 18000):
+
+```
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File powershell\tests\Test-RestoreDrill.ps1 -Port 18100 -RestorePort 18101 -NegativePort 18102
+```
+
+The drill works in `%TEMP%\phoenix-restore-drill\<port>` and:
+
+1. starts a test store it owns and writes `restore_probe` records, two of them
+   carrying a unique generated marker;
+2. stops exactly that store (never one found by name or port);
+3. copies the stopped store's data directory to `backup`, then to `restored`,
+   comparing every file's SHA-256 against its source;
+4. starts a server on `restored` and queries the marker;
+5. restarts the original `primary` directory and queries the marker again;
+6. starts a fresh empty store, asserts `INFO FOR DB` has no tables, writes a
+   decoy record with a different marker, and asserts the drill marker is absent
+   (the decoy is needed because SurrealDB 4 errors when a query names a
+   nonexistent table);
+7. stops every store it started and deletes the drill directory in a finally
+   block.
+
+Recorded outcome (exit code 0; marker
+`phoenix-restore-drill-56fe29d77e09440c9cd3f95d60988dc7`):
+
+- backup copy: 5 files match byte-for-byte (SHA-256);
+- restore copy: 5 files match byte-for-byte (SHA-256);
+- restored store: marker found in 2 records;
+- original store after restart: marker found in 2 records;
+- fresh empty store: no tables; after the decoy write: marker absent
+  (0 records).
+
+Limits: this proves the stopped-store file-copy method for a local SurrealKV
+data directory. It does not make `surreal export` work, does not replace the
+CLI logical backup format (`phoenix backup`), and is not a production
+procedure by itself: stopping the production store still requires an approved
+operational plan. The drill refuses to run on port 8000 or the configured
+production port.
