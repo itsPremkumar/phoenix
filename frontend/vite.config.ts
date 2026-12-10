@@ -47,6 +47,12 @@ export default defineConfig(({ command, mode }) => {
     host: endpoints.host,
     port: endpoints.dev_ui,
     strictPort: false,
+    watch: {
+      // Playwright writes browser profiles, screenshots and reports into the
+      // frontend tree. Watching Chromium's locked cache files crashes Vite
+      // with EBUSY, so those generated directories are excluded.
+      ignored: ["**/.pw-tmp/**", "**/test-results/**", "**/playwright-report/**"],
+    },
     proxy: {
       "/api": {
         target,
