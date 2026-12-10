@@ -664,7 +664,9 @@ function CompanyHub({
   const companyId = company.company_id;
 
   const archiveCompany = async () => {
-    await api.setCompanyState(companyId, "archived");
+    // The canonical route stamps `archived_at` and disables the loop; a
+    // generic state patch would leave both behind while saying "archived".
+    await api.archiveCompany(companyId);
     onArchiveOpenChange(false);
     await onRefresh();
   };

@@ -14,6 +14,7 @@ import ts from "typescript";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const section = read("../../src/components/sections/CompanySection.tsx");
+const companyClient = read("../../src/lib/company.ts");
 const companiesDir = new URL("../../src/components/companies/", import.meta.url);
 const companySources = readdirSync(companiesDir)
   .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
@@ -68,7 +69,7 @@ const RETAINED = [
   ["charter edits", "api.patchCompany("],
   ["company deletion", "api.deleteCompany("],
   ["approval decisions", "api.decideApproval("],
-  ["archiving", "api.setCompanyState("],
+  ["archiving", "api.archiveCompany("],
   ["the project catalogue read", "listProjects("],
   ["the project drill-down", "onOpenProjectDetails(p.project_id)"],
   ["the project board link", "onOpenProjectBoard(p.project_id)"],
@@ -171,13 +172,32 @@ test("an unknown count renders 'not reported', never 0", () => {
 
 /* ── 5. Archive is confirmed ─────────────────────────────────────────────── */
 
-test("archive goes through ConfirmDialog, not window.confirm", () => {
+test("archive goes through ConfirmDialog and the canonical archive route", () => {
   assert.match(combined, /import \{ ConfirmDialog \}/);
   assert.match(combined, /<ConfirmDialog/);
   assert.match(combined, /title="Archive this company\?"/);
   assert.match(combined, /onConfirm=\{archiveCompany\}/);
-  assert.match(combined, /setCompanyState\([^)]*"archived"\)/);
   assert.doesNotMatch(combined, /window\.confirm/);
+
+  // The dedicated lifecycle route owns `archived_at` and the loop shutdown;
+  // the generic state patch only writes `state`, so archive must not use it.
+  assert.match(
+    companyClient,
+    /export async function archiveCompany\(companyId: string\)/,
+    "the client exposes the archive wrapper",
+  );
+  assert.match(
+    companyClient,
+    /\/companies\/\$\{encodeURIComponent\(companyId\)\}\/archive/,
+    "the wrapper targets the canonical archive route",
+  );
+  assert.match(companyClient, /\/archive`,\s*"POST"/, "archive is a POST");
+  assert.match(normalized, /api\.archiveCompany\(/, "the section calls the wrapper");
+  assert.doesNotMatch(
+    normalized,
+    /setCompanyState\([^)]*"archived"\)/,
+    "archive never falls back to the generic state route",
+  );
 });
 
 /* ── 6. Narrow layout ───────────────────────────────────────────────────── */

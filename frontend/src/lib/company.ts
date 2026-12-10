@@ -623,6 +623,21 @@ export async function setCompanyState(
 }
 
 /**
+ * Archive one company through the canonical lifecycle route
+ * (`POST /api/companies/{slug}/archive`).
+ *
+ * A generic state patch to "archived" is refused by the tick gate, but it does
+ * not stamp `archived_at` and it leaves `loop_policy.enabled` true. The archive
+ * route owns both semantics, so archive must go through it.
+ */
+export async function archiveCompany(companyId: string): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/archive`,
+    "POST",
+  );
+}
+
+/**
  * PATCH a company's charter facts (name, description, mission, autonomy tier…).
  *
  * Only the keys the caller sends change; the slug, archetype, and org
