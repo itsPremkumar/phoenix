@@ -13,6 +13,15 @@ const BotDetailView = lazy(() =>
   })),
 );
 
+// The design-system catalog imports every primitive and pattern, so it is
+// loaded only when the internal /design-system route is opened rather than
+// riding along in the chat shell's chunk.
+const DesignSystemView = lazy(() =>
+  import("@/components/design-system/DesignSystemView").then((module) => ({
+    default: module.DesignSystemView,
+  })),
+);
+
 function Home() {
   const [searchParams] = useSearchParams();
   const candidate = searchParams.get("view");
@@ -46,6 +55,14 @@ export default function App() {
         element={
           <Suspense fallback={null}>
             <BotDetailRoute />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/design-system"
+        element={
+          <Suspense fallback={null}>
+            <DesignSystemView />
           </Suspense>
         }
       />
