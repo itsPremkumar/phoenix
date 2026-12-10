@@ -42,6 +42,7 @@ import { NavTabs } from "@/components/NavTabs";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
 import {
   VIEW_REGISTRY,
+  botDetailUrl,
   workspaceViewFromSearch,
   workspaceViewUrlFor,
   type WorkspaceView,
@@ -179,6 +180,13 @@ import {
 // chunk now instead of riding in the chat shell's first paint.
 const BotGallery = dynamic(
   () => import("@/components/bots/BotGallery").then((m) => ({ default: m.BotGallery })),
+  { loading: () => null },
+);
+const AgentsWorkspace = dynamic(
+  () =>
+    import("@/components/agents/shell/AgentsWorkspace").then((m) => ({
+      default: m.AgentsWorkspace,
+    })),
   { loading: () => null },
 );
 const BotDetailPanel = dynamic(
@@ -692,6 +700,25 @@ export default function ChatView({
     };
   }, []);
   /**
+   * `agents.workspace_v2` - the opt-in Agents workspace inside Bots.
+   *
+   * Default off: this first release keeps the classic `BotGallery`, and only a
+   * server-confirmed `enabled: true` turns the workspace on. Read after mount
+   * for the same hydration reason as `ui.shell_v2`, and a failed read keeps the
+   * classic gallery rather than presenting a default as the server's choice.
+   */
+  const [agentsWorkspaceV2, setAgentsWorkspaceV2] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readServerPreference<{ enabled?: boolean }>("agents.workspace_v2").then((result) => {
+      if (cancelled || !result.ok) return;
+      if (result.value?.enabled === true) setAgentsWorkspaceV2(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  /**
    * Who is operating this workspace.
    *
    * Resolved from storage rather than hardcoded, because the previous build
@@ -1148,6 +1175,21 @@ export default function ChatView({
       setNotice(null);
       noticeTimerRef.current = null;
     }, 4500);
+  };
+  /**
+   * Swap the Bots view between the Agents workspace and the classic gallery,
+   * persisting the choice in `agents.workspace_v2`. The view changes first so
+   * the toggle feels immediate; a failed write is reported rather than
+   * silently leaving the next load in the other mode.
+   */
+  const setAgentsWorkspaceMode = (enabled: boolean) => {
+    setAgentsWorkspaceV2(enabled);
+    // The mode belongs to the profiles surface; show it instead of flipping a
+    // toggle whose result would stay hidden behind the Team ops tab.
+    setBotsTab("profiles");
+    void writeServerPreference("agents.workspace_v2", { enabled }).catch((error: unknown) => {
+      flash(`The Agents workspace preference could not be saved: ${errMsg(error)}`);
+    });
   };
   // Clear a pending notice timer on unmount so it cannot setState afterwards.
   useEffect(() => () => {
@@ -3930,19 +3972,28 @@ export default function ChatView({
               </Suspense>
             ) : view === "bots" ? (
               <div className="shrink-0 px-4 sm:px-6 pt-3">
-                <div className="max-w-6xl mx-auto flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
-                  {(["profiles", "ops"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setBotsTab(t)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${botsTab === t ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {t === "profiles"
-                        ? `Profiles (${bots.length})`
-                        : "Team ops"}
-                    </button>
-                  ))}
+                <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
+                    {(["profiles", "ops"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setBotsTab(t)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${botsTab === t ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+                      >
+                        {t === "profiles"
+                          ? `Profiles (${bots.length})`
+                          : "Team ops"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAgentsWorkspaceMode(!agentsWorkspaceV2)}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-border hover:bg-muted"
+                  >
+                    {agentsWorkspaceV2 ? "Classic Bot Mode" : "Agents workspace"}
+                  </button>
                 </div>
               </div>
             ) : null}
@@ -3952,15 +4003,25 @@ export default function ChatView({
                 <RegistrySection id="bots" bots={bots} onRefreshBots={refreshBots} />
               </Suspense>
             ) : view === "bots" ? (
-              <BotGallery
-                bots={bots}
-                activeBotName={activeBot?.name || null}
-                isLoading={botsLoading}
-                loadError={botsError}
-                onSelect={setInspectedBot}
-                onChat={handleChatWithBot}
-                onRefresh={refreshBots}
-              />
+              agentsWorkspaceV2 ? (
+                <AgentsWorkspace
+                  onSelectAgent={(agent) => openEmployeeBot(agent.name)}
+                  onOpenAgentPage={(agent) => {
+                    window.location.assign(botDetailUrl(agent.name));
+                  }}
+                  onUseClassic={() => setAgentsWorkspaceMode(false)}
+                />
+              ) : (
+                <BotGallery
+                  bots={bots}
+                  activeBotName={activeBot?.name || null}
+                  isLoading={botsLoading}
+                  loadError={botsError}
+                  onSelect={setInspectedBot}
+                  onChat={handleChatWithBot}
+                  onRefresh={refreshBots}
+                />
+              )
             ) : view === "messages" ? (
               <Suspense fallback={<SectionFallback />}>
                 <RegistrySection id="messages"
