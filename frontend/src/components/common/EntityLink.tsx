@@ -38,7 +38,7 @@ export function OpenInRow({
 }) {
   if (links.length === 0) return null
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
       <span className="text-muted-foreground">{label}:</span>
       {links.map((entity) => (
         <EntityLink

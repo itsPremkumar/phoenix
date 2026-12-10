@@ -52,12 +52,12 @@ export function CompanyDirectoryCard({
     >
       <span className="flex items-center gap-1.5 font-semibold">
         {icon}
-        <span className="truncate">{entry.name || entry.id || "Unnamed company"}</span>
+        <span className="min-w-0 truncate">{entry.name || entry.id || "Unnamed company"}</span>
         <Badge tone={companyStatusTone(entry.status)}>
           {entry.status || "unknown"}
         </Badge>
       </span>
-      <span className="text-[11px] text-muted-foreground">
+      <span className="text-xs text-muted-foreground">
         {entry.archetype ? entry.archetype.replaceAll("_", " ") : "unknown archetype"}
       </span>
       {meta}

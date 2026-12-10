@@ -46,11 +46,11 @@ export function StatCard(props: {
       <div className="text-sm font-bold leading-tight break-words">
         {props.value}
       </div>
-      <div className="text-[10px] text-muted-foreground mt-1">
+      <div className="text-xs text-muted-foreground mt-1">
         {props.label}
       </div>
       {props.sub && (
-        <div className="text-[10px] text-muted-foreground">{props.sub}</div>
+        <div className="text-xs text-muted-foreground">{props.sub}</div>
       )}
     </div>
   );
@@ -84,7 +84,7 @@ export function ErrorBox(props: { message: string; onRetry?: (() => void) | unde
         <button
           type="button"
           onClick={props.onRetry}
-          className="px-2.5 py-1 rounded-lg border border-border text-[11px] font-medium hover:bg-muted"
+          className="px-2.5 py-1 rounded-lg border border-border text-xs font-medium hover:bg-muted"
         >
           Try again
         </button>
@@ -109,9 +109,9 @@ export function Notice(props: { message: string; tone?: NoticeTone | undefined }
   const tone = props.tone ?? "success";
   const style =
     tone === "success"
-      ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
+      ? "border-agent-status-online/30 bg-agent-status-online/5 text-agent-status-online"
       : tone === "warn"
-        ? "border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-300"
+        ? "border-agent-status-attention/40 bg-agent-status-attention/5 text-agent-status-attention"
         : "border-border/70 bg-muted/40 text-muted-foreground";
   return (
     <div
@@ -132,10 +132,10 @@ export function Field(props: {
 }) {
   return (
     <label className={`block space-y-1 ${props.className || ""}`}>
-      <span className="text-[11px] font-semibold">{props.label}</span>
+      <span className="text-xs font-semibold">{props.label}</span>
       {props.children}
       {props.hint && (
-        <span className="block text-[11px] text-muted-foreground font-normal">
+        <span className="block text-xs text-muted-foreground font-normal">
           {props.hint}
         </span>
       )}
@@ -219,7 +219,7 @@ export function Badge(props: {
   return (
     <span
       title={props.title}
-      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${tone}`}
+      className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${tone}`}
     >
       {props.children}
     </span>
@@ -356,7 +356,7 @@ export function Modal(props: {
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold truncate">{props.title}</h2>
             {props.subtitle && (
-              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+              <p className="text-xs text-muted-foreground mt-0.5 truncate">
                 {props.subtitle}
               </p>
             )}
@@ -437,7 +437,7 @@ export function LoadingRows(props: {
     >
       {/* The words are the point: a set of empty boxes is indistinguishable
           from a view that genuinely has no rows. */}
-      <p className="text-[11px] text-muted-foreground">Reading {props.what}…</p>
+      <p className="text-xs text-muted-foreground">Reading {props.what}…</p>
       <div className="space-y-2">
         {Array.from({ length: rows }).map((_, i) => (
           <div
@@ -473,10 +473,10 @@ export function UnavailableNotice(props: {
 }) {
   return (
     <div
-      className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs space-y-1.5"
+      className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5 text-xs space-y-1.5"
       data-unavailable-what={props.what}
     >
-      <p className="font-medium text-amber-700 dark:text-amber-300">
+      <p className="font-medium text-agent-status-attention">
         Could not read {props.what}.
       </p>
       {/* A failed read is never rendered as an empty list: an empty list means
@@ -491,7 +491,7 @@ export function UnavailableNotice(props: {
           variant="ghost"
           onClick={props.onRetry}
           disabled={props.retrying}
-          className="!px-2.5 !py-1 text-[11px]"
+          className="!px-2.5 !py-1 text-xs"
         >
           {props.retrying ? "Retrying…" : "Try again"}
         </Btn>
@@ -544,7 +544,7 @@ function singular(noun: string): string {
  */
 export function NullDisclosure(props: { what: string; why?: string }) {
   return (
-    <p className="text-[11px] text-muted-foreground">
+    <p className="text-xs text-muted-foreground">
       No {props.what} reported
       {props.why ? ` — ${props.why}` : ""}.
     </p>
@@ -612,7 +612,7 @@ export function Block(props: {
       <div className="flex items-start justify-between gap-3 flex-wrap px-4 py-2.5 border-b border-border/50">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold tracking-tight">{props.title}</h2>
-          {props.hint && <p className="text-[11px] text-muted-foreground mt-0.5">{props.hint}</p>}
+          {props.hint && <p className="text-xs text-muted-foreground mt-0.5">{props.hint}</p>}
         </div>
         {props.actions && <div className="flex items-center gap-2 shrink-0">{props.actions}</div>}
       </div>
@@ -630,8 +630,8 @@ export function DetailRow(props: {
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-1 border-b border-border/40 last:border-0">
-      <span className="text-[11px] text-muted-foreground shrink-0">{props.label}</span>
-      <span className={`text-[11px] font-medium text-right min-w-0 ${props.mono ? "font-mono" : ""}`}>
+      <span className="text-xs text-muted-foreground shrink-0">{props.label}</span>
+      <span className={`text-xs font-medium text-right min-w-0 ${props.mono ? "font-mono" : ""}`}>
         {props.value === null || props.value === undefined ? (
           <span className="text-muted-foreground">not reported</span>
         ) : (
@@ -657,7 +657,7 @@ export function SubTabs(props: { value: string; onChange: (v: string) => void; t
           key={t.id}
           type="button"
           onClick={() => props.onChange(t.id)}
-          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
         >
           {t.label}
         </button>
