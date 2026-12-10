@@ -86,16 +86,18 @@ async fn save_owner_cursor(
 
 /// Bounded owner enumeration for the background sweep. Only non-empty,
 /// non-legacy owners are swept; each is passed to an owner-filtered query.
-async fn task_event_owners(
-    engine: &SurrealEngine,
-) -> SurrealResult<Vec<String>> {
+async fn task_event_owners(engine: &SurrealEngine) -> SurrealResult<Vec<String>> {
     #[derive(Debug, Clone, Deserialize, SurrealValue)]
     struct TaskOwnerContext {
         owner_id: String,
     }
     let rows = engine
         .query_with::<TaskOwnerContext>(
-            "SELECT owner_id FROM task_event WHERE owner_id != NONE LIMIT 10000;",
+            // Distinct owners, not the first 10 000 event rows: a raw LIMIT
+            // silently stopped sweeping every owner whose events fell past the
+            // window. GROUP BY owner_id walks the (owner_id, created_at) index
+            // and returns one row per owner however large the event table is.
+            "SELECT owner_id FROM task_event WHERE owner_id != NONE GROUP BY owner_id;",
             vec![],
         )
         .await
@@ -4006,6 +4008,55 @@ mod tests {
                 .expect("owner-a repeat sweep"),
             0,
             "an owner's own advanced cursor suppresses its already-seen events"
+        );
+    }
+
+    /// Task 14a regression: the sweep enumerates owners with a raw
+    /// `SELECT ... LIMIT 10000`, so an owner whose events fall behind the
+    /// first 10 000 rows is never swept. Enumerating distinct owners must not
+    /// truncate: every owner with events is returned, however many rows exist.
+    #[tokio::test]
+    async fn every_owner_is_swept_once_the_event_table_exceeds_the_limit() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let at = "2001-01-01T00:00:00Z"
+            .parse::<Datetime>()
+            .expect("parse at");
+        // Explicit, ordered record ids keep the pre-fix failure deterministic:
+        // every alpha id sorts before every zeta id, so a 10 000-row LIMIT can
+        // only ever return alpha rows.
+        for (owner, count) in [("alpha", 10_000_i64), ("zeta", 10_001_i64)] {
+            let range: Vec<i64> = (0..count).collect();
+            engine
+                .execute_with(
+                    "FOR $i IN $range { \
+                        CREATE type::record('task_event', string::concat($owner, '-', <string>$i)) SET \
+                            record_id = string::concat($owner, '-', <string>$i), \
+                            owner_id = $owner, \
+                            task_id = type::record('task', $owner), \
+                            seq = $i, \
+                            kind = 'task.ready', \
+                            to_state = 'ready', \
+                            detail = '{}', \
+                            created_at = $at; \
+                    };",
+                    vec![
+                        ("range", value(range)),
+                        ("owner", value(owner.to_owned())),
+                        ("at", value(at.clone())),
+                    ],
+                )
+                .await
+                .expect("seed task events");
+        }
+
+        let owners = task_event_owners(&engine).await.expect("enumerate owners");
+        assert!(
+            owners.iter().any(|owner| owner == "alpha"),
+            "alpha owns events and must be enumerated: {owners:?}"
+        );
+        assert!(
+            owners.iter().any(|owner| owner == "zeta"),
+            "zeta owns events past the 10 000-row window and must still be enumerated: {owners:?}"
         );
     }
 }
