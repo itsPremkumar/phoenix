@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { confirmDialogStubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
@@ -824,6 +825,10 @@ const inboxUrl = toUrl(`
 // surface and do not exercise Arena. Keep the isolated component render from
 // trying to resolve a Next.js @/ alias inside a data URL.
 const arenaPanelUrl = toUrl("export function ArenaPanel() { return null; }");
+// TeamOps also mounts ConfirmDialog. It is never opened by these tests, and
+// the real one reaches into react-dom and the browser a11y hooks; the shared
+// stub keeps the same props contract without a browser.
+const confirmDialogUrl = confirmDialogStubUrl(resolveUrl("react"));
 // The owned notice timer is a React hook; this pure render harness stubs it.
 const useNoticeStubUrl = toUrl(`
   export function useNoticeTimer(setNotice) {
@@ -866,6 +871,10 @@ const loadSection = async (file) => {
     .replace(
       /from\s+"@\/components\/groups\/MentionComposer"/,
       `from "${mentionComposerUrl}"`,
+    )
+    .replace(
+      /from\s+"@\/components\/primitives\/overlays\/ConfirmDialog"/,
+      `from "${confirmDialogUrl}"`,
     )
     .replace(/from\s+"@\/lib\/tasks"/, `from "${runTasksUrl}"`);
   return load(code);
@@ -1306,7 +1315,7 @@ test("KanbanSection locks a card move and reverts only its own move", () => {
   // the editor has its own branch, below.
   assert.match(
     code,
-    /\{c\.progress === null \? \(\s*<span className="text-\[10px\] text-muted-foreground">\s*progress not recorded\s*<\/span>/,
+    /\{c\.progress === null \? \(\s*<span className="text-xs text-muted-foreground">\s*progress not recorded\s*<\/span>/,
     "the card's progress row must branch on the nullable value",
   );
   assert.match(
