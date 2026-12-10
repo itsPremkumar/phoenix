@@ -49,9 +49,15 @@ export default defineConfig(({ command, mode }) => {
     strictPort: false,
     watch: {
       // Playwright writes browser profiles, screenshots and reports into the
-      // frontend tree. Watching Chromium's locked cache files crashes Vite
-      // with EBUSY, so those generated directories are excluded.
-      ignored: ["**/.pw-tmp/**", "**/test-results/**", "**/playwright-report/**"],
+      // frontend tree, and tooling drops typecheck logs there too. Watching a
+      // locked generated file crashes Vite with EBUSY, so those are excluded.
+      ignored: [
+        "**/.pw-tmp/**",
+        "**/test-results/**",
+        "**/playwright-report/**",
+        "**/*.log",
+        "**/typecheck-errors*.txt",
+      ],
     },
     proxy: {
       "/api": {
