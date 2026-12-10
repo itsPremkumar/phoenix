@@ -15,6 +15,12 @@ export interface MasterDetailProps {
 
 const DEFAULT_LIST_WIDTH = 320;
 
+/**
+ * Tailwind's `lg` breakpoint as the browser reports it: below this the layout
+ * is one pane at a time and the list is hidden as soon as a detail exists.
+ */
+const NARROW_VIEWPORT = "(max-width: 1023px)";
+
 function hasContent(node: React.ReactNode): boolean {
   return node !== null && node !== undefined;
 }
@@ -42,6 +48,20 @@ export function MasterDetail({
   const showList = !(collapsed && onToggleList);
   const hasDetail = hasContent(detail);
   const hasEmpty = hasContent(empty);
+  const detailRef = React.useRef<HTMLDivElement>(null);
+  const hadDetail = React.useRef(hasDetail);
+
+  React.useEffect(() => {
+    const wasShowing = hadDetail.current;
+    hadDetail.current = hasDetail;
+    // Below `lg` the list is hidden the moment a detail exists, so the row
+    // that was just activated is off screen and focus would fall to <body>.
+    // Hand it to the detail pane instead. On wide screens both panes stay
+    // visible and focus stays where the operator put it.
+    if (!hasDetail || wasShowing) return;
+    if (!window.matchMedia(NARROW_VIEWPORT).matches) return;
+    detailRef.current?.focus();
+  }, [hasDetail]);
 
   return (
     <section data-slot="master-detail" className="flex min-h-0 flex-col gap-3">
@@ -80,6 +100,8 @@ export function MasterDetail({
           {list}
         </div>
         <div
+          ref={detailRef}
+          tabIndex={-1}
           data-slot="master-detail-detail"
           className={cn("min-h-0 min-w-0", showList && !hasDetail && "max-lg:hidden")}
         >

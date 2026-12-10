@@ -23,11 +23,7 @@ import {
   useIsomorphicLayoutEffect,
   type FloatingMenuPanel,
 } from "@/lib/use-floating-menu";
-import {
-  PANEL_WIDTH,
-  TRIGGER_GAP,
-  placeFloatingPanel,
-} from "@/lib/workspace-menu-geometry";
+import { TRIGGER_GAP, placeFloatingPanel } from "@/lib/workspace-menu-geometry";
 
 export interface AppRailProps {
   activeView: WorkspaceView;
@@ -97,6 +93,14 @@ export function AppRail({
     if (restoreFocus && group) triggerRefs.current[group]?.focus();
   };
 
+  // A view change that did not come from this menu (the palette, NavTabs, or
+  // another rail click) must not leave a stale group menu floating over the
+  // page it just navigated to.
+  useEffect(() => {
+    setOpenGroup(null);
+    setPanel(null);
+  }, [activeView]);
+
   // Opening a group moves focus to its first item: the popover is a menu the
   // operator is already inside, not a list they have to Tab into.
   useEffect(() => {
@@ -125,7 +129,10 @@ export function AppRail({
       trigger: { top: rect.top, bottom: rect.bottom, left: rect.right + TRIGGER_GAP },
       viewport: { width: window.innerWidth, height: window.innerHeight },
       naturalHeight: content.scrollHeight,
-      panelWidth: PANEL_WIDTH,
+      // The panel pins its own width to `min(20rem, calc(100vw - 2rem))`; measure
+      // the rendered box so the horizontal clamp agrees with the CSS instead of
+      // assuming a fixed width.
+      panelWidth: content.getBoundingClientRect().width,
     });
     setPanel({ top: box.top, left: box.left, maxHeight: box.maxHeight });
   }, [openGroup]);
@@ -246,10 +253,12 @@ export function AppRail({
                 setOpenGroup((current) => (current === group.id ? null : group.id));
               }}
               onKeyDown={(event) => onTriggerKeyDown(event, group.id)}
-              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors dur-fast ${FOCUS_RING} ${
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold [@media(pointer:coarse)]:min-h-11 ${
+                collapsed ? "[@media(pointer:coarse)]:min-w-11" : ""
+              } ${FOCUS_RING} ${
                 active
                   ? "bg-agent-surface-raised text-agent-ink-primary"
-                  : "text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+                  : "motion-safe:transition-colors motion-safe:duration-fast motion-reduce:transition-none text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
               }`}
             >
               <Glyph aria-hidden="true" className="size-4 shrink-0" />
@@ -260,7 +269,7 @@ export function AppRail({
               <span
                 id={tooltipId(group.id)}
                 role="tooltip"
-                className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-agent-line-subtle bg-agent-surface-overlay px-2 py-1 text-xs text-agent-ink-primary opacity-0 elev-3 transition-opacity dur-fast group-hover:opacity-100 group-focus-within:opacity-100"
+                className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-agent-line-subtle bg-agent-surface-overlay px-2 py-1 text-xs text-agent-ink-primary opacity-0 elev-3 motion-safe:transition-opacity motion-safe:duration-fast motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100"
               >
                 {group.label}
               </span>
@@ -278,12 +287,11 @@ export function AppRail({
                     position: "fixed",
                     top: panel?.top ?? 0,
                     left: panel?.left ?? 0,
-                    width: PANEL_WIDTH,
                     maxHeight: panel?.maxHeight ?? undefined,
                     // Placed in a layout effect before paint, so never seen.
                     visibility: panel ? undefined : "hidden",
                   }}
-                  className="z-50 overflow-y-auto overscroll-contain rounded-xl border border-agent-line-subtle bg-agent-surface-overlay p-1 elev-3"
+                  className="z-50 w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border border-agent-line-subtle bg-agent-surface-overlay p-1 elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:180ms] motion-reduce:animate-none"
                 >
                   {group.views.map((viewId, index) => {
                     const entry = VIEW_REGISTRY.find((candidate) => candidate.id === viewId);
@@ -306,10 +314,10 @@ export function AppRail({
                           setPanel(null);
                           triggerRefs.current[group.id]?.focus();
                         }}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors dur-fast ${FOCUS_RING} ${
+                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING} ${
                           current
                             ? "bg-agent-surface-raised font-semibold text-agent-ink-primary"
-                            : "text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+                            : "motion-safe:transition-colors motion-safe:duration-fast motion-reduce:transition-none text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
                         }`}
                       >
                         <Icon aria-hidden="true" className="size-3.5 shrink-0" />

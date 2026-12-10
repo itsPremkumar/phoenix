@@ -95,6 +95,7 @@ export function CommandPalette({
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (
       (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
       !event.altKey &&
       event.key.toLowerCase() === "k"
     ) {
@@ -138,7 +139,7 @@ export function CommandPalette({
           onOpenChange(false);
         }
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-agent-surface-canvas/80 p-4 pt-[12vh] backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:[animation-duration:240ms] motion-reduce:animate-none"
     >
       <div
         ref={panelRef}
@@ -146,7 +147,7 @@ export function CommandPalette({
         aria-modal="true"
         aria-label="Search views"
         onKeyDown={onKeyDown}
-        className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel elev-3"
+        className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:ease-emphasised motion-safe:[animation-duration:240ms] motion-reduce:animate-none max-sm:fixed max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
       >
         <div className="flex items-center gap-2 border-b border-agent-line-subtle px-4 py-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-agent-ink-tertiary" />
@@ -162,7 +163,7 @@ export function CommandPalette({
             placeholder="Search views"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-sm text-agent-ink-primary placeholder:text-agent-ink-tertiary focus:outline-none"
+            className="min-w-0 flex-1 rounded-md bg-transparent text-sm text-agent-ink-primary placeholder:text-agent-ink-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-panel"
           />
           <kbd className="rounded border border-agent-line-subtle px-1.5 py-0.5 text-xs text-agent-ink-tertiary">
             Esc
@@ -204,7 +205,7 @@ export function CommandPalette({
                       tabIndex={-1}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => openView(viewId)}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors dur-fast ${
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm [@media(pointer:coarse)]:min-h-11 ${
                         selected
                           ? "bg-agent-surface-raised text-agent-ink-primary"
                           : "text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary"

@@ -35,6 +35,9 @@ export function CommandPaletteHost({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // Holding the chord fires keydown again and again; toggling on each one
+      // would flicker the palette open and shut. Only a fresh press counts.
+      if (event.repeat) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "k") return;
       if (isEditableTarget(event.target)) return;
