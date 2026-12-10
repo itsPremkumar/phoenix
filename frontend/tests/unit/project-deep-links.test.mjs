@@ -254,7 +254,7 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
 
 const rail = read("chat-shell/BotWorkspaceRail.tsx");
 const groupProfile = read("sections/GroupProfilePanel.tsx");
-const messagesSection = read("sections/MessagesSection.tsx");
+const messagesRoomView = read("messages/RoomView.tsx");
 
 test("no navigation control in the sidebar moves the active conversation", () => {
   // `onPickProject` is `handlePickProject` in ChatView, which moves the active
@@ -323,7 +323,7 @@ test("a project's room can open the project it is bound to", () => {
   );
   assert.match(groupProfile, /props\.onOpenProjectDetails\?\.\(projectId\)/);
   assert.match(
-    messagesSection,
+    messagesRoomView,
     /onOpenProjectDetails=\{props\.onOpenProjectDetails\}/,
     "the messages view threads the handler down to the group profile",
   );

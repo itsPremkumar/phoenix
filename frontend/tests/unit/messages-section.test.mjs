@@ -15,12 +15,21 @@
 //
 // node --test tests/unit/messages-section.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
-const MESSAGES_SRC = read("../../src/components/sections/MessagesSection.tsx");
+// The Messages workspace is a shell plus its panel modules; these pins span
+// them, so they read the whole workspace rather than any one file.
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const MESSAGES_SRC = [
+  read("../../src/components/sections/MessagesSection.tsx"),
+  ...readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+].join("\n");
 // The deep-link chain is split across three files; the test reads the two it
 // does not own to prove the whole path still lines up.
 const CHAT_VIEW_SRC = read("../../src/components/ChatView.tsx");

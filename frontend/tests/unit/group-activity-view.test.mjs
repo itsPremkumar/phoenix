@@ -12,7 +12,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const panel = readFileSync(
@@ -21,12 +21,25 @@ const panel = readFileSync(
   ),
   "utf-8",
 );
-const section = readFileSync(
-  fileURLToPath(
-    new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+const section = [
+  readFileSync(
+    fileURLToPath(
+      new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+    ),
+    "utf-8",
   ),
-  "utf-8",
-);
+  // The workspace is a shell plus its modules now; a pin on its polling and
+  // activity state reads the whole workspace.
+  ...readdirSync(new URL("../../src/components/messages/", import.meta.url))
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) =>
+      readFileSync(
+        fileURLToPath(new URL(file, new URL("../../src/components/messages/", import.meta.url))),
+        "utf-8",
+      ),
+    ),
+].join("\n");
 
 test("crashed and unresponsive are not painted the same colour", () => {
   // The whole point of the feature. Both red would mean an agent inside a long

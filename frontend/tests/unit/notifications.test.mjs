@@ -6,7 +6,7 @@
 // never reports success for a chime nobody could have heard.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
@@ -271,10 +271,19 @@ test("the notification surface is mounted in the header every view renders", () 
   );
   assert.match(topBar, /<NotificationsBell\b/, "the bell must be mounted in the shared header");
 
-  const messages = readFileSync(
-    new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
-    "utf8",
-  );
+  // The Messages workspace is a shell plus its panel modules now; the pin
+  // reads the whole workspace so a bell mounted in any of them is caught.
+  const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+  const messages = [
+    readFileSync(
+      new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+      "utf8",
+    ),
+    ...readdirSync(MESSAGES_DIR)
+      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+      .sort()
+      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+  ].join("\n");
   assert.doesNotMatch(
     messages,
     /<NotificationsBell\b/,
@@ -339,8 +348,9 @@ test("the header renders exactly one notification bell", () => {
 test("the Messages section keeps its own group profile editor", () => {
   // The profile panel is a drill-down on one group, so the Messages view is its
   // right home — unlike the delivery surface, which has to reach every view.
+  // The details rail is the Messages module that renders it.
   const messages = readFileSync(
-    new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+    new URL("../../src/components/messages/DetailsPane.tsx", import.meta.url),
     "utf8",
   );
   assert.match(messages, /import \{ GroupProfilePanel \}/);

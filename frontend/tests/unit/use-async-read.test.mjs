@@ -462,7 +462,7 @@ test("SettingsSection delegates its voice report read, preserving the inline-ter
 });
 
 test("MessagesSection delegates its bot avatar read, keeping the transform and the {} fallback inside the load", () => {
-  const source = read("components/sections/MessagesSection.tsx");
+  const source = read("components/messages/useMessagesWorkspace.ts");
   const slice = source.slice(
     source.indexOf("Profile pictures, read from"),
     source.indexOf("const avatarByName"),
@@ -484,7 +484,7 @@ test("MessagesSection delegates its bot avatar read, keeping the transform and t
 });
 
 test("MessagesSection delegates its room mention preview, preserving the clear-first semantics by derivation", () => {
-  const source = read("components/sections/MessagesSection.tsx");
+  const source = read("components/messages/useMessagesWorkspace.ts");
   const slice = source.slice(
     source.indexOf("Server-side mention preview for group rooms"),
     source.indexOf("const authoritativeStatus"),

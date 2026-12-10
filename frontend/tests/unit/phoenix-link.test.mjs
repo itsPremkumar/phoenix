@@ -7,7 +7,7 @@
 // conversation per remote counterparty, and the untrusted-data rule stated
 // where remote rows are read.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (relative) =>
@@ -15,7 +15,16 @@ const read = (relative) =>
 
 const routes = read("../../../crates/hosts/phoenix-api-integrations/src/phoenix_link.rs");
 const client = read("../../src/lib/phoenix-link.ts");
-const section = read("../../src/components/sections/MessagesSection.tsx");
+// The Messages workspace is a shell plus its panel modules; these pins span
+// them, so they read the whole workspace.
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const section = [
+  read("../../src/components/sections/MessagesSection.tsx"),
+  ...readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+].join("\n");
 const serve = read("../../../crates/hosts/phoenix-cli/src/server/serve.rs");
 
 test("every Phoenix Link endpoint is registered", () => {

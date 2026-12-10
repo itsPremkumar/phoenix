@@ -16,7 +16,7 @@
 // intent list against the server's `MessageIntent`.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
@@ -225,10 +225,19 @@ test("the two vocabularies are distinct in both directions", async () => {
 
 /* ---------------- The composer: surface-dependent picker ---------------- */
 
-const component = readFileSync(
-  new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
-  "utf8",
-);
+// The Messages workspace is a shell plus its panel modules; the composer pins
+// read the whole workspace, never a weaker subset.
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const component = [
+  readFileSync(
+    new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+    "utf8",
+  ),
+  ...readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+].join("\n");
 
 test("the composer's type list switches with the open surface", () => {
   assert.match(

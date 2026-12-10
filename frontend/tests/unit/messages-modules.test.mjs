@@ -1,28 +1,38 @@
-// messages-modules.test.mjs - M0 of the Messages workspace redesign.
+// messages-modules.test.mjs - M0/M0b of the Messages workspace redesign.
 //
 // The Messages section was one monolith: a 5k-line component file that also
-// carried its own shared vocabulary. The pieces that are panels' shared
-// vocabulary rather than shell state now live under components/messages/, and
-// this suite pins the split from both sides: the shell no longer defines them,
-// the modules export them, and the shell imports and renders them. It also
-// re-runs the house forbidden-construct scan over every file the split touched.
+// carried its own shared vocabulary. It is now a shell plus the panel modules
+// under components/messages/, and this suite pins the split from both sides:
+// the shell no longer defines what moved, the modules export what they own,
+// the workspace imports and renders the pieces, and no module imports the shell
+// back. It also re-runs the house forbidden-construct scan over every file the
+// split touched.
 //
 // node --test tests/unit/messages-modules.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const SECTION = read("../../src/components/sections/MessagesSection.tsx");
-const SHARED = read("../../src/components/messages/shared.tsx");
-const TYPES = read("../../src/components/messages/types.ts");
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const MODULES = readdirSync(MESSAGES_DIR)
+  .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+  .sort()
+  .map((file) => [file, readFileSync(new URL(file, MESSAGES_DIR), "utf8")]);
+const moduleSource = (name) =>
+  MODULES.find(([file]) => file === name)?.[1] ?? "";
+const SHARED = moduleSource("shared.tsx");
+const TYPES = moduleSource("types.ts");
+// The workspace as one text: what the shell used to be, now spread over its
+// modules. A pin that used to read the section reads this instead.
+const WORKSPACE = [SECTION, ...MODULES.map(([, source]) => source)].join("\n");
 
 const TOUCHED = [
   ["sections/MessagesSection.tsx", SECTION],
-  ["messages/shared.tsx", SHARED],
-  ["messages/types.ts", TYPES],
+  ...MODULES,
 ];
 
 /** Blank out comments before class-name and banned-construct scanning. */
@@ -62,6 +72,19 @@ function forbiddenFindings(source) {
   return findings.filter(([, hit]) => hit).map(([label]) => label);
 }
 
+/** Every name imported from `moduleName` anywhere in `source`. */
+function importedNames(source, moduleName) {
+  const pattern = new RegExp(
+    `import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s*from\\s*"(?:@\\/components\\/messages\\/|\\.\\/)${moduleName}"`,
+    "g",
+  );
+  const names = [];
+  for (const match of source.matchAll(pattern)) {
+    for (const part of match[1].split(",")) names.push(part.trim());
+  }
+  return names;
+}
+
 /* -- the shell no longer owns the extracted definitions -------------------- */
 
 // Exact declaration prefixes, so a rename or a copy drifting back into the
@@ -73,6 +96,14 @@ const MOVED_OUT = [
   "type GroupsTab =",
   "type Selection =",
   "interface Conv {",
+  "function Avatar(",
+  "function presenceDotClass(",
+  "function busySummary(",
+  "function linkToChatMsg(",
+  "function linkCounterparty(",
+  "function MemberRow(",
+  "function SubgroupList(",
+  "function DetailsPane(",
 ];
 
 test("the shell no longer defines what moved out", () => {
@@ -101,13 +132,12 @@ test("the types module exports the workspace vocabulary", () => {
   }
 });
 
-/* -- the shell imports and renders them ----------------------------------- */
+/* -- the workspace imports and renders them ------------------------------- */
 
-test("the shell imports the extracted pieces", () => {
-  const sharedImport =
-    SECTION.match(
-      /import\s*\{([^}]*)\}\s*from\s*"@\/components\/messages\/shared"/,
-    )?.[1] ?? "";
+test("the workspace imports the extracted pieces", () => {
+  // The shell is the composer now; the pieces are consumed by the modules that
+  // render them. What matters is that each moved piece has a real importer.
+  const sharedImport = importedNames(WORKSPACE, "shared").join(" ");
   for (const name of ["BubbleAction", "initials"]) {
     assert.match(
       sharedImport,
@@ -115,10 +145,7 @@ test("the shell imports the extracted pieces", () => {
       `${name} must be imported from @/components/messages/shared`,
     );
   }
-  const typeImport =
-    SECTION.match(
-      /import\s+type\s*\{([^}]*)\}\s*from\s*"@\/components\/messages\/types"/,
-    )?.[1] ?? "";
+  const typeImport = importedNames(WORKSPACE, "types").join(" ");
   for (const name of ["Conv", "Filter", "GroupsTab", "Selection"]) {
     assert.match(
       typeImport,
@@ -128,19 +155,16 @@ test("the shell imports the extracted pieces", () => {
   }
 });
 
-test("the shell still renders the extracted pieces", () => {
+test("the workspace still renders the extracted pieces", () => {
   // Imported-but-unused would keep the retention scan green while the control
   // vanished from the screen, so the call sites are pinned too.
-  assert.match(SECTION, /<BubbleAction\b/);
-  assert.match(SECTION, /initials\(row\.title\)/);
+  assert.match(WORKSPACE, /<BubbleAction\b/);
+  assert.match(WORKSPACE, /initials\(row\.title\)/);
 });
 
 test("the extracted modules never import the shell back", () => {
   // A panel that imports the section it is rendered by is a cycle.
-  for (const [label, source] of [
-    ["shared.tsx", SHARED],
-    ["types.ts", TYPES],
-  ]) {
+  for (const [label, source] of MODULES) {
     assert.doesNotMatch(
       source,
       /from\s+"@\/components\/sections\/MessagesSection"/,

@@ -16,7 +16,7 @@
 // and clients run against a stubbed ./http.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
@@ -26,6 +26,17 @@ import { confirmDialogStubUrl } from "../support/test-modules.mjs";
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
+// The Messages workspace is a shell plus its panel modules now; a pin on the
+// workspace reads the whole workspace, never a weaker subset.
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const messagesWorkspace = () =>
+  [
+    read("../../src/components/sections/MessagesSection.tsx"),
+    ...readdirSync(MESSAGES_DIR)
+      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+      .sort()
+      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+  ].join("\n");
 const transpile = (src, extra = {}) =>
   ts.transpileModule(src, {
     compilerOptions: {
@@ -1330,7 +1341,7 @@ test("KanbanSection locks a card move and reverts only its own move", () => {
 });
 
 test("MessagesSection distinguishes a failed room read from an empty room", () => {
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.match(
     code,
     /roomRead\?\.state === "failed"/,
@@ -1368,7 +1379,7 @@ test("MessagesSection distinguishes a failed room read from an empty room", () =
   assert.match(code, /postingVerdict\s*\?\s*"Posting/);
 });
 test("the presence dot no longer matches a status by substring", () => {
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.doesNotMatch(
     code,
     /\/active\|working\|online\|idle\/i/,
@@ -1387,7 +1398,7 @@ test("the presence dot no longer matches a status by substring", () => {
 });
 
 test("the details toggle is not inert below the lg breakpoint", () => {
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.doesNotMatch(
     code,
     /className="hidden lg:flex w-72/,
@@ -1410,7 +1421,7 @@ test("a pinned message says so in its own meta row", () => {
   // but until this badge existed the transcript showed nothing — a pinned
   // message looked exactly like any other, and the room's pins were
   // invisible where operators read.
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.match(
     code,
     /\{m\.pinned && \(/,
@@ -1515,7 +1526,7 @@ test("the details pane's action forms are staged, not live", () => {
   // Supervise and the council were always-live inputs in the details pane —
   // the same defect the profile fix addressed, one section down. Each now
   // takes one explicit control, and a new selection starts closed.
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.match(
     code,
     /\[supervising, setSupervising\] = useState\(false\)/,
@@ -1556,7 +1567,7 @@ test("the room preview read is never cancelled by its own in-flight flag", () =>
   // below assert delegation with the same intent — no in-flight flag here,
   // superseded reads still cancelled (by the hook), re-reads keyed only on
   // the selection and the draft — rather than the deleted inline effect text.
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.match(code, /previewMentions\(previewRoomName \?\? "", draft, OPERATOR\)/);
   assert.doesNotMatch(
     code,
@@ -1608,7 +1619,7 @@ test("the swarm blackboard already had a post lock and an honest empty state", (
 });
 
 test("the group/message send guard in MessagesSection was already correct", () => {
-  const code = codeOnly(read("../../src/components/sections/MessagesSection.tsx"));
+  const code = codeOnly(messagesWorkspace());
   assert.match(code, /if \(!draft\.trim\(\) \|\| sending\) return;/);
   assert.match(code, /disabled=\{!draft\.trim\(\) \|\| sending\}/);
 });

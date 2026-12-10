@@ -2,13 +2,22 @@
 // group surfaces in Messages, and is labelled there rather than only in the
 // helper. A helper nobody renders is not a feature.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 
-const messages = read("../../src/components/sections/MessagesSection.tsx");
+// The Messages workspace is a shell plus its panel modules; these pins span
+// them, so they read the whole workspace.
+const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+const messages = [
+  read("../../src/components/sections/MessagesSection.tsx"),
+  ...readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+].join("\n");
 
 test("the conversation row draws the group's picture", () => {
   assert.match(messages, /groupAvatarEmoji\(c\.title\.slice\(2\)\)/);

@@ -358,7 +358,7 @@ const kanbanSection = readFileSync(
   "utf8",
 );
 const messagesSection = readFileSync(
-  new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
+  new URL("../../src/components/messages/useMessagesWorkspace.ts", import.meta.url),
   "utf8",
 );
 const companySection = readFileSync(

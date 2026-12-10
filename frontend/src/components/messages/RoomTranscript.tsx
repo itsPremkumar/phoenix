@@ -1,0 +1,646 @@
+"use client";
+
+// The open conversation's transcript: runs, bubbles, their actions and states.
+// Moved verbatim from the Messages section.
+
+import React from "react";
+import {
+  Check,
+  CheckCheck,
+  Copy,
+  CornerUpLeft,
+  Forward,
+  Pencil,
+  Pin,
+  Smile,
+  Trash2,
+} from "lucide-react";
+import { OPERATOR, REACTION_EMOJI, kindTone, senderColor } from "@/lib/comm";
+import { errMsg } from "@/lib/http";
+import { createPluginCard, updatePluginCard } from "@/lib/kanban";
+import { groupMessageRuns } from "@/lib/messages-view";
+import { absoluteStamp } from "@/lib/time";
+import { Btn, EmptyState, ErrorBox } from "@/components/ui";
+import { Avatar } from "./Avatar";
+import { BubbleAction } from "./shared";
+import type { MessagesModel } from "./useMessagesWorkspace";
+
+export function RoomTranscript({ model }: { model: MessagesModel }) {
+  const {
+    activeMsgs,
+    answerCard,
+    avatarByName,
+    bottomRef,
+    busyMsg,
+    copied,
+    dayLabel,
+    editing,
+    fmtTime,
+    loading,
+    onCopy,
+    onReact,
+    onSaveEdit,
+    onTranscriptScroll,
+    openRoom,
+    quoted,
+    reactingTo,
+    roomRead,
+    roomReadError,
+    rooms,
+    savingEdit,
+    sel,
+    setDeletingMsg,
+    setEditing,
+    setError,
+    setForwarding,
+    setForwardRoom,
+    setReactingTo,
+    setReplyTo,
+    transcriptRef,
+  } = model;
+
+  // The shell mounts this transcript only for an open conversation.
+  if (!sel) return null;
+
+  let lastDay = "";
+
+  return (
+              <div
+                ref={transcriptRef}
+                onScroll={onTranscriptScroll}
+                className="flex-1 overflow-y-auto px-4 sm:px-8 py-4 space-y-1.5"
+              >
+                {/* Three states. `activeMsgs` is `[]` for a FAILED read and
+                    for a genuinely quiet room, so the empty state is gated on
+                    the read having succeeded — otherwise a down Gateway or a
+                    renamed route showed "No messages yet" for a room full of
+                    history the client simply never fetched. */}
+                {sel.kind === "group" && roomRead?.state === "failed" ? (
+                  <div className="h-full flex items-center justify-center p-4">
+                    <ErrorBox
+                      message={`Could not read this room. This is a fetch failure, not an empty room. The server said: ${roomReadError ?? "no reason given"}`}
+                      onRetry={() => {
+                        if (sel.kind === "group") void openRoom(sel.name);
+                      }}
+                    />
+                  </div>
+                ) : sel.kind === "group" && roomRead?.state === "loading" ? (
+                  <div className="h-full flex items-center justify-center">
+                    <p className="text-xs text-muted-foreground">
+                      Reading {sel.name}…
+                    </p>
+                  </div>
+                ) : activeMsgs.length === 0 ? (
+                  <div className="h-full flex items-center justify-center">
+                    <EmptyState
+                      title="No messages yet"
+                      hint="Say hello below — agents reply here and the run history stays attached."
+                    />
+                  </div>
+                ) : (
+                  /* Runs first, messages second: consecutive rows from one
+                     author on one day are ONE utterance. `groupMessageRuns`
+                     breaks on author, on day, and on a deleted row (a
+                     tombstone renders as its own italic line, so sharing a
+                     header with the message above it would imply the two were
+                     written together). */
+                  groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map(
+                    (run, ri) => {
+                      const showDay = Boolean(run.day) && run.day !== lastDay;
+                      if (showDay) lastDay = run.day;
+                      return (
+                        <React.Fragment
+                          key={`run-${ri}-${run.items[0]?.id ?? ri}`}
+                        >
+                          {showDay && (
+                            <div className="flex justify-center py-2.5">
+                              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
+                                {run.day}
+                              </span>
+                            </div>
+                          )}
+                          {/* Gap-0.5 inside a run against the scroller's
+                            space-y-1.5 between them: the cluster is visibly one
+                            block without drawing a box around it. The avatar in
+                            the gutter repeats the sender the bubble already
+                            names — a mark, never a second identity claim. */}
+                          <div className="flex items-start gap-2">
+                            {run.items[0] && run.items[0].sender !== OPERATOR ? (
+                              <Avatar
+                                name={run.items[0].sender}
+                                 avatar={avatarByName[run.items[0].sender] ?? null}
+                                size="sm"
+                                className="mt-1"
+                              />
+                            ) : null}
+                            <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                            {run.items.map((m, i) => {
+                              const mine = m.sender === OPERATOR;
+                              /* The sender is named on the run's first bubble
+                               only — an agent answering six times in a row
+                               used to print its name six times, which reads as
+                               six speakers rather than one continuing one. */
+                              const showSender = i === 0;
+                              return (
+                                <React.Fragment key={`${m.id}-${i}`}>
+                                  {(() => {
+                                    const dmMatch = m.content?.match(
+                                      /^\[DM from ([^\]]+)\]\s*([\s\S]*)$/,
+                                    );
+                                    const isA2A = Boolean(dmMatch);
+                                    const a2aSender = dmMatch
+                                      ? dmMatch[1]
+                                      : null;
+                                    const cleanContent = dmMatch
+                                      ? dmMatch[2]
+                                      : m.content;
+                                    const isEditing = editing?.id === m.id;
+                                    const busy = !!busyMsg[m.id];
+                                    const replyQuote = quoted(m);
+                                    const reactions = m.reactions ?? {};
+                                    const reactionEntries = Object.entries(
+                                      reactions,
+                                    ).filter(([, who]) => who.length > 0);
+
+                                    return (
+                                      <div
+                                        className={`flex ${mine ? "justify-end" : "justify-start"} group/bubble`}
+                                      >
+                                        <div
+                                          className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 elev-1 relative ${
+                                            mine
+                                              ? "bg-primary text-primary-foreground rounded-br-md"
+                                              : isA2A
+                                                ? "bg-card border border-agent-status-busy/40 rounded-bl-md"
+                                                : "bg-card border border-border/60 rounded-bl-md"
+                                          }`}
+                                        >
+                                          {!mine && (showSender || isA2A) && (
+                                            <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                                              {showSender && (
+                                                <p
+                                                  className="text-xs font-bold"
+                                                  style={{
+                                                    color: senderColor(
+                                                      m.sender,
+                                                    ),
+                                                  }}
+                                                >
+                                                  {m.sender}
+                                                </p>
+                                              )}
+                                              {/* Per-message provenance, so it stays on
+                                                every row of the run even after the
+                                                name above stopped repeating. */}
+                                              {isA2A && (
+                                                <span className="text-xs font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
+                                                  ⚡ from @{a2aSender}
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {/* Forward provenance: stated, because a message
+                                            that crossed rooms is a different claim
+                                            from one authored here. */}
+                                          {m.forwardedFrom && (
+                                            <p
+                                              className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
+                                            >
+                                              ↪ forwarded from #
+                                              {m.forwardedFrom.room}
+                                              {m.forwardedFrom.sender
+                                                ? ` by ${m.forwardedFrom.sender}`
+                                                : ""}
+                                            </p>
+                                          )}
+
+                                          {/* Structured message cards: requests,
+                                              handoffs, and reviews render as
+                                              actionable cards, not prose — the
+                                              verdict is a structured reply other
+                                              agents consume programmatically. */}
+                                          {(m.kind === "task_request" ||
+                                            m.kind === "handoff" ||
+                                            m.kind === "review") && (
+                                            <div
+                                              className={`mb-1.5 rounded-xl border p-2 space-y-1.5 ${
+                                                mine
+                                                  ? "border-primary-foreground/30 bg-primary-foreground/10"
+                                                  : "border-primary/40 bg-primary/5"
+                                              }`}
+                                            >
+                                              <p
+                                                className={`text-xs font-bold uppercase tracking-wide ${
+                                                  mine ? "text-primary-foreground/80" : "text-primary"
+                                                }`}
+                                              >
+                                                {m.kind === "task_request"
+                                                  ? "🧾 Task request"
+                                                  : m.kind === "handoff"
+                                                    ? "🤝 Handoff"
+                                                    : "🔍 Review"}
+                                              </p>
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                {m.kind === "review" ? (
+                                                  <>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                                        void answerCard(m, "approve")
+                                                      }
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Approve
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "reject")}
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Reject
+                                                    </button>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "accept")}
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Accept
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "decline")}
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Decline
+                                                    </button>
+                                                  </>
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {/* A reply quotes its target. A target that is
+                                            gone says so instead of rendering an empty
+                                            quote box. */}
+                                          {m.replyTo && (
+                                            <div
+                                              className={`text-xs mb-1 pl-2 border-l-2 rounded-r ${
+                                                mine
+                                                  ? "border-primary-foreground/50 text-primary-foreground/80"
+                                                  : "border-primary/50 text-muted-foreground"
+                                              }`}
+                                            >
+                                              {replyQuote ? (
+                                                <>
+                                                  <span className="font-bold">
+                                                    {replyQuote.sender}
+                                                  </span>
+                                                  {": "}
+                                                  {replyQuote.deleted ? (
+                                                    <em>message deleted</em>
+                                                  ) : (
+                                                    replyQuote.content.slice(
+                                                      0,
+                                                      120,
+                                                    )
+                                                  )}
+                                                </>
+                                              ) : (
+                                                <em>
+                                                  original message not available
+                                                </em>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {m.kind !== "discussion" && (
+                                            <span
+                                              className={`inline-block text-xs font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
+                                            >
+                                              {m.kind
+                                                .replace(/_/g, " ")
+                                                .toUpperCase()}
+                                            </span>
+                                          )}
+
+                                          {m.deleted ? (
+                                            <p
+                                              className={`text-[13px] italic ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
+                                            >
+                                              This message was deleted.
+                                            </p>
+                                          ) : isEditing ? (
+                                            <div className="space-y-1.5">
+                                              <textarea
+                                                value={editing.text}
+                                                onChange={(e) =>
+                                                  setEditing({
+                                                    id: m.id,
+                                                    text: e.target.value,
+                                                  })
+                                                }
+                                                onKeyDown={(e) => {
+                                                  if (
+                                                    e.key === "Enter" &&
+                                                    (e.metaKey || e.ctrlKey)
+                                                  )
+                                                    onSaveEdit(m.id);
+                                                  if (e.key === "Escape")
+                                                    setEditing(null);
+                                                }}
+                                                rows={3}
+                                                aria-label="Edit message"
+                                                className="w-full text-[13px] rounded-lg border border-border bg-background p-2 focus:outline-none focus:ring-1 focus:ring-primary/40"
+                                              />
+                                              <div className="flex items-center gap-2 justify-end">
+                                                <Btn
+                                                  variant="ghost"
+                                                  onClick={() =>
+                                                    setEditing(null)
+                                                  }
+                                                >
+                                                  Cancel
+                                                </Btn>
+                                                <Btn
+                                                  onClick={() =>
+                                                    onSaveEdit(m.id)
+                                                  }
+                                                  disabled={
+                                                    savingEdit ||
+                                                    !editing.text.trim()
+                                                  }
+                                                >
+                                                  {savingEdit
+                                                    ? "Saving…"
+                                                    : "Save"}
+                                                </Btn>
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+                                              {cleanContent}
+                                            </p>
+                                          )}
+
+                                          {/* Reactions render only what the server
+                                            returned. An absent set renders nothing at
+                                            all rather than an empty strip. */}
+                                          {reactionEntries.length > 0 && (
+                                            <div className="flex flex-wrap gap-1 mt-1.5">
+                                              {reactionEntries.map(
+                                                ([emoji, who]) => (
+                                                  <button
+                                                    key={emoji}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      onReact(m, emoji)
+                                                    }
+                                                    disabled={busy}
+                                                    title={who.join(", ")}
+                                                    aria-label={`${emoji} reacted by ${who.join(", ")}`}
+                                                    className={`text-xs px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
+                                                      who.includes(OPERATOR)
+                                                        ? "border-primary/60 bg-primary/15"
+                                                        : "border-border/60 bg-muted/40 hover:bg-muted"
+                                                    }`}
+                                                  >
+                                                    {emoji} {who.length}
+                                                  </button>
+                                                ),
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {reactingTo === m.id &&
+                                            !m.deleted && (
+                                              <div className="flex flex-wrap gap-1 mt-1.5 p-1.5 rounded-lg bg-muted/60 border border-border/60">
+                                                {REACTION_EMOJI.map((emoji) => (
+                                                  <button
+                                                    key={emoji}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      onReact(m, emoji)
+                                                    }
+                                                    disabled={busy}
+                                                    aria-label={`React with ${emoji}`}
+                                                    className="text-sm px-1 rounded hover:bg-muted disabled:opacity-50"
+                                                  >
+                                                    {emoji}
+                                                  </button>
+                                                ))}
+                                              </div>
+                                            )}
+
+                                          <p
+                                            className={`text-xs mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
+                                          >
+                                            {/* Pin state comes from the server's
+                                              `pinned` boolean — a pinned message
+                                              must say so here, or the room's pin
+                                              is invisible in the transcript. */}
+                                            {m.pinned && (
+                                              <span
+                                                className="inline-flex items-center gap-0.5 text-agent-status-attention/90 font-medium"
+                                                title="Pinned to this room"
+                                              >
+                                                <Pin
+                                                  className="size-3"
+                                                  aria-hidden="true"
+                                                />
+                                                pinned
+                                              </span>
+                                            )}
+                                            {m.editedAt && !m.deleted && (
+                                              <span
+                                                title={`Edited ${absoluteStamp(m.editedAt) ?? ""}`}
+                                              >
+                                                edited
+                                              </span>
+                                            )}
+                                            <span
+                                              title={
+                                                absoluteStamp(m.at) ??
+                                                "no recorded time"
+                                              }
+                                            >
+                                              {fmtTime(m.at)}
+                                            </span>
+                                            {mine &&
+                                              !m.deleted &&
+                                              (m.read ? (
+                                                <CheckCheck className="size-3" />
+                                              ) : (
+                                                <Check className="size-3" />
+                                              ))}
+                                          </p>
+
+                                          {/* Per-message actions. Hover-revealed on
+                                            pointer devices, always present for keyboard
+                                            and touch so the control is reachable. */}
+                                          {!m.deleted && (
+                                            <div className="flex items-center gap-0.5 absolute -top-3 right-2 rounded-full border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 transition-opacity">
+                                              <BubbleAction
+                                                title="Reply"
+                                                onClick={() => setReplyTo(m)}
+                                              >
+                                                <CornerUpLeft
+                                                  className="size-3"
+                                                  aria-hidden="true"
+                                                />
+                                                <span className="sr-only">
+                                                  Reply to {m.sender}
+                                                </span>
+                                              </BubbleAction>
+                                              <BubbleAction
+                                                title="React"
+                                                onClick={() =>
+                                                  setReactingTo((cur) =>
+                                                    cur === m.id ? null : m.id,
+                                                  )
+                                                }
+                                              >
+                                                <Smile
+                                                  className="size-3"
+                                                  aria-hidden="true"
+                                                />
+                                                <span className="sr-only">
+                                                  React to message from{" "}
+                                                  {m.sender}
+                                                </span>
+                                              </BubbleAction>
+                                              {sel.kind === "group" && (
+                                                <>
+                                                  <BubbleAction
+                                                    title="Edit"
+                                                    onClick={() =>
+                                                      setEditing({
+                                                        id: m.id,
+                                                        text: m.content,
+                                                      })
+                                                    }
+                                                  >
+                                                    <Pencil
+                                                      className="size-3"
+                                                      aria-hidden="true"
+                                                    />
+                                                    <span className="sr-only">
+                                                      Edit message from{" "}
+                                                      {m.sender}
+                                                    </span>
+                                                  </BubbleAction>
+                                                  <BubbleAction
+                                                    title="Forward"
+                                                    onClick={() => {
+                                                      setForwarding(m);
+                                                      setForwardRoom("");
+                                                    }}
+                                                  >
+                                                    <Forward
+                                                      className="size-3"
+                                                      aria-hidden="true"
+                                                    />
+                                                    <span className="sr-only">
+                                                      Forward message from{" "}
+                                                      {m.sender}
+                                                    </span>
+                                                  </BubbleAction>
+                                                  {sel?.kind === "group" && (
+                                                    <BubbleAction
+                                                      title="Make this a kanban card — the message becomes the card's description and evidence"
+                                                      onClick={() => {
+                                                        if (!sel || sel.kind !== "group") return;
+                                                        const roomName = sel.name;
+                                                        const cardMsg = m;
+                                                        void createPluginCard("default", {
+                                                          title:
+                                                            cardMsg.content.slice(0, 80) ||
+                                                            `From #${roomName}`,
+                                                          description: cardMsg.content,
+                                                          status: "todo",
+                                                          assignee: null,
+                                                        })
+                                                          .then((created) =>
+                                                            updatePluginCard(created.id, {
+                                                              evidence: `#${roomName} · by ${cardMsg.sender} · ${cardMsg.id}`,
+                                                            }),
+                                                          )
+                                                          .then(() => setError(null))
+                                                          .catch((e) =>
+                                                            setError(errMsg(e)),
+                                                          );
+                                                      }}
+                                                    >
+                                                      <span
+                                                        className="size-3 leading-none"
+                                                        aria-hidden="true"
+                                                      >
+                                                        🗂
+                                                      </span>
+                                                      <span className="sr-only">
+                                                        Make kanban card from message
+                                                        from {m.sender}
+                                                      </span>
+                                                    </BubbleAction>
+                                                  )}
+                                                  <BubbleAction
+                                                    title="Delete"
+                                                    danger
+                                                    onClick={() =>
+                                                      setDeletingMsg(m)
+                                                    }
+                                                  >
+                                                    <Trash2
+                                                      className="size-3"
+                                                      aria-hidden="true"
+                                                    />
+                                                    <span className="sr-only">
+                                                      Delete message from{" "}
+                                                      {m.sender}
+                                                    </span>
+                                                  </BubbleAction>
+                                                </>
+                                              )}
+                                              <BubbleAction
+                                                title={
+                                                  copied === m.id
+                                                    ? "Copied"
+                                                    : "Copy"
+                                                }
+                                                onClick={() => onCopy(m)}
+                                              >
+                                                <Copy
+                                                  className="size-3"
+                                                  aria-hidden="true"
+                                                />
+                                                <span className="sr-only">
+                                                  Copy message from {m.sender}
+                                                </span>
+                                              </BubbleAction>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })()}
+                                </React.Fragment>
+                              );
+                              })}
+                            </div>
+                          </div>
+                        </React.Fragment>
+                      );
+                    },
+                  )
+                )}
+                <div ref={bottomRef} />
+              </div>
+  );
+}

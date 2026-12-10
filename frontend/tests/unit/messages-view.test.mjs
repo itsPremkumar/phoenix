@@ -322,10 +322,17 @@ test("groupMessageRuns: run order follows transcript order", () => {
 // something the server never measured.
 // ---------------------------------------------------------------------------
 
-const section = fs.readFileSync(
-  path.join(here, "../../src/components/sections/MessagesSection.tsx"),
-  "utf8",
-);
+// The Messages workspace is a shell plus its panel modules; these pins span
+// them, so they read the whole workspace.
+const MESSAGES_DIR = path.join(here, "../../src/components/messages");
+const section = [
+  fs.readFileSync(path.join(here, "../../src/components/sections/MessagesSection.tsx"), "utf8"),
+  ...fs
+    .readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+    .sort()
+    .map((file) => fs.readFileSync(path.join(MESSAGES_DIR, file), "utf8")),
+].join("\n");
 
 test("the chips and the list count with the same predicate", () => {
   // Two copies of the filter rule is how a chip ends up claiming 4 over a list

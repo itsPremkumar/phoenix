@@ -226,7 +226,9 @@ test("RoomScope.state admits null", () => {
 test("room renderers only badge a reported non-active state", () => {
   for (const file of [
     "../../src/components/sections/GroupTreeSidebar.tsx",
-    "../../src/components/sections/MessagesSection.tsx",
+    // The nesting list moved into the Messages workspace modules; the pin
+    // follows the code to the module that now owns the badge.
+    "../../src/components/messages/SubgroupList.tsx",
   ]) {
     const src = read(file);
     assert.match(src, /scope\?\.state &&/, `${file} must guard the badge on a reported state`);

@@ -1,0 +1,1938 @@
+"use client";
+
+// The Messages workspace's state and wiring, lifted out of the section shell.
+//
+// `MessagesSection.tsx` is the shell: it declares the public props and composes
+// the panels. This hook owns the state, effects, reads and handlers those
+// panels share. The body is the section's original code moved verbatim, so
+// behavior is unchanged.
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  listPhoenixLinkMessages,
+  getPhoenixLinkContacts,
+  getPhoenixLinkIdentity,
+  initPhoenixLinkIdentity,
+  sendPhoenixLinkMessage,
+  markPhoenixLinkRead,
+  type PhoenixLinkContact,
+  type PhoenixLinkIdentity,
+  type PhoenixLinkMessage,
+} from "@/lib/phoenix-link";
+import {
+  listRooms,
+  getRoom,
+  postToRoom,
+  listDmThreads,
+  ensureRosterAgent,
+  unreadCount,
+  markSeen,
+  subscribeRoomEvents,
+  setRoomTyping,
+  listRoomPolls,
+  listRoomTemplates,
+  markRoomMessageRead,
+  listRoomMembers,
+  editRoomMessage,
+  deleteRoomMessage,
+  reactToRoomMessage,
+  forwardRoomMessage,
+  groupTree,
+  roomRoster,
+  roomBreadcrumbs,
+  createSubgroup,
+  mergeGroups,
+  roomActivity,
+  type RoomPoll,
+  type RoomTemplateInfo,
+  MESSAGE_KINDS,
+  DM_MESSAGE_KINDS,
+  OPERATOR,
+  ChatMsg,
+  DmThread,
+  MemberPresence,
+  type RoomActivity,
+  type Breadcrumb,
+  type RoomRoster,
+  type TreeNode,
+} from "@/lib/comm";
+import { listCompanies, type CompanySummary } from "@/lib/company";
+import { listProjects, type Project } from "@/lib/projects";
+import { botFaceDataUrl } from "@/lib/bot-face";
+import { rosterBuckets, visibleTreeNodes } from "@/lib/groups-tree";
+import { fetchRoster } from "@/lib/inbox";
+import { sendAgentMessage } from "@/lib/inbox";
+import { fetchBots } from "@/lib/bots";
+import {
+  type MentionAgent,
+  type MentionRow,
+  findMentionAtCaret,
+  filterMentionRows,
+  countMentionTokens,
+  parseMentions,
+  rosterHandles,
+  departmentRoleIndex,
+  applyMention,
+  buildMentionRows,
+} from "@/lib/agent-mentions";
+import { mentionSections } from "@/lib/mention-palette";
+import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
+import { useAsyncRead } from "@/lib/use-async-read";
+import { runCouncil, CouncilStrategy } from "@/lib/deliberation";
+import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
+import { isInboundToUser } from "@/lib/messages-view";
+import { orgEvents } from "@/lib/teamops";
+import { asList, errMsg, get } from "@/lib/http";
+import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
+import type { Conv, Filter, GroupsTab, Selection } from "./types";
+
+/**
+ * The public props the shell declares.
+ *
+ * They are mirrored here because the hook is the module boundary that reads
+ * them; the shell keeps the same inline shape as its exported signature.
+ */
+export interface MessagesWorkspaceInput {
+  threadId: string | null;
+  botNames: string[];
+  openRoomRequest?: { name: string; nonce: number } | null;
+  onOpenRoomRequestHandled?: () => void;
+  onOpenProjectDetails?: ((projectId: string) => void) | undefined;
+  onOpenExternal?: () => void;
+}
+
+export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const [linkMessages, setLinkMessages] = useState<PhoenixLinkMessage[]>([]);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkContacts, setLinkContacts] = useState<PhoenixLinkContact[]>([]);
+  const [linkContactsError, setLinkContactsError] = useState<string | null>(null);
+  const [linkIdentity, setLinkIdentity] = useState<PhoenixLinkIdentity | null>(null);
+  const [newRemote, setNewRemote] = useState("");
+  const [linkInitBusy, setLinkInitBusy] = useState(false);
+  const [linkInitNote, setLinkInitNote] = useState<string | null>(null);
+  const [rooms, setRooms] = useState<
+    Array<{ name: string; members: string[]; status: string }>
+  >([]);
+  const [dms, setDms] = useState<DmThread[]>([]);
+  const [roomMsgs, setRoomMsgs] = useState<Record<string, ChatMsg[]>>({});
+  const [roster, setRoster] = useState<
+    Array<{
+      name: string;
+      role: string;
+      status: string;
+      display_name?: string | null;
+      department?: string | null;
+      avatar?: string | null;
+      model?: string | null;
+      capabilities?: string[];
+    }>
+  >([]);
+  /**
+   * The open room's measured roster, keyed by room name.
+   *
+   * This is per-room because it reads the room's own membership: the
+   * thread-scoped agent roster above is empty for any room the operator never
+   * opened as a thread, which is why every participant used to render as
+   * `unknown`. A failed read leaves the key absent and `membersError` set, so
+   * the panel reports "could not read this roster" instead of "nobody is here".
+   */
+  const [membersByRoom, setMembersByRoom] = useState<
+    Record<string, MemberPresence[]>
+  >({});
+  const [membersError, setMembersError] = useState<Record<string, string>>({});
+  /**
+   * Live activity per room, kept apart from `membersByRoom` on purpose.
+   * Presence says "who is enrolled"; activity says "what are they doing, and
+   * did they die?". Merging them is what made a crashed agent indistinguishable
+   * from a finished one, because both resolved to `idle`.
+   *
+   * A key that is absent means "not read yet" — which the panel renders as
+   * *reading…*, never as an empty room. A failed read records its reason.
+   */
+  const [activityByRoom, setActivityByRoom] = useState<
+    Record<string, RoomActivity>
+  >({});
+  const [activityError, setActivityError] = useState<Record<string, string>>(
+    {},
+  );
+  const [activityBusy, setActivityBusy] = useState(false);
+  const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
+  // Per-list fetch-failure flags: every list surfaces its own failure instead
+  // of collapsing into an empty list that reads as "you have nothing here".
+  const [roomsError, setRoomsError] = useState<string | null>(null);
+  const [dmsError, setDmsError] = useState<string | null>(null);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [sel, setSel] = useState<Selection | null>(null);
+  /**
+   * The open room's read state, and the reason a read failed.
+   *
+   * `roomMsgs[name]` is only written on a SUCCESSFUL read, so a failed
+   * `getRoom` left the key absent and `activeMsgs` fell back to `[]` — the
+   * transcript then rendered `EmptyState` "No messages yet — Say hello below".
+   * A 404, a 500 and a genuinely quiet room were the same screen, and the
+   * error box sat at the very bottom of the page, below the composer. This is
+   * the same three-state model `TeamOpsSection.openMessages` already uses.
+   */
+  const [roomRead, setRoomRead] = useState<{
+    name: string;
+    state: "ok" | "failed" | "loading";
+  } | null>(null);
+  const [roomReadError, setRoomReadError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [kind, setKind] = useState<string>("discussion");
+  const [sending, setSending] = useState(false);
+  /** Caret offset for @ tag palette — tracked explicitly since @ opens mid-sentence. */
+  const [caret, setCaret] = useState<number>(0);
+  /** Which palette row the arrow keys have highlighted. */
+  const [mentionIndex, setMentionIndex] = useState<number>(0);
+  /** Dismissal state for the @ palette. */
+  const [mentionDismissed, setMentionDismissed] = useState<boolean>(false);
+  /* ── Message features ── */
+  /** Who is typing in the open room right now (live SSE + TTL). */
+  const [typingWho, setTypingWho] = useState<string | null>(null);
+  /** Transcript search inside the open room. */
+  const [roomSearch, setRoomSearch] = useState("");
+  /** The open room's durable polls. */
+  const [polls, setPolls] = useState<RoomPoll[]>([]);
+  // A failed read is NOT "no polls". Keep the server's reason (or the
+  // transport's) so an empty list is never presented as an empty room.
+  const [pollsError, setPollsError] = useState<string | null>(null);
+  /** Which room the poll list belongs to; guards responses across switches. */
+  const pollsRoom = useRef<string | null>(null);
+  const applyPolls = (name: string, rows: RoomPoll[]) => {
+    if (pollsRoom.current !== name) return;
+    setPolls(rows);
+    setPollsError(null);
+  };
+  const failPolls = (name: string, cause: unknown) => {
+    if (pollsRoom.current !== name) return;
+    setPollsError(errMsg(cause));
+  };
+  const [pollsOpen, setPollsOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState("");
+  const [pollBusy, setPollBusy] = useState(false);
+  /** Live-stream state for the open room. */
+  const [roomLive, setRoomLive] = useState(false);
+  const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
+  /** The template the new-group dialog will provision from. */
+  const [createTemplate, setCreateTemplate] = useState("none");
+  const [templates, setTemplates] = useState<RoomTemplateInfo[]>([]);
+  /** The message being replied to; renders as a quote strip above the composer. */
+  const [replyTo, setReplyTo] = useState<ChatMsg | null>(null);
+  /** Typing indicator's auto-clear timer. */
+  const typingTimer = useRef<number | null>(null);
+  /** The composer's in-flight typing ping timer (1.2s cadence while typing). */
+  const typingPing = useRef<number | null>(null);
+  /** The message open in the inline editor; only one at a time. */
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(
+    null,
+  );
+  const [savingEdit, setSavingEdit] = useState(false);
+  /** Per-message in-flight state, so one row's spinner cannot disable another's. */
+  const [busyMsg, setBusyMsg] = useState<Record<string, boolean>>({});
+  /** The message whose reaction picker is open. */
+  const [reactingTo, setReactingTo] = useState<string | null>(null);
+  const [forwarding, setForwarding] = useState<ChatMsg | null>(null);
+  const [forwardRoom, setForwardRoom] = useState("");
+  const [forwardingBusy, setForwardingBusy] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  /** The message staged for deletion; the ConfirmDialog owns the decision. */
+  const [deletingMsg, setDeletingMsg] = useState<ChatMsg | null>(null);
+  /** The group staged for a subgroup merge; the ConfirmDialog owns the decision. */
+  const [mergingRoom, setMergingRoom] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(true);
+  /* Below `lg` the details pane is a full-coverage overlay (see `DetailsPane`),
+     so landing on the section with it open would hide the list and transcript
+     behind a page the operator never asked for. Start closed at those widths
+     only; the `true` default still gives `lg`+ its column on first paint. This
+     runs after hydration, so server and client markup stay identical. */
+  useEffect(() => {
+    if (window.innerWidth < 1024) setShowDetails(false);
+  }, []);
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const [newGroup, setNewGroup] = useState({ name: "", members: "" });
+  /** Company scope for the new group. Empty means an unscoped group. */
+  const [newGroupCompany, setNewGroupCompany] = useState("");
+  /** Existing group this new one should be nested under, if any. */
+  const [newGroupParent, setNewGroupParent] = useState("");
+  /** Project scope for the new group. Empty means unscoped. */
+  const [newGroupProject, setNewGroupProject] = useState("");
+  /** The real company portfolio; a failed read is shown, never faked as empty. */
+  const [groupCompanies, setGroupCompanies] = useState<CompanySummary[]>([]);
+  const [groupCompaniesNote, setGroupCompaniesNote] = useState<string | null>(null);
+  /** The real project list for the scope picker. */
+  const [groupProjects, setGroupProjects] = useState<Project[]>([]);
+  const [groupProjectsNote, setGroupProjectsNote] = useState<string | null>(null);
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [newDm, setNewDm] = useState("");
+  const [live, setLive] = useState(false);
+  /** "Post as group decision" is in flight, so a double-click cannot double-post. */
+  const [postingVerdict, setPostingVerdict] = useState(false);
+  const [council, setCouncil] = useState<{
+    topic: string;
+    strategy: CouncilStrategy;
+    busy: boolean;
+    result: string | null;
+  }>({ topic: "", strategy: "debate", busy: false, result: null });
+  /* ── Nested groups ── */
+  /** The whole forest. A failed read leaves it empty and sets `treeError`. */
+  const [tree, setTree] = useState<TreeNode[]>([]);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  /** Per-room roster, kept apart from the flat room list. */
+  const [rosters, setRosters] = useState<Record<string, RoomRoster>>({});
+  const [rosterErrors, setRosterErrors] = useState<Record<string, string>>({});
+  /** Breadcrumb chain for the open group. */
+  const [crumbs, setCrumbs] = useState<Breadcrumb[]>([]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** Parent for the open "add a group inside this one" form. */
+  const [subgroupFor, setSubgroupFor] = useState<string | null>(null);
+  /**
+   * Which view of the GROUPS section is on screen — the list by default.
+   *
+   * The flat list answers "who is here and what are they doing" for every
+   * group at a glance; the nested tree and the live working lens are one
+   * click away. Exactly one lens renders at a time, so the section never
+   * lists a room twice.
+   */
+  const [groupsTab, setGroupsTab] = useState<GroupsTab>("all");
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | null>(null);
+  /**
+   * The conversation scroller, for arrow-key roving focus.
+   *
+   * Every row is already a real `<button>`, so the list is one long tab stop
+   * chain: reaching the transcript means tabbing past every conversation in the
+   * sidebar first. The rows are located by DOM order at keypress time instead of
+   * held in a ref array, so the keyboard path can never drift from the filter
+   * that actually decided what is on screen.
+   */
+  const convListRef = useRef<HTMLDivElement>(null);
+
+  /**
+   * Profile pictures, read from `/bots` — NOT from the thread roster.
+   *
+   * The two roster reads disagree about scope: `/threads/{id}/agent-messages/
+   * roster` lists only the agents registered inside THIS conversation (after a
+   * restart it is a single `lead_agent`) and carries no `avatar` field at all,
+   * while the profile picture lives on the bot profile. Reading avatars from
+   * the thread roster is therefore how a bot with a real avatar rendered as
+   * bare initials: the answer existed, just in the other endpoint.
+   *
+   * `null` means "not read yet" and a failed read keeps the map empty, which
+   * renders initials — the honest fallback, never a placeholder portrait.
+   */
+  // The transform (and the failure fallback) stay inside the load, exactly as
+  // the hand-rolled effect had them: a failed read resolves to a fresh `{}`
+  // created once at settle time — the same object identity `setBotAvatars({})`
+  // produced — so `avatarByName`'s memo deps see the same values as before.
+  // Deriving `{}` at render instead would mint a new object on every render
+  // and bust that memo each time. Cancellation still applies at settle time
+  // inside the hook, so a superseded failure is swallowed just as before.
+  const { read: botAvatarsRead } = useAsyncRead<Record<string, string>>({
+    load: async () => {
+      try {
+        const bots = await fetchBots();
+        const map: Record<string, string> = {};
+        bots.forEach((b) => {
+          const a = typeof b.avatar === "string" ? b.avatar.trim() : "";
+          if (a) map[b.name] = a;
+        });
+        return map;
+      } catch {
+        // A failed avatar read must not blank the conversations: the initials
+        // fallback is the honest answer, so the failure is simply not applied.
+        return {};
+      }
+    },
+  });
+  const botAvatars = botAvatarsRead.state === "ok" ? botAvatarsRead.value : null;
+
+  const avatarByName = useMemo(() => {
+    const map: Record<string, string> = {};
+    Object.entries(botAvatars ?? {}).forEach(([k, v]) => {
+      if (v) map[k] = v;
+    });
+    // The thread roster may also carry an avatar; it only fills gaps the bot
+    // profiles left, so a bot profile is never overridden by a thinner read.
+    roster.forEach((r) => {
+      const a = r.avatar ? String(r.avatar) : "";
+      if (a && !map[r.name]) map[r.name] = a;
+    });
+    // Every bot gets a deterministic generated face as the last fallback, so
+    // a roster never renders bare initials where a face could be (B3).
+    Object.keys(botAvatars ?? {}).forEach((name) => {
+      if (!map[name]) map[name] = botFaceDataUrl(name);
+    });
+    return map;
+  }, [botAvatars, roster]);
+
+  const load = async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    setError(null);
+    try {
+      // Each list settles independently: one failed fetch flags only that
+      // list as unavailable — never a silent empty array.
+      const [roomsRes, eventsRes, treeRes, linkRes, contactsRes, identityRes] =
+        await Promise.allSettled([
+          listRooms(),
+          orgEvents(15),
+          groupTree(),
+          listPhoenixLinkMessages(),
+          getPhoenixLinkContacts(),
+          getPhoenixLinkIdentity(),
+        ]);
+      if (linkRes.status === "fulfilled") {
+        setLinkMessages(linkRes.value.messages);
+        setLinkError(linkRes.value.available ? null : linkRes.value.note);
+      } else {
+        // A failed read is not an empty inbox — state the reason.
+        setLinkMessages([]);
+        setLinkError(errMsg(linkRes.reason));
+      }
+      if (contactsRes.status === "fulfilled") {
+        setLinkContacts(contactsRes.value.contacts);
+        setLinkContactsError(contactsRes.value.available ? null : contactsRes.value.note ?? null);
+      } else {
+        setLinkContacts([]);
+        setLinkContactsError(errMsg(contactsRes.reason));
+      }
+      if (identityRes.status === "fulfilled") {
+        setLinkIdentity(identityRes.value);
+      } else {
+        setLinkIdentity(null);
+      }
+      if (treeRes.status === "fulfilled") {
+        setTree(treeRes.value);
+        setTreeError(null);
+      } else {
+        // The forest is what makes subgroups visible at all, so a failed read
+        // is surfaced rather than leaving the sidebar looking like every group
+        // is a leaf.
+        setTreeError(errMsg(treeRes.reason));
+      }
+      if (roomsRes.status === "fulfilled") {
+        setRooms(roomsRes.value);
+        setRoomsError(null);
+      } else {
+        setRoomsError(errMsg(roomsRes.reason));
+      }
+      if (eventsRes.status === "fulfilled") {
+        setEvents(eventsRes.value);
+        setEventsError(null);
+      } else {
+        setEventsError(errMsg(eventsRes.reason));
+      }
+      let tid = props.threadId;
+      if (!tid) {
+        try {
+          const thrRes = await get<Record<string, unknown>>("/threads");
+          const list = asList(thrRes, ["data", "threads"]);
+          if (list.length > 0 && (list[0] as Record<string, unknown>)?.id) {
+            tid = String((list[0] as Record<string, unknown>).id);
+          }
+        } catch {
+          tid = "default";
+        }
+      }
+      if (tid) {
+        const [dmsRes, rosterRes] = await Promise.allSettled([
+          listDmThreads(tid),
+          fetchRoster(tid),
+        ]);
+        if (dmsRes.status === "fulfilled") {
+          setDms(dmsRes.value);
+          setDmsError(null);
+        } else {
+          setDmsError(errMsg(dmsRes.reason));
+        }
+        if (rosterRes.status === "fulfilled") {
+          setRoster(rosterRes.value);
+          setRosterError(null);
+        } else {
+          setRosterError(errMsg(rosterRes.reason));
+        }
+      } else {
+        setDms([]);
+        setRoster([]);
+        setDmsError(null);
+        setRosterError(null);
+      }
+    } catch (e) {
+      if (!quiet) setError(errMsg(e));
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setSel(null);
+    setRoomMsgs({});
+    setRoomRead(null);
+    setRoomReadError(null);
+    load();
+  }, [props.threadId]);
+
+  /**
+   * The composer's type list is surface-specific.
+   *
+   * Group rooms validate against the group intent vocabulary and direct
+   * threads against the A2A mailbox vocabulary — the two overlap but are not
+   * equal (`blocker` is a group-only intent, `incident` a DM-only kind).
+   * Carrying a selection across the surfaces would render a `<select>` with
+   * no matching option and be refused with a 422 on send, so an invalid
+   * carry-over resets to the surface's own default.
+   */
+  useEffect(() => {
+    const vocab = sel?.kind === "dm" ? DM_MESSAGE_KINDS : MESSAGE_KINDS;
+    if (!(vocab as readonly string[]).includes(kind)) {
+      setKind(sel?.kind === "dm" ? "message" : "discussion");
+    }
+  }, [sel?.kind]);
+
+  useEffect(() => {
+    if (live) timer.current = window.setInterval(() => load(true), 10000);
+    const onRefresh = () => {
+      if (live) void load(true);
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    return () => {
+      if (timer.current) window.clearInterval(timer.current);
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+    };
+  }, [live, props.threadId]);
+
+  // Activity rides the existing 10s poll rather than starting its own timer:
+  // one cadence, one place, and no second interval to leak on unmount. A crash
+  // notice is therefore at most one poll late, which is the same latency the
+  // presence dots already have.
+  const activityRoom = sel?.kind === "group" ? sel.name : null;
+  useEffect(() => {
+    if (!activityRoom || !live) return;
+    void loadActivity(activityRoom);
+    const handle = window.setInterval(
+      () => void loadActivity(activityRoom),
+      10000,
+    );
+    return () => window.clearInterval(handle);
+  }, [activityRoom, live]);
+
+  const openRoom = async (name: string) => {
+    setSel({ kind: "group", name });
+    setRoomRead({ name, state: "loading" });
+    setRoomReadError(null);
+    // The roster is fetched alongside the transcript, and settles on its own:
+    // a failed member read must not blank a room whose messages arrived fine.
+    void loadMembers(name);
+    try {
+      const room = await getRoom(name);
+      setRoomMsgs((prev) => ({ ...prev, [name]: room.messages }));
+      setRoomRead({ name, state: "ok" });
+      markSeen(`group:${name}`, room.messages);
+    } catch (e) {
+      // A failed read is NOT an empty room, and it is not a quiet one either.
+      setRoomRead({ name, state: "failed" });
+      setRoomReadError(errMsg(e));
+      setError(errMsg(e));
+    }
+  };
+
+  /**
+   * Open the room another surface asked for, then acknowledge it.
+   *
+   * The nonce is what makes this an event rather than a mirror of state: a
+   * project hub asking for the room already on screen is still a deliberate
+   * re-read, and the acknowledgement is what stops the request from re-firing
+   * on every later mount of this view — which would silently yank the operator
+   * out of whatever room they had since opened.
+   */
+  useEffect(() => {
+    const request = props.openRoomRequest;
+    if (!request) return;
+    void openRoom(request.name);
+    props.onOpenRoomRequestHandled?.();
+  }, [props.openRoomRequest]);
+
+  /**
+   * Live room delivery: messages, edits, reactions, membership, typing and
+   * poll changes stream in over SSE. Durable history stays in the tables —
+   * this only makes an open room reflect them the moment they happen, with
+   * the 10s poll below as the safety net. A `resync` frame re-reads the room.
+   */
+  useEffect(() => {
+    const current = sel;
+    if (!current || current.kind !== "group") {
+      pollsRoom.current = null;
+      setRoomLive(false);
+      return;
+    }
+    const name = current.name;
+    let cancelled = false;
+    if (pollsRoom.current !== name) {
+      pollsRoom.current = name;
+      setPolls([]);
+      setPollsError(null);
+    }
+    let lastLoad = 0;
+    const reloadRoom = () => {
+      const now = Date.now();
+      if (now - lastLoad < 1500) return;
+      lastLoad = now;
+      void openRoom(name);
+    };
+    const close = subscribeRoomEvents(name, (event) => {
+      const kind = String(event.type ?? "");
+      if (kind === "resync") {
+        reloadRoom();
+        return;
+      }
+      if (kind === "typing") {
+        const actor = String(event.actor ?? "");
+        if (actor && actor !== OPERATOR) {
+          setTypingWho(actor);
+          if (typingTimer.current) window.clearTimeout(typingTimer.current);
+          typingTimer.current = window.setTimeout(() => setTypingWho(null), 3000);
+        }
+        return;
+      }
+      if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
+        void listRoomPolls(name)
+          .then((rows) => {
+            if (!cancelled) applyPolls(name, rows);
+          })
+          .catch((cause) => {
+            if (!cancelled) failPolls(name, cause);
+          });
+        return;
+      }
+      reloadRoom();
+    }, (status) => {
+      setRoomStreamStatus(status);
+      setRoomLive(status === "online");
+    }, reloadRoom);
+    void listRoomPolls(name)
+      .then((rows) => {
+        if (!cancelled) applyPolls(name, rows);
+      })
+      .catch((cause) => {
+        if (!cancelled) failPolls(name, cause);
+      });
+    return () => {
+      cancelled = true;
+      close();
+      setRoomLive(false);
+      setRoomStreamStatus("offline");
+    };
+  }, [sel]);
+
+  // Templates for the new-group dialog: fetched once, quietly.
+  useEffect(() => {
+    void listRoomTemplates()
+      .then((rows) => setTemplates(rows))
+      .catch(() => setTemplates([]));
+  }, []);
+
+  // Companies for the new-group scope picker. A failed read is disclosed in
+  // the select's hint so an empty list is never mistaken for "no companies".
+  useEffect(() => {
+    void listCompanies()
+      .then((rows) => {
+        setGroupCompanies(rows);
+        setGroupCompaniesNote(null);
+      })
+      .catch((error) => setGroupCompaniesNote(errMsg(error)));
+  }, []);
+
+  useEffect(() => {
+    void listProjects()
+      .then((rows) => {
+        setGroupProjects(rows);
+        setGroupProjectsNote(null);
+      })
+      .catch((error) => setGroupProjectsNote(errMsg(error)));
+  }, []);
+
+  // Durable read receipts: while the room is open and its transcript is
+  // loaded, the newest message is marked read by the operator, so unread
+  // state survives across browsers and the agents can query it.
+  const lastMsgId =
+    sel && sel.kind === "group" ? (roomMsgs[sel.name] ?? []).at(-1)?.id : undefined;
+  useEffect(() => {
+    if (!sel || sel.kind !== "group" || !lastMsgId) return;
+    void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
+  }, [sel, lastMsgId]);
+
+  /**
+   * Answer a structured message card (task_request / handoff / review).
+   *
+   * The verdict is itself a structured message other agents consume: the same
+   * thread, a verdict kind, and the card's id in `reply_to`, so a room's
+   * decision history is a queryable message log rather than prose.
+   */
+  const answerCard = async (card: ChatMsg, verdict: "accept" | "decline" | "approve" | "reject") => {
+    if (!sel || sel.kind !== "group") return;
+    const verdictKind =
+      card.kind === "review"
+        ? verdict === "approve"
+          ? "review_approved"
+          : "review_rejected"
+        : verdict === "accept"
+          ? "task_accepted"
+          : "task_declined";
+    const note =
+      verdict === "accept" || verdict === "approve" ? "Approved by the operator." : "Declined by the operator.";
+    try {
+      await postToRoom(sel.name, OPERATOR, note, verdictKind, card.id);
+      void openRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  /** Ping typing while the operator composes in a group room (1.2s cadence). */
+  const pingTyping = (text: string) => {
+    if (!sel || sel.kind !== "group") return;
+    setDraft(text);
+    if (!text.trim()) return;
+    if (typingPing.current) window.clearTimeout(typingPing.current);
+    typingPing.current = window.setTimeout(() => {
+      void setRoomTyping(sel.name, OPERATOR, true).catch(() => undefined);
+    }, 1200);
+  };
+
+  /**
+   * Re-read one room's live activity. Deliberately a **third** state alongside
+   * the roster and the presence dots, because it settles separately: an older
+   * Gateway has no `/activity` route at all, and that must read as "this build
+   * does not have it" rather than as "nobody is working".
+   */
+  const loadActivity = async (name: string) => {
+    try {
+      const snapshot = await roomActivity(name);
+      setActivityByRoom((prev) => ({ ...prev, [name]: snapshot }));
+      setActivityError((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setActivityError((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+  };
+
+  /**
+   * Read one room's member presence alone.
+   *
+   * The list tab states who is in each group and what they are doing, and a
+   * claim needs a read: `loadMembers` also pulls the split roster and the
+   * breadcrumbs, which only the open room needs, so the bulk list read stays
+   * on this lighter path. Failures land in `membersError`, per room — one
+   * unread room must never dress up as "nobody is working".
+   */
+  const loadPresence = async (name: string) => {
+    try {
+      const members = await listRoomMembers(name);
+      setMembersByRoom((prev) => ({ ...prev, [name]: members }));
+      setMembersError((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setMembersError((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+  };
+
+  /** Re-read one room's roster. Success replaces the entry; failure records the reason. */
+  const loadMembers = async (name: string) => {
+    // Presence and the split roster are two different reads and settle
+    // separately: a roster that names who is inherited can still fail while the
+    // presence dots succeed.
+    await loadPresence(name);
+    try {
+      const roster = await roomRoster(name);
+      setRosters((prev) => ({ ...prev, [name]: roster }));
+      setRosterErrors((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    } catch (e) {
+      setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
+    }
+    try {
+      const chain = await roomBreadcrumbs(name);
+      setCrumbs(chain);
+    } catch (e) {
+      setCrumbs([]);
+      setError(errMsg(e));
+    }
+  };
+
+  /**
+   * Presence for EVERY group row, not just the open one.
+   *
+   * The list tab claims "which bots are here, and is any of them working" for
+   * every room, so every room's roster is read — `load()` produces a fresh
+   * `rooms` array on each poll, which is what makes the dots follow real time.
+   * Rooms settle independently through `loadPresence`'s per-room writes, so a
+   * slow or failed room never blocks or blanks the rest of the list.
+   */
+  useEffect(() => {
+    for (const r of rooms) void loadPresence(r.name);
+    const firstRoom = rooms[0];
+    if (!sel && firstRoom) {
+      void openRoom(firstRoom.name);
+    }
+  }, [rooms]);
+
+  const onCreateSubgroup = async (
+    parentName: string,
+    body: { name: string; topic: string; summary: string; inherit: boolean },
+  ) => {
+    await createSubgroup(parentName, body);
+    setSubgroupFor(null);
+    await load(true);
+  };
+
+  const onMergeSubgroups = async (roomName: string) => {
+    // The server reports which children merged and which did not; a partial
+    // merge must not be painted as a clean one. Confirmation is the
+    // ConfirmDialog at the end of this component, so reaching here means the
+    // operator already accepted it.
+    setSubgroupFor(null);
+    try {
+      const result = await mergeGroups(roomName);
+      const merged = Number(result.merged_count ?? 0);
+      const total = Number(result.children_total ?? 0);
+      const failed = Array.isArray(result.failed) ? result.failed.length : 0;
+      if (merged === 0 && total === 0) {
+        setError(`"${roomName}" has no subgroups to merge.`);
+      } else if (merged < total || failed > 0) {
+        setError(
+          `Merged ${merged} of ${total} subgroups into "${roomName}"${failed ? `, ${failed} failed` : ""}.`,
+        );
+      }
+      await load(true);
+      if (sel?.kind === "group" && sel.name === roomName)
+        await openRoom(roomName);
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const openDm = (peer: string, messages: ChatMsg[]) => {
+    setSel({ kind: "dm", peer });
+    markSeen(`dm:${peer}`, messages);
+  };
+
+  /** Open a Phoenix Link remote conversation and mark its unread read. */
+  const openLink = (remote: string) => {
+    setSel({ kind: "link", peer: remote, remote });
+    const unreadIds = linkMessages
+      .filter((m) => linkBelongsTo(m, remote) && !m.read)
+      .map((m) => m.id);
+    if (unreadIds.length > 0) {
+      setLinkMessages((prev) =>
+        prev.map((m) => (unreadIds.includes(m.id) ? { ...m, read: true } : m)),
+      );
+      // One aggregate error for the batch — a partial mark-read failure is
+      // surfaced, never swallowed.
+      void Promise.allSettled(unreadIds.map((id) => markPhoenixLinkRead(id))).then(
+        (results) => {
+          const failed = results.find((r) => r.status === "rejected");
+          if (failed) setError(errMsg((failed as PromiseRejectedResult).reason));
+        },
+      );
+    }
+  };
+
+  /**
+   * Keep the transcript at the newest message — but only when that is what the
+   * operator wants.
+   *
+   * This used to depend on the `roomMsgs` and `dms` OBJECT identities. With
+   * Live polling on, `load(true)` reassigns `dms` to a fresh array every ten
+   * seconds whether or not anything arrived, so the scroller was dragged back
+   * to the bottom mid-sentence: scroll up to check a link, wait ten seconds,
+   * and you were at the end again with nothing on screen saying it had moved.
+   *
+   * Two guards, both about not taking a decision away from the operator:
+   *
+   * - `atBottomRef` is false while they are parked away from the end, so a new
+   *   message never yanks them out of the history they were reading. It is
+   *   restored by their own scroll back down, not by a timeout.
+   * - The trigger is the row COUNT, so a poll that brought nothing new cannot
+   *   move the viewport at all. A poll that *did* bring something new and was
+   *   read while scrolled up leaves the position alone; the row is there when
+   *   they come back down.
+   */
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+
+  /** Track whether the operator is parked at the newest message. */
+  const onTranscriptScroll = () => {
+    const el = transcriptRef.current;
+    if (!el) return;
+    // A tolerance rather than `=== 0`: sub-pixel layout and the smooth-scroll's
+    // own easing otherwise leave the last frame reading as "scrolled away" and
+    // the next arrival would no longer follow the transcript.
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+
+  /**
+   * Every conversation, newest first — BEFORE the filter and the search.
+   *
+   * Split from the visible list on purpose: a chip that counts the rows left on
+   * screen reports the same number for every chip (whatever the current one
+   * spared), so its count would be a restatement of the selection rather than a
+   * claim about the inbox. `allConvs` is what each chip is counting.
+   */
+  const allConvs: Conv[] = useMemo(() => {
+    const list: Conv[] = rooms.map((r) => {
+      // `roomMsgs` is only filled for rooms the operator has OPENED, so an
+      // unopened room's history has never been read. The row used to say "No
+      // messages yet" for it — a claim about the room — and carry no time, so
+      // the whole list was blank and unsortable. It now says the history has
+      // not been read yet, which is what is actually true.
+      const read = Object.prototype.hasOwnProperty.call(roomMsgs, r.name);
+      const msgs = read ? roomMsgs[r.name] : null;
+      const safeMsgs = Array.isArray(msgs) ? msgs : [];
+      const last = safeMsgs.length > 0 ? safeMsgs[safeMsgs.length - 1] : null;
+      const members = Array.isArray(r.members) ? r.members : [];
+      return {
+        id: `group:${r.name}`,
+        kind: "group" as const,
+        title: `# ${r.name}`,
+        subtitle: `${members.length} members${r.status ? ` • ${r.status}` : ""}`,
+        lastText: !read
+          ? "History not read yet — open the room"
+          : last
+            ? `${last.sender}: ${last.content.slice(0, 80)}`
+            : "No messages yet",
+        lastAt: last?.at ?? null,
+        unread: read && Array.isArray(msgs) ? unreadCount(`group:${r.name}`, safeMsgs) : 0,
+        members: members,
+      };
+    });
+    for (const d of dms) {
+      const dMessages = Array.isArray(d?.messages) ? d.messages : [];
+      const last = dMessages.length > 0 ? dMessages[dMessages.length - 1] : null;
+      list.push({
+        id: d.id,
+        kind: "dm" as const,
+        title: d.peer,
+        subtitle:
+          roster.find((x) => x.name === d.peer)?.status || "direct thread",
+        lastText: last ? last.content.slice(0, 80) : "No messages yet",
+        lastAt: last?.at ?? null,
+        unread: unreadCount(d.id, dMessages),
+        members: [OPERATOR, d.peer],
+      });
+    }
+    // Phoenix Link remote agents appear as conversations too — grouped by
+    // counterparty, not one row per message (ten DMs from one agent are ONE
+    // conversation). Outgoing rows credit the `to` key as the counterparty.
+    const linkConvs = new Map<string, { unread: number; last: PhoenixLinkMessage | null }>();
+    for (const msg of linkMessages) {
+      const remote = linkCounterparty(msg);
+      const entry = linkConvs.get(remote) ?? { unread: 0, last: null };
+      if (!msg.read) entry.unread += 1;
+      if (!entry.last || msg.at > entry.last.at) entry.last = msg;
+      linkConvs.set(remote, entry);
+    }
+    for (const [remote, agg] of linkConvs) {
+      list.push({
+        id: `link:${remote}`,
+        kind: "dm",
+        title: `↗ ${remote.slice(0, 12)}`,
+        subtitle: `Phoenix Link · ${remote}`,
+        lastText: agg.last?.text.slice(0, 80) || "(encrypted message)",
+        lastAt: agg.last?.at ? new Date(agg.last.at * 1000).toISOString() : null,
+        unread: agg.unread,
+        members: [remote],
+        origin: "phoenix-link",
+        remoteName: remote,
+      });
+    }
+    return list.sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""));
+  }, [rooms, dms, roomMsgs, roster, linkMessages]);
+
+  /**
+   * Does one conversation pass one filter (plus the shared search text)?
+   *
+   * The single rule the chips count with and the list renders with — two copies
+   * would let a chip claim `4` over a list of three. `f` is the filter being
+   * *asked about*, not necessarily the active one, because each chip counts
+   * what it would show if it were pressed.
+   */
+  const matchesFilter = (c: Conv, f: Filter, q: string): boolean => {
+    if (f === "groups" && c.kind !== "group") return false;
+    if (f === "direct" && c.kind !== "dm") return false;
+    if (f === "external" && c.origin !== "phoenix-link") return false;
+    if (f === "unread" && c.unread === 0) return false;
+    if (f === "a2u") {
+      // The A→U direction only. A mailbox holds what its agent sent to you
+      // *and* what it sent to other agents, so this asks the loaded rows who
+      // each one was addressed to — never the sender alone, which would count
+      // an `architect → docs-writer` handoff as mail to the operator.
+      if (c.kind !== "dm") return false;
+      const msgs = dms.find((d) => d.id === c.id)?.messages;
+      if (!msgs || !isInboundToUser(msgs, OPERATOR)) return false;
+    }
+    if (f === "decisions" || f === "blockers") {
+      // Only rooms whose history has actually been READ can be searched
+      // for a decision or a blocker. Filtering on `roomMsgs[...] || []`
+      // silently dropped every unopened room, so the filter answered "no
+      // decisions" for a workspace full of them. The unsearchable rooms are
+      // named instead of being treated as clean.
+      const msgs =
+        c.kind === "group"
+          ? roomMsgs[c.title.slice(2)]
+          : dms.find((d) => d.id === c.id)?.messages;
+      if (!msgs) return false;
+      const want =
+        f === "decisions" ? ["decision"] : ["blocker", "warning", "escalation"];
+      if (!msgs.some((m) => want.includes(m.kind))) return false;
+    }
+    if (q && !`${c.title} ${c.lastText}`.toLowerCase().includes(q))
+      return false;
+    return true;
+  };
+
+  const query = search.trim().toLowerCase();
+  /** The rows actually on screen: the active filter plus the search text. */
+  const convs = allConvs.filter((c) => matchesFilter(c, filter, query));
+  /**
+   * What the GROUPS section shows — derived once, used by both renderers.
+   *
+   * The section's own count is `section.rows.length` (the flat list's visible
+   * rooms), so the tree is narrowed to exactly those rooms or the header would
+   * disagree with what sits under it. A room the flat read never reported
+   * stays (two reads disagreeing must not delete a branch), and a matching
+   * child is promoted to root when the filter hid its parent.
+   */
+  const groupVisibleTree = visibleTreeNodes(
+    tree,
+    new Set(convs.filter((c) => c.kind === "group").map((c) => c.title.slice(2))),
+    new Set(allConvs.filter((c) => c.kind === "group").map((c) => c.title.slice(2))),
+  );
+  /** room name -> measured unread, for the tree rows; an unopened room carries no badge. */
+  const unreadByRoom: Record<string, number> = {};
+  for (const c of allConvs) {
+    if (c.kind === "group") unreadByRoom[c.title.slice(2)] = c.unread;
+  }
+  /** room name -> measured busy count (working now), or absent when presence was never read. */
+  const busyByRoom: Record<string, number> = {};
+  for (const [name, list] of Object.entries(membersByRoom)) {
+    busyByRoom[name] = list.filter(
+      (m) => m.state === "busy" || m.state === "online",
+    ).length;
+  }
+  /**
+   * What each chip would show under the current search — measured, not guessed.
+   * `all` counts every row the search leaves, so it also reads as the denominator.
+   */
+  const chipCounts = useMemo(() => {
+    const counts = {} as Record<Filter, number>;
+    for (const f of [
+      "all",
+      "unread",
+      "groups",
+      "direct",
+      "a2u",
+      "decisions",
+      "blockers",
+      "external",
+    ] as Filter[]) {
+      counts[f] = allConvs.filter((c) => matchesFilter(c, f, query)).length;
+    }
+    return counts;
+    // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
+  }, [allConvs, query, roomMsgs, dms]);
+
+  const roomMsgList: ChatMsg[] = sel
+    ? sel.kind === "group"
+      ? roomMsgs[sel.name] || []
+      : sel.kind === "link"
+        ? // The External transcript comes from the link inbox itself, not the
+          // thread mailbox — without this branch a remote conversation rendered
+          // empty no matter how many messages it held.
+          linkMessages
+            .filter((m) => linkBelongsTo(m, sel.remote))
+            .slice()
+            .sort((a, b) => a.at - b.at)
+            .map(linkToChatMsg)
+        : dms.find((d) => d.peer === sel.peer)?.messages || []
+    : [];
+
+  /** Transcript search: the open conversation narrowed by the search box. */
+  const activeMsgs: ChatMsg[] = useMemo(() => {
+    const q = roomSearch.trim().toLowerCase();
+    if (!q) return roomMsgList;
+    return roomMsgList.filter((m) => {
+      return `${m.content ?? ""} ${m.sender ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [roomMsgList, roomSearch]);
+
+  // Declared here rather than beside its refs because it reads `activeMsgs`,
+  // which is the only place the open room's and the open thread's message
+  // lists have been resolved to one array.
+  useEffect(() => {
+    if (!atBottomRef.current) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    // `activeMsgs.length` is the trigger on purpose — see the note above. `sel`
+    // is what makes switching conversation jump to that room's newest message,
+    // which is right even if the operator was parked up in the previous one's
+    // history.
+  }, [sel, activeMsgs.length]);
+
+  const activeTitle = sel
+    ? sel.kind === "group"
+      ? `# ${sel.name}`
+      : sel.peer
+    : "";
+  const activeMembers = sel
+    ? sel.kind === "group"
+      ? rooms.find((r) => r.name === sel.name)?.members || []
+      : [OPERATOR, sel.peer]
+    : [];
+
+  /**
+   * The open conversation's row id, derived from the selection.
+   *
+   * Selection is by id, never by row index: the list is filtered, grouped and
+   * re-sorted, so a position says nothing about which conversation is open.
+   * A DM's row id is whatever `listDmThreads` returned, so it is looked up
+   * rather than re-spelled as `dm:<peer>`; the fallback keeps the old spelling
+   * for a thread the list has not loaded.
+   */
+  const activeConvId = sel
+    ? sel.kind === "group"
+      ? `group:${sel.name}`
+      : sel.kind === "link"
+        ? `link:${sel.remote}`
+        : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
+    : null;
+
+  /**
+   * The measured roster for the open room.
+   *
+   * For a group this is the server's own read. For a direct thread there is no
+   * room, so the two participants are the whole roster — stated, not inferred
+   * from a failed read.
+   */
+  const activePresence: MemberPresence[] = sel
+    ? sel.kind === "group"
+      ? (membersByRoom[sel.name] ?? [])
+      : [
+          {
+            name: OPERATOR,
+            state: "online",
+            source: "operator",
+            activityAt: null,
+            detail: "you",
+            role: null,
+            displayName: null,
+          },
+          {
+            name: sel.peer,
+            state:
+              roster.find((r) => r.name === sel.peer)?.status === "busy"
+                ? "busy"
+                : "unknown",
+            source: "agent_roster",
+            activityAt: null,
+            detail: roster.find((r) => r.name === sel.peer)?.status ?? "",
+            role: roster.find((r) => r.name === sel.peer)?.role ?? null,
+            displayName: null,
+          },
+        ]
+    : [];
+  const activeMembersError =
+    sel?.kind === "group" ? (membersError[sel.name] ?? null) : null;
+  /** The split roster for the open group: direct / inherited / rule-matched. */
+  const activeRoster =
+    sel?.kind === "group" ? (rosters[sel.name] ?? null) : null;
+  const activeRosterError =
+    sel?.kind === "group" ? (rosterErrors[sel.name] ?? null) : null;
+  const activeBuckets = rosterBuckets(
+    activeRoster,
+    (id) => tree.find((n) => n.room_id === id)?.name ?? id,
+  );
+
+  /**
+   * Room-specific mention agents for the @ tag palette.
+   *
+   * In a group room, the palette shows the room's members (with departments
+   * for @role:). In a DM, it shows the peer + the global roster (so you can
+   * @-tag other agents even in a direct thread).
+   *
+   * Note: Room members from `listRoomMembers` don't include department/avatar/model
+   * fields, so we use sensible defaults. The global roster (from thread-scoped
+   * `/agent-messages/roster`) does include these fields.
+   */
+  const mentionAgents = useMemo<MentionAgent[]>(() => {
+    if (!sel) return [];
+    if (sel.kind === "group") {
+      // Room members with departments for @role: resolution
+      // Note: MemberPresence doesn't include department/avatar, so we use defaults
+      const members = membersByRoom[sel.name] ?? [];
+      return members.map((m) => ({
+        handle: m.name,
+        displayName: m.displayName ?? m.name,
+        role: m.role ?? "Agent",
+        department: "general", // Room members don't have department; use default
+        status: m.state ?? null,
+        avatar: "", // Room members don't have avatar
+        model: null,
+        capabilities: [],
+      }));
+    }
+    // DM: the peer + global roster (so you can @-tag others)
+    const peer = roster.find((r) => r.name === sel.peer);
+    const peerAgent: MentionAgent = {
+      handle: sel.peer,
+      displayName: peer?.display_name ?? sel.peer,
+      role: peer?.role ?? "Agent",
+      department: peer?.department ?? "general",
+      status: peer?.status ?? null,
+      avatar: peer?.avatar ?? "",
+      model: typeof peer?.model === "string" ? peer.model : null,
+      capabilities: Array.isArray(peer?.capabilities) ? peer.capabilities : [],
+    };
+    // Also include other bots from global roster (excluding the peer)
+    const otherAgents = roster
+      .filter((b) => b.name !== sel.peer)
+      .map((b) => ({
+        handle: b.name,
+        displayName: b.display_name ?? b.name,
+        role: b.role,
+        department: b.department ?? "general",
+        status: b.status,
+        avatar: b.avatar ?? "",
+        model: typeof b.model === "string" ? b.model : null,
+        capabilities: Array.isArray(b.capabilities) ? b.capabilities : [],
+      }));
+    return [peerAgent, ...otherAgents];
+  }, [sel, membersByRoom, roster, membersError]);
+
+  /**
+   * The unread badge beside the "Messages" heading.
+   *
+   * Summed over `allConvs` rather than the filtered rows: pressing "Groups"
+   * must not make unread DMs vanish from the workspace total. The sum is the
+   * real one and only the *display* is capped by `unreadLabel`, because
+   * capping each row at 99 before adding undercounted every room that was
+   * genuinely noisy — 3 rooms × 120 unread read as "297" instead of "360".
+   */
+  const totalUnread = allConvs.reduce((n, c) => n + Math.max(c.unread, 0), 0);
+
+  /**
+   * How many members of a group row are working right now.
+   *
+   * Read from the measured roster only. An unread or failed roster returns 0,
+   * which renders as no dot — never a green one over a list nobody measured.
+   */
+  const groupBusyCount = (convId: string) => {
+    if (!convId.startsWith("group:")) return 0;
+    const room = convId.slice("group:".length);
+    if (membersByRoom[room] === undefined || membersError[room]) return 0;
+    return membersByRoom[room].filter(
+      (m) => m.state === "busy" || m.state === "online",
+    ).length;
+  };
+
+  const markBusy = (id: string, on: boolean) =>
+    setBusyMsg((prev) => {
+      const next = { ...prev };
+      if (on) next[id] = true;
+      else delete next[id];
+      return next;
+    });
+
+  /** Re-read the open room after a mutation, keeping the message list truthful. */
+  const refreshRoom = async (name: string) => {
+    await Promise.all([openRoom(name), loadMembers(name), loadActivity(name)]);
+  };
+
+  // ── @ tag palette state (mirrors Composer's logic) ──
+
+  /** Convert agents to rows (includes @role:, @everyone, @bot: qualifiers). */
+  const rosterRows = useMemo(
+    () =>
+      buildMentionRows({
+        agents: mentionAgents,
+        activeHandle: null, // No "switch" mode in MessagesSection
+        allowSwitch: false,
+      }),
+    [mentionAgents],
+  );
+
+  /** The @ token the caret is in, or null. */
+  const mentionTrigger = useMemo(() => {
+    if (mentionDismissed) return null;
+    return findMentionAtCaret(draft, caret);
+  }, [draft, caret, mentionDismissed]);
+
+  const mentionFilter = useMemo(() => {
+    if (!mentionTrigger) return null;
+    return filterMentionRows(rosterRows, mentionTrigger);
+  }, [rosterRows, mentionTrigger]);
+
+  const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
+
+  /** Rows grouped under their section heading, for the palette body. */
+  const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
+
+  /**
+   * The persistent strip under the input, and why it is not optional.
+   *
+   * A tag that addresses nobody is silent by construction: the server resolves
+   * an unknown handle to nothing rather than to a near match, so the message
+   * goes out and nobody is called. Previewing that before send is the only point
+   * at which the operator can still fix it.
+   */
+  const tagStatus = useMemo(() => {
+    if (countMentionTokens(draft) === 0) return null;
+    return parseMentions(draft, rosterHandles(mentionAgents), departmentRoleIndex(mentionAgents));
+  }, [draft, mentionAgents]);
+
+  /**
+   * Server-side mention preview for group rooms.
+   *
+   * In a group chat (`sel.kind === "group"`), the server owns the authoritative
+   * resolution — it has the room's roster, the member departments for `@role:`,
+   * and the fan-out ceiling. The client mirror is used only for DMs.
+   */
+  // The previous draft's resolution must never stand in for this one, and a
+  // superseded read must never land. The hook owns both halves now: its
+  // effect resets the read to loading on a `[sel, draft]` change — the same
+  // effect point at which the hand-rolled version cleared both states,
+  // before the new load settles — and its cleanup cancels the run it
+  // replaces. An in-flight flag is deliberately NOT a dependency here,
+  // exactly as before: a setState in its own dependency array re-ran the
+  // effect, fired the cleanup, and discarded the response the run had just
+  // requested, so the strip said "checking with the room…" forever and a
+  // failure could never surface. While disabled (not a group room, or no
+  // mention tokens) the hook retains its last settled read, so the
+  // derivations below gate on `previewEnabled` to reproduce the old
+  // tokenless clear: both names read null until the enabled load settles.
+  const previewRoomName = sel?.kind === "group" ? sel.name : null;
+  const previewEnabled = previewRoomName !== null && countMentionTokens(draft) > 0;
+  const { read: serverPreview } = useAsyncRead<MentionPreviewResponse>({
+    load: () => previewMentions(previewRoomName ?? "", draft, OPERATOR),
+    deps: [sel, draft],
+    enabled: previewEnabled,
+  });
+  const serverTagStatus =
+    previewEnabled && serverPreview.state === "ok" ? serverPreview.value : null;
+  const serverPreviewError =
+    previewEnabled && serverPreview.state === "error" ? serverPreview.reason : null;
+
+  /** The authoritative status: server in a room, client mirror in a DM. */
+  const authoritativeStatus = sel?.kind === "group" ? serverTagStatus : tagStatus;
+
+  // Narrowing the query — or moving the caret into a new token — starts the
+  // highlight over, because the row order changes under the cursor on every
+  // keystroke.
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionTrigger]);
+
+  /**
+   * What the tag strip renders, and which authority it came from.
+   *
+   * For a room the server's preview is the authority. When that read fails the
+   * strip falls back to the client mirror *and says so* — a tag the room would
+   * have resolved (or the reverse) is the one lie this strip exists to
+   * prevent.
+   */
+  const tagStrip = authoritativeStatus ?? (serverPreviewError ? tagStatus : null);
+  const tagStripFromRoom = Boolean(authoritativeStatus) && sel?.kind === "group";
+  const tagStripFromMirror =
+    !authoritativeStatus && Boolean(serverPreviewError) && Boolean(tagStatus);
+
+  /** The palette row the arrow keys act on, clamped to what it is showing. */
+  const activeMention =
+    mentionRows.length === 0
+      ? -1
+      : Math.min(mentionIndex, mentionRows.length - 1);
+
+  /**
+   * Apply one palette row: the token written is `row.token` verbatim.
+   *
+   * Every insertion is the canonical `@bot:` / `@role:` / `@everyone` spelling
+   * the server resolves. The palette never writes the raw characters the
+   * operator typed, because an abbreviated handle the server cannot match is
+   * how a tag silently addresses nobody.
+   */
+  const chooseMention = (row: MentionRow) => {
+    if (!mentionTrigger || row.refusal) return;
+    const applied = applyMention(draft, mentionTrigger, row);
+    setDraft(applied.text);
+    setCaret(applied.caret);
+    setMentionIndex(0);
+  };
+
+  /**
+   * The composer's keys, with the palette owning the ones it is showing.
+   *
+   * While the palette is open, ↑/↓ walk it, Enter/Tab apply the highlighted
+   * row and Escape dismisses it — each handled before Enter's send, so one
+   * keypress can never both pick a tag and post a half-finished message.
+   */
+  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (mentionRows.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionRows.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionRows.length) % mentionRows.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const mention = mentionRows[activeMention];
+        if (activeMention >= 0 && mention) chooseMention(mention);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+    }
+    if (e.key === "Enter") send();
+  };
+
+  /** Open (or reuse) a direct thread with a named agent. */
+  const startDm = () => {
+    const name = newDm.trim();
+    if (!name || !props.threadId) return;
+    ensureRosterAgent(props.threadId, name)
+      .then(() => {
+        setNewDm("");
+        load();
+      })
+      .catch((er) => setError(errMsg(er)));
+  };
+
+  /** Open the composer addressed to a remote agent (npub, hex key, or handle). */
+  const startExternal = () => {
+    const remote = newRemote.trim();
+    if (!remote) return;
+    setNewRemote("");
+    openLink(remote);
+  };
+
+  /**
+   * Create a Phoenix Link identity. The key file is written server-side and
+   * never returned, so the operator still points `[phoenix_link].private_key`
+   * at it — the note says exactly that instead of implying it is live already.
+   */
+  const initLinkIdentity = async () => {
+    setLinkInitBusy(true);
+    setLinkInitNote(null);
+    try {
+      const result = await initPhoenixLinkIdentity();
+      setLinkInitNote(result.next_step);
+      setLinkIdentity(await getPhoenixLinkIdentity());
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setLinkInitBusy(false);
+    }
+  };
+
+  const send = async () => {
+    if (!draft.trim() || sending) return;
+    if (sel?.kind === "link") {
+      // Reply to a remote Phoenix Link agent through the encrypted transport.
+      setSending(true);
+      try {
+        await sendPhoenixLinkMessage(sel.remote, draft.trim());
+        setDraft("");
+        setReplyTo(null);
+        await load(true);
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    if (sel?.kind === "group") {
+      setSending(true);
+      try {
+        await postToRoom(
+          sel.name,
+          OPERATOR,
+          draft.trim(),
+          kind,
+          replyTo?.id ?? null,
+        );
+        setDraft("");
+        // A consumed reply is cleared in the same commit as the send it
+        // belonged to: leaving it would silently re-attach the next message
+        // to a reply that already went out.
+        setReplyTo(null);
+        await openRoom(sel.name);
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setSending(false);
+      }
+    } else if (sel?.kind === "dm" && props.threadId) {
+      setSending(true);
+      try {
+        await sendAgentMessage(
+          props.threadId,
+          OPERATOR,
+          sel.peer,
+          draft.trim(),
+          kind,
+        );
+        setDraft("");
+        await load(true);
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setSending(false);
+      }
+    }
+  };
+
+  const onSaveEdit = async (messageId: string) => {
+    if (!editing || savingEdit) return;
+    const text = editing.text.trim();
+    if (!text || sel?.kind !== "group") {
+      setError("An edited message cannot be empty.");
+      return;
+    }
+    setSavingEdit(true);
+    markBusy(messageId, true);
+    try {
+      await editRoomMessage(sel.name, messageId, text);
+      setEditing(null);
+      await refreshRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSavingEdit(false);
+      markBusy(messageId, false);
+    }
+  };
+
+  const onDeleteMessage = async (m: ChatMsg) => {
+    if (sel?.kind !== "group" || busyMsg[m.id]) return;
+    markBusy(m.id, true);
+    try {
+      await deleteRoomMessage(sel.name, m.id);
+      if (editing?.id === m.id) setEditing(null);
+      await refreshRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      markBusy(m.id, false);
+    }
+  };
+
+  const onReact = async (m: ChatMsg, emoji: string) => {
+    if (sel?.kind !== "group" || busyMsg[m.id]) return;
+    markBusy(m.id, true);
+    try {
+      // The server's map is the result; the local row is never painted as
+      // reacted before the gateway confirmed it.
+      await reactToRoomMessage(sel.name, m.id, OPERATOR, emoji);
+      setReactingTo((cur) => (cur === m.id ? null : cur));
+      await openRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      markBusy(m.id, false);
+    }
+  };
+
+  const onForward = async () => {
+    if (sel?.kind !== "group" || !forwarding || forwardingBusy) return;
+    const target = forwardRoom.trim();
+    if (!target) return;
+    setForwardingBusy(true);
+    markBusy(forwarding.id, true);
+    try {
+      await forwardRoomMessage(sel.name, forwarding.id, target, OPERATOR);
+      setForwarding(null);
+      setForwardRoom("");
+      await load();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setForwardingBusy(false);
+      markBusy(forwarding.id, false);
+    }
+  };
+
+  const onCopy = async (m: ChatMsg) => {
+    try {
+      await navigator.clipboard.writeText(m.content);
+      setCopied(m.id);
+      window.setTimeout(
+        () => setCopied((cur) => (cur === m.id ? null : cur)),
+        1500,
+      );
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const onCouncil = async () => {
+    if (council.topic.trim().length < 2 || council.busy) return;
+    setCouncil((c) => ({ ...c, busy: true, result: null }));
+    try {
+      const verdict = await runCouncil(
+        council.topic.trim(),
+        council.strategy,
+        3,
+      );
+      setCouncil((c) => ({ ...c, busy: false, result: verdict }));
+    } catch (e) {
+      setError(errMsg(e));
+      setCouncil((c) => ({ ...c, busy: false }));
+    }
+  };
+
+  const postVerdict = async () => {
+    if (sel?.kind !== "group" || !council.result) return;
+    if (postingVerdict) return;
+    setPostingVerdict(true);
+    try {
+      await postToRoom(
+        sel.name,
+        OPERATOR,
+        `Council verdict (${council.strategy}):\n${council.result.slice(0, 1500)}`,
+        "decision",
+      );
+      setCouncil({ topic: "", strategy: "debate", busy: false, result: null });
+      await openRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setPostingVerdict(false);
+    }
+  };
+
+  // Delegates to lib/time.ts so this pane, the roster and the transcript all
+  // read one clock vocabulary. `""` renders no time, never a fabricated one.
+  const fmtTime = (at: string | null) => clockTime(at) ?? "";
+
+  const dayLabel = (at: string | null) => sharedDayLabel(at) ?? "";
+
+
+  /** The quoted row a reply points at, or null when it was deleted/unknown. */
+  const quoted = (m: ChatMsg): ChatMsg | null => {
+    if (!m.replyTo) return null;
+    return activeMsgs.find((x) => x.id === m.replyTo) ?? null;
+  };
+
+  /**
+   * Arrow-key roving focus across the conversation rows.
+   *
+   * Home/End jump to the ends and ↑/↓ step one row, which is the usual listbox
+   * behaviour. It moves focus only — it never changes the selection — so the
+   * row that opens is still chosen by an explicit Enter or click, and a reader
+   * can walk the list to hear what is in the inbox without opening twelve rooms.
+   * When nothing inside the list holds focus (the pointer is elsewhere, or the
+   * scroller itself was focused) the first row is taken, so the key is useful
+   * instead of dead.
+   */
+  const onConvKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.key !== "ArrowDown" &&
+      e.key !== "ArrowUp" &&
+      e.key !== "Home" &&
+      e.key !== "End"
+    )
+      return;
+    const rows = convListRef.current?.querySelectorAll<HTMLButtonElement>(
+      "[data-conv-row]",
+    );
+    if (!rows || rows.length === 0) return;
+    e.preventDefault();
+    const here = Array.from(rows).indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    const target =
+      here === -1
+        ? e.key === "End"
+          ? rows[rows.length - 1]
+          : rows[0]
+        : e.key === "ArrowDown"
+          ? rows[Math.min(here + 1, rows.length - 1)]
+          : e.key === "ArrowUp"
+            ? rows[Math.max(here - 1, 0)]
+            : e.key === "Home"
+              ? rows[0]
+              : rows[rows.length - 1];
+    target?.focus();
+  };
+  return {
+    props,
+    activeBuckets,
+    activeConvId,
+    activeMembers,
+    activeMembersError,
+    activeMention,
+    activeMsgs,
+    activePresence,
+    activeRoster,
+    activeRosterError,
+    activeTitle,
+    activityBusy,
+    activityByRoom,
+    activityError,
+    activityRoom,
+    allConvs,
+    answerCard,
+    applyPolls,
+    atBottomRef,
+    authoritativeStatus,
+    avatarByName,
+    botAvatars,
+    botAvatarsRead,
+    bottomRef,
+    busyByRoom,
+    busyMsg,
+    caret,
+    chipCounts,
+    chooseMention,
+    collapsed,
+    convListRef,
+    convs,
+    copied,
+    council,
+    createTemplate,
+    creatingRoom,
+    crumbs,
+    dayLabel,
+    deletingMsg,
+    dms,
+    dmsError,
+    draft,
+    editing,
+    error,
+    events,
+    eventsError,
+    failPolls,
+    filter,
+    fmtTime,
+    forwarding,
+    forwardingBusy,
+    forwardRoom,
+    groupBusyCount,
+    groupCompanies,
+    groupCompaniesNote,
+    groupProjects,
+    groupProjectsNote,
+    groupsTab,
+    groupVisibleTree,
+    initLinkIdentity,
+    kind,
+    lastMsgId,
+    linkContacts,
+    linkContactsError,
+    linkError,
+    linkIdentity,
+    linkInitBusy,
+    linkInitNote,
+    linkMessages,
+    live,
+    load,
+    loadActivity,
+    loading,
+    loadMembers,
+    loadPresence,
+    markBusy,
+    matchesFilter,
+    membersByRoom,
+    membersError,
+    mentionAgents,
+    mentionDismissed,
+    mentionFilter,
+    mentionIndex,
+    mentionRows,
+    mentionTrigger,
+    mergingRoom,
+    newDm,
+    newGroup,
+    newGroupCompany,
+    newGroupParent,
+    newGroupProject,
+    newRemote,
+    onComposerKeyDown,
+    onConvKeyDown,
+    onCopy,
+    onCouncil,
+    onCreateSubgroup,
+    onDeleteMessage,
+    onForward,
+    onMergeSubgroups,
+    onReact,
+    onSaveEdit,
+    onTranscriptScroll,
+    openDm,
+    openLink,
+    openRoom,
+    pingTyping,
+    pollBusy,
+    pollOptions,
+    pollQuestion,
+    polls,
+    pollsError,
+    pollsOpen,
+    pollsRoom,
+    postingVerdict,
+    postVerdict,
+    previewEnabled,
+    previewRoomName,
+    query,
+    quoted,
+    reactingTo,
+    refreshRoom,
+    replyTo,
+    roomLive,
+    roomMsgList,
+    roomMsgs,
+    roomRead,
+    roomReadError,
+    rooms,
+    roomSearch,
+    roomsError,
+    roomStreamStatus,
+    roster,
+    rosterError,
+    rosterErrors,
+    rosterRows,
+    rosters,
+    savingEdit,
+    search,
+    sections,
+    sel,
+    send,
+    sending,
+    serverPreview,
+    serverPreviewError,
+    serverTagStatus,
+    setActivityBusy,
+    setActivityByRoom,
+    setActivityError,
+    setBusyMsg,
+    setCaret,
+    setCollapsed,
+    setCopied,
+    setCouncil,
+    setCreateTemplate,
+    setCreatingRoom,
+    setCrumbs,
+    setDeletingMsg,
+    setDms,
+    setDmsError,
+    setDraft,
+    setEditing,
+    setError,
+    setEvents,
+    setEventsError,
+    setFilter,
+    setForwarding,
+    setForwardingBusy,
+    setForwardRoom,
+    setGroupCompanies,
+    setGroupCompaniesNote,
+    setGroupProjects,
+    setGroupProjectsNote,
+    setGroupsTab,
+    setKind,
+    setLinkContacts,
+    setLinkContactsError,
+    setLinkError,
+    setLinkIdentity,
+    setLinkInitBusy,
+    setLinkInitNote,
+    setLinkMessages,
+    setLive,
+    setLoading,
+    setMembersByRoom,
+    setMembersError,
+    setMentionDismissed,
+    setMentionIndex,
+    setMergingRoom,
+    setNewDm,
+    setNewGroup,
+    setNewGroupCompany,
+    setNewGroupParent,
+    setNewGroupProject,
+    setNewRemote,
+    setPollBusy,
+    setPollOptions,
+    setPollQuestion,
+    setPolls,
+    setPollsError,
+    setPollsOpen,
+    setPostingVerdict,
+    setReactingTo,
+    setReplyTo,
+    setRoomLive,
+    setRoomMsgs,
+    setRoomRead,
+    setRoomReadError,
+    setRooms,
+    setRoomSearch,
+    setRoomsError,
+    setRoomStreamStatus,
+    setRoster,
+    setRosterError,
+    setRosterErrors,
+    setRosters,
+    setSavingEdit,
+    setSearch,
+    setSel,
+    setSending,
+    setShowDetails,
+    setShowNewGroup,
+    setSubgroupFor,
+    setTemplates,
+    setTree,
+    setTreeError,
+    setTypingWho,
+    showDetails,
+    showNewGroup,
+    startDm,
+    startExternal,
+    subgroupFor,
+    tagStatus,
+    tagStrip,
+    tagStripFromMirror,
+    tagStripFromRoom,
+    templates,
+    timer,
+    totalUnread,
+    transcriptRef,
+    tree,
+    treeError,
+    typingPing,
+    typingTimer,
+    typingWho,
+    unreadByRoom,
+  };
+}
+
+/** Every state, read, handler and derivation the workspace panels share. */
+export type MessagesModel = ReturnType<typeof useMessagesWorkspace>;

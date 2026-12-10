@@ -11,7 +11,7 @@
 // Pure Node test (node --test src/lib/*.test.mjs): transpiles the modules and
 // rewrites their relative imports to data: URL stubs — no server, no browser.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { moduleUrl } from "../support/test-modules.mjs";
@@ -510,7 +510,16 @@ test("KanbanSection renders the no-organization 404 as not-configured, not as a 
 });
 
 test("MessagesSection tracks every list fetch failure with a flag", () => {
-  const src = read("../../src/components/sections/MessagesSection.tsx");
+  // The Messages workspace is a shell plus its panel modules; the per-list
+  // failure flags live across them, so the pin reads the whole workspace.
+  const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
+  const src = [
+    read("../../src/components/sections/MessagesSection.tsx"),
+    ...readdirSync(MESSAGES_DIR)
+      .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
+      .sort()
+      .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
+  ].join("\n");
   assert.doesNotMatch(src, /orgEvents\(15\)\.catch\(\(\) => \[\]\)/);
   assert.doesNotMatch(src, /listDmThreads\(props\.threadId\)\.catch\(\(\) => \[\]/);
   assert.doesNotMatch(src, /fetchRoster\(props\.threadId\)\.catch\(\(\) => \[\]\)/);
