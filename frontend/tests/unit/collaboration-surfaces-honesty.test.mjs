@@ -902,6 +902,10 @@ const loadAgentsSection = async () => {
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
+    .replace(
+      /from\s+"@\/components\/primitives\/overlays\/ConfirmDialog"/,
+      `from "${confirmDialogUrl}"`,
+    )
     .replace(/from\s+"@\/lib\/agents"/, `from "${agentsStubUrl}"`);
   return load(code);
 };
