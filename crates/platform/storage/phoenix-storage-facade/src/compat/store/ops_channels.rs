@@ -2323,6 +2323,9 @@ impl crate::WarRoomRepository for Store {
     async fn close_war_room(&self, id: &str) -> phoenix_core::Result<crate::war_rooms::WarRoom> {
         self.repositories.war_rooms.close_war_room(id).await
     }
+    async fn delete_war_room(&self, id: &str) -> phoenix_core::Result<bool> {
+        self.repositories.war_rooms.delete_war_room(id).await
+    }
     async fn import_legacy(
         &self,
         rooms: &[crate::war_rooms::WarRoom],

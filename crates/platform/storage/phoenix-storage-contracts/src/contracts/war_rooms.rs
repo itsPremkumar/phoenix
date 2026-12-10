@@ -22,6 +22,11 @@ pub trait WarRoomRepository: Send + Sync {
         body: &str,
     ) -> Result<(WarContribution, Option<WarRoom>, bool)>;
     async fn close_war_room(&self, id: &str) -> Result<WarRoom>;
+    /// Remove one room and every contribution recorded in it.
+    ///
+    /// Returns `false` when no room with this id exists for the owner, so the
+    /// route can answer a typed 404 instead of inventing a successful delete.
+    async fn delete_war_room(&self, id: &str) -> Result<bool>;
     async fn import_legacy(
         &self,
         rooms: &[WarRoom],

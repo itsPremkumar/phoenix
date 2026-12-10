@@ -301,6 +301,50 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             })
     }
 
+    async fn delete_war_room(&self, id: &str) -> Result<bool> {
+        let owner_id = self.owner_id.clone();
+        let room_id = id.to_owned();
+        let outcome = self
+            .engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let inner: phoenix_core::Result<bool> = async move {
+                        let mut deleted = transaction
+                            .query(
+                                "DELETE type::record('war_room', $id) WHERE owner_id = $owner RETURN BEFORE;",
+                            )
+                            .bind(("id", value(room_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(Self::storage)?
+                            .check()
+                            .map_err(Self::storage)?;
+                        let deleted: Vec<WarRoomRecord> =
+                            deleted.take(0).map_err(Self::storage)?;
+                        if deleted.is_empty() {
+                            return Ok(false);
+                        }
+                        transaction
+                            .query(
+                                "DELETE war_room_contribution WHERE owner_id = $owner AND room_id = $id;",
+                            )
+                            .bind(("id", value(room_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(Self::storage)?
+                            .check()
+                            .map_err(Self::storage)?;
+                        Ok(true)
+                    }
+                    .await;
+                    inner.map_err(|error| SurrealError::Query(error.to_string()))
+                })
+            })
+            .await
+            .map_err(Self::storage)?;
+        Ok(outcome)
+    }
+
     async fn import_legacy(
         &self,
         rooms: &[WarRoom],
