@@ -812,7 +812,7 @@ export function reduceSse(state: SseState, frame: SseFrame): SseState {
     const parts = [...(previous?.parts || []), { id: eventId, content, snapshot, ...structured }].sort((a, b) => compareIds(a.id, b.id));
     const { text, thinking, calls } = project(parts);
     const toolCalls = displayTools(calls, next.toolResults);
-    next.messages.set(key, { id, runId, content: text, ...(thinking ? { thinking } : {}), ...(toolCalls.length ? { toolCalls } : {}), parts, firstEventId: parts[0].id, visible: previous?.visible || frame.event !== "values" });
+    next.messages.set(key, { id, runId, content: text, ...(thinking ? { thinking } : {}), ...(toolCalls.length ? { toolCalls } : {}), parts, firstEventId: parts[0]?.id ?? eventId, visible: previous?.visible || frame.event !== "values" });
     next = withToolOwners(next, key, calls);
   }
   return next;
@@ -851,8 +851,11 @@ export function runIdFromLocation(location: string | null | undefined, threadId:
   if (!location) return undefined;
   const match = location.match(/(?:^|\/)threads\/([^/?#]+)\/runs\/([^/?#]+)$/);
   if (!match) return undefined;
+  const threadPart = match[1];
+  const runPart = match[2];
+  if (threadPart === undefined || runPart === undefined) return undefined;
   try {
-    return decodeURIComponent(match[1]) === threadId ? identifier(decodeURIComponent(match[2])) : undefined;
+    return decodeURIComponent(threadPart) === threadId ? identifier(decodeURIComponent(runPart)) : undefined;
   } catch {
     return undefined;
   }

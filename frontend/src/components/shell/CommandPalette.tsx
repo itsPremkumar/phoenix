@@ -66,7 +66,8 @@ export function CommandPalette({
   const options = useMemo(() => groups.flatMap((group) => [...group.views]), [groups]);
   const safeIndex = options.length === 0 ? 0 : Math.min(activeIndex, options.length - 1);
   const optionId = (view: WorkspaceView) => `${baseId}-option-${view}`;
-  const activeId = options.length === 0 ? undefined : optionId(options[safeIndex]);
+  const activeOption = options[safeIndex];
+  const activeId = activeOption === undefined ? undefined : optionId(activeOption);
 
   // A fresh query starts at the top; the open palette starts empty.
   useEffect(() => {

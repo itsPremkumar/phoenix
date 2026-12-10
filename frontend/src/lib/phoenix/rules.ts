@@ -120,6 +120,7 @@ function matchPattern(pattern: string, path: string): Record<string, string> | n
   for (let index = 0; index < patternSegments.length; index += 1) {
     const expected = patternSegments[index];
     const actual = pathSegments[index];
+    if (expected === undefined) return null;
     if (isPlaceholder(expected)) {
       if (!actual) return null;
       params[expected.slice(1, -1)] = decodeURIComponent(actual);
@@ -373,6 +374,8 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
  * is exactly the contract the UI's walker validates.
  */
 async function messagePage(context: RelayContext, backend: RelayBackend): Promise<Response> {
+  const threadId = context.params.id;
+  if (!threadId) return jsonResponse({ detail: "thread id is required" }, 400);
   const limit = clamp(Number(context.query.get("limit") ?? 50), 1, 500);
   const cursor = readCursor(context.query.get("before_seq"));
 
@@ -381,7 +384,7 @@ async function messagePage(context: RelayContext, backend: RelayBackend): Promis
   if (cursor === null) {
     // The first page is the newest one, and the runtime only pages forwards,
     // so the total is read first to find where the newest page starts.
-    const probe = await backend.send(`/threads/${encodeURIComponent(context.params.id)}/messages/page`, {
+    const probe = await backend.send(`/threads/${encodeURIComponent(threadId)}/messages/page`, {
       method: "GET",
       query: new URLSearchParams({ limit: String(limit), offset: "0" }),
     });
@@ -399,7 +402,7 @@ async function messagePage(context: RelayContext, backend: RelayBackend): Promis
     count = cursor - offset;
   }
 
-  const page = await backend.send(`/threads/${encodeURIComponent(context.params.id)}/messages/page`, {
+  const page = await backend.send(`/threads/${encodeURIComponent(threadId)}/messages/page`, {
     method: "GET",
     query: new URLSearchParams({ limit: String(count), offset: String(offset) }),
   });
@@ -445,12 +448,14 @@ function readTotal(body: unknown): number {
  */
 async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Response> {
   const runId = context.params.run;
+  if (!runId) return jsonResponse({ detail: "run id is required" }, 400);
   const run = await waitForRun(runId, backend);
   if (!run) {
     return jsonResponse({ detail: `run ${runId} was not found` }, 404);
   }
   const state = run.state && typeof run.state === "object" ? (run.state as Record<string, unknown>) : {};
   const threadId = typeof state.thread_id === "string" ? state.thread_id : context.params.id;
+  if (!threadId) return jsonResponse({ detail: "thread id is required" }, 400);
   const answer = await answerOfRun(threadId, runId, backend);
 
   const frames: string[] = [];

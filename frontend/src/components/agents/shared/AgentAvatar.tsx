@@ -32,7 +32,7 @@ function accentFor(name: string): string {
   let total = 0;
   for (const char of name) total += char.codePointAt(0) ?? 0;
   const index = Math.abs(total) % ACCENT_BORDER_CLASSES.length;
-  return ACCENT_BORDER_CLASSES[index];
+  return ACCENT_BORDER_CLASSES[index] ?? ACCENT_BORDER_CLASSES[0];
 }
 
 /**
@@ -41,7 +41,9 @@ function accentFor(name: string): string {
  */
 function initialsFor(name: string): string {
   const words = name.trim().split(/[\s_-]+/).filter(Boolean);
-  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  const first = words[0];
+  const second = words[1];
+  if (first && second) return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
   return name.trim().slice(0, 2).toUpperCase() || "?";
 }
 

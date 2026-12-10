@@ -60,8 +60,10 @@ export function Tabs({
   const activate = (index: number) => {
     if (items.length === 0) return;
     const next = ((index % items.length) + items.length) % items.length;
+    const item = items[next];
+    if (!item) return;
     tabRefs.current[next]?.focus();
-    onChange(items[next].id);
+    onChange(item.id);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

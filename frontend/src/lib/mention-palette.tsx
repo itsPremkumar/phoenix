@@ -30,7 +30,8 @@ export function mentionSections(rows: MentionRow[]): MentionSection[] {
   ];
   rows.forEach((row, index) => {
     const bucket = row.mode === "switch" ? 1 : row.mode === "mention" ? 0 : 2;
-    groups[bucket].rows.push({ row, index });
+    const section = groups[bucket];
+    if (section) section.rows.push({ row, index });
   });
   return groups.filter((g) => g.rows.length > 0);
 }

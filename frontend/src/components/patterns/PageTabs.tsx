@@ -73,7 +73,8 @@ export function PageTabs({
   const nextEnabled = (from: number, step: number): number => {
     for (let offset = 1; offset <= items.length; offset += 1) {
       const candidate = (((from + step * offset) % items.length) + items.length) % items.length;
-      if (!items[candidate].disabled) return candidate;
+      const item = items[candidate];
+      if (item && !item.disabled) return candidate;
     }
     return -1;
   };
@@ -84,8 +85,10 @@ export function PageTabs({
 
   const moveTo = (index: number) => {
     if (index === -1) return;
+    const item = items[index];
+    if (!item) return;
     tabRefs.current[index]?.focus();
-    onChange(items[index].id);
+    onChange(item.id);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

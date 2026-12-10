@@ -277,7 +277,7 @@ function declaredList(items: string[] | null | undefined): string | null {
   return items.length ? items.join(", ") : "None declared.";
 }
 
-function DeclaredLine({ label, value, enforcement }: { label: string; value: string | null; enforcement?: string }) {
+function DeclaredLine({ label, value, enforcement }: { label: string; value: string | null; enforcement?: string | undefined }) {
   return (
     <div className="border-b border-border/40 py-1.5 last:border-0">
       <div className="flex items-start justify-between gap-4">

@@ -88,6 +88,7 @@ export function OmnisearchModal({
       if (stopsInPanel.length === 0) return;
       const first = stopsInPanel[0];
       const last = stopsInPanel[stopsInPanel.length - 1];
+      if (!first || !last) return;
       const active = document.activeElement;
       if (!e.shiftKey && active === last) {
         e.preventDefault();

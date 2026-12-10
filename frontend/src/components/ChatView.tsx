@@ -1485,8 +1485,11 @@ export default function ChatView({
             (b.updated_at || "").localeCompare(a.updated_at || ""),
           );
           publishThreads(sorted);
-          setActiveThreadId((current) => runGenerationRef.current === selectionGeneration
-            ? current || sorted[0].thread_id : current);
+          setActiveThreadId((current) => {
+            if (runGenerationRef.current !== selectionGeneration) return current;
+            const firstThread = sorted[0];
+            return current || (firstThread ? firstThread.thread_id : current);
+          });
         }
       } catch (error) {
         // Undefined here makes the empty-draft check read the archive itself,
@@ -1580,8 +1583,11 @@ export default function ChatView({
       setSelectedModel(initialModel);
       setReasoningEffort(initialEffort);
       setActiveThreadId(
-        (prev) => runGenerationRef.current === selectionGeneration
-          ? prev || (merged.length > 0 ? merged[0].thread_id : null) : prev,
+        (prev) => {
+          if (runGenerationRef.current !== selectionGeneration) return prev;
+          const firstThread = merged[0];
+          return prev || (firstThread ? firstThread.thread_id : null);
+        },
       );
       // A failed roster read is disclosed, never turned into an empty fleet. The `@`
       // tag palette reads this: "no agents available" after a failed read is a
@@ -1769,7 +1775,8 @@ export default function ChatView({
           `Chat list is incomplete — ${result.incomplete}. Showing what loaded.`,
         );
       } else if (notes.length > 0) {
-        flash(notes[0]);
+        const firstNote = notes[0];
+        if (firstNote !== undefined) flash(firstNote);
       }
       const merged = await mergeThreads(visible);
       setThreads(merged);
@@ -1778,7 +1785,8 @@ export default function ChatView({
         activeThreadId &&
         !merged.some((thread) => thread.thread_id === activeThreadId)
       ) {
-        setActiveThreadId(merged.length > 0 ? merged[0].thread_id : null);
+        const firstThread = merged[0];
+        setActiveThreadId(firstThread ? firstThread.thread_id : null);
       }
       if (!archiveInFlightRef.current)
         startHistoryArchive(visible, archiveInFlightRef, flash);
@@ -2074,6 +2082,7 @@ export default function ChatView({
       (searchIndex + direction + searchMatches.length) % searchMatches.length;
     setSearchIndex(next);
     const target = searchMatches[next];
+    if (!target) return;
     // The message card carries its own anchor; a missing anchor
     // fails silently rather than throwing the transcript.
     document
@@ -3095,17 +3104,23 @@ export default function ChatView({
       flash("There is no answer to regenerate yet.");
       return;
     }
+    const assistantMessage = messages[assistantIndex];
+    const userMessage = messages[userIndex];
+    if (!assistantMessage || !userMessage) {
+      flash("There is no answer to regenerate yet.");
+      return;
+    }
     const supersedeIds = messages.slice(assistantIndex).map((m) => m.id);
     try {
       const prepared = await prepareRegenerate(
         activeThreadId,
-        messages[assistantIndex].id,
+        assistantMessage.id,
       );
       if (!prepared) {
         flash("This Gateway has no regenerate endpoint, so nothing was sent.");
         return;
       }
-      await sendMessage(messages[userIndex].content, {
+      await sendMessage(userMessage.content, {
         replay: { prepared, supersedeIds, appendUserMessage: false },
       });
     } catch (error) {
@@ -3465,7 +3480,10 @@ export default function ChatView({
       flash(
         `Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`,
       );
-    else if (notes.length > 0) flash(notes[0]);
+    else if (notes.length > 0) {
+      const firstNote = notes[0];
+      if (firstNote !== undefined) flash(firstNote);
+    }
     const merged = await mergeThreads(visible);
     setThreads(merged);
     return `Imported ${tCount} chats and ${mCount} messages.`;

@@ -715,7 +715,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       autoTimerRef.current = setTimeout(() => {
         if (cancelled) return;
         const next = AUTO_ACTIONS[Math.floor(Math.random() * AUTO_ACTIONS.length)];
-        triggerAction(next);
+        if (next !== undefined) triggerAction(next);
         schedule();
       }, 4200 + Math.floor(Math.random() * 5200));
     };
@@ -734,7 +734,10 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     setPetCount((count) => count + 1);
     const nextAction: LionPetAction = rapid ? "jump" : petCount % 2 === 0 ? "pounce" : "play";
     triggerAction(nextAction);
-    if (!rapid) setBubble(LION_PET_INTERACTIONS[petCount % LION_PET_INTERACTIONS.length]);
+    if (!rapid) {
+      const interaction = LION_PET_INTERACTIONS[petCount % LION_PET_INTERACTIONS.length];
+      if (interaction !== undefined) setBubble(interaction);
+    }
     setShowHeart(true);
     if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
     heartTimerRef.current = setTimeout(() => setShowHeart(false), 900);

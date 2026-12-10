@@ -1119,7 +1119,9 @@ function WorkflowsPanel(props: {
         />
       ) : (
         <div className="space-y-2">
-          {workflows.map((w) => (
+          {workflows.map((w) => {
+            const plan = plans[w.id];
+            return (
             <div
               key={w.id}
               className="rounded-xl border border-border/60 bg-card p-4"
@@ -1153,13 +1155,13 @@ function WorkflowsPanel(props: {
                   <Search className="size-3.5" /> Inspect
                 </Btn>
               </div>
-              {plans[w.id] && (
+              {plan && (
                 <p className="text-[11px] text-muted-foreground mt-2">
                   revisions:{" "}
-                  {plans[w.id].versions.length > 0
-                    ? plans[w.id].versions.join(", ")
+                  {plan.versions.length > 0
+                    ? plan.versions.join(", ")
                     : "none"}{" "}
-                  · latest source: {plans[w.id].latest_source ?? "—"}
+                  · latest source: {plan.latest_source ?? "—"}
                 </p>
               )}
               {definition && definition.id === w.id && (
@@ -1182,7 +1184,8 @@ function WorkflowsPanel(props: {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -2341,7 +2344,9 @@ function OpsPanel(props: {
           />
         ) : (
           <div className="space-y-2">
-            {checkpoints.map((c) => (
+            {checkpoints.map((c) => {
+              const diff = diffs[c.checkpoint_id];
+              return (
               <div
                 key={c.checkpoint_id}
                 className="rounded-lg border border-border/50 p-3 space-y-1.5"
@@ -2383,13 +2388,13 @@ function OpsPanel(props: {
                     <RotateCcw className="size-3.5" /> Roll back
                   </Btn>
                 </div>
-                {diffs[c.checkpoint_id] && (
+                {diff && (
                   <div className="space-y-1">
                     <p className="text-[11px] font-semibold">
-                      {diffs[c.checkpoint_id].diff_count} file(s) differ from
+                      {diff.diff_count} file(s) differ from
                       current workspace
                     </p>
-                    {Object.entries(diffs[c.checkpoint_id].diffs).map(
+                    {Object.entries(diff.diffs).map(
                       ([file, diff]) => (
                         <details
                           key={file}
@@ -2407,7 +2412,8 @@ function OpsPanel(props: {
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -2511,7 +2517,9 @@ function OpsPanel(props: {
           />
         ) : (
           <div className="space-y-2">
-            {jobs.map((j) => (
+            {jobs.map((j) => {
+              const log = logs[j.job_id];
+              return (
               <div
                 key={j.job_id}
                 className="rounded-lg border border-border/50 p-3 space-y-1.5"
@@ -2549,26 +2557,27 @@ function OpsPanel(props: {
                     </Btn>
                   )}
                 </div>
-                {logs[j.job_id] && (
+                {log && (
                   <div className="rounded border border-border/40 bg-muted/20 p-2 space-y-1">
                     <p className="text-[11px] font-semibold">
-                      logs · {logs[j.job_id].status}
-                      {logs[j.job_id].exit_code !== null
-                        ? ` · exit ${logs[j.job_id].exit_code}`
+                      logs · {log.status}
+                      {log.exit_code !== null
+                        ? ` · exit ${log.exit_code}`
                         : ""}
                     </p>
                     <pre className="text-[10px] font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
-                      {logs[j.job_id].stdout || "(no stdout)"}
+                      {log.stdout || "(no stdout)"}
                     </pre>
-                    {logs[j.job_id].stderr && (
+                    {log.stderr && (
                       <pre className="text-[10px] font-mono text-destructive whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
-                        {logs[j.job_id].stderr}
+                        {log.stderr}
                       </pre>
                     )}
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

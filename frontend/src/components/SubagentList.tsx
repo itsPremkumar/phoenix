@@ -71,9 +71,12 @@ export function SubagentList({ tasks }: SubagentListProps) {
         </span>
       </div>
 
-      {tasks.map((task) => (
-        <SubagentRow key={task.id} task={task} timing={timings[task.id]} now={now} />
-      ))}
+      {tasks.map((task) => {
+        const timing = timings[task.id];
+        return (
+          <SubagentRow key={task.id} task={task} {...(timing !== undefined ? { timing } : {})} now={now} />
+        );
+      })}
     </div>
   );
 }

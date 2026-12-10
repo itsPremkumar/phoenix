@@ -534,6 +534,7 @@ export function transcriptPrompts(transcript: Transcript): TranscriptEntry[] {
 export function finalAnswer(transcript: Transcript): TranscriptEntry | null {
   for (let i = transcript.entries.length - 1; i >= 0; i--) {
     const entry = transcript.entries[i];
+    if (!entry) continue;
     if (entry.kind !== "answer") continue;
     if (entry.text !== null && entry.text.trim() !== "") return entry;
   }

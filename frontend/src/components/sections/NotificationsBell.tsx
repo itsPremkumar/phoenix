@@ -149,11 +149,13 @@ export function NotificationsBell(props: {
 
     const current = prefsRef.current;
     let sounded = false;
-    if (shouldSound(current, fresh[0])) sounded = playNotificationSound(fresh[0].priority ?? "normal");
-    if (!sounded && shouldSound(current, { ...fresh[0], sound: true })) {
+    const firstFresh = fresh[0];
+    if (!firstFresh) return;
+    if (shouldSound(current, firstFresh)) sounded = playNotificationSound(firstFresh.priority ?? "normal");
+    if (!sounded && shouldSound(current, { ...firstFresh, sound: true })) {
       setAudioNotice("A notification arrived but the browser had not unlocked audio yet — click anywhere once.");
     }
-    if (current && allows(current, fresh[0])) showDesktopNotification(fresh[0]);
+    if (current && allows(current, firstFresh)) showDesktopNotification(firstFresh);
     setToasts((state) => fresh.reduce((next, n) => enqueueToast(next, n, MAX_VISIBLE), state));
   }, []);
 

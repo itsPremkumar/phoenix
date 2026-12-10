@@ -88,7 +88,7 @@ interface ParsedBody {
 /** Read the request body, tolerating an empty or non-JSON body. */
 async function readBody(request: Request): Promise<ParsedBody> {
   if (request.method === "GET" || request.method === "HEAD") return { parsed: undefined };
-  const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (contentType && !contentType.startsWith("text/") && !contentType.includes("json")) {
     // Multipart boundaries and non-UTF8 uploads must survive byte-for-byte.
     return { parsed: undefined, raw: await request.arrayBuffer() };

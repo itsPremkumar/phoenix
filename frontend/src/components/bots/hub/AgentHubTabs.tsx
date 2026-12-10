@@ -34,7 +34,9 @@ export function AgentHubTabs({
   const activate = (index: number) => {
     if (tabs.length === 0) return;
     const next = ((index % tabs.length) + tabs.length) % tabs.length;
-    onChange(tabs[next].id);
+    const tab = tabs[next];
+    if (!tab) return;
+    onChange(tab.id);
     refs.current[next]?.focus();
   };
 

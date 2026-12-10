@@ -560,7 +560,7 @@ test("the hub row's Memory and Conversations chips are destinations, not a hint"
 test("the Company chip opens a company only when one is actually linked", () => {
   assert.match(
     projects,
-    /props\.onOpenCompany && companiesByProject/,
+    /props\.onOpenCompany && firstCompany/,
     "both the handler and an answered reverse read are required",
   );
   assert.match(projects, /companiesByProject\?\.get\(p\.id\)\?\.\[0\]/, "it names the first linked company");

@@ -284,8 +284,9 @@ export function ProjectsSection(props: {
     const taken = new Set<string>();
     const picked: string[] = [];
     for (const role of roles) {
+      const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
       const match = available.find(
-        (name) => !taken.has(name) && name.toLowerCase().includes(role.toLowerCase().split("-")[0]),
+        (name) => !taken.has(name) && name.toLowerCase().includes(roleHead),
       );
       if (match) {
         taken.add(match);
@@ -790,7 +791,10 @@ export function ProjectsSection(props: {
                     {" "}
                     No bot matched{" "}
                     {template.roles
-                      .filter((role) => !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(role.toLowerCase().split("-")[0])))
+                      .filter((role) => {
+                        const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
+                        return !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(roleHead));
+                      })
                       .join(", ")}{" "}
                     — create or rename a bot with that role, or pick one by hand below.
                   </>
@@ -1079,6 +1083,7 @@ export function ProjectsSection(props: {
                 const members = membersByProject[p.id] || [];
                 const selectedCount = (selectedBots[p.id] || []).length;
                 const shapeMeta = SHAPE_META[shapeOf(p.id)];
+                const firstCompany = companiesByProject?.get(p.id)?.[0];
                 // Who can still be added: the roster minus the project's own
                 // members, filtered by the search box, staged picks first.
                 const addable = staffRows(
@@ -1315,11 +1320,11 @@ export function ProjectsSection(props: {
                       itself as "no company to open". The card's own badges
                       carry the full list when there is more than one.
                     */}
-                    {props.onOpenCompany && companiesByProject?.get(p.id)?.[0] ? (
+                    {props.onOpenCompany && firstCompany ? (
                       <Btn
                         variant="ghost"
-                        onClick={() => props.onOpenCompany?.(companiesByProject.get(p.id)![0].company_id)}
-                        title={`Open ${companiesByProject.get(p.id)![0].name || companiesByProject.get(p.id)![0].company_id} in Companies`}
+                        onClick={() => props.onOpenCompany?.(firstCompany.company_id)}
+                        title={`Open ${firstCompany.name || firstCompany.company_id} in Companies`}
                       >
                         <Building2 className="size-3.5" /> Company
                       </Btn>

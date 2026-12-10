@@ -79,8 +79,9 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && filtered.length > 0) {
-                    onPick(filtered[0]);
+                  const first = filtered[0];
+                  if (e.key === "Enter" && first) {
+                    onPick(first);
                     setOpen(false);
                   }
                   if (e.key === "Escape") setOpen(false);

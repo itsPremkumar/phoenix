@@ -1146,6 +1146,7 @@ export function KanbanSection(props: {
           <div className="flex gap-3 items-start w-max min-w-full">
           {COLUMNS.map((col) => {
             const items = filtered.filter((c) => c.status === col.id);
+            const wipLimit = wip[col.id];
             return (
               <div
                 key={col.id}
@@ -1162,11 +1163,11 @@ export function KanbanSection(props: {
                 <div className="flex items-center gap-1.5 px-1">
                   <p className="text-xs font-bold flex-1 min-w-0 truncate">{col.label}</p>
                   <span
-                    className={`shrink-0 text-xs font-bold px-1.5 py-0.5 rounded-full ${wip[col.id] !== undefined && items.length >= wip[col.id] ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
-                    title={wip[col.id] !== undefined ? `WIP limit ${wip[col.id]}` : undefined}
+                    className={`shrink-0 text-xs font-bold px-1.5 py-0.5 rounded-full ${wipLimit !== undefined && items.length >= wipLimit ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
+                    title={wipLimit !== undefined ? `WIP limit ${wipLimit}` : undefined}
                   >
                     {items.length}
-                    {wip[col.id] !== undefined ? `/${wip[col.id]}` : ""}
+                    {wipLimit !== undefined ? `/${wipLimit}` : ""}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground px-1 -mt-1">
@@ -1174,9 +1175,10 @@ export function KanbanSection(props: {
                 </p>
                 {items.map((c, cardIndex) => {
                   const laneKey = laneKeyOf(c);
+                  const previousCard = items[cardIndex - 1];
                   const showLane =
                     laneKey !== null &&
-                    (cardIndex === 0 || laneKeyOf(items[cardIndex - 1]) !== laneKey);
+                    (previousCard === undefined || laneKeyOf(previousCard) !== laneKey);
                   return (
                   <React.Fragment key={c.id}>
                   {showLane && (
@@ -1369,7 +1371,8 @@ export function KanbanSection(props: {
                         onClick={(e) => {
                           e.stopPropagation();
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
-                          if (i > 0) move(c, COLUMNS[i - 1].id);
+                          const previousColumn = COLUMNS[i - 1];
+                          if (i > 0 && previousColumn) move(c, previousColumn.id);
                         }}
                         className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
                       >
@@ -1383,8 +1386,9 @@ export function KanbanSection(props: {
                         onClick={(e) => {
                           e.stopPropagation();
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
-                          if (i < COLUMNS.length - 1)
-                            move(c, COLUMNS[i + 1].id);
+                          const nextColumn = COLUMNS[i + 1];
+                          if (i < COLUMNS.length - 1 && nextColumn)
+                            move(c, nextColumn.id);
                         }}
                         className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
                       >

@@ -96,7 +96,7 @@ export function phaseLabel(state: ActivityState): string {
  */
 export function currentTurn(messages: Array<{ role: string }>): number {
   for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index].role === "user") return index + 1;
+    if (messages[index]?.role === "user") return index + 1;
   }
   return 0;
 }

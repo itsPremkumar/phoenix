@@ -73,6 +73,6 @@ export function swarmRecoveryBanner(swarms: Swarm[]): SwarmRecoveryBanner | null
   if (recovered.length === 0) return null;
   return {
     count: recovered.length,
-    terminalReason: recovered[0].terminalReason ?? "",
+    terminalReason: recovered[0]?.terminalReason ?? "",
   };
 }

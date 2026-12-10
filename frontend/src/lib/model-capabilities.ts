@@ -120,7 +120,8 @@ function modalityFromParameters(parameters: string[] | null | undefined): Pick<M
     if (typeof raw !== "string") continue;
     // Providers namespace parameters (`image.high`, `audio.input`); the base
     // name is what identifies the modality.
-    const name = raw.split(".")[0];
+    const dot = raw.indexOf(".");
+    const name = dot === -1 ? raw : raw.slice(0, dot);
     for (const [pattern, capability] of MODALITY_PARAMETERS) {
       if (pattern.test(name)) seen.add(capability);
     }
@@ -351,10 +352,14 @@ export function findDiscoveredModel(
 
   const parts = modelId.split(":");
   if (parts[0] === "free" && parts.length === 3) {
-    const viaFree = index.get(`free:${parts[1]}:${parts[2]}`);
-    if (viaFree) return viaFree;
-    const bare = index.get(parts[2]);
-    if (bare) return bare;
+    const middle = parts[1];
+    const last = parts[2];
+    if (middle !== undefined && last !== undefined) {
+      const viaFree = index.get(`free:${middle}:${last}`);
+      if (viaFree) return viaFree;
+      const bare = index.get(last);
+      if (bare) return bare;
+    }
   }
 
   const tail = parts[parts.length - 1];

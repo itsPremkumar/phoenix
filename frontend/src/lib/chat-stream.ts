@@ -153,7 +153,7 @@ export async function consumeChatStream(
   const contentType = response.headers
     ?.get("Content-Type")
     ?.split(";")[0]
-    .trim()
+    ?.trim()
     .toLowerCase();
   if (
     contentType &&
@@ -314,7 +314,7 @@ export async function consumeChatStream(
         response.headers
           ?.get("Content-Type")
           ?.split(";")[0]
-          .trim()
+          ?.trim()
           .toLowerCase() !== "text/event-stream"
       ) {
         throw new ApiClientError("response");

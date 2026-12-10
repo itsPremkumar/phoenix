@@ -98,8 +98,10 @@ export function matrixToImageData(matrix: { size: number; modules: boolean[][] }
   const width = (matrix.size + quiet * 2) * scale;
   const data = new Uint8ClampedArray(width * width * 4).fill(255);
   for (let row = 0; row < matrix.size; row += 1) {
+    const line = matrix.modules[row];
+    if (!line) continue;
     for (let col = 0; col < matrix.size; col += 1) {
-      if (!matrix.modules[row][col]) continue;
+      if (!line[col]) continue;
       for (let dy = 0; dy < scale; dy += 1) {
         for (let dx = 0; dx < scale; dx += 1) {
           const x = (quiet + col) * scale + dx;

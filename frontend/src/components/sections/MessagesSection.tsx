@@ -301,9 +301,10 @@ function initials(name: string): string {
     .trim()
     .split(/[\s_\-.]+/)
     .filter(Boolean);
-  if (parts.length === 0) return "••";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  const [first, second] = parts;
+  if (!first) return "••";
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 /**
@@ -1117,8 +1118,9 @@ export function MessagesSection(props: {
    */
   useEffect(() => {
     for (const r of rooms) void loadPresence(r.name);
-    if (!sel && rooms.length > 0) {
-      void openRoom(rooms[0].name);
+    const firstRoom = rooms[0];
+    if (!sel && firstRoom) {
+      void openRoom(firstRoom.name);
     }
   }, [rooms]);
 
@@ -1732,7 +1734,8 @@ export function MessagesSection(props: {
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        if (activeMention >= 0) chooseMention(mentionRows[activeMention]);
+        const mention = mentionRows[activeMention];
+        if (activeMention >= 0 && mention) chooseMention(mention);
         return;
       }
       if (e.key === "Escape") {

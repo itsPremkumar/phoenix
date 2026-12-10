@@ -109,6 +109,7 @@ export async function projectCompanyIndex(): Promise<{
   const unreadable: string[] = [];
   settled.forEach((result, index) => {
     const company = scanned[index];
+    if (!company) return;
     if (result.status === "rejected") {
       unreadable.push(company.company_id);
       return;
@@ -181,7 +182,8 @@ export async function projectSkillUnion(botNames: string[]): Promise<{
     // known", and neither may be rendered as "this agent has none".
     const bot = result.status === "fulfilled" ? result.value : null;
     if (!bot) {
-      unreadable.push(botNames[index]);
+      const name = botNames[index];
+      if (name !== undefined) unreadable.push(name);
       return;
     }
     readable.push({ name: bot.name, skills: Array.isArray(bot.skills) ? bot.skills : [] });

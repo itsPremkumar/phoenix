@@ -167,7 +167,8 @@ export function WarRoomSection() {
     if (hier.status === "fulfilled") setHierarchy(hier.value);
     if (rfcList.status === "fulfilled") {
       setRfcs(rfcList.value);
-      if (rfcList.value.length > 0 && !selectedRfcId) setSelectedRfcId(rfcList.value[0].rfc_id);
+      const firstRfc = rfcList.value[0];
+      if (firstRfc && !selectedRfcId) setSelectedRfcId(firstRfc.rfc_id);
     }
     if (treas.status === "fulfilled") setTreasury(treas.value);
     if (pipeline.status === "fulfilled") setSprints(pipeline.value?.sprints || []);

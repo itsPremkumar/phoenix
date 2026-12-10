@@ -122,9 +122,9 @@ export const MessageItem = React.memo(function MessageItem({
   const groupSender = groupMatch ? groupMatch[3] : null;
 
   const displayContent = dmMatch
-    ? dmMatch[2]
+    ? dmMatch[2] ?? message.content
     : groupMatch
-      ? groupMatch[4]
+      ? groupMatch[4] ?? message.content
       : message.content;
 
   const autonomousExecution = message.autonomousDetection?.execution_result;

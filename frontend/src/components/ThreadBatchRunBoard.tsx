@@ -142,7 +142,9 @@ export function ThreadBatchRunBoard(props: {
           The batch list could not be refreshed ({error}); shown rows are the last read state.
         </p>
       )}
-      {batches.map((batch) => (
+      {batches.map((batch) => {
+        const batchItems = itemsByBatch[batch.id];
+        return (
         <div key={batch.id} className="mt-1 rounded border border-border/50 px-2 py-1 text-[10px]">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
@@ -169,14 +171,14 @@ export function ThreadBatchRunBoard(props: {
                 <p role="status" className="text-amber-600">
                   Task details could not be read ({itemErrors[batch.id]}).
                 </p>
-              ) : !itemsByBatch[batch.id] ? (
+              ) : !batchItems ? (
                 <p className="text-muted-foreground">
                   {loadingItemBatch === batch.id ? "Loading task details…" : "No task details loaded."}
                 </p>
-              ) : itemsByBatch[batch.id].length === 0 ? (
+              ) : batchItems.length === 0 ? (
                 <p className="text-muted-foreground">The server reported no task items.</p>
               ) : (
-                itemsByBatch[batch.id].map((item) => (
+                batchItems.map((item) => (
                   <div key={item.id} className="py-1">
                     <p className="font-medium">
                       {item.label || item.id} · {item.status || "status unavailable"}
@@ -193,7 +195,8 @@ export function ThreadBatchRunBoard(props: {
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

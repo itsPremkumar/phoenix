@@ -417,7 +417,9 @@ export function nextKanbanStatus(from: string, dir: 1 | -1): KanbanStatus | null
   const i = KANBAN_COLUMNS.findIndex((c) => c.id === from);
   if (i < 0) return null;
   const j = Math.min(KANBAN_COLUMNS.length - 1, Math.max(0, i + dir));
-  const next = KANBAN_COLUMNS[j].id;
+  const nextColumn = KANBAN_COLUMNS[j];
+  if (!nextColumn) return null;
+  const next = nextColumn.id;
   return next === from ? null : next;
 }
 

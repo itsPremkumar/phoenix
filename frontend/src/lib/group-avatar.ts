@@ -72,7 +72,7 @@ export function groupAvatarEmoji(
 ): string | null {
   const trimmed = (name ?? "").trim();
   if (!trimmed) return null;
-  return GROUP_AVATAR_GLYPHS[hash(trimmed) % GROUP_AVATAR_GLYPHS.length];
+  return GROUP_AVATAR_GLYPHS[hash(trimmed) % GROUP_AVATAR_GLYPHS.length] ?? GROUP_AVATAR_GLYPHS[0];
 }
 
 /** The label that keeps a generated picture from reading as a stored one. */

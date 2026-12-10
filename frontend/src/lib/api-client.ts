@@ -54,7 +54,8 @@ export function apiUrl(path: string, base = GATEWAY_BASE): string {
   }
   let decoded: string;
   try {
-    decoded = decodeURIComponent(path.split("?")[0]);
+    const queryStart = path.indexOf("?");
+    decoded = decodeURIComponent(queryStart === -1 ? path : path.slice(0, queryStart));
   } catch {
     throw new ApiClientError("route");
   }

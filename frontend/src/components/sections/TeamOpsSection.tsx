@@ -506,7 +506,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
       {loading ? (
         <SkeletonList rows={4} />
       ) : tab === "workers" ? (
-        <WorkerFleetPanel fleet={workerFleet} error={readErrors.workers} onRefresh={load} />
+        <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={load} />
       ) : tab === "groups" ? (
         <div className="space-y-2">
           <div className="rounded-2xl border border-border/60 bg-card p-4">
@@ -1554,7 +1554,8 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     try {
       const r = await fetchRoster(props.threadId);
       setRoster(r);
-      if (!who && r.length > 0) setWho(r[0].name);
+      const first = r[0];
+      if (!who && first) setWho(first.name);
     } catch (e) {
       props.onError(errMsg(e));
     }

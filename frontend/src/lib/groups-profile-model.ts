@@ -145,7 +145,7 @@ export function linksByType(links: GroupLink[] | null | undefined, types: string
     if (!grouped[type]) grouped[type] = [];
     grouped[type].push(link);
   }
-  for (const type of Object.keys(grouped)) grouped[type].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  for (const [type, group] of Object.entries(grouped)) group.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   return grouped;
 }
 

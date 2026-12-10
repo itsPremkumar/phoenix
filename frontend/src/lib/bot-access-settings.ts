@@ -253,7 +253,11 @@ export function moveEntry<T>(items: readonly T[], index: number, delta: number):
   const next = [...items];
   const target = index + delta;
   if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next;
-  [next[index], next[target]] = [next[target], next[index]];
+  const moved = next[index];
+  const displaced = next[target];
+  if (moved === undefined || displaced === undefined) return next;
+  next[index] = displaced;
+  next[target] = moved;
   return next;
 }
 

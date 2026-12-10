@@ -130,7 +130,11 @@ function OrderedList({
     const next = [...items];
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target], next[index]];
+    const moved = next[index];
+    const displaced = next[target];
+    if (moved === undefined || displaced === undefined) return;
+    next[index] = displaced;
+    next[target] = moved;
     onChange(next);
   };
 

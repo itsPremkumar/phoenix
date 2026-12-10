@@ -53,13 +53,13 @@ const AVATAR_TONES = [
   "bg-amber-500/15 text-amber-500",
   "bg-rose-500/15 text-rose-500",
   "bg-cyan-500/15 text-cyan-500",
-];
+] as const;
 
 function avatarTone(domain: string): string {
   let hash = 0;
   for (let i = 0; i < domain.length; i++)
     hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
-  return AVATAR_TONES[hash % AVATAR_TONES.length];
+  return AVATAR_TONES[hash % AVATAR_TONES.length] ?? AVATAR_TONES[0];
 }
 
 export function SearchResultsBlock({

@@ -390,14 +390,15 @@ function CatalogPanel(props: {
   );
 
   useEffect(() => {
-    if (!catalog.length) {
+    const first = catalog[0];
+    if (!first) {
       setSelected("");
       return;
     }
     setSelected((cur) =>
       catalog.some((c) => `${c.source}::${c.name}` === cur)
         ? cur
-        : `${catalog[0].source}::${catalog[0].name}`,
+        : `${first.source}::${first.name}`,
     );
   }, [catalogKey, catalog]);
 
@@ -874,6 +875,7 @@ function BatchesBlock(props: {
         <div className="space-y-2">
           {batches.map((b) => {
             const busy = busyBatch === b.id;
+            const batchItems = items[b.id];
             return (
               <div
                 key={b.id}
@@ -909,16 +911,16 @@ function BatchesBlock(props: {
                         message={`Items could not be read — this is a fetch failure, not an empty batch. (${itemErrors[b.id]})`}
                         onRetry={() => openBatch(b)}
                       />
-                    ) : !items[b.id] ? (
+                    ) : !batchItems ? (
                       <p className="text-[11px] text-muted-foreground">
                         Reading items…
                       </p>
-                    ) : items[b.id].length === 0 ? (
+                    ) : batchItems.length === 0 ? (
                       <p className="text-[11px] text-muted-foreground">
                         The server reported no items in this batch.
                       </p>
                     ) : (
-                      items[b.id].map((it) => (
+                      batchItems.map((it) => (
                         <div key={it.id} className="rounded-lg bg-muted/40 px-2.5 py-1.5">
                           <div className="flex items-center gap-2">
                             <span className="text-[11px] flex-1 min-w-0 truncate">

@@ -945,18 +945,21 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
           <p className="text-[11px] text-muted-foreground">No pending mentions recorded.</p>
         ) : (
           <div className="space-y-1.5">
-            {mentionNames.map((bot) => (
-              <div key={bot}>
-                <p className="text-[11px] font-semibold">{bot} ({m.pending_mentions[bot].length})</p>
-                <ul className="space-y-0.5">
-                  {m.pending_mentions[bot].map((mention, i) => (
-                    <li key={i} className="text-[11px] text-muted-foreground break-words">
-                      {String(mention.text ?? JSON.stringify(mention))}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+            {mentionNames.map((bot) => {
+              const mentions = m.pending_mentions[bot] ?? [];
+              return (
+                <div key={bot}>
+                  <p className="text-[11px] font-semibold">{bot} ({mentions.length})</p>
+                  <ul className="space-y-0.5">
+                    {mentions.map((mention, i) => (
+                      <li key={i} className="text-[11px] text-muted-foreground break-words">
+                        {String(mention.text ?? JSON.stringify(mention))}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
           </div>
         )}
       </Panel>
@@ -1492,6 +1495,7 @@ function CostPanel(props: { war: WarRoomAggregate | null }) {
         <div className="space-y-1">
           {bots.map((bot) => {
             const entry = cost.bot_breakdown[bot];
+            if (!entry) return null;
             return (
               <div key={bot} className="flex items-center gap-2 flex-wrap rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-[11px]">
                 <span className="font-semibold">{bot}</span>

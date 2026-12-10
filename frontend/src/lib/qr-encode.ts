@@ -43,9 +43,10 @@ export function encodeQr(text: string): QrMatrix {
 export function qrToSvgPath(matrix: QrMatrix): string {
   const parts: string[] = [];
   for (let row = 0; row < matrix.size; row += 1) {
+    const line = matrix.modules[row];
     let runStart = -1;
     for (let col = 0; col <= matrix.size; col += 1) {
-      const dark = col < matrix.size && matrix.modules[row][col];
+      const dark = col < matrix.size && line?.[col] === true;
       if (dark && runStart === -1) runStart = col;
       if (!dark && runStart !== -1) {
         parts.push(`M${runStart} ${row}h${col - runStart}v1h-${col - runStart}z`);

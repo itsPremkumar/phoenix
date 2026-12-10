@@ -199,14 +199,16 @@ export async function confirmApprovalPause(
   const matching = rows.filter((row) => row.thread_id === threadId && row.run_id === runId
     && (canDecideApproval(row) || canResumeApproval(row)));
   if (matching.length !== 1) return null;
+  const approval = matching[0];
+  if (!approval) return null;
   const run = await read(`/runs/${encodeURIComponent(runId)}`, 5000);
   if (!run || typeof run !== "object") throw new Error("The runtime returned an unreadable approval run.");
   const record = run as Record<string, unknown>;
   if (record.id !== runId || record.thread_id !== threadId) {
     throw new Error("The runtime did not confirm the approval's exact run and thread.");
   }
-  const expected = matching[0].state === "pending" ? "awaiting_approval" : "ready";
-  return record.state === expected && record.cancel_requested !== true ? matching[0] : null;
+  const expected = approval.state === "pending" ? "awaiting_approval" : "ready";
+  return record.state === expected && record.cancel_requested !== true ? approval : null;
 }
 
 function approvalFromResponse(value: unknown): PendingApproval {

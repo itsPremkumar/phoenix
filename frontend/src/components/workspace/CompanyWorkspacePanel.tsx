@@ -421,7 +421,7 @@ export function CompanyWorkspacePanel({
     const columns = view?.board.columns ?? [];
     const index = columns.findIndex((column) => column.id === status);
     if (index < 0 || index + 1 >= columns.length) return null;
-    return columns[index + 1].id;
+    return columns[index + 1]?.id ?? null;
   };
 
   if (!selected) {

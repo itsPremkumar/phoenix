@@ -664,8 +664,9 @@ function WarRoomTab(props: {
       // Same rule as the presence tab: the focused project wins, but only if the
       // server still lists it. Otherwise the first project is the honest default.
       const focused = props.focusedProjectId && p.some((x) => x.id === props.focusedProjectId);
-      if (p.length > 0) {
-        setSelectedProject(focused ? (props.focusedProjectId as string) : p[0].id);
+      const firstProject = p[0];
+      if (firstProject) {
+        setSelectedProject(focused ? (props.focusedProjectId as string) : firstProject.id);
       } else {
         setSelectedProject("");
       }

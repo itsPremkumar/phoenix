@@ -519,7 +519,9 @@ export function splitMcpName(name: string | undefined | null): {
   const match =
     /^mcp__([^_]+)__(.+)$/.exec(raw) ?? /^mcp:([^:]+):(.+)$/.exec(raw);
   if (!match) return { server: null, tool: raw };
-  return { server: match[1], tool: match[2] };
+  const [, server, tool] = match;
+  if (server === undefined || tool === undefined) return { server: null, tool: raw };
+  return { server, tool };
 }
 
 /** One parsed search result: title, URL, snippet, source. */

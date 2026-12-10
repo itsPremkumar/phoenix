@@ -186,7 +186,9 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   // from a read that succeeded.
   useEffect(() => {
     if (props.room || rooms.length === 0 || !props.onRoomChange) return;
-    props.onRoomChange(rooms[0]);
+    const firstRoom = rooms[0];
+    if (!firstRoom) return;
+    props.onRoomChange(firstRoom);
   }, [rooms, props.room, props.onRoomChange]);
 
   // The room the panel is *currently* watching, and whether a read is in
