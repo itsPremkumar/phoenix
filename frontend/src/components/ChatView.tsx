@@ -149,10 +149,14 @@ import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
   ChatShell,
   ChatShellEmptyState,
-  ProjectContextHeader,
   ProjectDetailPanel,
   WorkspaceTopBar,
 } from "@/components/chat-shell/ChatShell";
+import { ChatHeader } from "@/components/chat/ChatHeader";
+import {
+  ChatInspector,
+  type ChatInspectorTab,
+} from "@/components/chat/ChatInspector";
 import { ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
@@ -239,6 +243,20 @@ function SectionFallback() {
 function looksLikeUnsentDraft(thread: Thread): boolean {
   const title = thread.title.trim().toLowerCase();
   return title === "new conversation" || title.startsWith("chat with ");
+}
+
+/**
+ * Whether the inspector starts open: only where it renders as a column.
+ *
+ * Below `xl` it is the modal sheet, and opening a modal over the chat on first
+ * paint would be a trap, not a default. No window (a server render) keeps the
+ * historical open-by-default column.
+ */
+function inspectorStartsOpen(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia("(min-width: 1280px)").matches;
 }
 
 /** Bounded background fan-out: never open one request per thread at once. */
@@ -937,16 +955,21 @@ export default function ChatView({
   // deliberately closed it (which disables auto-open for this thread).
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceDismissed, setWorkspaceDismissed] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // The inspector starts open where it is a column (xl and up) and closed where
+  // it is the sheet: a modal covering the chat on first paint is not an
+  // "open by default" any reader asked for.
+  const [inspectorOpen, setInspectorOpen] = useState(inspectorStartsOpen);
   const openWorkspace = () => {
     setWorkspaceDismissed(false);
     setInspectorOpen(false);
     setWorkspaceOpen(true);
+    setActiveContextTab("agent");
   };
-  const openInspector = () => {
+  const openInspector = (tab: ChatInspectorTab = "conversation") => {
     setWorkspaceDismissed(true);
     setWorkspaceOpen(false);
     setInspectorOpen(true);
+    setActiveContextTab(tab);
   };
   const toggleInspector = () => {
     if (inspectorOpen) {
@@ -954,6 +977,20 @@ export default function ChatView({
       return;
     }
     openInspector();
+  };
+  // One tab row, one selection: choosing a non-agent tab leaves the workspace
+  // (and disarms its auto-reveal); choosing Agent reopens it.
+  const selectInspectorTab = (tab: ChatInspectorTab) => {
+    if (tab === "agent") {
+      openWorkspace();
+      return;
+    }
+    openInspector(tab);
+  };
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    setWorkspaceOpen(false);
+    setWorkspaceDismissed(true);
   };
   const workspaceContent = useMemo(
     () => collectWorkspaceContent(messages),
@@ -966,12 +1003,13 @@ export default function ChatView({
   useEffect(() => {
     setWorkspaceDismissed(false);
     setWorkspaceOpen(false);
-    setInspectorOpen(true);
+    setInspectorOpen(inspectorStartsOpen());
   }, [activeThreadId]);
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
       setWorkspaceOpen(true);
+      setActiveContextTab("agent");
     }
   }, [workspaceContent.total, workspaceDismissed, workspaceOpen]);
   const closeWorkspace = () => {
@@ -1014,9 +1052,8 @@ export default function ChatView({
   const [projects, setProjects] = useState<Project[]>([]);
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [omnisearchOpen, setOmnisearchOpen] = useState(false);
-  const [activeContextTab, setActiveContextTab] = useState<
-    "conversation" | "files" | "tasks" | "knowledge" | "agent"
-  >("conversation");
+  const [activeContextTab, setActiveContextTab] =
+    useState<ChatInspectorTab>("conversation");
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
@@ -3429,6 +3466,83 @@ export default function ChatView({
       ? bots.reduce((total, bot) => total + (bot.unread_count ?? 0), 0)
       : null;
 
+  // One inspector, five tabs. Every panel is the exact surface the old header
+  // switcher or one of the two right asides rendered - moved, not rebuilt.
+  const chatInspector = (
+    <ChatInspector
+      open={inspectorOpen || workspaceOpen}
+      activeTab={activeContextTab}
+      onTabChange={selectInspectorTab}
+      onClose={closeInspector}
+      panels={{
+        conversation: (
+          <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
+            <ProjectDetailPanel
+              project={activeProject}
+              activeBot={activeBot}
+              projects={projects}
+              onOpenView={(target) => setView(target)}
+              onOpenThread={(id) => openThread(id)}
+              onNewConversationInProject={() => {
+                handleNewChat(activeProjectId);
+              }}
+              onClose={closeInspector}
+              onPickProject={(id) => void handlePickProject(id)}
+              onNewProject={() => setView("projects")}
+              onOpenProjectDetails={openProjectDetails}
+            />
+          </aside>
+        ),
+        files: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection id="files" threadId={activeThreadId} />
+          </Suspense>
+        ),
+        tasks: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection
+              id="kanban"
+              bots={bots.map((b) => ({
+                name: b.name,
+                display_name: b.display_name || b.name,
+                avatar: b.avatar,
+              }))}
+              onOpenProjectDetails={openProjectDetails}
+            />
+          </Suspense>
+        ),
+        knowledge: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection id="memory" />
+          </Suspense>
+        ),
+        agent: (
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-agent-line-subtle px-3 py-2">
+              <span className="text-xs font-semibold text-agent-ink-primary">
+                Agent workspace
+              </span>
+              <button
+                type="button"
+                onClick={() => setView("agents")}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary transition-colors"
+              >
+                Open Agents view
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <WorkspaceSheet
+                content={workspaceContent}
+                live={isLoading}
+                onClose={closeWorkspace}
+              />
+            </div>
+          </div>
+        ),
+      }}
+    />
+  );
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background">
       {/* ── Global Top Bar (Phoenix AI Agent Workspace, Ctrl+K Search, Notifications, Settings, User) ── */}
@@ -3619,9 +3733,10 @@ export default function ChatView({
             </header>
           )}
 
-          {/* Project Context Header for Chat View (matches reference design) */}
+          {/* Chat header: identity, project, status and actions. The context
+              tab row lives in the inspector now. */}
           {view === "chat" && (
-            <ProjectContextHeader
+            <ChatHeader
               bot={activeBot}
               bots={bots}
               project={activeProject}
@@ -3640,10 +3755,9 @@ export default function ChatView({
               onNewProject={() => setView("projects")}
               onOpenView={(target) => setView(target)}
               onOpenProjectDetails={openProjectDetails}
-              activeTab={activeContextTab}
-              onTabChange={(tab) => setActiveContextTab(tab)}
+              onTabChange={selectInspectorTab}
               onToggleInspector={toggleInspector}
-              inspectorOpen={inspectorOpen}
+              inspectorOpen={inspectorOpen || workspaceOpen}
             />
           )}
 
@@ -4019,7 +4133,12 @@ export default function ChatView({
                * restated here rather than derived, because the children are a
                * ternary chain and React cannot ask it what it returned; adding a
                * fifth branch means adding it here too, and the empty-panel
-               * regression is loud (a blank block returns) rather than silent. */
+               * regression is loud (a blank block returns) rather than silent.
+               *
+               * The three context panels are skipped inside the chat view: the
+               * inspector owns them there, beside the transcript, and swapping
+               * the chat column out for one of them was the old tab row's
+               * behaviour. Outside chat they keep their old role. */
               <div
                 className={
                   activeContextTab === "files" ||
@@ -4030,11 +4149,11 @@ export default function ChatView({
                     : "hidden"
                 }
               >
-                {activeContextTab === "files" ? (
+                {view !== "chat" && activeContextTab === "files" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="files" threadId={activeThreadId} />
                   </Suspense>
-                ) : activeContextTab === "tasks" ? (
+                ) : view !== "chat" && activeContextTab === "tasks" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="kanban"
                       bots={bots.map((b) => ({
@@ -4045,7 +4164,7 @@ export default function ChatView({
                       onOpenProjectDetails={openProjectDetails}
                     />
                   </Suspense>
-                ) : activeContextTab === "knowledge" ? (
+                ) : view !== "chat" && activeContextTab === "knowledge" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="memory" />
                   </Suspense>
@@ -4698,52 +4817,25 @@ export default function ChatView({
                   </div>
                 ) : null}
 
-                {/* Right-Hand Project Inspector Drawer.
+                {/* One inspector, chat-only.
 
-            Chat-only, and it has to be said explicitly rather than left to fall
-            out of the layout. It shares a flex row with the chat column, and it
-            only ever appeared as a *right-hand* sidebar because that column
-            filled the space in front of it. With the chat column correctly
-            gated off, the drawer became the row's only child and rendered as a
-            320px block against the left edge, underneath a section it had
-            nothing to do with — measured on Overview, where the atlas was
-            clipped at the same 540px line so the drawer could start there.
+            It shares a flex row with the chat column, so it has to be gated
+            explicitly: ungated it became the row's only child in every other
+            view and rendered as a 320px block against the left edge,
+            underneath a section it had nothing to do with - measured on
+            Overview, where the atlas was clipped at the same 540px line so the
+            drawer could start there. A section that opens a conversation does
+            so by switching to chat (`onOpenThread`), which is where the
+            inspector still lives.
 
-            It was never legitimately part of a non-chat view: it showed up in
-            30 tabs only as a side effect of the chat column leaking into them.
-            A section that opens a conversation does so by switching to chat
-            (`onOpenThread`), which is where the drawer still lives. */}
-                {/* Agent Workspace sheet: the split-pane beside the chat —
-            files changed, terminal, browser, artifacts. Docks left of
-            the project inspector so the session's product sits closer
-            to the transcript than the project metadata. */}
-                {view === "chat" && workspaceOpen && (
-                  <aside className="w-[400px] shrink-0 h-full hidden xl:block overflow-hidden pl-2">
-                    <WorkspaceSheet
-                      content={workspaceContent}
-                      live={isLoading}
-                      onClose={closeWorkspace}
-                    />
-                  </aside>
-                )}
-                {view === "chat" && inspectorOpen && (
-                  <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
-                    <ProjectDetailPanel
-                      project={activeProject}
-                      activeBot={activeBot}
-                      projects={projects}
-                      onOpenView={(target) => setView(target)}
-                      onOpenThread={(id) => openThread(id)}
-                      onNewConversationInProject={() => {
-                        handleNewChat(activeProjectId);
-                      }}
-                      onClose={() => setInspectorOpen(false)}
-                      onPickProject={(id) => void handlePickProject(id)}
-                      onNewProject={() => setView("projects")}
-                      onOpenProjectDetails={openProjectDetails}
-                    />
-                  </aside>
-                )}
+            The old pair of asides (agent workspace at xl, project inspector at
+            lg) is now the one inspector's Agent and Conversation tabs, so the
+            session's product and the project metadata share one column instead
+            of competing for the row. `inspectorOpen` and `workspaceOpen` stay
+            mutually exclusive - each opener clears the other - so exactly one
+            of the gates below renders it. */}
+                {view === "chat" && inspectorOpen && (chatInspector)}
+                {view === "chat" && !inspectorOpen && workspaceOpen && (chatInspector)}
               </div>
             )}
           </ErrorBoundary>
