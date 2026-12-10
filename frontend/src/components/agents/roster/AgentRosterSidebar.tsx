@@ -63,7 +63,7 @@ function ReadError(props: { reason: string; onRetry: () => void }): JSX.Element 
       <button
         type="button"
         onClick={props.onRetry}
-        className="flex items-center gap-1.5 self-start rounded-md border border-agent-line-default px-2 py-1 text-xs font-medium text-agent-ink-primary hover:bg-agent-surface-raised"
+        className="flex items-center gap-1.5 self-start rounded-md border border-agent-line-default px-2 py-1 text-xs font-medium text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
       >
         <RefreshCw aria-hidden="true" className="size-3.5" />
         Retry
@@ -204,7 +204,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
               aria-expanded={hiddenOpen}
               aria-controls="agent-roster-hidden"
               onClick={() => setHiddenOpen((open) => !open)}
-              className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary hover:text-agent-ink-secondary"
+              className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary hover:text-agent-ink-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
             >
               <EyeOff aria-hidden="true" className="size-3.5" />
               Hidden agents
@@ -262,7 +262,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
               aria-pressed={sort === option.id}
               onClick={() => setSort(option.id)}
               className={cn(
-                "rounded px-2 py-1 text-xs",
+                "rounded px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus",
                 sort === option.id
                   ? "bg-agent-surface-raised font-medium text-agent-ink-primary"
                   : "text-agent-ink-tertiary hover:text-agent-ink-secondary",
@@ -287,7 +287,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
         <button
           type="button"
           onClick={onCreate}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-agent-line-default bg-agent-surface-raised px-3 py-1.5 text-sm font-medium text-agent-ink-primary hover:bg-agent-surface-card"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-agent-line-default bg-agent-surface-raised px-3 py-1.5 text-sm font-medium text-agent-ink-primary hover:bg-agent-surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
         >
           <Plus aria-hidden="true" className="size-4" />
           New agent

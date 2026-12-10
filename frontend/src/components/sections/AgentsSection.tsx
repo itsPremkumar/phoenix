@@ -156,8 +156,8 @@ export function AgentsSection(props: { enabled: boolean | null }) {
 
       <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
         <p className="text-xs font-semibold">About you (USER.md)</p>
-        <p className="text-[11px] text-muted-foreground">One profile injected into every custom agent — background, preferences, how to address you.</p>
-        <textarea value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
+        <p className="text-xs text-muted-foreground">One profile injected into every custom agent — background, preferences, how to address you.</p>
+        <textarea aria-label="About you (USER.md)" value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
         <Btn onClick={() => saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e)))} disabled={!profileLoaded && !profile}>
           Save profile
         </Btn>
@@ -186,9 +186,9 @@ function AgentCard(props: { agent: CustomAgent; onChanged: () => void; onError: 
       <p className="text-sm font-semibold font-mono">{props.agent.display_name || props.agent.name}</p>
       {!editing ? (
         <>
-          <p className="text-[11px] text-muted-foreground mt-1">{props.agent.description || "No description."}</p>
-          {props.agent.model && <p className="text-[10px] font-mono text-muted-foreground mt-1">model: {props.agent.model}</p>}
-          {props.agent.soul && <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-3 whitespace-pre-wrap">{props.agent.soul}</p>}
+          <p className="text-xs text-muted-foreground mt-1">{props.agent.description || "No description."}</p>
+          {props.agent.model && <p className="text-xs font-mono text-muted-foreground mt-1">model: {props.agent.model}</p>}
+          {props.agent.soul && <p className="text-xs text-muted-foreground mt-1.5 line-clamp-3 whitespace-pre-wrap">{props.agent.soul}</p>}
           <div className="flex gap-2 mt-2.5">
             <Btn variant="ghost" onClick={() => { setDesc(props.agent.description); setSoul(props.agent.soul); setEditing(true); }}>Edit</Btn>
             <Btn variant="danger" onClick={() => window.confirm(`Delete agent "${props.agent.name}" and all its files?`) && deleteAgent(props.agent.name).then(props.onChanged).catch((e) => props.onError(serverReason(e)))}>

@@ -107,7 +107,7 @@ export function AgentCard(props: {
           type="button"
           aria-label={`More actions for ${agent.displayName}`}
           onClick={() => onMenu(agent)}
-          className="rounded p-1 text-agent-ink-tertiary hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+          className="rounded p-1 text-agent-ink-tertiary hover:bg-agent-surface-raised hover:text-agent-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
         >
           <MoreHorizontal className="size-4" aria-hidden="true" />
         </button>

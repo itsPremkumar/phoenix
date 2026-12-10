@@ -36,7 +36,7 @@ export function MachineGroup(props: {
           type="button"
           aria-expanded={!isCollapsed}
           onClick={props.onToggle}
-          className="flex w-full items-center gap-2 rounded-t-lg px-3 py-2 text-left hover:bg-agent-surface-raised"
+          className="flex w-full items-center gap-2 rounded-t-lg px-3 py-2 text-left hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
         >
           <ChevronRight
             aria-hidden="true"
