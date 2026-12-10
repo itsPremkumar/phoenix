@@ -47,6 +47,7 @@ import { BrandLogo, BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
 import { ChatRoster } from "@/components/chat/ChatRoster";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
 // the release the way the hardcoded `v3.0` it replaced had (the app shipped
@@ -140,6 +141,40 @@ export function ThreadSidebar({
   onOpenProjectDetails,
 }: ThreadSidebarProps) {
   const [isOpen, setIsOpen] = useState(true);
+  /**
+   * Whether the sidebar is currently the modal-like overlay (below `lg`).
+   *
+   * The same breakpoint that collapses the rail also decides whether the open
+   * panel is a dialog: at `lg`+ it is an ordinary column that must not trap
+   * focus, below it the backdrop covers the chat and focus must not escape
+   * behind it.
+   */
+  const [isOverlay, setIsOverlay] = useState(false);
+
+  // The overlay's focus management, owned by the shared a11y hooks: focus
+  // moves in on open, Tab cycles inside, Escape closes, and scroll behind the
+  // backdrop is locked - exactly the contract the inspector's Sheet has. The
+  // trap is enabled only while the overlay is actually modal.
+  const asideRef = React.useRef<HTMLElement>(null);
+  const expandRef = React.useRef<HTMLButtonElement>(null);
+  /**
+   * Set when the reader closes the overlay, so focus can be returned to the
+   * expand control. That control unmounts while the overlay is open, so the
+   * trap's own restore cannot see it; this flag makes the return deliberate
+   * once the collapsed rail has re-rendered.
+   */
+  const returnFocusRef = React.useRef(false);
+  const closeOverlay = () => {
+    returnFocusRef.current = true;
+    setIsOpen(false);
+  };
+  useFocusTrap(asideRef, isOpen && isOverlay, closeOverlay);
+  useScrollLock(isOpen && isOverlay);
+  useEffect(() => {
+    if (isOpen || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    expandRef.current?.focus();
+  }, [isOpen]);
 
   // The sidebar is a fixed 16rem rail. Below the 1024 drawer breakpoint that
   // would consume most of the viewport and leave the conversation unusable, so
@@ -152,7 +187,10 @@ export function ThreadSidebar({
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const query = window.matchMedia("(max-width: 1023px)");
-    const apply = () => setIsOpen(!query.matches);
+    const apply = () => {
+      setIsOverlay(query.matches);
+      setIsOpen(!query.matches);
+    };
     apply();
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -508,6 +546,7 @@ export function ThreadSidebar({
       >
         <BrandMark size={26} />
         <button
+          ref={expandRef}
           type="button"
           onClick={() => setIsOpen(true)}
           className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
@@ -548,7 +587,7 @@ export function ThreadSidebar({
         <button
           type="button"
           aria-label="Close conversation sidebar"
-          onClick={() => setIsOpen(false)}
+          onClick={closeOverlay}
           className="hidden max-lg:block fixed inset-0 z-30 bg-agent-surface-canvas/80"
         />
       )}
@@ -558,19 +597,26 @@ export function ThreadSidebar({
           16x16, the project action dots at 20x20 — and they are the most
           frequently clicked controls in the product. */}
       <aside
+        ref={asideRef}
         data-dense-controls=""
+        /* The overlay is modal below `lg`: the backdrop covers the chat, so
+           the panel is a dialog and announces itself as one. At `lg`+ the very
+           same element is a plain column and must claim no dialog role. */
+        role={isOverlay ? "dialog" : undefined}
+        aria-modal={isOverlay ? true : undefined}
+        aria-labelledby={isOverlay ? "thread-sidebar-title" : undefined}
         className="w-64 border-r border-border bg-card/40 flex flex-col h-full shrink-0 motion-safe:transition-all motion-reduce:transition-none max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:elev-3"
       >
         {/* Top Header */}
         <div className="p-3 border-b border-border/60 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-semibold text-foreground truncate">
+            <span id="thread-sidebar-title" className="text-xs font-semibold text-foreground truncate">
               {scopeLabel ? `${scopeLabel}'s Space` : "Agent Workspace"}
             </span>
           </div>
           <button
             type="button"
-            onClick={() => setIsOpen(false)}
+            onClick={closeOverlay}
             className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none shrink-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label="Collapse sidebar"
           >

@@ -199,6 +199,49 @@ test("the shell's first focus stop skips to the main content", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 4c. The roster overlay is a focus-managed dialog
+// ---------------------------------------------------------------------------
+
+test("the roster overlay traps focus, closes on Escape and returns it", () => {
+  const sidebar = stripComments(read(SIDEBAR));
+
+  // The trap is breakpoint-aware: modal below lg, inert as a plain column.
+  assert.match(
+    sidebar,
+    /useFocusTrap\(\s*asideRef,\s*isOpen && isOverlay,\s*closeOverlay,?\s*\)/,
+    "the roster must be trapped only while it is the modal overlay",
+  );
+  assert.match(
+    sidebar,
+    /useScrollLock\(isOpen && isOverlay\)/,
+    "the chat behind the backdrop must not scroll",
+  );
+
+  // Dialog semantics only at overlay widths - the same aside is a column at lg.
+  assert.match(sidebar, /role=\{isOverlay \? "dialog" : undefined\}/);
+  assert.match(sidebar, /aria-modal=\{isOverlay \? true : undefined\}/);
+  assert.match(sidebar, /aria-labelledby=\{isOverlay \? "thread-sidebar-title" : undefined\}/);
+  assert.match(sidebar, /id="thread-sidebar-title"/);
+
+  // Every close path (backdrop, collapse, Escape through the trap) returns focus.
+  const closePaths = sidebar.match(/onClick=\{closeOverlay\}/g) ?? [];
+  assert.ok(closePaths.length >= 2, "the backdrop and the collapse control must both return focus");
+  assert.match(sidebar, /ref=\{expandRef\}/, "the expand control must be reachable after close");
+  assert.match(sidebar, /returnFocusRef\.current = true/);
+  assert.match(
+    sidebar,
+    /expandRef\.current\?\.focus\(\)/,
+    "focus must return to the re-rendered expand control",
+  );
+
+  // The shared hook is what makes Escape and the restore real.
+  const a11y = stripComments(read(A11Y));
+  assert.match(a11y, /e\.key === "Escape"/, "the trap owns Escape");
+  assert.match(a11y, /escapeRef\.current\(\)/, "Escape runs the caller's close");
+  assert.match(a11y, /previouslyFocused\.focus\(\)/, "the trap restores focus when it releases");
+});
+
+// ---------------------------------------------------------------------------
 // 5. Reduced motion: every transition is motion-safe with an opt-out
 // ---------------------------------------------------------------------------
 
