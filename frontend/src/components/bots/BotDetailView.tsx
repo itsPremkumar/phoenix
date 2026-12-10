@@ -415,7 +415,7 @@ export function BotDetailView({ name }: { name: string }) {
   if (assignedTasks && assignedTasks.length > 0) tabCounts.work = assignedTasks.length;
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
+    <main className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
       <AgentHubHeader
         name={name}
         bot={bot}
@@ -1335,6 +1335,6 @@ export function BotDetailView({ name }: { name: string }) {
           />
         </Modal>
       )}
-    </div>
+    </main>
   );
 }
