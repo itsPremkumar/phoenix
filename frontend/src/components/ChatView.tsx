@@ -155,6 +155,9 @@ import {
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import {
   ChatInspector,
+  inspectorSurfaceVisible,
+  matchesWideInspectorLayout,
+  useWideInspectorLayout,
   type ChatInspectorTab,
 } from "@/components/chat/ChatInspector";
 import { ErrorBox, SkeletonList } from "@/components/ui";
@@ -243,20 +246,6 @@ function SectionFallback() {
 function looksLikeUnsentDraft(thread: Thread): boolean {
   const title = thread.title.trim().toLowerCase();
   return title === "new conversation" || title.startsWith("chat with ");
-}
-
-/**
- * Whether the inspector starts open: only where it renders as a column.
- *
- * Below `xl` it is the modal sheet, and opening a modal over the chat on first
- * paint would be a trap, not a default. No window (a server render) keeps the
- * historical open-by-default column.
- */
-function inspectorStartsOpen(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return true;
-  }
-  return window.matchMedia("(min-width: 1280px)").matches;
 }
 
 /** Bounded background fan-out: never open one request per thread at once. */
@@ -955,25 +944,47 @@ export default function ChatView({
   // deliberately closed it (which disables auto-open for this thread).
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceDismissed, setWorkspaceDismissed] = useState(false);
+  // True when the content effect, not the reader, selected the workspace tab.
+  // Below xl the inspector is the modal Sheet, so that selection must not open
+  // it by itself - the toggle carries the count until the reader asks.
+  const [workspaceAutoOpened, setWorkspaceAutoOpened] = useState(false);
+  const wideInspectorLayout = useWideInspectorLayout();
   // The inspector starts open where it is a column (xl and up) and closed where
   // it is the sheet: a modal covering the chat on first paint is not an
   // "open by default" any reader asked for.
-  const [inspectorOpen, setInspectorOpen] = useState(inspectorStartsOpen);
+  const [inspectorOpen, setInspectorOpen] = useState(matchesWideInspectorLayout);
+  const inspectorVisible = inspectorSurfaceVisible({
+    inspectorOpen,
+    workspaceRequested: workspaceOpen,
+    workspaceAutoOpened,
+    isWideLayout: wideInspectorLayout,
+  });
   const openWorkspace = () => {
     setWorkspaceDismissed(false);
     setInspectorOpen(false);
     setWorkspaceOpen(true);
     setActiveContextTab("agent");
+    setWorkspaceAutoOpened(false);
   };
   const openInspector = (tab: ChatInspectorTab = "conversation") => {
     setWorkspaceDismissed(true);
     setWorkspaceOpen(false);
     setInspectorOpen(true);
     setActiveContextTab(tab);
+    setWorkspaceAutoOpened(false);
   };
   const toggleInspector = () => {
     if (inspectorOpen) {
       setInspectorOpen(false);
+      setWorkspaceOpen(false);
+      setWorkspaceAutoOpened(false);
+      return;
+    }
+    if (workspaceOpen && workspaceAutoOpened) {
+      // The content effect selected the workspace but could not reveal it at
+      // this width; the reader's toggle is the reveal.
+      setWorkspaceAutoOpened(false);
+      setInspectorOpen(true);
       return;
     }
     openInspector();
@@ -991,11 +1002,16 @@ export default function ChatView({
     setInspectorOpen(false);
     setWorkspaceOpen(false);
     setWorkspaceDismissed(true);
+    setWorkspaceAutoOpened(false);
   };
   const workspaceContent = useMemo(
     () => collectWorkspaceContent(messages),
     [messages],
   );
+  // The count the content effect left waiting behind the toggle when it could
+  // not open the sheet. Null means nothing is waiting.
+  const inspectorBadge =
+    workspaceOpen && !inspectorVisible ? workspaceContent.total : null;
   // A first turn that produces files/commands/pages/artifacts opens
   // the sheet on its own — the product of the session deserves to be
   // seen. An explicit close wins permanently for the thread, and a
@@ -1003,18 +1019,24 @@ export default function ChatView({
   useEffect(() => {
     setWorkspaceDismissed(false);
     setWorkspaceOpen(false);
-    setInspectorOpen(inspectorStartsOpen());
+    setWorkspaceAutoOpened(false);
+    setInspectorOpen(matchesWideInspectorLayout());
   }, [activeThreadId]);
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
       setWorkspaceOpen(true);
       setActiveContextTab("agent");
+      setWorkspaceAutoOpened(true);
     }
   }, [workspaceContent.total, workspaceDismissed, workspaceOpen]);
   const closeWorkspace = () => {
     setWorkspaceOpen(false);
     setWorkspaceDismissed(true);
+    setWorkspaceAutoOpened(false);
+    // The workspace sheet's own close used to close its aside outright; the
+    // one inspector surface must go with it.
+    setInspectorOpen(false);
   };
   /**
    * Whether a message may delegate work to background subagents.
@@ -3470,7 +3492,7 @@ export default function ChatView({
   // switcher or one of the two right asides rendered - moved, not rebuilt.
   const chatInspector = (
     <ChatInspector
-      open={inspectorOpen || workspaceOpen}
+      open={inspectorVisible}
       activeTab={activeContextTab}
       onTabChange={selectInspectorTab}
       onClose={closeInspector}
@@ -3757,7 +3779,8 @@ export default function ChatView({
               onOpenProjectDetails={openProjectDetails}
               onTabChange={selectInspectorTab}
               onToggleInspector={toggleInspector}
-              inspectorOpen={inspectorOpen || workspaceOpen}
+              inspectorOpen={inspectorVisible}
+              inspectorBadge={inspectorBadge}
             />
           )}
 
@@ -4656,17 +4679,19 @@ export default function ChatView({
                           <button
                             type="button"
                             onClick={() =>
-                              workspaceOpen
+                              inspectorVisible && activeContextTab === "agent"
                                 ? closeWorkspace()
                                 : openWorkspace()
                             }
-                            aria-pressed={workspaceOpen}
+                            aria-pressed={
+                              inspectorVisible && activeContextTab === "agent"
+                            }
                             title={
                               workspaceContent.total > 0
                                 ? `Agent workspace (${workspaceContent.total} items)`
                                 : "Agent workspace — files, commands, pages, artifacts"
                             }
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground ${workspaceOpen ? "text-primary font-semibold" : ""}`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground ${inspectorVisible && activeContextTab === "agent" ? "text-primary font-semibold" : ""}`}
                           >
                             <PanelRight className="size-3.5" /> Workspace
                             {workspaceContent.total > 0 && (
@@ -4835,7 +4860,7 @@ export default function ChatView({
             mutually exclusive - each opener clears the other - so exactly one
             of the gates below renders it. */}
                 {view === "chat" && inspectorOpen && (chatInspector)}
-                {view === "chat" && !inspectorOpen && workspaceOpen && (chatInspector)}
+                {view === "chat" && !inspectorOpen && inspectorVisible && (chatInspector)}
               </div>
             )}
           </ErrorBoundary>

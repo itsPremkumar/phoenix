@@ -63,6 +63,13 @@ export interface ChatHeaderProps {
   onTabChange?: (tab: ChatInspectorTab) => void;
   onToggleInspector?: () => void;
   inspectorOpen?: boolean;
+  /**
+   * Content waiting behind the toggle. The workspace effect selects the Agent
+   * tab when a turn produces files/commands/pages/artifacts, but below `xl` the
+   * inspector is the modal sheet and must not open itself; this count is how
+   * the reader sees that something is waiting.
+   */
+  inspectorBadge?: number | null;
 }
 
 export function ChatHeader(props: ChatHeaderProps) {
@@ -85,6 +92,7 @@ export function ChatHeader(props: ChatHeaderProps) {
     onTabChange,
     onToggleInspector,
     inspectorOpen = false,
+    inspectorBadge = null,
   } = props;
 
   const presence = bot
@@ -197,6 +205,11 @@ export function ChatHeader(props: ChatHeaderProps) {
             >
               <PanelRight className="size-3.5" />
               <span>Inspector</span>
+              {inspectorBadge !== null && inspectorBadge > 0 && (
+                <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-[11px] tabular-nums text-primary">
+                  {inspectorBadge}
+                </span>
+              )}
             </button>
           )}
 

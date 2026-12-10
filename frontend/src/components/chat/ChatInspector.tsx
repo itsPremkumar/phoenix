@@ -57,22 +57,56 @@ export const CHAT_INSPECTOR_TABS: readonly InspectorTab[] = [
   { id: "agent", label: "Agent", Icon: SlidersHorizontal },
 ];
 
-/** Below `xl` (1280px) the inspector is a sheet, not a column. */
-const NARROW_QUERY = "(max-width: 1279px)";
+/**
+ * The one breakpoint: the inspector is a column at `xl` and the modal `Sheet`
+ * below it. Both the layout and the workspace auto-open read this signal, so
+ * the two can never disagree about which one is on screen.
+ */
+export const WIDE_INSPECTOR_QUERY = "(min-width: 1280px)";
 
-function useNarrowInspector(): boolean {
-  const [narrow, setNarrow] = useState(false);
+/** Whether the current viewport has room for the inspector column. */
+export function matchesWideInspectorLayout(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia(WIDE_INSPECTOR_QUERY).matches;
+}
+
+/** Subscribes to {@link WIDE_INSPECTOR_QUERY} so a resize re-renders the choice. */
+export function useWideInspectorLayout(): boolean {
+  const [wide, setWide] = useState(matchesWideInspectorLayout);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
-    const query = window.matchMedia(NARROW_QUERY);
-    const update = () => setNarrow(query.matches);
+    const query = window.matchMedia(WIDE_INSPECTOR_QUERY);
+    const update = () => setWide(query.matches);
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-  return narrow;
+  return wide;
+}
+
+/**
+ * Whether the inspector surface is on screen.
+ *
+ * `workspaceRequested` is the legacy "agent workspace selected" flag;
+ * `workspaceAutoOpened` says the content effect (not the reader) selected it.
+ * Below `xl` the surface is the modal `Sheet`, which traps focus and locks
+ * scroll - so an automatic selection must stay behind the toggle's badge
+ * instead of opening over the composer. A reader's own selection always opens
+ * it, at every width, and at `xl` the auto-open is the column it always was.
+ */
+export function inspectorSurfaceVisible(state: {
+  inspectorOpen: boolean;
+  workspaceRequested: boolean;
+  workspaceAutoOpened: boolean;
+  isWideLayout: boolean;
+}): boolean {
+  if (state.inspectorOpen) return true;
+  if (!state.workspaceRequested) return false;
+  return state.isWideLayout || !state.workspaceAutoOpened;
 }
 
 export interface ChatInspectorProps {
@@ -91,7 +125,7 @@ export function ChatInspector({
   onClose,
   panels,
 }: ChatInspectorProps) {
-  const narrow = useNarrowInspector();
+  const wide = useWideInspectorLayout();
   if (!open) return null;
 
   const body = (
@@ -141,7 +175,7 @@ export function ChatInspector({
     </>
   );
 
-  if (narrow) {
+  if (!wide) {
     return (
       <Sheet open={open} onClose={onClose} side="right" title="Chat inspector">
         <div className="flex h-full min-h-0 flex-col">{body}</div>

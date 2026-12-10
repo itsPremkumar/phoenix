@@ -140,9 +140,12 @@ test("the header renders identity and actions only, never the tab row", () => {
 
 test("below xl the inspector is a sheet and its toggle is reachable", () => {
   const source = stripComments(read(INSPECTOR));
-  assert.match(source, /\(max-width: 1279px\)/, "the narrow breakpoint must be declared");
+  assert.match(source, /\(min-width: 1280px\)/, "the one wide-layout breakpoint must be declared");
+  assert.match(source, /export function useWideInspectorLayout/, "the breakpoint is a shared signal");
   assert.match(source, /hidden xl:flex/, "the wide layout is the column");
-  assert.match(source, /if \(narrow\)\s*\{[\s\S]*?<Sheet\b/, "the narrow layout is the shared sheet");
+  assert.match(source, /if \(!wide\)\s*\{[\s\S]*?<Sheet\b/, "the narrow layout is the shared sheet");
+  const chat = stripComments(read(CHAT));
+  assert.match(chat, /useWideInspectorLayout\(\)/, "the shell reads the same signal as the inspector");
 
   const header = stripComments(read(HEADER));
   const marker = header.indexOf("data-inspector-toggle");
@@ -151,6 +154,72 @@ test("below xl the inspector is a sheet and its toggle is reachable", () => {
   assert.match(toggle, /aria-expanded=\{inspectorOpen\}/);
   assert.match(toggle, /onClick=\{onToggleInspector\}/);
   assert.doesNotMatch(toggle, /\bhidden\b/, "the toggle must stay reachable at every width");
+});
+
+// ---------------------------------------------------------------------------
+// 4b. The workspace auto-open cannot reveal the sheet at narrow widths
+// ---------------------------------------------------------------------------
+
+test("workspace auto-open reveals the inspector only in the wide layout", async () => {
+  const { inspectorSurfaceVisible } = await loadInspector();
+  const autoOpened = {
+    inspectorOpen: false,
+    workspaceRequested: true,
+    workspaceAutoOpened: true,
+  };
+  // The expression this replaced was `inspectorOpen || workspaceOpen`, which is
+  // exactly why the sheet opened over the chat: it is true for an automatic
+  // selection. Pinned so the regression is visible rather than remembered.
+  const legacyReveal = ({ inspectorOpen, workspaceRequested }) =>
+    inspectorOpen || workspaceRequested;
+  assert.equal(legacyReveal(autoOpened), true, "the replaced expression did reveal the sheet");
+  assert.equal(
+    inspectorSurfaceVisible({ ...autoOpened, isWideLayout: false }),
+    false,
+    "an automatic selection must not open the modal sheet over the chat",
+  );
+  assert.equal(
+    inspectorSurfaceVisible({ ...autoOpened, isWideLayout: true }),
+    true,
+    "in the wide layout the same selection is the column it always was",
+  );
+  assert.equal(
+    inspectorSurfaceVisible({
+      inspectorOpen: false,
+      workspaceRequested: true,
+      workspaceAutoOpened: false,
+      isWideLayout: false,
+    }),
+    true,
+    "a workspace the reader opened still opens the sheet at narrow widths",
+  );
+  assert.equal(
+    inspectorSurfaceVisible({
+      inspectorOpen: true,
+      workspaceRequested: false,
+      workspaceAutoOpened: false,
+      isWideLayout: false,
+    }),
+    true,
+    "the project tab opens at narrow widths",
+  );
+  assert.equal(
+    inspectorSurfaceVisible({
+      inspectorOpen: false,
+      workspaceRequested: false,
+      workspaceAutoOpened: false,
+      isWideLayout: true,
+    }),
+    false,
+    "nothing selected, nothing revealed",
+  );
+
+  // The pure decision is what the shell calls, and the content effect is what
+  // marks a selection as automatic - without this wiring the helper could be
+  // right while the app still opened the sheet.
+  const chat = stripComments(read(CHAT));
+  assert.match(chat, /inspectorSurfaceVisible\(\{/, "the shell decides through the tested helper");
+  assert.match(chat, /setWorkspaceAutoOpened\(true\)/, "the content effect marks its selection as automatic");
 });
 
 // ---------------------------------------------------------------------------
