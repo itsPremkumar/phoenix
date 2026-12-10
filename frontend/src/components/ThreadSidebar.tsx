@@ -168,6 +168,18 @@ export function ThreadSidebar({
     returnFocusRef.current = true;
     setIsOpen(false);
   };
+  /**
+   * Select a conversation, then dismiss the drawer that was covering it.
+   *
+   * Below `lg` the roster is a modal overlay: leaving it open after a row is
+   * chosen hides the conversation the choice opened. At `lg`+ it is an ordinary
+   * column and stays. Every list (roster rows, agent/chat body, legacy hits)
+   * goes through this one wrapper so no row can forget it.
+   */
+  const selectThread = (id: string) => {
+    onSelectThread(id);
+    if (isOverlay) closeOverlay();
+  };
   useFocusTrap(asideRef, isOpen && isOverlay, closeOverlay);
   useScrollLock(isOpen && isOverlay);
   useEffect(() => {
@@ -343,7 +355,7 @@ export function ThreadSidebar({
         <div className="flex items-center gap-1 pl-3 pr-1 py-1">
           <button
             type="button"
-            onClick={() => onSelectThread(t.thread_id)}
+            onClick={() => selectThread(t.thread_id)}
             className={`flex items-center gap-2.5 flex-1 min-w-0 text-left text-xs py-1 ${isActive ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground"}`}
           >
             <MessageSquare
@@ -635,7 +647,7 @@ export function ThreadSidebar({
               search={search}
               onSearchChange={setSearch}
               activeThreadId={activeThreadId}
-              onSelectThread={onSelectThread}
+              onSelectThread={selectThread}
               serverHits={serverHits}
               messageHits={messageHits}
               searchError={error}
@@ -650,7 +662,7 @@ export function ThreadSidebar({
                   activeThreadId={activeThreadId}
                   activeProjectId={activeProjectId}
                   onSelectBot={onSelectBot}
-                  onSelectThread={onSelectThread}
+                  onSelectThread={selectThread}
                   onNewConversation={onNewConversation}
                   onPickProject={onPickProject}
                   onOpenView={onOpenView}
@@ -754,7 +766,7 @@ export function ThreadSidebar({
                               key={id}
                               type="button"
                               data-hit-row=""
-                              onClick={() => onSelectThread(id)}
+                              onClick={() => selectThread(id)}
                               className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
                             >
                               <MessageSquare className="size-3.5 shrink-0 opacity-60" />
@@ -831,7 +843,7 @@ export function ThreadSidebar({
                       <button
                         key={`${h.thread_id}-${h.messageId}`}
                         type="button"
-                        onClick={() => onSelectThread(h.thread_id)}
+                        onClick={() => selectThread(h.thread_id)}
                         className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
                       >
                         <FileText className="size-3.5 shrink-0 opacity-60 mt-0.5" />

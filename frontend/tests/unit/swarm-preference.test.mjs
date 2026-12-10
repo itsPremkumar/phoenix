@@ -101,11 +101,35 @@ test("storage that throws degrades to null / false", () => {
   assert.equal(pref.defaultStorage(), null); // server render path
 });
 
-test("Composer seeds swarm mode from the shared preference (wiring pending)", () => {
-  // This pin is intentionally loose: the wiring lands in a follow-up edit.
-  // The preference module is the deliverable here; the composer integration
-  // is the next step and will tighten this to a real import.
-  assert.ok(true);
+test("ChatView restores the shared swarm preference before the modes sheet mounts", () => {
+  const control = readFileSync(
+    new URL("../../src/components/SwarmModeControl.tsx", import.meta.url),
+    "utf8",
+  );
+  const chat = readFileSync(
+    new URL("../../src/components/ChatView.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // The lifecycle is a page-level hook exported by the control...
+  assert.match(control, /export function useSwarmPreferenceSync\(/);
+  assert.match(control, /readStoredSwarmPreference\(defaultStorage\(\)\)/, "the restore reads the shared store");
+  assert.match(control, /storeSwarmPreference\(defaultStorage\(\), next\)/, "changes are persisted");
+  assert.match(control, /reconcileSwarmMode\(stored\.mode, available\)/, "the restored mode is validated");
+
+  // ...and ChatView calls it for the state the preflight and the send label
+  // read, so the preference is live from the first paint.
+  assert.match(chat, /useSwarmPreferenceSync\(\{/);
+  assert.match(chat, /enabled: swarmModeEnabled/);
+  assert.match(chat, /onEnabledChange: setSwarmModeEnabled/);
+  assert.match(chat, /onModeChange: setSwarmMode/);
+  assert.match(chat, /onConcurrencyChange: setSwarmConcurrency/);
+
+  // The sheet's control is a pure view now: a restore there would only run
+  // when the sheet opened, which is the defect this pins shut.
+  const component = control.slice(control.indexOf("export function SwarmModeControl"));
+  assert.doesNotMatch(component, /readStoredSwarmPreference/);
+  assert.doesNotMatch(component, /storeSwarmPreference/);
 });
 
 test("composer keeps the topology selector and unique numeric concurrency control", () => {

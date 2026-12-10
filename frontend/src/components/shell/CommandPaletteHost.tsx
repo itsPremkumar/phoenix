@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { CommandPalette } from "./CommandPalette";
+import { hasOpenOverlay } from "@/lib/a11y";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
 export interface CommandPaletteHostProps {
@@ -41,6 +42,11 @@ export function CommandPaletteHost({
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "k") return;
       if (isEditableTarget(event.target)) return;
+      // A sheet, dialog or the roster overlay is already trapping focus:
+      // stacking the palette on it would give two Tab handlers, two Escape
+      // handlers and two scroll locks. The palette's own handler covers the
+      // chord while the palette itself is open.
+      if (hasOpenOverlay()) return;
       event.preventDefault();
       setOpen((current) => !current);
     };

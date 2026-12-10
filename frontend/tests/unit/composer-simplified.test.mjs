@@ -35,6 +35,7 @@ const read = (relative) =>
 
 const composer = read("../../src/components/Composer.tsx");
 const modes = read("../../src/components/chat/composer/ComposerModes.tsx");
+const swarmControl = read("../../src/components/SwarmModeControl.tsx");
 const modelChip = read("../../src/components/chat/composer/ComposerModelChip.tsx");
 const voice = read("../../src/components/chat/composer/ComposerVoice.tsx");
 
@@ -111,6 +112,16 @@ test("the complete native selector and the swarm settings live inside the sheet"
   assert.match(modes, /swarmControls|SwarmModeControl/);
 });
 
+test("the mode chip names runtime workers from the selector's own label", () => {
+  // `CHAT_MODES` cannot enumerate the Gateway's `type:*` workers, so the chip
+  // takes the selected row's label from the complete selector's catalog.
+  assert.match(modes, /selectedLabel\?: string \| undefined/);
+  assert.match(modes, /Mode: \$\{selectedLabel \|\| modeLabel\(value\)\}/);
+  assert.match(composer, /const selectedDelegationLabel = useMemo/);
+  assert.match(composer, /group\.options\.find\(\(option\) => option\.value === delegationMode\)/);
+  assert.match(composer, /selectedLabel=\{selectedDelegationLabel\}/);
+});
+
 // ---------------------------------------------------------------------------
 // Swarm is a mode of sending
 // ---------------------------------------------------------------------------
@@ -127,6 +138,10 @@ test("swarm is a send mode, not a permanent standalone button", () => {
   assert.match(modes, /onSwarmChange\(false\)/);
   assert.match(modes, /onSwarmChange\(true\)/);
   assert.match(composer, /onSwarmChange=\{/);
+  // The toggle and the send button used to share one accessible name; the
+  // toggle is "Swarm mode" and only the send is "Send as swarm".
+  assert.match(swarmControl, /<span>Swarm mode<\/span>/);
+  assert.doesNotMatch(swarmControl, /Send as swarm/, "the toggle must not duplicate the send's name");
 });
 
 // ---------------------------------------------------------------------------

@@ -66,6 +66,15 @@ export interface ComposerModesProps {
   disabled?: boolean | undefined;
   /** The unabridged detail of the selected mode, used as the chip's tooltip. */
   title?: string | undefined;
+  /**
+   * The label the complete selector currently shows for `value`.
+   *
+   * `CHAT_MODES` covers the static rows, but the selector also carries the
+   * Gateway's runtime `type:*` workers, which cannot be enumerated here. When
+   * supplied this is the authority for the chip, so a runtime worker is named
+   * instead of rendered as its wire value.
+   */
+  selectedLabel?: string | undefined;
   /** The complete native selector and the run-limit controls to host in the sheet. */
   children?: React.ReactNode;
 }
@@ -94,6 +103,7 @@ export function ComposerModes({
   swarmAvailable = true,
   disabled = false,
   title,
+  selectedLabel,
   children,
 }: ComposerModesProps) {
   const [open, setOpen] = useState(false);
@@ -143,7 +153,7 @@ export function ComposerModes({
 
   const chipLabel = swarm
     ? `Swarm · ${swarmTopologyLabel(swarmMode)} · ${swarmConcurrency === 0 ? "auto" : String(swarmConcurrency)}`
-    : `Mode: ${modeLabel(value)}`;
+    : `Mode: ${selectedLabel || modeLabel(value)}`;
 
   const isSelected = (mode: ChatMode): boolean =>
     mode.group === "swarm"

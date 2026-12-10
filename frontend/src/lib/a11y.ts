@@ -45,6 +45,75 @@ const FOCUSABLE_SELECTOR = [
 ].join(",");
 
 /**
+ * Ownership order for nested overlays.
+ *
+ * One overlay was assumed at a time, but a dialog can open over a sheet (the
+ * delete confirmation over the roster, the workspace sheet over the inspector)
+ * and the Ctrl+K palette can open over anything. Every active overlay used to
+ * install its own window listeners and its own body lock, so two open overlays
+ * meant two Tab handlers fighting over `document.activeElement`, Escape running
+ * both close callbacks, and the inner lock's cleanup restoring `overflow` while
+ * the outer overlay was still open (or the reverse, leaving `body` locked
+ * forever).
+ *
+ * This registry makes "who owns the keyboard and the page" explicit: overlays
+ * enter in open order, only the topmost token answers Tab/Escape, and the body
+ * lock is reference-counted so it is released exactly when the last overlay
+ * closes.
+ */
+export interface OverlayOwnership {
+  /** Register an overlay and receive the token that identifies it. */
+  enter(): symbol;
+  /** Release a token. An unknown or already-released token is a no-op. */
+  leave(token: symbol): void;
+  /** Whether `token` is the most recently entered overlay still open. */
+  isTop(token: symbol): boolean;
+  /** How many overlays are open right now. */
+  readonly depth: number;
+}
+
+/**
+ * A fresh ownership stack.
+ *
+ * Exported so the stacking contract (topmost wins, releasing the top hands
+ * ownership back, releasing twice cannot pop someone else) is testable as a
+ * pure value instead of through a browser.
+ */
+export function createOverlayOwnership(): OverlayOwnership {
+  const tokens: symbol[] = [];
+  return {
+    enter(): symbol {
+      const token = Symbol("overlay");
+      tokens.push(token);
+      return token;
+    },
+    leave(token: symbol): void {
+      const index = tokens.indexOf(token);
+      if (index !== -1) tokens.splice(index, 1);
+    },
+    isTop(token: symbol): boolean {
+      return tokens[tokens.length - 1] === token;
+    },
+    get depth(): number {
+      return tokens.length;
+    },
+  };
+}
+
+/** The stack of overlays that are currently trapping focus. */
+const trapOwnership = createOverlayOwnership();
+
+/**
+ * Whether a focus-trapped overlay is open.
+ *
+ * Global shortcuts consult this so a chord pressed behind a modal cannot
+ * mount a second one on top of it.
+ */
+export function hasOpenOverlay(): boolean {
+  return trapOwnership.depth > 0;
+}
+
+/**
  * Every element inside `container` that a keyboard user could reach, in DOM
  * order. Elements that are *visually* hidden are filtered out: an offscreen
  * `opacity-0` control would otherwise become a focus stop the user cannot see
@@ -90,6 +159,9 @@ export function useFocusTrap(
     if (!active) return;
     const panel = ref.current;
     if (!panel) return;
+    // Entering the ownership stack is what makes a second overlay safe: the
+    // newest trap owns the keys, and the one below resumes when it closes.
+    const token = trapOwnership.enter();
 
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -99,12 +171,17 @@ export function useFocusTrap(
       // Defer by a frame: on the first paint after mount the panel may not have
       // been laid out yet, and `.focus()` on a zero-size box is a no-op.
       rafId = requestAnimationFrame(() => {
+        // A second overlay may have opened in that frame; it owns focus then.
+        if (!trapOwnership.isTop(token)) return;
         const stops = focusableStops(panel);
         (stops[0] ?? panel).focus();
       });
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Both traps listen on `window`. Without this guard the lower one would
+      // also cycle Tab and close on Escape, so one keypress would act twice.
+      if (!trapOwnership.isTop(token)) return;
       if (e.key === "Escape") {
         if (escapeRef.current) {
           e.stopPropagation();
@@ -141,33 +218,57 @@ export function useFocusTrap(
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("keydown", handleKeyDown);
-      if (previouslyFocused && document.contains(previouslyFocused)) {
+      // Only the overlay that owned the keyboard hands focus back. If a lower
+      // overlay closes while a higher one is still open, restoring here would
+      // yank focus out of the overlay the user is actually in.
+      const ownedFocus = trapOwnership.isTop(token);
+      trapOwnership.leave(token);
+      if (ownedFocus && previouslyFocused && document.contains(previouslyFocused)) {
         previouslyFocused.focus();
       }
     };
   }, [ref, active, autoFocus]);
 }
 
+/** The body styles saved by the first lock, restored by the last release. */
+let savedBodyScroll: { overflow: string; paddingRight: string } | null = null;
+
+/** The stack of overlays holding the page scroll lock. */
+const scrollOwnership = createOverlayOwnership();
+
 /**
  * Locks `document.body` scroll while `active`. Without this, a `fixed inset-0`
  * overlay sits on top of a page that still scrolls underneath, which reads as a
  * rendering bug and — on iOS — lets the rubber-band drag move the content the
  * user cannot see.
+ *
+ * Reference-counted: a dialog opened over a sheet adds a second lock, and
+ * closing it must not restore the page scroll while the sheet is still open.
+ * The first lock saves the original styles; the last release restores them.
  */
 export function useScrollLock(active: boolean) {
   useEffect(() => {
     if (!active) return;
-    const { body } = document;
-    const previousOverflow = body.style.overflow;
-    const previousPaddingRight = body.style.paddingRight;
-    // Compensate for the removed scrollbar so the overlay does not shift the
-    // layout sideways by ~15px when it appears.
-    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-    body.style.overflow = "hidden";
-    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+    const token = scrollOwnership.enter();
+    if (scrollOwnership.depth === 1) {
+      const { body } = document;
+      savedBodyScroll = {
+        overflow: body.style.overflow,
+        paddingRight: body.style.paddingRight,
+      };
+      // Compensate for the removed scrollbar so the overlay does not shift the
+      // layout sideways by ~15px when it appears.
+      const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+      body.style.overflow = "hidden";
+      if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+    }
     return () => {
-      body.style.overflow = previousOverflow;
-      body.style.paddingRight = previousPaddingRight;
+      scrollOwnership.leave(token);
+      if (scrollOwnership.depth > 0 || savedBodyScroll === null) return;
+      const { body } = document;
+      body.style.overflow = savedBodyScroll.overflow;
+      body.style.paddingRight = savedBodyScroll.paddingRight;
+      savedBodyScroll = null;
     };
   }, [active]);
 }

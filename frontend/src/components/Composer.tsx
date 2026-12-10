@@ -463,6 +463,20 @@ export function Composer({
     () => buildDelegationGroups({ choices: subagentChoices, error: subagentCatalogError }),
     [subagentChoices, subagentCatalogError],
   );
+  /**
+   * The label the complete selector shows for the selected row.
+   *
+   * `ComposerModes` can only label what `CHAT_MODES` declares; the runtime
+   * `type:*` workers exist only in this catalog read, so the selected row's
+   * own label is handed to the chip instead of letting it read `Mode: type:foo`.
+   */
+  const selectedDelegationLabel = useMemo(() => {
+    for (const group of delegationGroups) {
+      const found = group.options.find((option) => option.value === delegationMode);
+      if (found) return found.label;
+    }
+    return "";
+  }, [delegationGroups, delegationMode]);
 
   /**
    * Delegation-mode persistence, owned here rather than in `ChatView`.
@@ -1247,6 +1261,7 @@ export function Composer({
             swarmAvailable={onSwarmModeEnabledChange !== undefined}
             disabled={isLoading}
             title={delegationTitle}
+            selectedLabel={selectedDelegationLabel}
           >
             {onDelegationModeChange && (
               <details className="rounded-lg border border-border/60 bg-muted/20 px-2 py-1">

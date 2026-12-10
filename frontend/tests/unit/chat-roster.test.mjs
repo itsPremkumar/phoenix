@@ -162,6 +162,23 @@ test("search filters the roster", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// 3b. Choosing a conversation dismisses the modal roster
+// ---------------------------------------------------------------------------
+
+test("selecting a conversation dismisses the roster only while it is an overlay", () => {
+  const sidebar = stripComments(read(SIDEBAR));
+  // One wrapper owns the dismiss, so every list (roster rows, agent/chat body,
+  // legacy hits) behaves the same.
+  assert.match(sidebar, /const selectThread = \(id: string\) => \{/);
+  assert.match(sidebar, /onSelectThread\(id\);/);
+  assert.match(sidebar, /if \(isOverlay\) closeOverlay\(\);/);
+  // The rows received the wrapper, not the raw prop.
+  assert.match(sidebar, /<ChatRoster[\s\S]*?onSelectThread=\{selectThread\}/);
+  assert.match(sidebar, /<ChatShell[\s\S]*?onSelectThread=\{selectThread\}/);
+  assert.doesNotMatch(sidebar, /onSelectThread=\{onSelectThread\}/, "no row may bypass the dismiss");
+});
+
+// ---------------------------------------------------------------------------
 // 4. Rows are real controls, and the active one says so
 // ---------------------------------------------------------------------------
 

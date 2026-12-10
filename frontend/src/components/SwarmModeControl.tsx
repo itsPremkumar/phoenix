@@ -26,6 +26,11 @@ import { chatModesByGroup } from "@/lib/chat-modes";
  * the write is gated on the restore having run so a first-paint write cannot
  * clobber the stored preference.
  *
+ * The preference lifecycle itself lives one level up, in
+ * {@link useSwarmPreferenceSync}: this control is only mounted with the modes
+ * sheet, so restoring here would leave the send label and the preflight
+ * unaware of the stored choice until the sheet was opened.
+ *
  * The control is **dispatch**. Toggling it on spends the next prompt as a
  * coordinator swarm — `POST /api/swarms` then `POST /api/swarms/{id}/run-async`
  * — and the regular `/runs/stream` admission is never issued for that turn.
@@ -43,6 +48,74 @@ type Props = {
   disabled?: boolean;
 };
 
+export interface SwarmPreferenceState {
+  enabled: boolean;
+  mode: string;
+  concurrency: number;
+  onEnabledChange: (enabled: boolean) => void;
+  onModeChange: (mode: string) => void;
+  onConcurrencyChange: (concurrency: number) => void;
+}
+
+/**
+ * Restores, reconciles and persists the swarm preference for the page.
+ *
+ * Called once by `ChatView` rather than by the modes sheet, because the sheet
+ * only mounts when it is opened while the preflight and the send label are on
+ * screen from the first paint. The restore is a mount-only read; the write is
+ * gated on it and skips the value it just restored, so loading the chat page
+ * cannot rewrite the stored preference with defaults.
+ */
+export function useSwarmPreferenceSync({
+  enabled,
+  mode,
+  concurrency,
+  onEnabledChange,
+  onModeChange,
+  onConcurrencyChange,
+}: SwarmPreferenceState): void {
+  const [restored, setRestored] = useState(false);
+  // What the store currently holds, so the write effect can tell a restore
+  // (nothing to write) from an operator change (write it).
+  const snapshot = useRef<string | null>(null);
+  // The mount-only restore must call the LATEST setters without re-running when
+  // their identity changes; a ref is the honest dependency there.
+  const setters = useRef({ onEnabledChange, onModeChange, onConcurrencyChange });
+  setters.current = { onEnabledChange, onModeChange, onConcurrencyChange };
+
+  useEffect(() => {
+    const stored = readStoredSwarmPreference(defaultStorage());
+    const available = chatModesByGroup("swarm").map((candidate) => candidate.value);
+    const initial = stored
+      ? {
+          enabled: stored.enabled,
+          mode: reconcileSwarmMode(stored.mode, available).mode,
+          concurrency: stored.concurrency,
+        }
+      : { enabled: false, mode: "auto", concurrency: 4 };
+    if (stored) {
+      setters.current.onEnabledChange(initial.enabled);
+      setters.current.onModeChange(initial.mode);
+      setters.current.onConcurrencyChange(initial.concurrency);
+    }
+    // The snapshot is the RAW stored value: a mode the build dropped is
+    // reconciled above and then written back as the correction.
+    snapshot.current = JSON.stringify(
+      stored ?? { enabled: false, mode: "auto", concurrency: 4 },
+    );
+    setRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    const next = { enabled, mode, concurrency };
+    const serialized = JSON.stringify(next);
+    if (snapshot.current === serialized) return;
+    snapshot.current = serialized;
+    storeSwarmPreference(defaultStorage(), next);
+  }, [restored, enabled, mode, concurrency]);
+}
+
 export function SwarmModeControl({
   enabled,
   mode,
@@ -52,37 +125,9 @@ export function SwarmModeControl({
   onConcurrencyChange,
   disabled = false,
 }: Props) {
-  const ready = useRef(false);
   // The swarm topologies are the catalog's `swarm` group; this control owns no
   // list of its own.
   const swarmModes = chatModesByGroup("swarm");
-
-  // Restore once, on mount.
-  useEffect(() => {
-    const storage = defaultStorage();
-    const stored = readStoredSwarmPreference(storage);
-    if (stored) {
-      onEnabledChange(stored.enabled);
-      onModeChange(stored.mode);
-      onConcurrencyChange(stored.concurrency);
-    }
-    ready.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Reconcile the mode against what this build offers.
-  useEffect(() => {
-    if (!ready.current) return;
-    const available = swarmModes.map((m) => m.value);
-    const { mode: next, restored } = reconcileSwarmMode(mode, available);
-    if (!restored) onModeChange(next);
-  }, [mode, onModeChange]);
-
-  // Persist, gated on the restore.
-  useEffect(() => {
-    if (!ready.current) return;
-    storeSwarmPreference(defaultStorage(), { enabled, mode, concurrency });
-  }, [enabled, mode, concurrency]);
 
   return (
     <div
@@ -91,7 +136,7 @@ export function SwarmModeControl({
           ? "border-emerald-500/40 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
           : "border-border/70 bg-muted/60 text-muted-foreground"
       }`}
-      aria-label="Send as swarm"
+      aria-label="Swarm mode"
     >
       <button
         type="button"
@@ -102,7 +147,7 @@ export function SwarmModeControl({
         aria-pressed={enabled}
       >
         <Power className={`size-3 ${enabled ? "text-emerald-500" : ""}`} />
-        <span>Send as swarm</span>
+        <span>Swarm mode</span>
       </button>
 
       {enabled && (

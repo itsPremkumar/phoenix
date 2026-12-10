@@ -40,6 +40,7 @@ import type { SubagentTask } from "@/lib/sse-reducer";
 import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
+import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
 import { NavTabs } from "@/components/NavTabs";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
 import {
@@ -1087,6 +1088,16 @@ export default function ChatView({
   const [swarmModeEnabled, setSwarmModeEnabled] = useState(false);
   const [swarmMode, setSwarmMode] = useState("auto");
   const [swarmConcurrency, setSwarmConcurrency] = useState(4);
+  // Restore the stored swarm preference at page level, not when the modes
+  // sheet opens: the preflight and the send label must reflect it on load.
+  useSwarmPreferenceSync({
+    enabled: swarmModeEnabled,
+    mode: swarmMode,
+    concurrency: swarmConcurrency,
+    onEnabledChange: setSwarmModeEnabled,
+    onModeChange: setSwarmMode,
+    onConcurrencyChange: setSwarmConcurrency,
+  });
   // The swarm this composer dispatch started, pinned so the board stays
   // visible until the swarm reaches a terminal state. Null when no swarm was
   // dispatched from here.
@@ -3657,6 +3668,7 @@ export default function ChatView({
         onOpenSettings={() => setView("settings")}
         onOpenView={(v: any) => setView(v)}
         gatewayOk={gatewayOk}
+        searchShortcutEnabled={!shellV2}
         userInitials={operator.name ? operator.initials : null}
         userName={operator.name}
         unreadCount={unreadCount}

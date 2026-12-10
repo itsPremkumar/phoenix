@@ -32,6 +32,8 @@ const MODES = "../../src/components/chat/composer/ComposerModes.tsx";
 const CHAT = "../../src/components/ChatView.tsx";
 const SHEET = "../../src/components/primitives/overlays/Sheet.tsx";
 const A11Y = "../../src/lib/a11y.ts";
+const TOP_BAR = "../../src/components/chat-shell/WorkspaceTopBar.tsx";
+const PALETTE_HOST = "../../src/components/shell/CommandPaletteHost.tsx";
 
 /** Comments quote the anti-patterns they explain; scan only real code. */
 function stripComments(source) {
@@ -239,6 +241,57 @@ test("the roster overlay traps focus, closes on Escape and returns it", () => {
   assert.match(a11y, /e\.key === "Escape"/, "the trap owns Escape");
   assert.match(a11y, /escapeRef\.current\(\)/, "Escape runs the caller's close");
   assert.match(a11y, /previouslyFocused\.focus\(\)/, "the trap restores focus when it releases");
+});
+
+// ---------------------------------------------------------------------------
+// 4d. Nested overlays: only the topmost traps, and the body lock is shared
+// ---------------------------------------------------------------------------
+
+test("nested overlays share one ownership stack: only the topmost traps", async () => {
+  const { createOverlayOwnership } = await loadA11y();
+  const stack = createOverlayOwnership();
+
+  const sheet = stack.enter();
+  assert.equal(stack.isTop(sheet), true, "the first overlay owns the keyboard");
+  const palette = stack.enter();
+  assert.equal(stack.isTop(sheet), false, "the sheet yields while the palette is on top");
+  assert.equal(stack.isTop(palette), true, "the newest overlay owns the keyboard");
+  stack.leave(palette);
+  assert.equal(stack.isTop(sheet), true, "closing the top hands ownership back");
+  stack.leave(sheet);
+  assert.equal(stack.depth, 0, "releasing every overlay empties the stack");
+
+  // A token released twice must not pop a different overlay.
+  const first = stack.enter();
+  const second = stack.enter();
+  stack.leave(first);
+  stack.leave(first);
+  assert.equal(stack.isTop(second), true);
+  assert.equal(stack.depth, 1);
+});
+
+test("the trap and the body lock are stack-aware, not per-overlay", () => {
+  const a11y = stripComments(read(A11Y));
+  assert.match(
+    a11y,
+    /if \(!trapOwnership\.isTop\(token\)\) return;/,
+    "a lower overlay must not answer Tab or Escape",
+  );
+  assert.match(a11y, /scrollOwnership\.depth > 0/, "the lock is held until the last overlay closes");
+  assert.match(a11y, /export function hasOpenOverlay/, "the shortcut guard reads the shared ownership");
+
+  // Both global Ctrl+K listeners consult the shared guard and the top bar
+  // yields to the palette host when the grouped shell mounts both.
+  const topBar = stripComments(read(TOP_BAR));
+  assert.match(topBar, /hasOpenOverlay\(\)/, "the top bar shortcut ignores an open overlay");
+  assert.match(topBar, /searchShortcutEnabled/, "the top bar can yield the chord");
+  const host = stripComments(read(PALETTE_HOST));
+  assert.match(host, /hasOpenOverlay\(\)/, "the palette host ignores an open overlay");
+  assert.match(
+    stripComments(read(CHAT)),
+    /searchShortcutEnabled=\{!shellV2\}/,
+    "one shell owns Ctrl+K, never both listeners at once",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -519,4 +572,8 @@ function moduleUrl(file) {
 
 async function loadInspector() {
   return import(moduleUrl(new URL(INSPECTOR, import.meta.url)));
+}
+
+async function loadA11y() {
+  return import(moduleUrl(new URL(A11Y, import.meta.url)));
 }

@@ -8,12 +8,22 @@ import { UpdateControl } from "@/components/UpdateControl";
 import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import { useBrowserSession } from "@/components/BrowserSessionGate";
+import { hasOpenOverlay } from "@/lib/a11y";
 
 export interface WorkspaceTopBarProps {
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   onOpenView?: (view: WorkspaceView) => void;
   gatewayOk: boolean | null;
+  /**
+   * Whether this bar owns the Ctrl+K chord.
+   *
+   * The grouped shell also mounts `CommandPaletteHost`, which listens for the
+   * same chord. Two owners of one shortcut open two modals at once, so the bar
+   * yields while the palette host is present. Defaults to true so the classic
+   * shell keeps its shortcut.
+   */
+  searchShortcutEnabled?: boolean;
   /**
    * The operator's own initials, or `null` when no name is configured.
    *
@@ -40,6 +50,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
     onOpenSettings,
     onOpenView,
     gatewayOk,
+    searchShortcutEnabled = true,
     userInitials = null,
     userName = null,
     unreadCount = null,
@@ -50,15 +61,19 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
 
   // Global Ctrl+K / Cmd+K listener
   useEffect(() => {
+    if (!searchShortcutEnabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        // A modal owns the keyboard while it is open: opening search behind it
+        // would stack a second trap and fight over Escape and the scroll lock.
+        if (hasOpenOverlay()) return;
         e.preventDefault();
         onOpenSearch();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onOpenSearch]);
+  }, [onOpenSearch, searchShortcutEnabled]);
 
   // Click outside listener for dropdowns
   useEffect(() => {
