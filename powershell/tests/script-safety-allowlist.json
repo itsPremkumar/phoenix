@@ -171,6 +171,18 @@
     },
     {
       "rule": "silently-continue",
+      "file": "powershell/qa/gates/check-surrealkit.ps1",
+      "text": "$command = Get-Command surrealkit -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; absence cannot hide a failure because the gate fails explicitly when neither the probe nor -SurrealKitExe resolves."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/check-surrealql.ps1",
+      "text": "$npx = Get-Command npx -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; when npx is absent the formatter check records a failure for every file instead of passing them unvalidated."
+    },
+    {
+      "rule": "silently-continue",
       "file": "powershell/qa/gates/qa-surrealql-validate.ps1",
       "text": "$rg = Get-Command rg -ErrorAction SilentlyContinue",
       "reason": "Optional tool probe for the *.surql scan; when rg is absent the script falls back to git ls-files, and having neither is a hard failure."
