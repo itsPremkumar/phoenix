@@ -1,23 +1,22 @@
 /**
  * Agent roster client.
  *
- * Routes (Gateway-relative, under the bot plugin's mount point):
+ * Routes (Gateway-relative; the API client prepends `/api`):
  *
- *   GET    /plugins/phoenix.bot.core/v1/roster
- *            -> { agents: [...], sections: [...], hidden_count, read_at }
- *   PATCH  /plugins/phoenix.bot.core/v1/{name}/roster
- *            body { section_id?, hidden?, pinned?, sort_order?, is_default? }
- *            -> one agent row
- *   GET    /plugins/phoenix.bot.core/v1/bot-sections      -> [ { id, name, sort_order } ]
- *   POST   /plugins/phoenix.bot.core/v1/bot-sections      body { name } -> one section
- *   PATCH  /plugins/phoenix.bot.core/v1/bot-sections/{id} body { name?, sort_order? } -> one section
- *   DELETE /plugins/phoenix.bot.core/v1/bot-sections/{id} -> 204
+ *   GET    /bots/roster                  -> { agents: [...], sections: [...], hidden_count, read_at }
+ *   PATCH  /bots/{name}/roster           body { section_id?, hidden?, pinned?, sort_order?, is_default? }
+ *                                          -> one agent row
+ *   GET    /bot-sections                -> [ { id, name, sort_order } ]
+ *   POST   /bot-sections                body { name } -> one section
+ *   PATCH  /bot-sections/{id}           body { name?, sort_order? } -> one section
+ *   DELETE /bot-sections/{id}           -> 204
  *
  * Honesty rules this client enforces:
  *
  *  - A failed read rejects with the server's reason. It never resolves to an
  *    empty roster, so the UI can tell "the fleet is empty" from "the read
- *    failed".
+ *    failed". A 200 with an unreadable body (or a legacy `{ bots: [...] }`
+ *    shape) is rejected too, instead of parsing to an empty roster.
  *  - `unread_count` is parsed as `number | null`: an absent or unreadable
  *    count stays `null` ("not reported"), never `0`.
  *  - Presentation fields the roster does not send are left at their honest
@@ -38,11 +37,11 @@ import {
 } from "./api-envelope";
 import { get, send } from "./http";
 
-/**
- * The bot plugin mounts its own router under `/api/plugins/{id}/v1`; every
- * roster and section route below is relative to that mount.
- */
-export const BOT_PLUGIN_BASE = "/plugins/phoenix.bot.core/v1";
+/** Gateway-relative root of the roster and per-agent routes. */
+export const ROSTER_BASE = "/bots";
+
+/** Gateway-relative root of the section routes. */
+export const SECTIONS_BASE = "/bot-sections";
 
 /** One agent section ("Team", "Workshop", ...), ordered by `sortOrder`. */
 export interface AgentSection {
@@ -74,6 +73,12 @@ const AGENT_STATUSES: readonly AgentStatus[] = [
 ];
 
 const ATTENTION_KINDS: readonly AttentionKind[] = ["approval", "input", "failure", "running", "unread"];
+
+/**
+ * Every key the roster envelope may carry. At least one must be present for
+ * the body to be a roster at all.
+ */
+const ROSTER_PAYLOAD_KEYS = ["agents", "sections", "hidden_count", "read_at"] as const;
 
 function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === "string" && (AGENT_STATUSES as readonly string[]).includes(value);
@@ -131,9 +136,19 @@ export function parseAgentSection(raw: unknown): AgentSection | null {
   };
 }
 
-/** Parse the `GET /roster` body into the view model. */
+/** Parse the `GET /bots/roster` body into the view model. */
 export function parseAgentRoster(body: unknown): AgentRosterSnapshot {
   const raw = objectOr(entity(body, ["roster", "data"]));
+  // A readable roster always carries at least one of these keys. Without this
+  // guard a 200 with junk - or the legacy `{ bots: [...] }` body - would parse
+  // to an empty roster and render "No agents yet", the exact lie the brief
+  // forbids. Alternative envelopes (`{roster: ...}`, `{data: ...}`) are
+  // unwrapped above and still accepted.
+  if (!ROSTER_PAYLOAD_KEYS.some((key) => key in raw)) {
+    throw new Error(
+      `the roster read answered with an unreadable body: expected one of ${ROSTER_PAYLOAD_KEYS.join(", ")}`,
+    );
+  }
   const agents = rows(raw.agents)
     .map(parseAgent)
     .filter((agent): agent is AgentRosterItem => agent !== null);
@@ -178,7 +193,7 @@ function requireSection(raw: unknown): AgentSection {
 
 /** The whole roster. Rejects with the server's reason; never resolves empty on failure. */
 export async function fetchAgentRoster(): Promise<AgentRosterSnapshot> {
-  return parseAgentRoster(await get<unknown>(`${BOT_PLUGIN_BASE}/roster`));
+  return parseAgentRoster(await get<unknown>(`${ROSTER_BASE}/roster`));
 }
 
 /** Apply one partial roster update and return the stored row. */
@@ -187,7 +202,7 @@ export async function updateAgentRoster(
   patch: AgentRosterPatch,
 ): Promise<AgentRosterItem> {
   const body = await send<unknown>(
-    `${BOT_PLUGIN_BASE}/${encodeURIComponent(name)}/roster`,
+    `${ROSTER_BASE}/${encodeURIComponent(name)}/roster`,
     "PATCH",
     rosterPatchBody(patch),
   );
@@ -195,19 +210,15 @@ export async function updateAgentRoster(
 }
 
 export async function createAgentSection(name: string): Promise<AgentSection> {
-  return requireSection(
-    await send<unknown>(`${BOT_PLUGIN_BASE}/bot-sections`, "POST", { name }),
-  );
+  return requireSection(await send<unknown>(SECTIONS_BASE, "POST", { name }));
 }
 
 export async function renameAgentSection(id: string, name: string): Promise<AgentSection> {
   return requireSection(
-    await send<unknown>(`${BOT_PLUGIN_BASE}/bot-sections/${encodeURIComponent(id)}`, "PATCH", {
-      name,
-    }),
+    await send<unknown>(`${SECTIONS_BASE}/${encodeURIComponent(id)}`, "PATCH", { name }),
   );
 }
 
 export async function deleteAgentSection(id: string): Promise<void> {
-  await send(`${BOT_PLUGIN_BASE}/bot-sections/${encodeURIComponent(id)}`, "DELETE");
+  await send(`${SECTIONS_BASE}/${encodeURIComponent(id)}`, "DELETE");
 }
