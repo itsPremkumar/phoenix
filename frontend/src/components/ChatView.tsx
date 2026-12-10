@@ -2169,6 +2169,18 @@ export default function ChatView({
     setView("chat");
   };
 
+  /**
+   * A starter is a draft, not a send.
+   *
+   * It fills the composer and stops there: the operator can edit the prompt,
+   * add context or abandon it, and nothing runs until they press Enter. That is
+   * the whole difference between a suggestion and a canned message, so this
+   * handler deliberately touches only the draft state.
+   */
+  const handlePickStarter = (prompt: string) => {
+    setInput(prompt);
+  };
+
   /** Owner of a thread: server metadata first, local meta fallback. */
   const threadOwner = (thread: Thread): string | null => {
     if (thread.botName) return thread.botName;
@@ -4326,7 +4338,7 @@ export default function ChatView({
                                 }
                                 userName={operator.name}
                                 returning={threads.length > 0}
-                                onPickStarter={(prompt) => setInput(prompt)}
+                                onPickStarter={handlePickStarter}
                                 onReviewProject={openInspector}
                               />
                             </div>
