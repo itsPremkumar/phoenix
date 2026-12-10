@@ -243,8 +243,8 @@ pub use self::runtime_config_repository::{
     redact_secrets_in_value, RuntimeConfigRepository, REDACTED_SECRET,
 };
 pub use self::scheduled::{
-    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
-    ScheduledRun,
+    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobPage,
+    ScheduledJobRepository, ScheduledRun,
 };
 pub use self::scorecard_repository::{
     ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard,

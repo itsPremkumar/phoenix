@@ -873,6 +873,17 @@ impl crate::ScheduledJobRepository for Store {
     ) -> phoenix_core::Result<Vec<crate::scheduled::ScheduledJob>> {
         self.repositories.scheduled_jobs.list_scheduled_jobs().await
     }
+    async fn list_scheduled_jobs_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+        state: Option<&str>,
+    ) -> phoenix_core::Result<crate::scheduled::ScheduledJobPage> {
+        self.repositories
+            .scheduled_jobs
+            .list_scheduled_jobs_page(cursor, limit, state)
+            .await
+    }
     async fn get_scheduled_job(
         &self,
         id: &str,

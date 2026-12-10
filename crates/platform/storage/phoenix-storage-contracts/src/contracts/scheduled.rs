@@ -90,11 +90,33 @@ pub struct ClaimedOccurrence {
     pub next_run_at: Option<String>,
 }
 
+/// One keyset-paginated page of scheduled jobs.
+///
+/// `next_cursor` is opaque to callers: pass it back to
+/// [`ScheduledJobRepository::list_scheduled_jobs_page`] to fetch the next page.
+/// `None` means the page was the last one. Existing list callers keep their
+/// unbounded response shape; this page type is additive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScheduledJobPage {
+    pub jobs: Vec<ScheduledJob>,
+    pub next_cursor: Option<String>,
+}
+
 #[async_trait]
 pub trait ScheduledJobRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository>;
     async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()>;
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
+    /// Keyset-paginated listing ordered exactly like [`Self::list_scheduled_jobs`]
+    /// (`created_at DESC, record_id DESC`). `cursor` is an opaque value from a
+    /// previous [`ScheduledJobPage::next_cursor`]; `limit` is clamped by the
+    /// implementation. `state` optionally filters by job state.
+    async fn list_scheduled_jobs_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+        state: Option<&str>,
+    ) -> Result<ScheduledJobPage>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
     async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool>;

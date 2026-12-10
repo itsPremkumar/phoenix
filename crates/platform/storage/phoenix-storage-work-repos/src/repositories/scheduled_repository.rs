@@ -1,6 +1,6 @@
 use crate::{
-    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
-    ScheduledRun,
+    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobPage,
+    ScheduledJobRepository, ScheduledRun,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -67,6 +67,25 @@ impl SurrealScheduledJobRepository {
 
     fn id(table: &str, key: &str) -> RecordId {
         RecordId::new(table, key)
+    }
+
+    /// Opaque keyset cursor: the ordering tuple `(created_at, record_id)` of the
+    /// last row of a page, joined by a unit separator that cannot appear in a
+    /// record id or an RFC 3339 timestamp.
+    const CURSOR_SEPARATOR: char = '\u{1f}';
+
+    fn page_cursor(created_at: &Datetime, record_id: &str) -> String {
+        format!("{created_at}{}{record_id}", Self::CURSOR_SEPARATOR)
+    }
+
+    fn parse_page_cursor(raw: &str) -> Result<(Datetime, String)> {
+        let (created_at, record_id) = raw
+            .split_once(Self::CURSOR_SEPARATOR)
+            .ok_or_else(|| PhoenixError::Invalid("invalid scheduled-job cursor".to_owned()))?;
+        let created_at = created_at.parse::<Datetime>().map_err(|error| {
+            PhoenixError::Invalid(format!("invalid scheduled-job cursor timestamp: {error}"))
+        })?;
+        Ok((created_at, record_id.to_owned()))
     }
 
     fn timestamp(raw: &str, field: &str) -> Result<Datetime> {
@@ -190,6 +209,63 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         }
         .map_err(Self::error)?;
         Ok(rows.into_iter().map(Self::job_row).collect())
+    }
+
+    async fn list_scheduled_jobs_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+        state: Option<&str>,
+    ) -> Result<ScheduledJobPage> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists without a
+        // second count query over the whole table.
+        let fetch = limit.saturating_add(1);
+        let mut filters: Vec<&str> = Vec::new();
+        let mut bindings = vec![("limit", value(fetch as i64))];
+        if let Some(owner_id) = &self.owner_id {
+            filters.push("owner_id = $owner");
+            bindings.push(("owner", value(owner_id.clone())));
+        }
+        if let Some(state) = state {
+            filters.push("state = $state");
+            bindings.push(("state", value(state.to_owned())));
+        }
+        if let Some(cursor) = cursor {
+            let (created_at, record_id) = Self::parse_page_cursor(cursor)?;
+            // Same ordering tuple as ORDER BY: strictly after the cursor row.
+            filters.push(
+                "(created_at < $cursor_created OR \
+                 (created_at = $cursor_created AND record_id < $cursor_id))",
+            );
+            bindings.push(("cursor_created", value(created_at)));
+            bindings.push(("cursor_id", value(record_id)));
+        }
+        let where_clause = if filters.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", filters.join(" AND "))
+        };
+        let statement = format!(
+            "SELECT * FROM scheduled_job{where_clause} \
+             ORDER BY created_at DESC, record_id DESC LIMIT $limit;"
+        );
+        let mut rows = self
+            .engine
+            .query_with::<ScheduledJobRecord>(&statement, bindings)
+            .await
+            .map_err(Self::error)?;
+        let next_cursor = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last()
+                .map(|row| Self::page_cursor(&row.created_at, &row.record_id))
+        } else {
+            None
+        };
+        Ok(ScheduledJobPage {
+            jobs: rows.into_iter().map(Self::job_row).collect(),
+            next_cursor,
+        })
     }
 
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
@@ -1034,6 +1110,79 @@ mod tests {
         let mut spoofed = job("job-spoofed", "every", "2026-01-01T09:00:00Z");
         spoofed.owner_id = Some("owner-b".into());
         assert!(owner_a.create_scheduled_job(&spoofed).await.is_err());
+    }
+
+    /// Task 10: list paths must be bounded by the datastore, not by an
+    /// in-memory `.take()`. 200 rows for one owner, page size 50: each page is
+    /// at most 50 rows, the cursor walks every row exactly once, and the last
+    /// page reports no cursor.
+    #[tokio::test]
+    async fn list_queries_never_return_unbounded_rows() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let system = SurrealScheduledJobRepository::new(engine.clone());
+        let owner_a = system.scoped_to("owner-a");
+        // Deliberately reuse a handful of timestamps so the cursor's
+        // record_id tie-breaker is exercised, not just created_at.
+        let base = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        for i in 0..200 {
+            let mut seed = job(&format!("job-{i:03}"), "every", "2026-01-01T09:00:00Z");
+            seed.owner_id = Some("owner-a".into());
+            let created = Datetime::from(base + chrono::Duration::seconds((i % 7) as i64));
+            let record = SurrealScheduledJobRepository::job_record(&seed, created).unwrap();
+            engine
+                .execute_with(
+                    "CREATE $id CONTENT $record;",
+                    vec![("id", value(record.id.clone())), ("record", value(record))],
+                )
+                .await
+                .unwrap();
+        }
+        for i in 0..5 {
+            let mut seed = job(&format!("other-{i:03}"), "every", "2026-01-01T09:00:00Z");
+            seed.owner_id = Some("owner-b".into());
+            let record = SurrealScheduledJobRepository::job_record(&seed, Datetime::now()).unwrap();
+            engine
+                .execute_with(
+                    "CREATE $id CONTENT $record;",
+                    vec![("id", value(record.id.clone())), ("record", value(record))],
+                )
+                .await
+                .unwrap();
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let page = owner_a
+                .list_scheduled_jobs_page(cursor.as_deref(), 50, None)
+                .await
+                .unwrap();
+            assert!(
+                page.jobs.len() <= 50,
+                "page {} returned {} rows for a limit of 50",
+                pages + 1,
+                page.jobs.len()
+            );
+            assert!(
+                page.jobs
+                    .iter()
+                    .all(|row| row.owner_id.as_deref() == Some("owner-a")),
+                "a scoped page never leaks another owner's rows"
+            );
+            pages += 1;
+            seen.extend(page.jobs.iter().map(|row| row.id.clone()));
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 4, "200 rows at 50 per page is exactly four pages");
+        assert_eq!(seen.len(), 200, "the cursor retrieves every row once");
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 200, "no row is returned by two pages");
     }
 
     /// Task 11: the stale-run sweep used to scan every running run and issue two
