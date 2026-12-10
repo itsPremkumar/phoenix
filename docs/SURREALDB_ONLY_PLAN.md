@@ -1,5 +1,8 @@
 # SURREALDB-ONLY STORAGE — cross-verification audit & completion plan
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **User rule:** SurrealDB 4.0.1 (latest) is the ONLY store for all AI-agent state. Files are
 allowed ONLY for: small config / LLM-model config / env / keys, and content assets like
 `SOUL.md` / skills / themes (markdown + JSON templates). No SQL/MySQL/IndexedDB/local-disk

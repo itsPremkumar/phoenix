@@ -1,5 +1,8 @@
 # Build optimization results — `optimize/code-and-build` worktree
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Machine: 5.9 GB RAM / 16 cores / `-j 1` mandatory · rustc 1.100.0 stable-msvc + rust-lld · sccache off
 Target dir for every measurement in this file: `$env:PHOENIX_TARGET_DIR` (cold-started fresh for baseline).
 Toolchain: `stable-x86_64-pc-windows-msvc` pinned in rust-toolchain.toml. Flags constant between measurements.

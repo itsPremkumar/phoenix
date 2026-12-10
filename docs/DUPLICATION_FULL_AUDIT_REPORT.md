@@ -1,5 +1,8 @@
 # Phoenix — Full Codebase Duplication & Redundancy Audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **Status:** READ-ONLY AUDIT — no source files were modified, deleted, or created by the audit.
 > **Date:** 2026-11-28
 > **Scope:** Entire repository (3,776 files excluding `.git`, `node_modules`, `target`, `.pnpm-store`, `.npm-cache`).

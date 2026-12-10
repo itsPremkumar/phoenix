@@ -1,5 +1,8 @@
 # Remaining Consolidation and Cleanup Master Plan
 
+> **Point-in-time document (2026-12-05).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Finish every open item from this session - deploy the runnable Phoenix, complete the model-configuration consolidation, collapse the remaining provider/scheduling/task duplication, and clean the workspace - with no feature deleted and every step gated by evidence.

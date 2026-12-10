@@ -16,7 +16,7 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 
 1. **No gate is weakened.** CI gates (`.github/workflows/*`) and their local
    scripts only gain checks; removals need signed delete-gate evidence via
-   `scripts/qa/qa-delete-gate.ps1`.
+   `powershell/qa/gates/qa-delete-gate.ps1` (canonical; `scripts/qa/qa-delete-gate.ps1` is a forwarding shim).
 2. **No plugin surface is removed silently.** Any removed plugin ID, route,
    tool, service key or health endpoint needs a row in
    [`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md) naming the
@@ -42,14 +42,15 @@ node --test scripts/packaging/production-build.test.mjs scripts/packaging/packag
   scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs \
   scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs \
   scripts/packaging/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs \
-  scripts/scripted-provider.test.mjs
+  scripts/scripted-provider.test.mjs scripts/voice-catalog.test.mjs
 powershell -File tests/qa-gates/gate_self_test.ps1
 cargo check --workspace --locked -j 1
 cargo nextest run --profile ci --workspace --locked -j 1   # same runner+profile as CI; prefix with a short CARGO_TARGET_DIR on Windows (C:\phx-t on this host; see README Prerequisites)
 ```
 
-CI runs the same gates on Linux and Windows plus the browser-to-database E2E,
-the Windows package build and the container build.
+CI runs the verification job on Linux and Windows plus the browser-to-database
+E2E, the Windows package build and the container build; `hardcode-check`
+(model-config invariants, plugin-format) runs on Windows only.
 
 ## Commits
 
@@ -63,5 +64,6 @@ commits ("hv", "kjjg") — do not add more; no history rewrite of shared main.
 - Generated status: [`docs/STATUS.md`](docs/STATUS.md)
 - Model-config invariants spec: `config/spec/model-config-invariants.json`
 - Ports/endpoints: [`config/endpoints.json`](config/endpoints.json)
-- Audit backlog: `docs/reviews/0*-audit-*.md`,
-  execution plan `docs/reviews/05-production-ready-plan.md`
+- Audit backlog: `docs/reviews/01-audit-config.md` through
+  `docs/reviews/06-critical-review-2026-11-30.md`, execution plan
+  `docs/reviews/05-production-ready-plan.md`

@@ -1,5 +1,8 @@
 # Runtime configuration master execution plan (2026-12-06)
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: **PROPOSED EXECUTION PLAN - docs only.** No `cargo` command was run for
 this document; §1.4 records the cargo gates verified since.
 Status refreshed 2026-12-08.

@@ -25,24 +25,31 @@ Fixture files created (synthetic, non-secret; see
 
 All JSON files were validated with `node` JSON.parse and all cost
 expectations recomputed in node (IEEE-754 doubles) during this inventory.
-No test was executed; equality claims below are code-reading claims the
-controller must confirm with `cargo test -p phoenix-models -j 1` after
-unlock (plan build constraint: `CARGO_TARGET_DIR=C:\phx-t`, `-j 1`).
+At inventory time no test was executed; equality claims below were
+code-reading claims. Update (2026-12-10):
+`crates/plugins/models/phoenix-models/tests/provider_parity.rs` now implements
+the 8 proposed tests against these fixtures — test execution was not verified
+in the documentation pass (no cargo run).
 
 ## Verified current-state facts (change what "parity" means today)
 
 1. **Cost is already one implementation.** `phoenix_agent_ai::canonical_cost`
    is a re-export of `phoenix_provider_contracts::cost`
-   (`crates/plugins/agents/phoenix-agent-ai/src/lib.rs:58-60`), and the
-   old `phoenix-ai-types::models::calculate_cost_values` delegates to the
-   same `CostMath` (`crates/plugins/agents/phoenix-ai-types/src/models.rs:36-52`).
+   (grouped re-export `cost as canonical_cost`,
+   `crates/plugins/agents/phoenix-agent-ai/src/lib.rs:65-67`), and
+   `phoenix-ai-types::models::calculate_cost_values`
+   (`crates/plugins/agents/phoenix-ai-types/src/models.rs:26`) delegates to the
+   same `CostMath`.
    So S1 parity is an identity pin against regression during Task 4.2,
    not a comparison of two independent engines.
-2. **The model catalog still imports the old stack at exactly the four
-   sites the plan lists**: cost (`registry.rs:6`), TLS client
-   (`model_catalog/fetch.rs:70`), generated catalogue
-   (`model_catalog/transports.rs:238-240`), and `zero_model_cost`
-   (`model_catalog/pinning.rs:106`, test helper only).
+2. **The model catalog imported the old stack at exactly the four sites the
+   plan lists.** Two have since moved to canonical imports: cost
+   (`registry.rs:5` now imports `phoenix_provider_contracts::cost` directly)
+   and `zero_model_cost` (`model_catalog/pinning.rs:106` now calls
+   `phoenix_ai_types::types::zero_model_cost()`, test helper only). Two
+   old-stack sites remain: the TLS client (`model_catalog/fetch.rs:70`,
+   unchanged) and the generated catalogue, now imported from
+   `phoenix_ai_types::models_generated` (`model_catalog/transports.rs:238-240`).
 3. **There is no wired new-stack equivalent yet for the catalog fetcher.**
    `CatalogFetcher::client()` builds from the old TLS builder today
    (`fetch.rs:68-75`); the new `ApiClient` builder is the Task 4.3 target.
@@ -68,7 +75,7 @@ unlock (plan build constraint: `CARGO_TARGET_DIR=C:\phx-t`, `-j 1`).
 
 | | |
 |---|---|
-| Old path (today) | `ModelRegistry::estimate_cost` — `crates/plugins/models/phoenix-models/src/registry.rs:250-275`, importing `phoenix_agent_ai::canonical_cost` at `registry.rs:6` |
+| Old path (at inventory) | `ModelRegistry::estimate_cost` — `crates/plugins/models/phoenix-models/src/registry.rs:250-275`, then importing `phoenix_agent_ai::canonical_cost` at `registry.rs:6`; now imports `phoenix_provider_contracts::cost` directly (`registry.rs:5`) |
 | New path (Task 4.2 target) | same function importing `phoenix_provider_contracts::cost` directly; direct engine `CostMath::core_total/estimate_cost` — `cost.rs:138-153`. Note the separate `phoenix_core::Pricing::estimate` at `crates/kernel/phoenix-core/src/model.rs:82-94` uses the opposite operation grouping `(tokens/1e6)*rate` vs `CostMath::per_million` `rate/1e6*tokens` (`cost.rs:109-113`) — tolerance, not bitwise, across those two wrappers |
 | Fixture | `cost-golden-vectors.json` → `cases[].expected_registry_estimate` |
 | Redaction | as S1 |
@@ -98,7 +105,7 @@ unlock (plan build constraint: `CARGO_TARGET_DIR=C:\phx-t`, `-j 1`).
 
 | | |
 |---|---|
-| Old path | Compiled catalogue supply: `compiled_models()` — `crates/plugins/models/phoenix-models/src/model_catalog/transports.rs:236-247`, built from `phoenix_agent_ai::models_generated::{get_providers, get_models}` (canonical impl `crates/plugins/agents/phoenix-ai-types/src/models_generated.rs:4453-4471`, providers sorted, models sorted by id). `zero_model_cost` old impl: `crates/plugins/agents/phoenix-ai-types/src/types.rs:160-167` |
+| Old path | Compiled catalogue supply: `compiled_models()` — `crates/plugins/models/phoenix-models/src/model_catalog/transports.rs:236-247`, built from `phoenix_ai_types::models_generated::{get_providers, get_models}` (`transports.rs:238-240`; canonical impl `crates/plugins/agents/phoenix-ai-types/src/models_generated.rs` — at inventory time this import was the old-stack `phoenix_agent_ai::models_generated`). `zero_model_cost` old impl: `crates/plugins/agents/phoenix-ai-types/src/types.rs:160-167` |
 | New/current path | `parse_model_catalog` — `crates/plugins/models/phoenix-models/src/model_catalog/schema.rs:62-114` (`deny_unknown_fields` at `:25`, entry validation `:147-178`, duplicate `(provider,id)` rejected even in SkipInvalid `:99-104`); `PinnedTemplates::{from_compiled, from_models}` — `model_catalog/pinning.rs:14-38`; `parse_provider_model_catalog` / `pin_catalog_models` — `pinning.rs:41-79` (drops `phoenix-inference` at `:55-57`, drops unknown `(provider,api,baseUrl)` tuples at `:63-65`, exact-template headers win over transport headers at `:70-72`, empty result is an error at `:75-77`). `load_runtime_models_from_path` legacy-envelope branch delegates here too (`transports.rs:99-104`), so the same fixture covers that entry point |
 | Fixture | `catalog-v1-pinning.json` (RAW) + `catalog-v1-pinning.templates.json` (helper input). Entry design derived from the existing tests at `pinning.rs:148-220` and `schema.rs:254-264`, with synthetic ids/domains |
 | Redaction | Templates carry only a synthetic `User-Agent`; catalog entries must never carry headers (fixture's `evil-parity` entry proves the drop). No auth/cookie headers anywhere |
@@ -155,17 +162,11 @@ Reachable today without Cargo changes:
 
 Not reachable — controller actions required:
 
-1. **`phoenix_provider_contracts::*` is not a direct dependency of
-   `phoenix-models`** (its `Cargo.toml:18-64` lists `phoenix-agent-ai`
-   and `phoenix-provider-types`, no contracts entry; there is also no
-   workspace-table entry to use `workspace = true`). Add a **dev-only**
-   dependency mirroring `crates/plugins/agents/phoenix-ai-types/Cargo.toml:13`:
-   `phoenix-provider-contracts = { path = "../../../contracts/phoenix-provider-contracts" }`
-   under `[dev-dependencies]` in `crates/plugins/models/phoenix-models/Cargo.toml`.
-   Without it, "new path" cost calls can only go through the
-   `phoenix_agent_ai::canonical_cost` re-export — the same module, which
-   weakens the parity claim. This is a test-only change; it must not
-   become a runtime dependency in this task.
+1. **`phoenix_provider_contracts::*` is now a direct dependency of
+   `phoenix-models`** (`crates/plugins/models/phoenix-models/Cargo.toml:35`,
+   main dependencies). The dev-only dependency proposed at inventory time is
+   superseded; "new path" cost calls no longer need the
+   `phoenix_agent_ai::canonical_cost` re-export.
 2. **`ApiClient::http_client_builder` is `pub(crate)`**
    (`api_client.rs:312`) and `client_builder`/`configure_tls`/`send_request`/
    `build_url` are private. Only `ApiClient::http_client` (built client)
@@ -181,9 +182,16 @@ Not reachable — controller actions required:
    S7 merge assertions should use parsed overlays as the base list
    instead of the embedded catalogue.
 
-## Exact proposed tests for the controller (after cargo unlock)
+## Exact proposed tests for the controller (after cargo unlock) — since implemented
 
-New file: `crates/plugins/models/phoenix-models/tests/provider_parity.rs`
+New file (implemented with 8 tests: `cost_breakdown_matches_between_stacks` :59,
+`anthropic_cache_and_reported_cost_match_between_stacks` :183,
+`registry_estimate_cost_matches_golden_vectors` :279,
+`catalog_v1_parse_and_pinning_match_fixture` :327,
+`generated_catalog_adapter_matches_fixture` :463,
+`provider_overlay_parses_and_merges` :523, `tls_builders_construct_clients` :579,
+`catalog_fetch_matches_loopback_cases` :653):
+`crates/plugins/models/phoenix-models/tests/provider_parity.rs`
 (plan Task 4.1). Shared skeleton (helpers are the controller's to write;
 construction patterns are cited, not invented):
 

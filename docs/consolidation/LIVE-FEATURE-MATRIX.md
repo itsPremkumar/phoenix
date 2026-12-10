@@ -12,7 +12,7 @@ recorded command and response digest. Rows without a probe say
 | API base | `http://127.0.0.1:8181` |
 | Durable store | SurrealDB over `ws://`, `127.0.0.1:8000` (never embedded) |
 | API version | `0.1.0` (from `/api/ready`) |
-| Endpoint manifest | `qa/endpoint-manifest.json` - 1578 endpoints (737 GET), generated from commit `01d53dd651823927eb2dfa8fee7f4f228270ebcb` |
+| Endpoint manifest | `qa/endpoint-manifest.json` - 1578 endpoints (737 GET), generated from commit `a9bb4f712317370e712e7aa9b5d985426925aa69` (2026-12-07) |
 | Probe tooling | `Invoke-WebRequest -TimeoutSec 8 -UseBasicParsing` (`IW8`), `curl.exe -s -i --max-time 8` (`curl8`) |
 | Write probes | Exactly one benign prompt: thread created, one `POST .../runs/stream` with `Reply with exactly: phoenix-ok`. No other writes. |
 | Restarts | None by the operator of this probe. The Phoenix supervisor restarted the API on its own at 11:52:44-11:53:20 (see F-01/BUG-04). |
@@ -30,7 +30,7 @@ cannot proceed (config/auth/feature disabled), with reason.
 | broken | 3 |
 | blocked | 1 |
 | **total rows** | **45** |
-| not probed yet | everything else in the manifest (1578 endpoints total, 38 probed here) |
+| not probed yet | everything else in the manifest (1578 endpoints total; 38 API-surface rows A-01-A-38 plus 7 foundation rows, several reusing the same surfaces) |
 
 ## Foundation matrix (Phase 2 seed list)
 
@@ -92,6 +92,13 @@ cannot proceed (config/auth/feature disabled), with reason.
 Other probed/known surfaces not in the table above: none. Every remaining
 manifest route (1578 total) is **not probed yet**.
 
+Re-probe note (2026-12-10): read-only GETs reproduced A-01-A-03, A-12, A-15
+and A-26 unchanged. F-05/A-38 (chat stream) and F-06 (non-local auth) were
+not re-probed; they require a write probe and a non-local probe respectively.
+Hashed asset filenames in A-05-A-09 are as served on 2026-12-06; the current
+`frontend/dist` build uses `index-BoAKXjq1.js`, `react-BWWuGPXb.js`,
+`markdown-vICcHIAu.js`, `icons-BMBoWkNN.js` and `index-UbODwt1I.css`.
+
 ## Prompt lifecycle (F-05 / A-38)
 
 Single benign prompt: `Reply with exactly: phoenix-ok`.
@@ -136,9 +143,9 @@ a cause.
 
 | id | severity | bug | evidence | suspected area |
 |---|---|---|---|---|
-| BUG-01 | S2 high | Chat stream never delivers a terminal event to the client; the client hangs until timeout even though the run ends `failed` ~2 min in. | F-05/A-38: no SSE terminal event; run ended 11:45:06 failed; only the user message persisted. | `stream_message` / `execute_turn_stream` error path, `crates/hosts/phoenix-api/src/lib.rs:5870+` |
+| BUG-01 | S2 high | Chat stream never delivers a terminal event to the client; the client hangs until timeout even though the run ends `failed` ~2 min in. | F-05/A-38: no SSE terminal event; run ended 11:45:06 failed; only the user message persisted. | `stream_message` / `execute_turn_stream_cancellable` error path, `crates/hosts/phoenix-api/src/lib.rs:6081+` |
 | BUG-02 | S2 high | Default model provider call fails: `error sending request for url (https://openrouter.ai/api/v1/chat/completions)`. Chat cannot complete. | Run record error + `failure_class:"model"`. | Provider transport/credentials/egress; model `openrouter/nvidia/nemotron-3.5-lightning:free` |
-| BUG-03 | S2 high | `/api/companies` -> 503: company store document fails deserialization (`invalid type: string "2026-01-01T00:00:00Z", expected f64`). | `curl8 /api/companies` body quoted in F-07/A-15. | Company OS SurrealDB document schema vs Rust row type (`phoenix-storage-surrealdb::companies`) |
+| BUG-03 | S2 high | `/api/companies` -> 503: company store document fails deserialization (`invalid type: string "2026-01-01T00:00:00Z", expected f64`). | `curl8 /api/companies` body quoted in F-07/A-15. | Company OS SurrealDB document schema vs Rust row type (`phoenix-storage-company-repos`) |
 | BUG-04 | S1 critical | API becomes unresponsive and is restarted by the supervisor; service outage of ~10 min (11:44-11:57 ready). | `supervisor.log` streak 1-3 and restart ERROR; `/api/ready` unreachable; post-restart `/api/live` first probe timeout. | Runtime event loop / blocking stream path; needs profiling - not established |
 | BUG-05 | S3 medium | `/api/models/providers` returns `[]` while `/api/models` serves an openrouter-backed model. | A-12 vs A-11. | Model catalog/provider registry |
 | BUG-06 | S3 medium | `/api/autopilot/status` returns 503 when autonomy is disabled instead of a 200 status payload. | A-26 body. | `phoenix-api-cognitive/src/cognitive/autopilot.rs:50-59` |

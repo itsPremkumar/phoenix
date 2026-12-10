@@ -1,5 +1,8 @@
 # BUILD SPEED MASTER PLAN — the most advanced complete plan for this machine
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Scope:** every safe compile-time lever for the Phoenix workspace on this 5.9 GB / 16-core
 Windows box, ordered by (benefit × safety ÷ cost). Everything is measured-first; nothing
 here removes a feature. Companion evidence: `BUILD_OPT_RESULTS.md` (timeline + root causes).

@@ -1,5 +1,8 @@
 # Duplication re-audit after the 2026-12-06 consolidation
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. READ-ONLY re-audit: no source edited, no cargo run, no tests run.
 Baseline: `docs/consolidation/audits/frontend-duplication.md` (2026-12-05) and
 `docs/consolidation/DUPLICATION-REGISTER.md` (DUP-01…DUP-44).

@@ -1,5 +1,8 @@
 # Duplication merge plan — safe, incremental, behavior-preserving
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-18
 **Scope:** items ranked in `DUPLICATION_REMAINING_REPORT.md` (~1,900 lines potential).
 **Rule:** one item per commit, `cargo check -p <crate> -j 1` after each, revert on any error.

@@ -1,6 +1,9 @@
 Historical snapshot as of 2026-11-25. Current status: docs/STATUS.md.
 # QA Findings — Phoenix AI Agent
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Started:** 2026-11-25
 **Method:** see `docs/PRODUCTION_READINESS_PLAN.md`
 

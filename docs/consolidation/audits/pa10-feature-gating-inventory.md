@@ -1,5 +1,8 @@
 # PA-10 feature gating inventory
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: audit · Date: 2026-12-06 · Plan: `docs/superpowers/plans/2026-12-06-dev-production-separation.md` (58528da3)
 
 Scope: `code-mode`, `computer` and `multimodal` in the three crates that carry the

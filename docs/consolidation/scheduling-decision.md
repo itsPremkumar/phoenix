@@ -15,12 +15,14 @@ overlap, Feb 29, day-of-week 1 and 7, unsatisfiable expressions).
 
 ## Grammar boundaries that stay separate (no feature deletion)
 
-Three parsers exist today; only the first is the canonical five-field grammar:
+Five parsers exist today (item 5 was undocumented in earlier revisions of this
+decision); only the first is the canonical five-field grammar:
 
 1. `CronSchedule` above — canonical, timezone-aware.
 2. `phoenix-scheduler` `schedule::CronExpr` (UTC field lists, day-of-week
    0 = Sunday … 6 = Saturday, unrestricted when a full day list is present).
-   R3.2 delegates its parsing/next-fire computation to `CronSchedule` behind
+   R3.2 is implemented: it delegates parsing/next-fire computation to
+   `CronSchedule` (`to_canonical`, `phoenix-scheduler/src/schedule.rs:69`) behind
    the unchanged `Schedule` API, translating day-of-week numbers at the
    boundary (+1 into canonical, −1 back) so stored expressions keep their
    meaning. Direct delegation without translation would silently move
@@ -31,10 +33,17 @@ Three parsers exist today; only the first is the canonical five-field grammar:
    express these, so this parser is **not** delegated; it remains the
    automations grammar and is documented here as a deliberate boundary,
    not leftover duplication.
-4. The terminal heartbeat picker's `parse_cron_field` is a display
-   classifier for `human_schedule`, not a next-fire computation; R3.3 routes
-   its classification through `CronSchedule` parsing instead of its own
-   field-shape checks.
+4. The terminal heartbeat picker's classifier for `human_schedule` is a display
+   classifier, not a next-fire computation; R3.3 is implemented — classification
+   routes through `CronSchedule::parse`
+   (`phoenix-agent-terminal-ui/src/heartbeats_picker/schedule.rs:111`, weekday
+   translated at the boundary) instead of its own field-shape checks. The old
+   `parse_cron_field` symbol no longer exists.
+5. `phoenix-superagent` defines its own independent `CronSchedule`
+   (`crates/plugins/proactive/phoenix-superagent/src/engine/cron_source.rs:52`):
+   own `parse_field` (`:69-75`, weekday range 0-7 mapped `% 7`) and own
+   `next_after` (`:96`). R3.2/R3.3 did not cover it; unlike the canonical engine
+   it maps both 0 and 7 to Sunday.
 
 ## Time-zone source
 
@@ -46,8 +55,8 @@ legacy paths pass `"UTC"`.
 `phoenix-scheduler` `kernel::features::ClaimPolicy` / `CatchUpPolicy`:
 canonical preset = catch-up ON, 120 s grace, batch 2; legacy-automations
 preset = catch-up OFF, 3600 s grace, batch 32; control-plane preset = ON,
-batch 100. R3.4 extracts the pure `decide()` test surface over these
-presets; it must not change their values.
+batch 100. R3.4 is implemented: the pure `decide()` test surface exists
+(`phoenix-scheduler/src/dispatch_policy.rs:27`); preset values verified unchanged.
 
 ## Retry policy owner
 

@@ -1,5 +1,8 @@
 # SurrealQL validation audit
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. Scope: every checked-in `*.surql` file in the repository,
 validated with the pinned SurrealDB 4.0.1 component CLI. Read-only: no
 database was started, no file was changed, no migration was re-applied.

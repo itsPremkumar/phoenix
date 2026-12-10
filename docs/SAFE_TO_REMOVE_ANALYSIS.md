@@ -1,5 +1,8 @@
 # Safe-to-remove / replace analysis — Phoenix `crates/`
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-17
 **Question:** from the compile-time report, what is actually safe to remove or replace?
 

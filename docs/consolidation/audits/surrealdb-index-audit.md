@@ -1,5 +1,8 @@
 # Live SurrealDB index audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. Scope: the live Phoenix SurrealDB store and the query shapes
 issued by `crates/platform/storage/**`. Read-only audit: no `cargo`, no schema
 writes, no `DEFINE INDEX` executed, nothing written to the database. Only

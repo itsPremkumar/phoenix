@@ -1,5 +1,8 @@
 # Old AI provider stack — shim retirement inventory (deletion-readiness)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-05. Scope: inventory only — **no runtime code changed, no cargo
 command run** (shared cargo lock in use), no commit. This is the
 deletion-readiness companion to `docs/consolidation/provider-parity.md`

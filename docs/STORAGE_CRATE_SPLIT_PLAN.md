@@ -1,5 +1,8 @@
 # Phoenix Storage-SurrealDB — Complete Crate Split Plan
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **Status:** In progress — Phase 2 partially done (new crates exist but uncommitted)
 > **Prepared:** 2026-11-23 (revised with measured data)
 > **Goal:** split the 71,473-line `phoenix-storage-surrealdb` into small crates for incremental compile speed.

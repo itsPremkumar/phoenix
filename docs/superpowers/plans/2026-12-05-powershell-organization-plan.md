@@ -1,5 +1,8 @@
 # PowerShell Organization Plan — One Root Folder, Reusable Modules, No Duplication
 
+> **Point-in-time document (2026-12-05).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Move every operational PowerShell file into one well-organized root folder with clear subfolders, proper names, shared reusable modules and zero duplicated logic — while keeping every existing command working through compatibility shims until references are migrated.

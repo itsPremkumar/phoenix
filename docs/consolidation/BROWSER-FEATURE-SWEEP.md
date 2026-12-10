@@ -1,5 +1,8 @@
 # Browser Feature Sweep
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06 · Live UI: http://127.0.0.1:8181/ · Browser: OpenCode in-app browser
 (chromium) driven through Code Mode `tools.browser.*` (snapshot, console, network,
 evaluate). The backend was never restarted and no operator config was edited.

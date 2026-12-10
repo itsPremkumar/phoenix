@@ -19,7 +19,7 @@ const ROOT = path.resolve(SCRIPT_DIR, '..');
 const INDEX_PATH = path.join(ROOT, 'docs', 'index.json');
 const CANONICAL_PATH = path.join(ROOT, 'docs', 'ARCHITECTURE.md');
 const AUTHORITY_BANNER =
-  '> **CURRENT AUTHORITY (2026-11-28):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); `llm.yaml` is import-only. See `docs/STATUS.md` for current status.';
+  '> **CURRENT AUTHORITY (2026-12-10):** `config/models.toml` + `config/providers.toml` (generated `config/generated/`); legacy `llm.yaml` import is off unless `[llm].enabled=true` (`phoenix.toml.example`). See `docs/STATUS.md` for current status.';
 
 /** GitHub-style slug for a markdown heading. */
 function slugify(heading) {

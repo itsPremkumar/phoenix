@@ -1,5 +1,8 @@
 # Price-key collision proposal (needs operator sign-off)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 `scripts/generate-model-config.mjs` reports two case-insensitive pricing-key collisions.
 Both are pairs of *distinct* authority entries whose ids differ only by case. No price
 or id has been changed; this document proposes the resolution.

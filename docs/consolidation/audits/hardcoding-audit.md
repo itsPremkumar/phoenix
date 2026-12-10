@@ -1,5 +1,8 @@
 # Hardcoding audit — Phoenix (read-only)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-05. Scope: Rust `crates/` + `frontend/src-tauri`, TypeScript
 `frontend/src`, root + `scripts/` + `powershell/` PowerShell, shell scripts
 (`install.sh`, `setup.sh`, `scripts/*.sh`), `apps/` (desktop C#, downloader),

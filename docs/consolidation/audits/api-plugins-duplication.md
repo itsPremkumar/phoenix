@@ -1,5 +1,8 @@
 # API routes & plugins — duplication audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Read-only audit, 2026-12-05. No code edited, no `cargo` run. Starting points were
 `docs/STATUS.md` (generated 2026-12-05) and `config/qa/*.json`; every claim below was
 re-verified against current source. QA line numbers are stale (see F18) — all

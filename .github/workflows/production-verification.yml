@@ -78,6 +78,8 @@ jobs:
 
       - name: Validate Cargo workspace metadata
         run: cargo metadata --locked --format-version 1 --no-deps
+      - name: Reject unreviewed Rust bypasses (blocking)
+        run: node scripts/qa/rust-bypass-check.mjs
       - name: Check dependency policy
         run: cargo deny check
 
@@ -121,7 +123,7 @@ jobs:
       - name: Complete declared workspace check
         run: cargo check --workspace --locked -j 1
       - name: Clippy all workspace targets
-        run: cargo clippy --workspace --all-targets --locked -j 1
+        run: cargo strict-clippy
       - name: Complete declared workspace tests with nextest
         run: cargo nextest run --profile ci --workspace --locked -j 1
       - name: Complete declared workspace documentation tests

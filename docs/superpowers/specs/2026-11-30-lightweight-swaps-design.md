@@ -1,5 +1,8 @@
 # Lightweight-dependency swaps — design + audit record
 
+> **Point-in-time document (2026-11-30).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-11-30
 Scope: repository-wide audit of heavy-weight components that have a lighter replacement,
 followed by a deliberately small, verified implementation pass.

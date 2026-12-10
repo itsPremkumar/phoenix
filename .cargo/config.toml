@@ -16,6 +16,10 @@ incremental = true
 [env]
 RUST_MIN_STACK = "67108864"
 
+[alias]
+# The production Clippy gate uses this exact warning-denying invocation.
+strict-clippy = "clippy --workspace --all-targets --locked -j 1 -- -D warnings"
+
 # Use the sparse crates.io index (faster, less disk than the git index).
 [registries.crates-io]
 protocol = "sparse"

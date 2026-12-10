@@ -1,5 +1,8 @@
 # Production readiness audit - 2026-12-06
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Scope: full workspace at `C:\Users\PREM KUMAR\Videos\phoenix` (HEAD `58528da3` plus
 uncommitted work owned by other sessions). Docs-only audit: no `cargo` command was
 run, no source or configuration was edited, nothing was restarted. Configuration is

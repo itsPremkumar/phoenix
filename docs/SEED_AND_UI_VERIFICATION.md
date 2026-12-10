@@ -1,5 +1,8 @@
 # Seed + UI Verification — 2026-11-20
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 ## Service state
 - `phoenix serve` running (PID 27104), `/api/health` → `{"status":"ok","version":"0.1.0"}`
 - External SurrealDB on `ws://127.0.0.1:8000` reachable, namespace `phoenix`, db `phoenix`

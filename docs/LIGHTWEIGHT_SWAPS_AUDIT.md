@@ -1,5 +1,8 @@
 # Heavy → lightweight dependency audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-11-30; frontend tooling status updated 2026-12-05. Scope: all 170 `Cargo.toml` manifests, 110 unique external Rust crates,
 `Cargo.lock`, frontend `package.json`, Docker/Tauri configs, and existing build docs
 (`BUILD_TIME_ANALYSIS.md`, `SURREALDB_ONLY_PLAN.md`, `KIRI_OPTION.md`).

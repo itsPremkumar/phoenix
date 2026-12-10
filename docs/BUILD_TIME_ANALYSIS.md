@@ -1,5 +1,8 @@
 # Phoenix `crates/` — Deep Compile-Time Analysis
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-17 19:27
 **Scope:** static analysis of `crates/` only (source, Cargo.toml, build.rs), plus
 observed build log evidence from build9–build12 on this 5.9 GB Windows machine.

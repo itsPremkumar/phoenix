@@ -1,5 +1,8 @@
 # Remaining backend duplication analysis
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-18
 **Scope:** read-only scan of `crates/` on the merged tree (`f368272`)
 **Method:** 26,877 functions re-scanned; 8-line normalized sliding-window blocks

@@ -16,14 +16,14 @@ database contains.
 | `001_skills.surql` | 16 bundled skills (`skill_doc`) |
 | `002_prompt_templates.surql` | 4 starter prompts (`prompt_template`) |
 | `003_souls.surql` | operator soul and user documents (`soul_doc`) |
-| `004_groups.surql` | seed groups and members (`phoenix_group`, `member`) |
+| `004_groups.surql` | seed groups and members (`phoenix_group` ×2, `phoenix_group_document` ×5 with `domain='member'`) |
 | `005_projects.surql` | 2 seed projects and crew (`phoenix_project`, `phoenix_project_crew`) |
 | `006_kanban_cards.surql` | 4 starter kanban cards (`task`) |
 | `007_company.surql` | starter company (`phoenix_company_document`) |
 | `templates/blueprints.rs` | company blueprint definitions (no current consumer) |
-| `templates/project-templates.json` | project-template catalog (source of the frontend generated TS) |
-| `008_config.surql` | blueprints, archetypes and free-model catalogs (the active seed; older standalone JSON copies were removed) |
-| `frontend-demo/demo-data.ts` | sample entities for the gated Overview preview |
+| `templates/project-templates.json` | project-template catalog (header-claimed source of `frontend/src/lib/generated/project-templates.ts`; no generator script in tree — regenerate manually and keep both in sync) |
+| `008_config.surql` | runtime-config kv catalogs: blueprints, archetypes (×2), free-models, project-templates, compaction prompts (×2) |
+| `frontend-demo/demo-data.ts` | sample entities (its header describes a gated Overview preview; no frontend importer currently wires it in) |
 | `import.ps1` | applies every `.surql` in filename order to the running DB |
 
 Every statement is an `UPSERT` by its stable record id or natural key, so
@@ -43,7 +43,8 @@ The importer does nothing unless you opt in for the run:
 Even then it imports only once: after every `.surql` file succeeds it writes a
 completion marker under `%APPDATA%\phoenix` (`~/.config/phoenix` when APPDATA is
 unset), and later runs exit immediately. Set `PHOENIX_SEED_FORCE=1` together
-with the opt-in to re-apply. Never point this at a database whose data you care
+with the opt-in to re-apply (note: the script treats any set value as force
+today, not only `1`). Never point this at a database whose data you care
 about: the seed writes demo company/kanban/project rows and runtime `kv`
 catalogs, and re-applying overwrites operator edits to bundled skills/prompts.
 
@@ -76,8 +77,11 @@ are not part of any build; `cargo build`, `cargo check`, and `cargo test` all
 leave them untouched.
 
 - `00*.surql` — applied at runtime by `import.ps1`, never compiled
-- `import.ps1`, `scripts/seed-completion-demo.ps1` — operator scripts
-- `mcp-tutorials/*.md` — documentation only
+- `import.ps1`, `seed/scripts/seed-completion-demo.ps1` — operator scripts
+- `mcp-tutorials/*.md` — documentation only; not read by the tutorial MCP
+  server, which embeds the (currently empty) crate `tutorials/` directory
+  (`phoenix-mcp/src/servers/tutorial/mod.rs:14`) when the `tutorial-server`
+  feature is enabled
 - `brain-templates/runtime/*.md` — reference copies, no consumer
 - `brain-templates/shim/*`, `brain-templates/skills/*` — formerly read only by the
   experimental `phoenix-brain-agent` crate (removed from the tree); no current consumer

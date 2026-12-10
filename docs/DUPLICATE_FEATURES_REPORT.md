@@ -1,5 +1,8 @@
 # Duplicate-FEATURES Report — same capability under different names, all of `crates/`
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Method:** all 2,798 `.rs` files → **43,441 functions** extracted (brace-balanced bodies),
 whitespace/comment-normalized and hashed (Pass 1 = provable byte-identical logic), plus a
 capability-token sweep over 30 families (Pass 2 = same-capability-different-name review).

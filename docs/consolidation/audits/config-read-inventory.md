@@ -1,5 +1,8 @@
 # Configuration read inventory (runtime-config Phase 0)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. Scope: Rust workspace `crates/` (all crates, including
 tests and examples; test-only sites are marked or excluded).
 Plan: `docs/superpowers/plans/2026-12-06-runtime-configuration-plan.md` Phase 0.

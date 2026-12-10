@@ -157,7 +157,9 @@ Never introduce, and remove when touching:
 
 1. State the exact command, feature set, target and **exit code** for every gate
    you ran: `cargo check`, `cargo clippy -- -D warnings`, `cargo test` (or
-   `cargo nextest run`) with `CARGO_TARGET_DIR=C:\phx-t -j 1`.
+   `cargo nextest run`) with a short, space-free `CARGO_TARGET_DIR` (resolver
+   default `%TEMP%\phoenix-target` via `PHOENIX_TARGET_DIR`; `C:\phx-t` on this
+   host) and `-j 1`.
 2. Test counts must be asserted, not assumed: a filter that matches nothing is a
    failure, not a pass. DB-backed tests run against the isolated test store
    (`powershell/tests/Run-IsolatedDbTests.ps1`), never against the live store and
@@ -169,9 +171,14 @@ Never introduce, and remove when touching:
 
 ### Ratchet policy
 
-- Baseline (2026-12-06): **137 `unsafe` sites, 1,177 `allow`/`expect`
-  attributes**. Neither count may increase; every touched crate should reduce
-  its own count or justify each remaining item in review.
+- Baseline (2026-12-06, historical ratchet origin;
+  `scripts/integrity/integrity-baseline.json`): **137 `unsafe` sites, 1,177
+  `allow`/`expect` attributes**. Current recount (2026-12-10, register commands
+  over `crates/**/*.rs`, after HEAD `6f71e0d2`): **109 literal `unsafe`
+  occurrences (106 three-alternative + 3 `unsafe extern`), 102
+  `allow`/`expect` attributes** (+9 `cfg_attr`-wrapped). Neither current count
+  may increase; every touched crate should reduce its own count or justify each
+  remaining item in review.
 - `cargo geiger` reports unsafe usage per crate; thresholds only lower.
 - Crates with no FFI need get `#![forbid(unsafe_code)]`.
 
@@ -212,12 +219,14 @@ crates. Restriction lints are opted in one by one (below), never wholesale.
 `exit`, `print_stdout`, `print_stderr`.
 
 **Rustdoc gate**: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -j 1`
-with `rustdoc::broken_intra_doc_links = "deny"` and `rustdoc::private_intra_doc_links = "warn"`.
+(broken/private intra-doc links are denied by the `-D warnings` flag; no
+workspace-table rustdoc lint entry exists today).
 
 **Thresholds** live in `clippy.toml` (argument/line/complexity limits), never as
 inline allows. A lint level lives in exactly one place: the workspace table.
 
-**Exact gates (one Cargo command at a time, `CARGO_TARGET_DIR=C:\phx-t -j 1`)**:
+**Exact gates (one Cargo command at a time, with a short space-free
+`CARGO_TARGET_DIR` and `-j 1`; this host uses `C:\phx-t`)**:
 ```powershell
 cargo check --workspace --all-targets -j 1
 cargo rustc --workspace --all-targets -j 1 -- -D warnings
@@ -240,7 +249,7 @@ covers every feature configuration, not just the default.
 | Guard and independence | Modifying the guard policy without authorization, disabling the guard or replacing its executable, weakening protected CI workflows, self-approving exceptions; any exception requires independent verification by another agent or a human |
 | Final rule | Block by default; a legitimate exception requires explicit human approval |
 
-Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current audited baseline recorded in the unsafe register (100 crate-source sites, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
+Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current audited baseline recorded in the unsafe register (91 operations / 117 literal occurrences at the 2026-12-09 recount; 109 literal occurrences on the 2026-12-10 tree after `6f71e0d2`, operations re-read pending, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
 
 ## Agent development skills
 

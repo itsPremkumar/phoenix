@@ -1,6 +1,9 @@
 Historical snapshot as of 2026-11-19. Current status: docs/STATUS.md.
 # Phoenix — Full System Verification Report
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-11-19
 Scope: real browser UI, frontend↔backend wiring, API surface, live agent run,
 bug discovery and fixes.

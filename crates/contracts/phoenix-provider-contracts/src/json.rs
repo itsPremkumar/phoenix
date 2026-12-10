@@ -81,7 +81,7 @@ pub fn json_escape_control_chars_in_string(s: &str) -> String {
                     '\r' => r.push_str("\\r"),
                     '\t' => r.push_str("\\t"),
                     _ => {
-                        let _ = write!(r, "\\u{:04x}", c as u32);
+                        let _ = write!(r, "\\u{:04x}", u32::from(c));
                     }
                 }
             }

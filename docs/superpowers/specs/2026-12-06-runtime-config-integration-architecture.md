@@ -1,5 +1,8 @@
 # Runtime configuration integration architecture (2026-12-06)
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: **PROPOSED INTEGRATION ARCHITECTURE - not implemented, not verified.**
 No `cargo` command was run for this document, in line with its docs-only
 scope. It makes no claim that any integration step exists today.

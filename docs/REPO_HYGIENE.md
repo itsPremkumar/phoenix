@@ -6,11 +6,14 @@ Phoenix keeps all operator secrets and live workspace data **outside** version c
 
 | Path | Why |
 |---|---|
-| `.env` | Contains the live `OPENROUTER_API_KEY`. Rotate it at the provider if exposed. |
-| `store.pass` (in `%APPDATA%\phoenix`) | SurrealDB root password. |
-| `phoenix-link.key` (in `%APPDATA%\phoenix`) | Phoenix Link private key. |
-| `phoenix.surrealdb/` | The real local datastore (~80 MB). Contains seeded and runtime records. |
+| `.env` | Live env secrets (e.g. `OPENROUTER_API_KEY` and other provider keys). Rotate at the provider if exposed. |
+| `store.pass` (default `%APPDATA%\phoenix`) | SurrealDB root password. |
+| `phoenix-link.key` (under the auth store: `$PHOENIX_HOME` or `%APPDATA%\phoenix`) | Phoenix Link private key. |
+| `phoenix.surrealdb/` | Local datastore directory (legacy/sidecar data; size varies). Contains seeded and runtime records. |
 | `backups/` | Timestamped `.surql` exports of that datastore — equally sensitive. |
+| `phoenix.toml`, `llm.yaml` | Live operator config (only tracked `*.example` templates are committed). |
+| `keys.toml`, `*.secrets.*`, `*.crt` | Key/secret material and certificates. |
+| `.phoenix/`, `*.surrealdb/`, `.endpoints.env` | Local runtime state and generated endpoint config. |
 | `*.db`, `*.sqlite*`, `*.pem`, `*.key`, `*.p12`, `*.pfx` | Local databases and key material. |
 
 Configuration references these with `file:` / `env:` indirection. `${VAR}` placeholders inside `file:` paths are expanded at runtime, so paths stay portable across machines.
@@ -21,7 +24,7 @@ Configuration references these with `file:` / `env:` indirection. `${VAR}` place
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\powershell\runtime\backup-db.ps1
 ```
 
-This resolves the SurrealDB CLI and password file the same way `seed/import.ps1` does, then writes `backups/phoenix-<timestamp>.surql`. Override with `-Cli`, `-PassFile`, `-Endpoint`, `-Namespace`, `-Database`, or `-OutputDir` if needed. The output directory is gitignored.
+This resolves the SurrealDB CLI and password-file defaults like `seed/import.ps1` does (but passes the password via the `SURREAL_PASS` env var, never argv), then writes `backups/phoenix-<timestamp>.surql`. Override with `-Cli`, `-PassFile`, `-Endpoint`, `-Namespace`, `-Database`, `-User`, or `-OutputDir` if needed. The output directory is gitignored.
 
 ## Before sharing the repository
 

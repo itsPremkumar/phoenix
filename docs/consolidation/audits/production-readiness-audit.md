@@ -1,5 +1,8 @@
 # Phoenix production-readiness gap audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-05. Scope: read-only code/config audit against production basics.
 No code or config was edited, no cargo command was run, nothing was restarted,
 and no secret values are printed (configuration is reported as booleans,

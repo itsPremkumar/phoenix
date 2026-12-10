@@ -1,5 +1,8 @@
 # Phoenix Production-Ready Plan — SDD execution (2026-11-28)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Plan ID:** phoenix-production-ready
 **Spec:** `config/spec/model-config-invariants.json` + `docs/ARCHITECTURE.md`
 **Audits:** `docs/reviews/01-audit-config.md`, `02-audit-rust.md`, `03-audit-surfaces.md`, `04-audit-delivery.md`

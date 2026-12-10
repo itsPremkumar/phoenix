@@ -1,5 +1,8 @@
 # Cleanup and separation audit
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. Status: **AUDIT ONLY - no cargo command was run and no source file was
 edited for this document.** Evidence is file reads, `git` queries and read-only scans over
 the working tree (throwaway Node/PowerShell scans kept outside the repository, in

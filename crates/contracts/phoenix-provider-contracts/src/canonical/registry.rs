@@ -393,7 +393,7 @@ pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<
     }
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_CATALOG_BYTES as u64)
+        .is_some_and(|length| length > u64::try_from(MAX_CATALOG_BYTES).unwrap_or(u64::MAX))
     {
         bail!("remote canonical model catalog exceeds size limit");
     }

@@ -1,5 +1,8 @@
 # Critical review — 2026-11-30 (adversarial, read-only)
 
+> **Point-in-time document (2026-11-30).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Two independent read-only reviewers criticized the codebase and the new test suite. Their findings are preserved here with an honest disposition. This is a critique, not a claim that Phoenix is production-ready. Nothing in this document was produced by cargo/build runs.
 
 ## Verdict

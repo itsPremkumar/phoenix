@@ -1,5 +1,8 @@
 # 01 — Phase 1 Audit: Model Configuration Subsystem
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Scope:** `config/spec/model-config-invariants.json`, `config/models.toml`, `config/providers.toml`, `config/endpoints.json`, `config/generated/**`, `config/schema/**`, `config/operator/**`, `config/qa/**`, `scripts/check-model-config.mjs`, `scripts/generate-model-config.mjs`, `scripts/generate-model-rules.mjs`, `scripts/config-schema-check.mjs`, `crates/contracts/phoenix-model-config/src/**`, `tests/qa-gates/**`.
 **Branch:** `main`, clean worktree at start of audit.
 **Method:** Trail of Bits `audit-context-building` + `spec-to-code-compliance`: function-by-function reading, every claim tied to a line, trust boundaries explicit, no speculation. Read-only source pass; only this report was written. `cargo` was not run.

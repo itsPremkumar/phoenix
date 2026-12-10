@@ -1,5 +1,32 @@
 # Plan JSON Schema Reference
 
+## Status (2026-12-10) — historical/external format
+
+No code in this tree imports this format: no parser for
+`title`/`description`/`tasks` with `task_type` exists under `crates/`. The
+format below is kept as a historical/external reference. In-tree equivalents:
+goal-engine `PlannerOutput`
+(`crates/plugins/delegation/phoenix-goal-engine/src/goal_engine/intake.rs`),
+orchestrator `PlanTask`
+(`crates/plugins/delegation/phoenix-orchestrator/src/projection.rs:10`),
+swarm `PlanProposal` (`crates/plugins/delegation/phoenix-swarm/src/types.rs:459`),
+and the `update_plan` tool
+(`crates/plugins/tools/phoenix-tools/src/lib.rs:3095`). Where the tables
+below contradict in-tree code, this status section wins:
+
+- Dependencies are string task keys/ids (`depends_on: Vec<String>`), never
+  1-based integers.
+- There is no `complexity` field in-tree (goal-engine uses `priority`
+  −100..100; swarm `priority` default 5; orchestrator has neither).
+- `acceptance` is a singular string in goal-engine/orchestrator; swarm has a
+  proposal-level `AcceptanceCriteria` object. No import-time legacy-field
+  ignoring exists.
+- `task_type` categorisation, the Editing/Active status lifecycle,
+  `working_directory` receipt binding and the machine schema's enum (which
+  omits `refactor`/`build`/`other` that the text table allows) are not
+  implemented in-tree; swarm `ProposalStatus` includes `Draft`
+  (`types.rs:435`).
+
 ## Minimal Import Format
 
 Only **3 fields required** at the root and **3 per task** for a valid import:
@@ -26,9 +53,9 @@ Only **3 fields required** at the root and **3 per task** for a valid import:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `dependencies` | `integer[]` or `string[]` | *(omitted)* | **Optional.** Omit when there are no dependencies — empty `[]` is redundant. When present, use 1-based integer indices (e.g. `[1, 2]`) for readability. UUID strings also accepted. |
-| `complexity` | `number` | `3` | 1-5 scale: 1=trivial, 2=simple, 3=moderate, 4=complex, 5=very complex |
-| `acceptance_criteria` | `string[]` | `[]` | List of conditions that mark this task complete |
+| `dependencies` | `string[]` (in-tree) | *(omitted)* | **Optional.** In-tree code uses string task keys/ids (`depends_on`), never 1-based integers; see Status above. The historical format used 1-based indices. |
+| `complexity` | *(not in-tree)* | — | No complexity field in-tree; goal-engine uses `priority` (−100..100), swarm uses `priority` (default 5). Historical default was 3 on a 1–5 scale. |
+| `acceptance_criteria` | *(historical)* | — | In-tree: `acceptance` singular string (goal-engine/orchestrator) or proposal-level `AcceptanceCriteria` object (swarm). |
 
 ## Optional Plan Field
 
@@ -80,7 +107,7 @@ Fallback: a value outside this table is not rejected. It is preserved verbatim a
 
 ## Dependencies
 
-Use **1-based integer indices** (human-friendly). **Omit the field when there are no dependencies** — do not write `"dependencies": []`.
+Historical format: use **1-based integer indices** (human-friendly). In-tree code uses string keys instead (see Status). **Omit the field when there are no dependencies** — do not write `"dependencies": []`.
 
 ```json
 "dependencies": [1, 2]        // depends on tasks 1 and 2
@@ -145,5 +172,5 @@ Use **1-based integer indices** (human-friendly). **Omit the field when there ar
 
 ## Files
 
-Example plan JSON is shown inline in this document. The project does not bundle
-separate plan template files.
+Example plan JSON is shown inline above. (No separate template file was
+located in-tree.)

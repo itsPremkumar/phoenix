@@ -1,5 +1,8 @@
 # Phoenix-API Plugin Split Plan — from one 118k-line crate to a kernel + family plugins
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Goal: turn `phoenix-api` (118k lines, one compile unit, one long build) into a
 **thin kernel + eight family-plugin crates** that compile in parallel, link
 separately, and register through the same plugin-host seam every other

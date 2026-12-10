@@ -1,5 +1,8 @@
 # Safest Full Deduplication and Cleanup Plan — Merge into One, Reusable, Plugin-First
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: execution plan (no feature deletion)
 Created: 2026-12-05
 Master inventory: `docs/consolidation/DUPLICATION-REGISTER.md`

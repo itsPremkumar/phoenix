@@ -1,5 +1,8 @@
 # Phoenix Link — "make it complete" feature plan
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-11-20. Phase 1 (crate + 3 tools + config + catalog/policy) is in source
 and compiling. This plan lists the remaining EASY features that make Phoenix Link
 a complete, usable product — ordered by value vs effort. Each is small and

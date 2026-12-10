@@ -1,5 +1,8 @@
 # Kiri — Deep Research Report (as an alternative to Docker)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Researched:** 2026-11-17
 **Sources:** runkiri.com, docs.runkiri.com, github.com/libracoder/kiri,
 computingforgeeks.com, betterstack.com, samcodeman.com, phamnam.me, ic.work,

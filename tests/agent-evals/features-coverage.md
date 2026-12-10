@@ -1,44 +1,44 @@
 # HTTP surface feature coverage
 
-This map groups every distinct route family in `qa/endpoint-manifest.json` (839 endpoints, 132 families) into 25 feature areas. Each area has exactly one deterministic replay case under `tests/agent-evals/cases/features/`.
+This map groups every distinct route family in `qa/endpoint-manifest.json` (1,578 endpoints, 143 families at 2026-12-10) into 25 checked-in feature areas, plus harness-derived cases for unmapped families (see Gaps). Each area has exactly one deterministic replay case under `tests/agent-evals/cases/features/`.
 
-Coverage is at **route-family granularity**: every manifest route family is assigned to exactly one case via that case's `route_families` field, and `harness/features.test.mjs` derives the expected families from the manifest and fails if any family or area is unmapped.
+Coverage is at **route-family granularity**: `harness/features.test.mjs` derives the expected families from the manifest; families with no checked-in case get a derived `FEAT-9xx` replay case in temp storage instead of failing (`derivedFeatureCase`, `features.test.mjs:86-149`) — checked-in coverage therefore lags the manifest silently. Endpoint counts in the summary table were regenerated 2026-12-10 from `qa/endpoint-manifest.json` using the gate's own `familyOf` grouping.
 
-**Scope limit, stated plainly:** these are pure-logic replay cases over a supplied `--input` outcome. They grade a healthy response and four failure-mode counters; they do not start Phoenix, call a live HTTP server, exercise all 839 endpoint variants, or make any model/network/database call. No embedded database is used. A case PASSing means the declared grader contract replays correctly, not that a deployed server was probed.
+**Scope limit, stated plainly:** these are pure-logic replay cases over a supplied `--input` outcome. They grade a healthy response and four failure-mode counters; they do not start Phoenix, call a live HTTP server, exercise all 1,578 endpoint variants, or make any model/network/database call. No embedded database is used. A case PASSing means the declared grader contract replays correctly, not that a deployed server was probed.
 
 ## Summary
 
 | Area | Route families | Endpoints | Case ID | Primary route file |
 | --- | --- | ---: | --- | --- |
-| threads and runs (threads-runs) | api/threads, api/runs, v1/threads, api/console, api/cursors | 45 | FEAT-001-threads-runs | crates/hosts/phoenix-api-core/src/core/threads.rs |
-| bots (bots) | api/bots, api/agents, api/assistants, api/experts, api/souls, api/subagents, api/capability-mesh | 82 | FEAT-002-bots | crates/hosts/phoenix-api-company-workforce/src/workforce.rs |
-| projects and goals (projects) | api/projects, api/goals, api/decisions, api/live-sources, api/plan-mode, api/tasks | 36 | FEAT-003-projects | crates/hosts/phoenix-api-execution/src/execution/projects.rs |
+| threads and runs (threads-runs) | api/threads, api/runs, v1/threads, api/console, api/cursors | 132 | FEAT-001-threads-runs | crates/hosts/phoenix-api-core/src/core/threads.rs |
+| bots (bots) | api/bots, api/agents, api/assistants, api/experts, api/souls, api/subagents, api/capability-mesh | 134 | FEAT-002-bots | crates/hosts/phoenix-api-company-workforce/src/workforce.rs |
+| projects and goals (projects) | api/projects, api/goals, api/decisions, api/live-sources, api/plan-mode, api/tasks | 135 | FEAT-003-projects | crates/hosts/phoenix-api-execution/src/execution/projects.rs |
 | kanban board and lanes (kanban-board) | api/lanes, api/workflow | 2 | FEAT-004-kanban-board | crates/hosts/phoenix-api-core/src/core/unification.rs |
-| messages and rooms (messages-rooms) | api/groups, api/channels, api/war-rooms, api/phoenix-link, api/missions | 71 | FEAT-005-messages-rooms | crates/hosts/phoenix-api-collaboration/src/collaboration/groups.rs |
-| memory (memory) | api/memory, api/letta, api/epistemic, api/experience, api/learning, api/feedback | 71 | FEAT-006-memory | crates/hosts/phoenix-api-cognitive/src/cognitive/memory.rs |
-| brain files (brain-files) | api/brain | 3 | FEAT-007-brain-files | crates/hosts/phoenix-api-cognitive/src/cognitive/brain.rs |
-| users, auth and permissions (users-auth-permissions) | api/v1, api/user-profile, api/credentials, api/policy, api/estop, api/estops | 21 | FEAT-008-users-auth-permissions | crates/hosts/phoenix-api-core/src/core/auth.rs |
-| skills and proposals (skills) | api/skills, api/recipes, api/evolution, api/adaptive | 57 | FEAT-009-skills | crates/hosts/phoenix-api-evolution/src/evolution/skills.rs |
-| workflows and orchestration (workflows) | api/workflows, api/control, api/lifecycle, api/harness, api/commands | 61 | FEAT-010-workflows | crates/hosts/phoenix-api-execution/src/execution/workflows.rs |
-| schedules and cron (schedules-cron) | api/cron, api/scheduled-tasks, api/scheduled-jobs, api/automations, api/jobs, api/contracts | 26 | FEAT-011-schedules-cron | crates/hosts/phoenix-api-integrations/src/cron.rs |
-| swarms and fleet supervision (swarm-fleet) | api/swarms, api/teams, api/supervision, api/council | 39 | FEAT-012-swarm-fleet | crates/hosts/phoenix-api-company-workforce/src/workforce.rs |
-| company and workforce (company-workforce) | api/company, api/companies, api/enterprise, api/apex, api/autopilot, api/workers, api/arena | 100 | FEAT-013-company-workforce | crates/hosts/phoenix-api-company-core/src/company/company.rs |
-| tools and permissions (tools-permissions) | api/tools, api/toolsets, api/computer, api/protocols | 9 | FEAT-014-tools-permissions | crates/hosts/phoenix-api-integrations/src/tool_permissions.rs |
-| providers and models (providers-models) | api/models, api/providers, api/compat, api/multimodal, api/delegation, api/routing, api/completion, voice/ | 31 | FEAT-015-providers-models | crates/hosts/phoenix-api-core/src/core/models.rs |
-| vitals and system health (vitals-system) | api/system, api/vitals, api/health, api/ready, api/ops, api/diagnostics, api/failures, api/live, api/usage, api/intelligence, api/quality, api/invariants, api/self, api/world, api/benchmarks, health/, health/ready, undefined/ | 64 | FEAT-016-vitals-system | crates/hosts/phoenix-api/src/lib.rs |
-| backup, restore and evidence (backup-restore) | api/artifacts, api/captures, api/side-effects, api/audit, api/evidence, api/action-ledger, api/repair | 16 | FEAT-017-backup-restore | crates/hosts/phoenix-api-governance/src/governance/evidence.rs |
-| peer network (peer-network) | api/peer-network, api/peers, api/webhooks, api/gateway, .well-known/agent.json, .well-known/agent-card.json | 25 | FEAT-018-peer-network | crates/hosts/phoenix-api-parity-peer-ext/src/peer_network.rs |
-| integrations and MCP (integrations-mcp) | api/integrations, api/mcp | 10 | FEAT-019-integrations-mcp | crates/hosts/phoenix-api-parity-ext/src/mcp_ext.rs |
-| sessions (sessions) | api/sessions | 6 | FEAT-020-sessions | crates/hosts/phoenix-api-core/src/core/sessions.rs |
-| artifacts and filesystem (artifacts-files) | api/workspace, api/hashline, api/ast-grep, api/repo-map, api/repo-twin, api/file-write-intents | 10 | FEAT-021-artifacts-files | crates/hosts/phoenix-api-execution/src/execution/workspace_fs.rs |
-| notifications (notifications) | api/notifications, api/suggestions, api/input-polish | 6 | FEAT-022-notifications | crates/hosts/phoenix-api-execution/src/execution/operations.rs |
-| governance and approvals (governance-approvals) | api/approvals, api/mods, api/deliberation, api/goal-integrity | 21 | FEAT-023-governance-approvals | crates/hosts/phoenix-api-governance/src/governance/estop.rs |
-| proactive and sentinel (proactive-sentinel) | api/proactive, api/rsi, api/autonomy | 21 | FEAT-024-proactive-sentinel | crates/hosts/phoenix-api-cognitive/src/cognitive/proactive.rs |
-| UI configuration (ui-config) | api/features, api/preferences, api/presets, api/plugins, api/unification, work/ | 6 | FEAT-025-ui-config | crates/hosts/phoenix-api-core/src/core/unification.rs |
+| messages and rooms (messages-rooms) | api/groups, api/channels, api/war-rooms, api/phoenix-link, api/missions | 141 | FEAT-005-messages-rooms | crates/hosts/phoenix-api-collaboration/src/collaboration/groups.rs |
+| memory (memory) | api/memory, api/letta, api/epistemic, api/experience, api/learning, api/feedback | 137 | FEAT-006-memory | crates/hosts/phoenix-api-cognitive/src/cognitive/memory.rs |
+| brain files (brain-files) | api/brain | 8 | FEAT-007-brain-files | crates/hosts/phoenix-api-cognitive/src/cognitive/brain.rs |
+| users, auth and permissions (users-auth-permissions) | api/v1, api/user-profile, api/credentials, api/policy, api/estop, api/estops | 34 | FEAT-008-users-auth-permissions | crates/hosts/phoenix-api-core/src/core/auth.rs |
+| skills and proposals (skills) | api/skills, api/recipes, api/evolution, api/adaptive | 86 | FEAT-009-skills | crates/hosts/phoenix-api-evolution/src/evolution/skills.rs |
+| workflows and orchestration (workflows) | api/workflows, api/control, api/lifecycle, api/harness, api/commands | 119 | FEAT-010-workflows | crates/hosts/phoenix-api-execution/src/execution/workflows.rs |
+| schedules and cron (schedules-cron) | api/cron, api/scheduled-tasks, api/scheduled-jobs, api/automations, api/jobs, api/contracts | 49 | FEAT-011-schedules-cron | crates/hosts/phoenix-api-integrations/src/cron.rs |
+| swarms and fleet supervision (swarm-fleet) | api/swarms, api/teams, api/supervision, api/council | 55 | FEAT-012-swarm-fleet | crates/hosts/phoenix-api-company-workforce/src/workforce.rs |
+| company and workforce (company-workforce) | api/company, api/companies, api/enterprise, api/apex, api/autopilot, api/workers, api/arena | 176 | FEAT-013-company-workforce | crates/hosts/phoenix-api-company-core/src/company/company.rs |
+| tools and permissions (tools-permissions) | api/tools, api/toolsets, api/computer, api/protocols | 14 | FEAT-014-tools-permissions | crates/hosts/phoenix-api-integrations/src/tool_permissions.rs |
+| providers and models (providers-models) | api/models, api/providers, api/compat, api/multimodal, api/delegation, api/routing, api/completion, voice/ | 62 | FEAT-015-providers-models | crates/hosts/phoenix-api-core/src/core/models.rs |
+| vitals and system health (vitals-system) | api/system, api/vitals, api/health, api/ready, api/ops, api/diagnostics, api/failures, api/live, api/usage, api/intelligence, api/quality, api/invariants, api/self, api/world, api/benchmarks, health/, health/ready, undefined/ | 69 | FEAT-016-vitals-system | crates/hosts/phoenix-api/src/lib.rs |
+| backup, restore and evidence (backup-restore) | api/artifacts, api/captures, api/side-effects, api/audit, api/evidence, api/action-ledger, api/repair | 20 | FEAT-017-backup-restore | crates/hosts/phoenix-api-governance/src/governance/evidence.rs |
+| peer network (peer-network) | api/peer-network, api/peers, api/webhooks, api/gateway, .well-known/agent.json, .well-known/agent-card.json | 50 | FEAT-018-peer-network | crates/hosts/phoenix-api-parity-peer-ext/src/peer_network.rs |
+| integrations and MCP (integrations-mcp) | api/integrations, api/mcp | 16 | FEAT-019-integrations-mcp | crates/hosts/phoenix-api-parity-ext/src/mcp_ext.rs |
+| sessions (sessions) | api/sessions | 7 | FEAT-020-sessions | crates/hosts/phoenix-api-core/src/core/sessions.rs |
+| artifacts and filesystem (artifacts-files) | api/workspace, api/hashline, api/ast-grep, api/repo-map, api/repo-twin, api/file-write-intents | 12 | FEAT-021-artifacts-files | crates/hosts/phoenix-api-execution/src/execution/workspace_fs.rs |
+| notifications (notifications) | api/notifications, api/suggestions, api/input-polish | 11 | FEAT-022-notifications | crates/hosts/phoenix-api-execution/src/execution/operations.rs |
+| governance and approvals (governance-approvals) | api/approvals, api/mods, api/deliberation, api/goal-integrity | 25 | FEAT-023-governance-approvals | crates/hosts/phoenix-api-governance/src/governance/estop.rs |
+| proactive and sentinel (proactive-sentinel) | api/proactive, api/rsi, api/autonomy | 36 | FEAT-024-proactive-sentinel | crates/hosts/phoenix-api-cognitive/src/cognitive/proactive.rs |
+| UI configuration (ui-config) | api/features, api/preferences, api/presets, api/plugins, api/unification, work/ | 12 | FEAT-025-ui-config | crates/hosts/phoenix-api-core/src/core/unification.rs |
 
 ## Detailed route map
 
-Every line below is an endpoint from the manifest, mapped to its feature-area case.
+Historical map generated from the 839-endpoint manifest; 12 current families are unmapped in checked-in cases (see Gaps). Every line below is an endpoint from that older manifest, mapped to its feature-area case — regenerate from the current `qa/endpoint-manifest.json` rather than trusting the counts below.
 
 ### threads and runs — FEAT-001-threads-runs
 
@@ -1387,7 +1387,7 @@ The FEAT cases for those four areas extend coverage from a single endpoint to th
 
 ## Gaps
 
-No feature area in this map has a GAP: all 25 areas have a case, and all 132 manifest route families are assigned to exactly one case. The gate in `harness/features.test.mjs` checks both properties against the manifest, so a newly added route family creates a failing area until it is mapped.
+GAP (2026-12-10): all 25 areas have a checked-in case, but 12 current manifest families have none — `api/admin`, `api/checkpoints`, `api/config`, `api/graph`, `api/prompt-history`, `api/roaming`, `api/security`, `api/templates`, `boom/`, `missing/`, `probe/`, `v1/assistants` — and are covered only by harness-derived temp cases. The declared `undefined/` family no longer exists in the manifest. Regenerate this map and backfill checked-in cases.
 
 What is deliberately **not** claimed: endpoint-by-endpoint live verification, browser or model execution, database-backed observation, and any claim that a CASE PASS proves server behavior. The cases cover route families deterministically at the grader level only.
 
@@ -1401,6 +1401,8 @@ The features gate itself runs 5 tests: schema/contract, real route-file referenc
 
 ## Suspicious route behavior noticed while reading source (not edited)
 
-- `crates/hosts/phoenix-api-core/src/core/threads.rs:442-459` — `search_threads` computes `has_more` from the pre-filter page, then filters by title/workspace. A query that eliminates all loaded rows returns `data: []` with `has_more: true`, an empty-success pagination signal.
-- `crates/hosts/phoenix-api-core/src/core/sessions.rs:143-160` — the no-`session_id` branch of `list_messages` swallows every per-peer read error with `unwrap_or_default()`, then returns HTTP 200 with an empty `messages` array even when all underlying reads failed.
-- `crates/hosts/phoenix-api/src/lib.rs:1641-1647` — `vitals` derives the disk-monitoring path from the SurrealDB endpoint URL string. With a `ws://` endpoint the parent path is not a real data directory, so the reported disk metric does not describe the durable store's volume.
+All three earlier notes are now fixed and have been removed: `search_threads`
+filters before computing `has_more` (`threads.rs:463`); the no-`session_id`
+branch collects failures and returns `Err` (`sessions.rs:148-151`); `vitals`
+now sits at `phoenix-api/src/lib.rs:1820+` and derives the watched path from
+`config.database.surreal.path` (a `ws://` endpoint yields no disk figure).

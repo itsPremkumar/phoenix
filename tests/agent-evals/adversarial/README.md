@@ -33,8 +33,10 @@ baselines.
    LLM-as-judge use only.
 4. **Fail on revert.** Each case description states which concrete Phoenix fix
    makes it fail when reverted (for example `percent_decode` in
-   `crates/hosts/phoenix-api-kernel/src/ownership.rs`, `require_permission` in
-   the memory and brain routes, owner scoping in `automations.rs`). No case was
+   `crates/hosts/phoenix-api-kernel/src/ownership.rs`, owner scoping in
+   `automations.rs`; the memory/brain `require_permission` guards described by
+   SEC-001/SEC-002 are not currently called by those handlers — treat them as
+   intended, not present). No case was
    written to pass unconditionally.
 5. **No embedded database.** These are pure-logic replay cases. Any
    store-dependent observation will use an isolated namespace on the external

@@ -240,7 +240,7 @@ pub fn load_image_file(path: &str) -> Result<ImageContent, ProviderError> {
 
     let bytes = read_bounded(file, MAX_IMAGE_BYTES)
         .map_err(|e| ProviderError::RequestFailed(format!("Failed to read image file: {e}")))?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_IMAGE_BYTES {
         return Err(ProviderError::RequestFailed(format!(
             "Image file exceeds the {MAX_IMAGE_MIB} MiB limit"
         )));

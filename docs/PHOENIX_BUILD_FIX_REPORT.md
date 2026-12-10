@@ -1,5 +1,8 @@
 # Phoenix AI Agent — Build & Fix Report
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-17 16:11 IST
 **Repository:** `<repo-root>` (branch `main`)
 **Goal:** make Phoenix compile, run, and complete real agent turns — fixing every error found.

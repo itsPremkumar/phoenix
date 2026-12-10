@@ -1,5 +1,8 @@
 # Phoenix critical hardening plan (2026-11-30)
 
+> **Point-in-time document (2026-11-30).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: **PROPOSED PLAN — not executed**. Nothing in this document is a claim that a fix is live.
 
 ## 1. Intent and why

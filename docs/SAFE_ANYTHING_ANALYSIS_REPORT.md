@@ -1,5 +1,8 @@
 # safe-anything Security Analysis Report — Phoenix
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Generated:** 2026-11-28
 **Target:** `C:\Users\PREM KUMAR\Videos\phoenix` (HEAD `cf9dcb5b`)
 **Scanner:** `safe-anything` v1.1.0 (`github.com/erkamyaman/safe-anything`), MIT, 100% Rust

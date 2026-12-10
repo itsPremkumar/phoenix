@@ -1,5 +1,8 @@
 # Runtime configuration specification (2026-12-06)
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: **PROPOSED SPECIFICATION — not implemented, not verified.** This document
 defines the executable contract for every runtime-configurable item in Phoenix.
 It does not claim that any item below is live. The repository currently carries

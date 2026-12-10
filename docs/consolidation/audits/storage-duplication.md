@@ -1,5 +1,8 @@
 # Storage / repository duplication audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-05. Scope: `crates/platform/storage/*` (21 crates, ~266 `.rs` files,
 ~85k lines), `config/migrations/*.surql`, and callers of storage surfaces across
 `crates/`. Read-only audit: no code edited, no `cargo` run, nothing committed.

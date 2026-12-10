@@ -1,8 +1,17 @@
 # Building an Extension with MCP (Model Context Protocol)
 
+> **Seed-copy note (2026-12-10):** this file lives in `seed/mcp-tutorials/`
+> and is not read at runtime. The tutorial MCP server's `load_tutorial`
+> serves the crate `tutorials/` directory
+> (`crates/plugins/tools/phoenix-mcp/src/servers/tutorial/mod.rs:14`),
+> which is currently empty — copy/sync this file there before expecting the
+> tutorial server to offer it. Registration examples below use the current
+> config-based flow (`[[tools.mcp_servers]]` in `phoenix.toml`).
+
 For this tutorial you will guide the user through building an MCP extension.
-This will require you to get familiar with one of the three available SDKs:
-Python, TypeScript, or Kotlin.
+This will require you to get familiar with one of the available SDKs:
+Python, TypeScript, Kotlin, or Rust (the stack `phoenix-mcp` itself uses,
+via rmcp). Verify SDK package versions against upstream before scaffolding.
 
 MCP extensions allow AI agents to use tools, access resources, and other more advanced
 features via a protocol. The extension does not need to include all of these features.
@@ -225,16 +234,19 @@ Instruct users to start a phoenix session with their extension.
 **Important**: You cannot start the phoenix session for them, as it is interactive. You will have to let them
 know to start it in a terminal. Make sure you include instructions on how to set up the environment
 
-```bash
-# Python example
-phoenix session --with-extension "python server.py"
+There is no `--with-extension` flag. Register the server in `phoenix.toml`:
 
-# TypeScript example
-phoenix session --with-extension "node server.js"
-
-# Kotlin example
-phoenix session --with-extension "java -jar build/libs/extension.jar"
+```toml
+[[tools.mcp_servers]]
+id = "my-extension"
+command = "python"
+args = ["server.py"]
+enabled = true
 ```
+
+(For TypeScript use `command = "node"`, `args = ["server.js"]`; for Kotlin
+`command = "java"`, `args = ["-jar", "build/libs/extension.jar"]`.) Then
+verify with `phoenix mcp list` / `phoenix mcp refresh`.
 
 Tell users to watch for startup errors. If the session fails to start, they should share the error message with you for debugging.
 
@@ -242,16 +254,10 @@ Note:
 You can run a feedback loop using a headless phoenix session, however if the process hangs you get into a stuck action.
 Ask the user if they want you to do that, and let them know they will manually need to kill any stuck processes.
 
-```bash
-# Python example
-phoenix run --with-extension "python server.py" --text "EXAMPLE PROMPT HERE"
-
-# TypeScript example
-phoenix run --with-extension "node server.js" --text "EXAMPLE PROMPT HERE"
-
-# Kotlin example
-phoenix run --with-extension "java -jar build/libs/extension.jar" --text "EXAMPLE PROMPT HERE"
-```
+With the `[[tools.mcp_servers]]` entry above in place, start a normal session
+and prompt it to use the extension's tools — registration is config-based
+(`crates/hosts/phoenix-cli/src/config/mcp.rs`), verified with
+`phoenix mcp list` / `phoenix mcp refresh`.
 
 ### 2. Testing Tools and Resources
 

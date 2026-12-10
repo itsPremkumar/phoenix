@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::conversation::token_usage::Usage;
 use crate::cost::{CostInput, CostMath, CostRates, TokenCounts};
+use crate::utils::counter_as_u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,7 +80,7 @@ impl Pricing {
 
     #[must_use]
     pub fn estimate_cost(&self, usage: &Usage) -> Option<f64> {
-        let prompt_tokens = usage.input_tokens.unwrap_or(0).max(0) as u64;
+        let prompt_tokens = counter_as_u64(usage.input_tokens.unwrap_or(0));
         let tier = self
             .tiers
             .iter()
@@ -101,9 +102,9 @@ impl Pricing {
         // summed-products / one-million division order and the cache clamp.
         let tokens = TokenCounts {
             input: prompt_tokens,
-            output: usage.output_tokens.unwrap_or(0).max(0) as u64,
-            cache_read: usage.cache_read_input_tokens.unwrap_or(0).max(0) as u64,
-            cache_write: usage.cache_write_input_tokens.unwrap_or(0).max(0) as u64,
+            output: counter_as_u64(usage.output_tokens.unwrap_or(0)),
+            cache_read: counter_as_u64(usage.cache_read_input_tokens.unwrap_or(0)),
+            cache_write: counter_as_u64(usage.cache_write_input_tokens.unwrap_or(0)),
         };
         Some(CostMath::estimate_total(CostInput::new(
             CostRates {

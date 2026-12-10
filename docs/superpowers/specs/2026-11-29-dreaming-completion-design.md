@@ -1,5 +1,8 @@
 # Dreaming Completion — Design
 
+> **Point-in-time document (2026-11-29).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Goal:** finish the agent dreaming loop so a dream's proposals can actually change the agent's memory, and make every advertised control real.
 
 **Approach chosen:** approval gate (operator decides when a proposal is applied). Applied writes go through `BlockStore::edit` with `Actor::Operator`, which already snapshots the previous value as a revision — giving rollback for free.

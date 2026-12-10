@@ -1,5 +1,8 @@
 # Phoenix Agent-Feature Roadmap
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **For agentic workers:** This is a roadmap, not an implementation plan. Promote one wave at a time with `superpowers:writing-plans`, then execute with `superpowers:subagent-driven-development` or `superpowers:executing-plans`. Track progress with the `- [ ]` criteria below; do not start a later wave before the earlier wave's criteria are met.
 
 **Goal:** Close the real gaps between the Phoenix bot surface and the Hermes agent surface - agent configuration, capabilities, automation, models and providers, messaging, safety and access, media, workspace and product, runtime and operations - in five sequenced waves, without deleting a feature, renaming a plugin, route, tool or model, or weakening a test.

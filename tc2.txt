@@ -1,0 +1,530 @@
+﻿bun.exe : $ tsc --noEmit
+At C:\nvm4w\nodejs\bun.ps1:14 char:3
++   & "$basedir/node_modules/bun/bin/bun.exe"   $args
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ tsc --noEmit:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+src/components/bots/BotCreateDialog.tsx(76,37): error TS2379: Argument of type '{ name: string; role: string; template: string | undefined; department: string | undefined; model: string | undefined; skills: string[]; }' is not assignable to parameter of type 'BotCreateInput' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'template' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/bots/BotGallery.tsx(485,8): error TS2375: Type '{ state: "error" | "loading" | "ok"; overview: FleetHealthOverview | null; reason: string | undefined; onRetry: () => void; workingCount: number | "loading" | "unavailable" | null; workingReason: string | null; }' is not assignable to type 'BotLivenessStripProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'reason' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/bots/BotGallery.tsx(755,26): error TS2375: Type '{ bot: BotProfile; isActive: boolean; onSelect: (bot: BotProfile) => void; onChat: (bot: BotProfile) => void; rosterLabel: string; working: WorkingStatus | undefined; }' is not assignable to type 'BotProfileCardProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'working' are incompatible.
+    Type 'WorkingStatus | undefined' is not assignable to type 'WorkingStatus | null'.
+      Type 'undefined' is not assignable to type 'WorkingStatus | null'.
+src/components/bots/BotRoutinesPanel.tsx(128,36): error TS2379: Argument of type '{ name: string; action: string; schedule_type: ScheduleType; cron: string | undefined; interval_seconds: number | undefined; timezone: string; }' is not assignable to parameter of type 'BotRoutineDraft' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'cron' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/chat-shell/BotWorkspaceRail.tsx(693,28): error TS2375: Type '{ children: Element; project: Project | null; projects: Project[]; projectThreads: Thread[]; activeThreadId: string | null; onSwitchProject: (projectId: string | null) => void; ... 10 more ...; triggerClassName: string; }' is not assignable to type 'ProjectDropdownMenuProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenDetails' are incompatible.
+    Type '((projectId: string, tab?: InspectorTab | undefined) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/chat-shell/ChatShell.tsx(65,6): error TS2375: Type '{ bots: BotProfile[]; activeBot: BotProfile | null; threads: Thread[]; projects: Project[]; activeThreadId: string | null; activeProjectId: string | null; ... 7 more ...; onOpenProjectBoard: ((projectId: string) => void) | undefined; }' is not assignable to type 'BotWorkspaceRailProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string, tab?: InspectorTab | undefined) => void) | undefined' is not assignable to type '(projectId: string, tab?: InspectorTab | undefined) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string, tab?: InspectorTab | undefined) => void'.
+src/components/chat-shell/Honest.tsx(105,8): error TS2375: Type '{ view: PresenceView; windowSeconds: number | undefined; }' is not assignable to type '{ view: PresenceView; windowSeconds?: number; className?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'windowSeconds' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/components/chat-shell/Honest.tsx(202,10): error TS2375: Type '{ view: PresenceView; windowSeconds: number | undefined; className: string; }' is not assignable to type '{ view: PresenceView; windowSeconds?: number; className?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'windowSeconds' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/components/chat-shell/ProjectContextHeader.tsx(155,12): error TS2375: Type '{ project: Project | null; projects: Project[]; projectThreads: Thread[]; activeThreadId: string | undefined; onSwitchProject: (projectId: string | null) => void; ... 8 more ...; onOpenView: (view: "chat" | ... 41 more ... | "reliability") => void; }' is not assignable to type 'ProjectDropdownMenuProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'activeThreadId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+src/components/ChatView.tsx(718,29): error TS2345: Argument of type '{ projectId: string; nonce: number; tab: InspectorTab | undefined; }' is not assignable to parameter of type 'SetStateAction<{ projectId: string; nonce: number; tab?: InspectorTab; } | null>'.
+  Type '{ projectId: string; nonce: number; tab: InspectorTab | undefined; }' is not assignable to type '{ projectId: string; nonce: number; tab?: InspectorTab; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'tab' are incompatible.
+      Type 'InspectorTab | undefined' is not assignable to type 'InspectorTab'.
+        Type 'undefined' is not assignable to type 'InspectorTab'.
+src/components/ChatView.tsx(778,27): error TS2345: Argument of type '{ companyId: string; nonce: number; panel: "budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview" | undefined; }' is not assignable to parameter of type 'SetStateAction<{ companyId: string; nonce: number; panel?: "budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview"; } | null>'.
+  Type '{ companyId: string; nonce: number; panel: "budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview" | undefined; }' is not assignable to type '{ companyId: string; nonce: number; panel?: "budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview"; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'panel' are incompatible.
+      Type '"budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview" | undefined' is not assignable to type '"budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview"'.
+        Type 'undefined' is not assignable to type '"budget" | "approvals" | "work" | "workforce" | "loop" | "projects" | "groups" | "overview"'.
+src/components/ChatView.tsx(2360,11): error TS2375: Type '{ id: string; role: "user"; content: string; autonomousDetection: AutonomousDetection | undefined; createdAt: string; }' is not assignable to type 'ChatMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'autonomousDetection' are incompatible.
+    Type 'AutonomousDetection | undefined' is not assignable to type 'AutonomousDetection'.
+      Type 'undefined' is not assignable to type 'AutonomousDetection'.
+src/components/ChatView.tsx(2599,9): error TS2322: Type '{ id: string; role: "assistant"; content: string; thinking: string | undefined; toolCalls: ToolCall[] | undefined; createdAt: string; runId: string | undefined; }[]' is not assignable to type 'ChatMessage[]'.
+  Type '{ id: string; role: "assistant"; content: string; thinking: string | undefined; toolCalls: ToolCall[] | undefined; createdAt: string; runId: string | undefined; }' is not assignable to type 'ChatMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'thinking' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string'.
+        Type 'undefined' is not assignable to type 'string'.
+src/components/ChatView.tsx(3078,19): error TS2345: Argument of type '(prev: ChatMessage[]) => (ChatMessage | { rating: 1 | -1 | undefined; id: string; role: "user" | "assistant" | "system"; content: string; thinking?: string; ... 8 more ...; runId?: string; })[]' is not assignable to parameter of type 'SetStateAction<ChatMessage[]>'.
+  Type '(prev: ChatMessage[]) => (ChatMessage | { rating: 1 | -1 | undefined; id: string; role: "user" | "assistant" | "system"; content: string; thinking?: string; ... 8 more ...; runId?: string; })[]' is not assignable to type '(prevState: ChatMessage[]) => ChatMessage[]'.
+    Type '(ChatMessage | { rating: 1 | -1 | undefined; id: string; role: "user" | "assistant" | "system"; content: string; thinking?: string; toolCalls?: ToolCall[]; todos?: TodoItem[]; ... 6 more ...; runId?: string; })[]' is not assignable to type 'ChatMessage[]'.
+      Type 'ChatMessage | { rating: 1 | -1 | undefined; id: string; role: "user" | "assistant" | "system"; content: string; thinking?: string; toolCalls?: ToolCall[]; todos?: TodoItem[]; ... 6 more ...; runId?: string; }' is not assignable to type 'ChatMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+        Type '{ rating: 1 | -1 | undefined; id: string; role: "user" | "assistant" | "system"; content: string; thinking?: string; toolCalls?: ToolCall[]; todos?: TodoItem[]; artifacts?: ArtifactItem[]; ... 5 more ...; runId?: string; }' is not assignable to type 'ChatMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+          Types of property 'rating' are incompatible.
+            Type '1 | -1 | undefined' is not assignable to type '1 | -1'.
+              Type 'undefined' is not assignable to type '1 | -1'.
+src/components/ChatView.tsx(3082,61): error TS2379: Argument of type '{ rating: 1 | -1 | undefined; }' is not assignable to parameter of type 'Partial<ChatMessage>' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'rating' are incompatible.
+    Type '1 | -1 | undefined' is not assignable to type '1 | -1'.
+      Type 'undefined' is not assignable to type '1 | -1'.
+src/components/ChatView.tsx(4148,32): error TS2375: Type '{ botName: string | null; botRole: string | undefined; botAvatar: string | undefined; projectId: string | null; projectName: string | null; userName: string | null; returning: boolean; onPickStarter: (prompt: string) => void; onReviewProject: () => void; }' is not assignable to type 'ChatShellLandingProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'botRole' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+src/components/ChatView.tsx(4333,28): error TS2375: Type '{ swarmId: string | undefined; onOpenTeamOps: () => void; }' is not assignable to type 'SwarmRunBoardProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'swarmId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/ChatView.tsx(4572,24): error TS2375: Type '{ botDisplayName: string | undefined; input: string; setInput: Dispatch<SetStateAction<string>>; onSubmit: () => void; onStop: () => Promise<void>; ... 46 more ...; onMentionSwitchAgent: (handle: string) => void; }' is not assignable to type 'ComposerProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'botDisplayName' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/ChatView.tsx(4728,8): error TS2375: Type '{ state: "error" | "idle" | "thinking" | "working" | "waiting" | "success" | "sleeping"; message: string | undefined; onOpenChat: () => void; }' is not assignable to type 'LionPetProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'message' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/Composer.tsx(1314,14): error TS2375: Type '{ models: AIModel[]; selectedModel: string; onSelectModel: (modelId: string) => void; providers: FreeProviderHealth[]; refreshing: boolean; onRefresh: (() => void | Promise<...>) | undefined; ... 5 more ...; onModelsUpdated: (() => void | Promise<...>) | undefined; }' is not assignable to type 'ModelMenuProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onRefresh' are incompatible.
+    Type '(() => void | Promise<void>) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/components/Composer.tsx(1338,14): error TS2375: Type '{ canUpload: boolean; uploading: boolean; onAttach: ((files: FileList) => void) | undefined; onInsertCode: () => void; }' is not assignable to type 'InsertMenuProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onAttach' are incompatible.
+    Type '((files: FileList) => void) | undefined' is not assignable to type '(files: FileList) => void'.
+      Type 'undefined' is not assignable to type '(files: FileList) => void'.
+src/components/Composer.tsx(1472,14): error TS2375: Type '{ onTranscript: (text: string) => void; onVoiceTranscript: ((text: string) => void) | undefined; conversationEnabled: boolean | undefined; conversationScopeKey: string | undefined; conversationTurnActive: boolean | undefined; resumeConversationToken: number | undefined; onConversationStateChange: ((active: boolean) ...' is not assignable to type 'VoiceControlsProps' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onVoiceTranscript' are incompatible.
+    Type '((text: string) => void) | undefined' is not assignable to type '(text: string, meta: VoiceTranscriptMeta) => void'.
+      Type 'undefined' is not assignable to type '(text: string, meta: VoiceTranscriptMeta) => void'.
+src/components/DelegationPlanPreview.tsx(67,33): error TS2379: Argument of type '{ prompt: string; delegationEnabled: true; arena: Measured | undefined; council: Measured | undefined; workflow: Measured | undefined; childBudget: number | ... 1 more ... | undefined; }' is not assignable to parameter of type 'PlanInputs' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'arena' are incompatible.
+    Type 'Measured | undefined' is not assignable to type 'Measured'.
+      Type 'undefined' is not assignable to type 'Measured'.
+src/components/sections/AgentsSection.tsx(67,25): error TS2379: Argument of type '{ name: string; description: string; model: string | undefined; soul: string | undefined; }' is not assignable to parameter of type '{ name: string; description: string; model?: string; soul?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'model' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/AuditLogPanel.tsx(40,45): error TS2379: Argument of type '{ after: number | undefined; limit: number; kind: string | undefined; recent: boolean; }' is not assignable to parameter of type 'AuditQuery' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'after' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/components/sections/CompanySection.tsx(217,10): error TS2375: Type '{ openCompanyRequest: { companyId: string; nonce: number; panel?: Panel; } | null | undefined; onOpenCompanyRequestHandled: (() => void) | undefined; onNavigate: ((request: CompanyWorkspaceNavigationRequest) => void) | undefined; onCompaniesLoaded: (count: number) => void; }' is not assignable to type '{ api?: { listCompanies: () => Promise<CompanySummary[]>; seedDemo: () => Promise<{ created: number; }>; createCompany: (input: { name: string; blueprint: string; tagline?: string; }) => Promise<...>; ... 14 more ...; dashboard: () => Promise<...>; }; openCompanyRequest?: CompanyWorkspaceOpenRequest | null; onOpenCo...' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'openCompanyRequest' are incompatible.
+    Type '{ companyId: string; nonce: number; panel?: Panel; } | null | undefined' is not assignable to type 'CompanyWorkspaceOpenRequest | null'.
+      Type 'undefined' is not assignable to type 'CompanyWorkspaceOpenRequest | null'.
+src/components/sections/CompanySection.tsx(290,16): error TS2375: Type '{ companyId: string; panel: Panel; setPanel: Dispatch<SetStateAction<Panel>>; onOpenProjectDetails: ((projectId: string) => void) | undefined; ... 7 more ...; onCompanyDeleted: () => void; }' is not assignable to type '{ companyId: string; panel: Panel; setPanel: (p: Panel) => void; onOpenProjectDetails?: (projectId: string) => void; onOpenProjectBoard?: (projectId: string) => void; onOpenRoom?: (roomName: string) => void; ... 5 more ...; onOpenBots?: () => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/CompanySection.tsx(458,10): error TS2375: Type '{ data: Overview; onReload: () => Promise<void>; onOpenEmployeeBot: ((handle: string) => void) | undefined; bots: BotProfile[] | undefined; botsLoading: boolean | undefined; botsError: string | ... 1 more ... | undefined; onOpenBots: (() => void) | undefined; }' is not assignable to type '{ data: Overview; onReload: () => Promise<void>; onOpenEmployeeBot?: (handle: string) => void; bots?: BotProfile[]; botsLoading?: boolean; botsError?: string | null; onOpenBots?: () => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenEmployeeBot' are incompatible.
+    Type '((handle: string) => void) | undefined' is not assignable to type '(handle: string) => void'.
+      Type 'undefined' is not assignable to type '(handle: string) => void'.
+src/components/sections/CompanySection.tsx(470,10): error TS2375: Type '{ data: Overview; onOpenProjectDetails: ((projectId: string) => void) | undefined; onOpenProjectBoard: ((projectId: string) => void) | undefined; onOpenRoom: ((roomName: string) => void) | undefined; }' is not assignable to type '{ data: Overview; onOpenProjectDetails?: (projectId: string) => void; onOpenProjectBoard?: (projectId: string) => void; onOpenRoom?: (roomName: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/CompanySection.tsx(477,31): error TS2375: Type '{ data: Overview; onReload: () => Promise<void>; onOpenRoom: ((roomName: string) => void) | undefined; }' is not assignable to type '{ data: Overview; onReload: () => Promise<void>; onOpenRoom?: (roomName: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenRoom' are incompatible.
+    Type '((roomName: string) => void) | undefined' is not assignable to type '(roomName: string) => void'.
+      Type 'undefined' is not assignable to type '(roomName: string) => void'.
+src/components/sections/CompanySection.tsx(1415,36): error TS2379: Argument of type '{ prompt: string; name: string | undefined; archetype: string | null; budget_daily_usd: number | null; }' is not assignable to parameter of type '{ prompt: string; name?: string; archetype?: string | null; autonomy_tier?: string; budget_daily_usd?: number | null; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'name' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/CompletionSection.tsx(609,27): error TS2379: Argument of type '{ status: string | undefined; limit: number; }' is not assignable to parameter of type 'ScopeListQuery' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'status' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/CompletionSection.tsx(1305,16): error TS2375: Type '{ key: string; gate: GateView; onRun: () => void; onApprove: () => void; onReview: (() => void) | undefined; }' is not assignable to type '{ gate: GateView; onApprove?: () => void; onReview?: () => void; onRun?: () => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onReview' are incompatible.
+    Type '(() => void) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/components/sections/EffectsSection.tsx(337,27): error TS2379: Argument of type '{ status: string | undefined; level: string | undefined; limit: number; }' is not assignable to parameter of type 'SideEffectListQuery' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'status' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/GroupProfilePanel.tsx(495,18): error TS2375: Type '{ label: string; value: string | null | undefined; }' is not assignable to type '{ label: string; value?: string | null; empty?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'value' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+src/components/sections/GroupProfilePanel.tsx(496,18): error TS2375: Type '{ label: string; value: string | null | undefined; }' is not assignable to type '{ label: string; value?: string | null; empty?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'value' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+src/components/sections/GroupProfilePanel.tsx(498,20): error TS2375: Type '{ label: string; value: string | null | undefined; }' is not assignable to type '{ label: string; value?: string | null; empty?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'value' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+src/components/sections/KanbanSection.tsx(657,51): error TS2379: Argument of type '{ title: string; description: string; assignee: string | null; priority: Priority; estimate_hours: number | null; project_id: string | null; project_name: string | null; company_id: string | null; comment: string | undefined; }' is not assignable to parameter of type '{ title?: string; description?: string; assignee?: string | null; priority?: string | null; estimate_hours?: number | null; evidence?: string; comment?: string; } & CardScopePatch' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Type '{ title: string; description: string; assignee: string | null; priority: Priority; estimate_hours: number | null; project_id: string | null; project_name: string | null; company_id: string | null; comment: string | undefined; }' is not assignable to type '{ title?: string; description?: string; assignee?: string | null; priority?: string | null; estimate_hours?: number | null; evidence?: string; comment?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'comment' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string'.
+        Type 'undefined' is not assignable to type 'string'.
+src/components/sections/KanbanSection.tsx(1416,10): error TS2375: Type '{ children: Element; title: string; subtitle: string | undefined; className: string; onClose: () => void; footer: Element; }' is not assignable to type '{ title: string; subtitle?: string; className?: string; footer?: ReactNode; onClose: () => void; children: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'subtitle' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MemorySection.tsx(440,37): error TS2379: Argument of type '{ pillar: string | undefined; category: string | undefined; limit: number; }' is not assignable to parameter of type 'SubstrateFilters' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'pillar' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MemorySection.tsx(546,52): error TS2379: Argument of type '{ content: string; pillar: string; category: string; about: string | undefined; confidence: number; }' is not assignable to parameter of type 'SubstrateRememberInput' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'about' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MemorySection.tsx(567,49): error TS2379: Argument of type '{ query: string; strategy: string | undefined; include_uncertain: boolean; limit: number; }' is not assignable to parameter of type '{ query: string; strategy?: string; category?: string; about?: string; include_uncertain?: boolean; limit?: number; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'strategy' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MemorySection.tsx(667,35): error TS2379: Argument of type '{ model_id: string; model_name: string | undefined; provider: string | undefined; version: string | undefined; }' is not assignable to parameter of type '{ model_id: string; model_name?: string; provider?: string; version?: string; training_method?: string; notes?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'model_name' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MessagesSection.tsx(2378,10): error TS2375: Type '{ children: false | Element; name: string; avatar: string | null; title: string | undefined; group: boolean; size: "lg"; }' is not assignable to type '{ name: string; group?: boolean; avatar?: string | null; title?: string; size?: "sm" | "md" | "lg"; className?: string; children?: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'title' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MessagesSection.tsx(2914,18): error TS2375: Type '{ name: string; avatar: string | null; title: string | undefined; group: boolean; size: "lg"; }' is not assignable to type '{ name: string; group?: boolean; avatar?: string | null; title?: string; size?: "sm" | "md" | "lg"; className?: string; children?: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'title' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/MessagesSection.tsx(4088,12): error TS2375: Type '{ sel: { kind: "group"; name: string; } | { kind: "dm"; peer: string; }; avatars: Record<string, string>; onOpenProjectDetails: ((projectId: string) => void) | undefined; onAddMember: (bot: string) => Promise<...>; ... 34 more ...; postingVerdict: boolean; }' is not assignable to type '{ sel: { kind: "group"; name: string; } | { kind: "dm"; peer: string; }; members: string[]; presence: MemberPresence[]; avatars?: Record<string, string>; presenceError: string | null; ... 33 more ...; postingVerdict: boolean; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/MessagesSection.tsx(4537,12): error TS2375: Type '{ roomName: string; onError: (m: string) => void; onChanged: () => void; onCloned: (name: string) => void; onOpenProjectDetails: ((projectId: string) => void) | undefined; }' is not assignable to type '{ roomName: string; onError: (message: string) => void; onChanged: () => void; onCloned?: (name: string) => void; onOpenProjectDetails?: (projectId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/MessagesSection.tsx(4586,20): error TS2375: Type '{ name: string; avatars: Record<string, string> | undefined; displayName: string | null; role: string | null; state: PresenceState | null; dotClass: string; detail: string; title: string; muted: false; }' is not assignable to type '{ name: string; displayName?: string | null; role?: string | null; state: PresenceState | null; dotClass: string; detail: string; title: string; muted?: boolean; avatars?: Record<string, string>; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'avatars' are incompatible.
+    Type 'Record<string, string> | undefined' is not assignable to type 'Record<string, string>'.
+      Type 'undefined' is not assignable to type 'Record<string, string>'.
+src/components/sections/MessagesSection.tsx(4707,18): error TS2375: Type '{ key: string; name: string; avatars: Record<string, string> | undefined; state: PresenceState | null; dotClass: string; detail: string; title: string; muted: true; }' is not assignable to type '{ name: string; displayName?: string | null; role?: string | null; state: PresenceState | null; dotClass: string; detail: string; title: string; muted?: boolean; avatars?: Record<string, string>; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'avatars' are incompatible.
+    Type 'Record<string, string> | undefined' is not assignable to type 'Record<string, string>'.
+      Type 'undefined' is not assignable to type 'Record<string, string>'.
+src/components/sections/MessagesSection.tsx(4736,20): error TS2375: Type '{ key: string; name: string; avatars: Record<string, string> | undefined; state: PresenceState | null; dotClass: string; detail: string; title: string; muted: true; }' is not assignable to type '{ name: string; displayName?: string | null; role?: string | null; state: PresenceState | null; dotClass: string; detail: string; title: string; muted?: boolean; avatars?: Record<string, string>; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'avatars' are incompatible.
+    Type 'Record<string, string> | undefined' is not assignable to type 'Record<string, string>'.
+      Type 'undefined' is not assignable to type 'Record<string, string>'.
+src/components/sections/ProjectInspectorSection.tsx(479,8): error TS2375: Type '{ projectId: string; onOpenRoom: ((name: string) => void) | undefined; }' is not assignable to type '{ projectId: string; onOpenRoom?: (name: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenRoom' are incompatible.
+    Type '((name: string) => void) | undefined' is not assignable to type '(name: string) => void'.
+      Type 'undefined' is not assignable to type '(name: string) => void'.
+src/components/sections/ProjectInspectorSection.tsx(1176,6): error TS2375: Type '{ children: Element[]; title: string; icon: Element; note: string | undefined; }' is not assignable to type '{ title: string; icon: ReactNode; children: ReactNode; note?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'note' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/ProjectInspectorSection.tsx(2117,18): error TS2375: Type '{ projectId: string; onOpenCompany: ((companyId: string) => void) | undefined; }' is not assignable to type '{ projectId: string; onOpenCompany?: (companyId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenCompany' are incompatible.
+    Type '((companyId: string) => void) | undefined' is not assignable to type '(companyId: string) => void'.
+      Type 'undefined' is not assignable to type '(companyId: string) => void'.
+src/components/sections/ProjectInspectorSection.tsx(2125,16): error TS2375: Type '{ section: InspectorSection<CrewView>; projectId: string; onOpenRoom: ((name: string) => void) | undefined; }' is not assignable to type '{ section: InspectorSection<CrewView>; projectId: string; onOpenRoom?: (name: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenRoom' are incompatible.
+    Type '((name: string) => void) | undefined' is not assignable to type '(name: string) => void'.
+      Type 'undefined' is not assignable to type '(name: string) => void'.
+src/components/sections/ProjectInspectorSection.tsx(2129,16): error TS2375: Type '{ projectId: string; onOpenBoard: ((projectId: string) => void) | undefined; }' is not assignable to type '{ projectId: string; onOpenBoard?: (projectId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenBoard' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/ProjectsSection.tsx(666,8): error TS2375: Type '{ projectId: string; initialTab: InspectorTab; onOpenThread: (id: string) => void; onClose: () => void; onOpenLiveProject: ((projectId: string) => void) | undefined; onOpenRoom: ((name: string) => void) | undefined; onOpenProjectBoard: ((projectId: string) => void) | undefined; onOpenCompany: ((companyId: string) =>...' is not assignable to type '{ projectId: string; onOpenThread: (id: string) => void; onClose: () => void; onOpenLiveProject?: (projectId: string) => void; onOpenRoom?: (name: string) => void; onOpenProjectBoard?: (projectId: string) => void; onOpenCompany?: (companyId: string) => void; initialTab?: InspectorTab; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenLiveProject' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/ProjectsSection.tsx(1620,22): error TS2375: Type '{ projectId: string; onOpenLive: ((projectId: string) => void) | undefined; }' is not assignable to type '{ projectId: string; onOpenLive?: (projectId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenLive' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/RunInspectorSection.tsx(1825,14): error TS2345: Argument of type '(prev: RunInspectorState) => { verification: RunVerification; errors: { verification: undefined; timeline?: string; usage?: string; manifest?: string; transcript?: string; delegations?: string; record?: string; workspace?: string; }; ... 20 more ...; olderRunsError: string | null; }' is not assignable to parameter of type 'SetStateAction<RunInspectorState>'.
+  Type '(prev: RunInspectorState) => { verification: RunVerification; errors: { verification: undefined; timeline?: string; usage?: string; manifest?: string; transcript?: string; delegations?: string; record?: string; workspace?: string; }; ... 20 more ...; olderRunsError: string | null; }' is not assignable to type '(prevState: RunInspectorState) => RunInspectorState'.
+    Call signature return types '{ verification: RunVerification; errors: { verification: undefined; timeline?: string; usage?: string; manifest?: string; transcript?: string; delegations?: string; record?: string; workspace?: string; }; ... 20 more ...; olderRunsError: string | null; }' and 'RunInspectorState' are incompatible.
+      The types of 'errors.verification' are incompatible between these types.
+        Type 'undefined' is not assignable to type 'string'.
+src/components/sections/ScheduledSection.tsx(83,33): error TS2379: Argument of type '{ title: string; prompt: string; schedule_type: "interval" | "cron"; cron: string; interval_seconds: number; timezone: string; assistant_id: string | undefined; }' is not assignable to parameter of type 'TaskDraft' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'assistant_id' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/SentinelSection.tsx(140,10): error TS2375: Type '{ label: string; value: string; sub: string | undefined; }' is not assignable to type '{ label: string; value: string; sub?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'sub' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/SubagentsSection.tsx(643,10): error TS2375: Type '{ label: string; value: string; note: string | undefined; }' is not assignable to type '{ label: string; value: string; note?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'note' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/SubagentsSection.tsx(654,10): error TS2375: Type '{ label: string; value: string; note: string | undefined; }' is not assignable to type '{ label: string; value: string; note?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'note' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/TeamOpsSection.tsx(365,50): error TS2379: Argument of type '{ mode: string; maxConcurrency: number; items: string[] | undefined; maxTasks: number | undefined; }' is not assignable to parameter of type '{ mode?: string; maxConcurrency?: number; items?: string[]; maxTasks?: number; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'items' are incompatible.
+    Type 'string[] | undefined' is not assignable to type 'string[]'.
+      Type 'undefined' is not assignable to type 'string[]'.
+src/components/sections/WorkflowsSection.tsx(407,44): error TS2379: Argument of type '{ id: string; name: string; description: string; graph: Record<string, unknown> | undefined; }' is not assignable to parameter of type 'WorkflowDraft' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'graph' are incompatible.
+    Type 'Record<string, unknown> | undefined' is not assignable to type 'Record<string, unknown>'.
+      Type 'undefined' is not assignable to type 'Record<string, unknown>'.
+src/components/sections/WorkflowsSection.tsx(536,45): error TS2379: Argument of type '{ prompt: string; mode: string; paradigm: string; max_waves: number; handoff_to: string | undefined; }' is not assignable to parameter of type 'TurnRequest' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'handoff_to' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/WorkflowsSection.tsx(2269,38): error TS2379: Argument of type '{ command: string; title: string | undefined; priority: string; timeout_seconds: number; }' is not assignable to parameter of type 'JobSubmitRequest' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'title' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/sections/WorkforceSection.tsx(2043,12): error TS2375: Type '{ focusedProjectId: string | null; onOpenProjectDetails: ((projectId: string) => void) | undefined; }' is not assignable to type '{ focusedProjectId: string | null; onOpenProjectDetails?: (projectId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/sections/WorkforceSection.tsx(2050,12): error TS2375: Type '{ focusedProjectId: string | null; onOpenProjectDetails: ((projectId: string) => void) | undefined; }' is not assignable to type '{ focusedProjectId: string | null; onOpenProjectDetails?: (projectId: string) => void; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenProjectDetails' are incompatible.
+    Type '((projectId: string) => void) | undefined' is not assignable to type '(projectId: string) => void'.
+      Type 'undefined' is not assignable to type '(projectId: string) => void'.
+src/components/swarm-ops/SwarmOpsStrip.tsx(71,9): error TS2375: Type '{ voter: string; stance: string; evidence: string | undefined; }' is not assignable to type 'ConsensusVoteInput' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'evidence' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/TaskList.tsx(226,18): error TS2375: Type '{ label: string; value: number; className: string | undefined; }' is not assignable to type '{ label: string; value: number; className?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'className' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/workspace/CompanyWorkspacePanel.tsx(217,49): error TS2379: Argument of type '{ name: string; blueprint: string; tagline: string | undefined; }' is not assignable to parameter of type '{ name: string; blueprint: string; tagline?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'tagline' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/workspace/CompanyWorkspacePanel.tsx(333,41): error TS2379: Argument of type '{ title: string; project_id: string | undefined; }' is not assignable to parameter of type '{ title: string; description?: string; status?: string; project_id?: string; assignee?: string; priority?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'project_id' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/workspace/CompanyWorkspacePanel.tsx(568,115): error TS2379: Argument of type '{ projectId: string | undefined; }' is not assignable to parameter of type '{ projectId?: string; roomName?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'projectId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/workspace/CompanyWorkspacePanel.tsx(569,117): error TS2379: Argument of type '{ roomName: string | undefined; }' is not assignable to parameter of type '{ projectId?: string; roomName?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'roomName' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/components/WorkspaceVitals.tsx(391,6): error TS2375: Type '{ vitals: Vitals; className: string; onOpenVitals: (() => void) | undefined; onRetryConnectivity: () => Promise<void>; rechecking: boolean; recheckError: string | null; }' is not assignable to type '{ vitals: Vitals; className?: string; onOpenVitals?: () => void; onRetryConnectivity?: () => void; rechecking?: boolean; recheckError?: string | null; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpenVitals' are incompatible.
+    Type '(() => void) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/components/WorkspaceVitals.tsx(489,8): error TS2375: Type '{ children: Element[]; label: string; onOpen: (() => void) | undefined; title: string; }' is not assignable to type '{ label: string; title: string; onOpen?: () => void; children: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpen' are incompatible.
+    Type '(() => void) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/components/WorkspaceVitals.tsx(573,8): error TS2375: Type '{ children: Element; label: string; onOpen: (() => void) | undefined; title: string; }' is not assignable to type '{ label: string; title: string; onOpen?: () => void; children: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpen' are incompatible.
+    Type '(() => void) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/components/WorkspaceVitals.tsx(618,8): error TS2375: Type '{ children: Element; label: string; onOpen: (() => void) | undefined; title: string; }' is not assignable to type '{ label: string; title: string; onOpen?: () => void; children: ReactNode; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onOpen' are incompatible.
+    Type '(() => void) | undefined' is not assignable to type '() => void'.
+      Type 'undefined' is not assignable to type '() => void'.
+src/lib/api-client.ts(325,72): error TS2379: Argument of type '{ baseUrl: string | undefined; fetch: { (input: RequestInfo | URL, init?: RequestInit): Promise<Response>; (input: string | URL | Request, init?: RequestInit): Promise<Response>; } | undefined; request: ((path: string, init?: RequestInit) => Promise<Response>) | undefined; timeoutMs: number; errorText: { ...; }; }' is not assignable to parameter of type 'ClientOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'baseUrl' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/api.ts(547,9): error TS2322: Type '{ ok: true; value: ChatMessage[]; incomplete: string; resumeCursor: number | undefined; }' is not assignable to type 'FetchResult<ChatMessage[]>'.
+  Type '{ ok: true; value: ChatMessage[]; incomplete: string; resumeCursor: number | undefined; }' is not assignable to type '{ ok: true; value: ChatMessage[]; incomplete?: string; resumeCursor?: string | number; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'resumeCursor' are incompatible.
+      Type 'number | undefined' is not assignable to type 'string | number'.
+        Type 'undefined' is not assignable to type 'string | number'.
+src/lib/auth-session.ts(30,56): error TS2379: Argument of type '{ signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal | null'.
+      Type 'undefined' is not assignable to type 'AbortSignal | null'.
+src/lib/auth-session.ts(35,66): error TS2379: Argument of type '{ signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal | null'.
+      Type 'undefined' is not assignable to type 'AbortSignal | null'.
+src/lib/auth-session.ts(47,61): error TS2379: Argument of type '{ method: string; headers: { "Content-Type": string; }; body: string; signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal | null'.
+      Type 'undefined' is not assignable to type 'AbortSignal | null'.
+src/lib/auth-session.ts(48,46): error TS2379: Argument of type '{ method: string; headers: { "Content-Type": string; }; body: string; signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal | null'.
+      Type 'undefined' is not assignable to type 'AbortSignal | null'.
+src/lib/bot-capabilities.ts(247,35): error TS2379: Argument of type '{ fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>; getCookie: (() => string) | undefined; baseUrl: string | undefined; }' is not assignable to parameter of type 'ClientOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'baseUrl' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/bot-model-config.ts(432,35): error TS2379: Argument of type '{ fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>; getCookie: (() => string) | undefined; baseUrl: string | undefined; }' is not assignable to parameter of type 'ClientOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'baseUrl' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/bots.ts(59,3): error TS2375: Type '{ name: string; display_name: string; role: string; soul: string; model: string | undefined; toolsets: string[]; skills: string[]; avatar: string; status: string | null; last_active: string | null; ... 19 more ...; alive: boolean; }' is not assignable to type 'BotProfile' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'model' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/chat-stream.ts(178,7): error TS2375: Type '{ messages: never[]; tasks: SubagentTask[]; todos: TodoPlan; runId: string | undefined; sse: boolean; }' is not assignable to type '{ messages: StreamMessage[]; tasks: SubagentTask[]; todos: TodoPlan; runId?: string; sse: boolean; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'runId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/chat-stream.ts(242,7): error TS2375: Type '{ messages: { id: string; runId: string; content: string; }[]; tasks: SubagentTask[]; todos: TodoPlan; runId: string | undefined; sse: false; }' is not assignable to type '{ messages: StreamMessage[]; tasks: SubagentTask[]; todos: TodoPlan; runId?: string; sse: boolean; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'runId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/chat-stream.ts(254,7): error TS2375: Type '{ messages: StreamMessage[]; tasks: SubagentTask[]; todos: TodoPlan; runId: string | undefined; sse: true; }' is not assignable to type '{ messages: StreamMessage[]; tasks: SubagentTask[]; todos: TodoPlan; runId?: string; sse: boolean; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'runId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/comm.ts(96,3): error TS2375: Type '{ id: string; sender: string; content: string; at: string | null; kind: string; read: boolean | undefined; replyTo: string | null; forwardedFrom: { room: string; sender: string; } | null; editedAt: string | null; deleted: boolean; reactions: Record<...> | undefined; pinned: boolean; }' is not assignable to type 'ChatMsg' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'read' are incompatible.
+    Type 'boolean | undefined' is not assignable to type 'boolean'.
+      Type 'undefined' is not assignable to type 'boolean'.
+src/lib/comm.ts(270,28): error TS2379: Argument of type '{ id: string; sender: string; content: string; at: string | null; kind: string; read: boolean | undefined; to: string; }' is not assignable to parameter of type 'ChatMsg' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'read' are incompatible.
+    Type 'boolean | undefined' is not assignable to type 'boolean'.
+      Type 'undefined' is not assignable to type 'boolean'.
+src/lib/comm.ts(800,30): error TS2379: Argument of type '{ url: string; events: string[]; onEvent: (type: string, data: unknown) => void; onStatus: ((status: SseChannelStatus) => void) | undefined; onReopen: () => void; }' is not assignable to parameter of type 'SseChannelOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onStatus' are incompatible.
+    Type '((status: SseChannelStatus) => void) | undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+      Type 'undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+src/lib/commands.ts(11,3): error TS2375: Type '{ name: string; description: string; category: string; usage: string | undefined; }' is not assignable to type 'SlashCommand' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'usage' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/external-alpha.ts(567,5): error TS2375: Type '{ type: string; at: string; seq: number | undefined; data: Record<string, unknown>; }' is not assignable to type 'PeerStreamEvent' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'seq' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/lib/groups-profile.ts(320,30): error TS2379: Argument of type '{ url: string; events: string[]; onEvent: (type: string, data: unknown) => void; onStatus: ((status: SseChannelStatus) => void) | undefined; onConnectionError: ((event: Event | MessageEvent<...>) => void) | undefined; onReopen: (() => void) | undefined; }' is not assignable to parameter of type 'SseChannelOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onStatus' are incompatible.
+    Type '((status: SseChannelStatus) => void) | undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+      Type 'undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+src/lib/http.ts(92,23): error TS2379: Argument of type '{ method: string; headers: { "Content-Type": string; }; body: string | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'body' are incompatible.
+    Type 'string | undefined' is not assignable to type 'BodyInit | null'.
+      Type 'undefined' is not assignable to type 'BodyInit | null'.
+src/lib/integration.ts(214,9): error TS2322: Type '{ id: string; enabled: boolean; loadable: boolean; module: string; target: string; kind: string; description: string; error: string | undefined; }[]' is not assignable to type 'CapabilityStatus[]'.
+  Type '{ id: string; enabled: boolean; loadable: boolean; module: string; target: string; kind: string; description: string; error: string | undefined; }' is not assignable to type 'CapabilityStatus' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'error' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string'.
+        Type 'undefined' is not assignable to type 'string'.
+src/lib/kanban.ts(600,30): error TS2379: Argument of type '{ url: string; events: string[]; onEvent: () => void; onStatus: ((status: SseChannelStatus) => void) | undefined; onReopen: () => void; }' is not assignable to parameter of type 'SseChannelOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onStatus' are incompatible.
+    Type '((status: SseChannelStatus) => void) | undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+      Type 'undefined' is not assignable to type '(status: SseChannelStatus) => void'.
+src/lib/memory.ts(733,3): error TS2322: Type '{ record_id: string; text: string; score: number; pillar: string; category: string; confidence: number | null; trust: number | null; source: string; at: string; about: string | undefined; }[]' is not assignable to type 'SubstrateRecallHit[]'.
+  Type '{ record_id: string; text: string; score: number; pillar: string; category: string; confidence: number | null; trust: number | null; source: string; at: string; about: string | undefined; }' is not assignable to type 'SubstrateRecallHit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'about' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string | null'.
+        Type 'undefined' is not assignable to type 'string | null'.
+src/lib/memory.ts(1008,30): error TS2379: Argument of type '{ url: string; events: readonly string[]; policy: SseReconnectPolicy; contract: SseContract; onEvent: (_type: string, data: unknown) => void; onConnectionError: ((err: Event) => void) | undefined; }' is not assignable to parameter of type 'SseChannelOptions' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'onConnectionError' are incompatible.
+    Type '((err: Event) => void) | undefined' is not assignable to type '(event: Event) => void'.
+      Type 'undefined' is not assignable to type '(event: Event) => void'.
+src/lib/multimodal.ts(102,5): error TS2412: Type 'string | undefined' is not assignable to type 'string' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+  Type 'undefined' is not assignable to type 'string'.
+src/lib/multimodal.ts(194,5): error TS2379: Argument of type '{ method: string; headers: { "Content-Type": string; }; signal: AbortSignal | undefined; body: string; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal | null'.
+      Type 'undefined' is not assignable to type 'AbortSignal | null'.
+src/lib/notifications.ts(97,3): error TS2375: Type '{ enabled: boolean; sound_enabled: boolean; types: { [k: string]: boolean; }; valid_types: string[] | undefined; }' is not assignable to type 'NotificationPreferences & { valid_types?: string[]; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Type '{ enabled: boolean; sound_enabled: boolean; types: { [k: string]: boolean; }; valid_types: string[] | undefined; }' is not assignable to type '{ valid_types?: string[]; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'valid_types' are incompatible.
+      Type 'string[] | undefined' is not assignable to type 'string[]'.
+        Type 'undefined' is not assignable to type 'string[]'.
+src/lib/phoenix-link.ts(39,3): error TS2375: Type '{ id: string; from: string; to: string; to_addressed: string | undefined; text: string; at: number; read: boolean; direction: "in" | "out"; }' is not assignable to type 'PhoenixLinkMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'to_addressed' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/phoenix/proxy.ts(62,25): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(input: string | URL | Request, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Argument of type '{ method: string; headers: Headers; body: BodyInit | undefined; cache: "no-store"; credentials: "include"; redirect: "error"; signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+      Types of property 'body' are incompatible.
+        Type 'BodyInit | undefined' is not assignable to type 'BodyInit | null'.
+          Type 'undefined' is not assignable to type 'BodyInit | null'.
+  Overload 2 of 2, '(input: URL | RequestInfo, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Argument of type '{ method: string; headers: Headers; body: BodyInit | undefined; cache: "no-store"; credentials: "include"; redirect: "error"; signal: AbortSignal | undefined; }' is not assignable to parameter of type 'RequestInit' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+      Types of property 'body' are incompatible.
+        Type 'BodyInit | undefined' is not assignable to type 'BodyInit | null'.
+          Type 'undefined' is not assignable to type 'BodyInit | null'.
+src/lib/phoenix/proxy.ts(142,47): error TS2379: Argument of type '{ method: string; query: URLSearchParams; body: unknown; raw: BodyInit | undefined; headers: Headers; }' is not assignable to parameter of type 'RelayRequest' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'raw' are incompatible.
+    Type 'BodyInit | undefined' is not assignable to type 'BodyInit'.
+      Type 'undefined' is not assignable to type 'BodyInit'.
+src/lib/proactive.ts(461,3): error TS2375: Type '{ enabled: boolean; kill_switch: boolean; judgment_mode: ProactiveJudgmentMode; autonomous_mode: ProactiveAutonomousMode; attention_state: ProactiveAttentionState; ... 13 more ...; anomalies_last_tick: number; }' is not assignable to type 'ProactiveEngineStatus' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'dispatched' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/lib/proactive.ts(494,3): error TS2375: Type '{ enabled: boolean; judgment_mode: ProactiveJudgmentMode; autonomous_mode: ProactiveAutonomousMode; max_suggestions_per_hour: number; cooldown_minutes: number; model_calls_per_tick: number; policy_version: number | undefined; admission: ProactiveAdmissionRule[] | undefined; __raw: Record<...>; }' is not assignable to type 'ProactiveEngineConfig' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'policy_version' are incompatible.
+    Type 'number | undefined' is not assignable to type 'number'.
+      Type 'undefined' is not assignable to type 'number'.
+src/lib/scheduled.ts(43,3): error TS2375: Type '{ id: string; title: string; prompt: string; schedule_type: string; schedule_spec: Record<string, unknown>; schedule_label: string | undefined; timezone: string; status: string; last_status: string | undefined; assistant_id: string | undefined; next_run: string | undefined; }' is not assignable to type 'ScheduledTask' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'schedule_label' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/skills.ts(53,5): error TS2322: Type '{ id: string; name: string; description: string; status: string; reason: string | undefined; }[]' is not assignable to type 'SkillProposal[]'.
+  Type '{ id: string; name: string; description: string; status: string; reason: string | undefined; }' is not assignable to type 'SkillProposal' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'reason' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string'.
+        Type 'undefined' is not assignable to type 'string'.
+src/lib/speech.ts(361,11): error TS2375: Type '{ text: string; player: SpeechPlayer; resolve: () => void; reject: (error: unknown) => void; externalSignal: AbortSignal | undefined; settled: false; controller: AbortController; }' is not assignable to type 'SpeechTask' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'externalSignal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal'.
+      Type 'undefined' is not assignable to type 'AbortSignal'.
+src/lib/sse-reducer.ts(240,3): error TS2375: Type '{ runId: string | undefined; messages: Map<any, any>; seen: Set<string>; pending: never[]; ended: false; toolResults: Map<any, any>; toolOwners: Map<any, any>; channels: {}; tasks: never[]; todos: TodoPlan; }' is not assignable to type 'SseState' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'runId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/sse-reducer.ts(631,5): error TS2375: Type '{ id: string | undefined; index: number | undefined; name: string | undefined; args: string | Record<string, unknown>; }' is not assignable to type 'ToolPart' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'id' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/sse-reducer.ts(650,5): error TS2412: Type 'string | undefined' is not assignable to type 'string' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+  Type 'undefined' is not assignable to type 'string'.
+src/lib/sse-reducer.ts(651,5): error TS2412: Type 'number | undefined' is not assignable to type 'number' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+  Type 'undefined' is not assignable to type 'number'.
+src/lib/sse-reducer.ts(652,5): error TS2412: Type 'string | undefined' is not assignable to type 'string' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target.
+  Type 'undefined' is not assignable to type 'string'.
+src/lib/sse-reducer.ts(743,72): error TS2375: Type '{ type: "replay-gap"; runId: string | undefined; lastEventId: string | undefined; eventId: string | undefined; }' is not assignable to type 'ReplayGapEvent' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'runId' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/sse-reducer.ts(880,17): error TS2379: Argument of type '{ event: string; id: string | undefined; data: unknown; }' is not assignable to parameter of type 'SseFrame' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'id' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/teamops.ts(19,5): error TS2322: Type '{ name: string; members: string[]; status: string; mode: string | undefined; moderator: string | undefined; }[]' is not assignable to type 'GroupRoom[]'.
+  Type '{ name: string; members: string[]; status: string; mode: string | undefined; moderator: string | undefined; }' is not assignable to type 'GroupRoom' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'mode' are incompatible.
+      Type 'string | undefined' is not assignable to type 'string'.
+        Type 'undefined' is not assignable to type 'string'.
+src/lib/teamops.ts(407,3): error TS2322: Type '{ id: string; objective: string; status: string; mode: string; maxConcurrency: number | undefined; memberLimit: number | undefined; progress: SwarmProgress | undefined; qualityScore: number | null; terminalReason: string | null; revision: number | undefined; }[]' is not assignable to type 'Swarm[]'.
+  Type '{ id: string; objective: string; status: string; mode: string; maxConcurrency: number | undefined; memberLimit: number | undefined; progress: Swarm["progress"]; qualityScore: number | null; terminalReason: string | null; revision: number | undefined; }' is not assignable to type 'Swarm' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Types of property 'maxConcurrency' are incompatible.
+      Type 'number | undefined' is not assignable to type 'number'.
+        Type 'undefined' is not assignable to type 'number'.
+src/lib/transcript-search.ts(87,3): error TS2375: Type '{ id: string; content: string; thinking: string | undefined; toolCalls: ToolCall[] | undefined; todos: TodoItem[] | undefined; }' is not assignable to type 'SearchableMessage' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'thinking' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/voice.ts(190,51): error TS2379: Argument of type '{ signal: AbortSignal | undefined; }' is not assignable to parameter of type '{ voice?: string; engine?: string; signal?: AbortSignal; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'signal' are incompatible.
+    Type 'AbortSignal | undefined' is not assignable to type 'AbortSignal'.
+      Type 'undefined' is not assignable to type 'AbortSignal'.
+src/lib/war-room.ts(79,3): error TS2375: Type '{ run_id: string; room: string; status: "unreadable" | RunStatus; strategy: string | undefined; topic: string | undefined; started_at: string | undefined; finished_at: string | undefined; }' is not assignable to type 'RunListItem' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'strategy' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/war-room.ts(187,3): error TS2375: Type '{ run_id: string; room: string; status: "unreadable" | RunStatus; strategy: string; strategy_rationale: string; topic: string | undefined; synthesis: null; error: string; failure_reason: string; ... 9 more ...; receipt_loss: never[]; }' is not assignable to type 'WarRoomRun' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'topic' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/workflows.ts(65,5): error TS2375: Type '{ id: string; type: string; executor: string | undefined; requires_approval: boolean | undefined; status: string | undefined; prompt: string | null; }' is not assignable to type 'WorkflowGraphNode' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'executor' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+src/lib/workflows.ts(1296,3): error TS2375: Type '{ job_id: string; status: string; exit_code: number | null; stdout: string; stderr: string; execution_seconds: number | null; artifacts: string[]; error: string | null; started_at: number | null; completed_at: number | null; metadata: Record<...>; title: string | undefined; }' is not assignable to type 'JobRecord' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'title' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.

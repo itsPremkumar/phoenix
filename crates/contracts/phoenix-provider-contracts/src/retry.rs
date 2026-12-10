@@ -1,6 +1,7 @@
 use crate::base::Provider;
 use crate::errors::ProviderError;
 use crate::maybe_send::MaybeSend;
+use crate::utils::u64_as_f64;
 use async_trait::async_trait;
 use std::future::Future;
 use std::time::Duration;
@@ -34,6 +35,21 @@ impl Default for RetryConfig {
             transient_only: false,
         }
     }
+}
+
+/// Saturating `f64` milliseconds to `u64`.
+///
+/// Matches the semantics of the previous cast: truncates toward zero, maps
+/// negatives and `NaN` to zero, and saturates at `u64::MAX`. The conversion goes
+/// through [`Duration`]'s checked constructor, so no unchecked float-to-integer
+/// cast remains.
+fn millis_from_f64(millis: f64) -> u64 {
+    if millis.is_nan() || millis <= 0.0 {
+        return 0;
+    }
+    Duration::try_from_secs_f64(millis / 1_000.0).map_or(u64::MAX, |duration| {
+        u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 impl RetryConfig {
@@ -70,15 +86,20 @@ impl RetryConfig {
             return Duration::from_millis(0);
         }
 
-        let exponent = (attempt - 1) as u32;
-        let base_delay_ms = (self.initial_interval_ms as f64
-            * self.backoff_multiplier.powi(exponent as i32)) as u64;
+        let exponent = u32::try_from(attempt - 1).unwrap_or(u32::MAX);
+        let base_delay_ms = millis_from_f64(
+            u64_as_f64(self.initial_interval_ms)
+                * self
+                    .backoff_multiplier
+                    .powi(i32::try_from(exponent).unwrap_or(i32::MAX)),
+        );
 
         let capped_delay_ms = std::cmp::min(base_delay_ms, self.max_interval_ms);
 
         let jitter_factor_to_avoid_thundering_herd = 0.8 + (rand::random::<f64>() * 0.4);
-        let jitter_delay_ms =
-            (capped_delay_ms as f64 * jitter_factor_to_avoid_thundering_herd) as u64;
+        let jitter_delay_ms = millis_from_f64(
+            u64_as_f64(capped_delay_ms) * jitter_factor_to_avoid_thundering_herd,
+        );
 
         // Jitter BEFORE the cap: jittering the already-capped delay pushed the
         // sleep up to max_interval_ms * 1.2, so the cap was not an upper bound.
@@ -271,6 +292,15 @@ impl<P: Provider> ProviderRetry for P {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn millis_from_f64_truncates_clamps_and_saturates() {
+        assert_eq!(millis_from_f64(0.0), 0);
+        assert_eq!(millis_from_f64(-5.0), 0);
+        assert_eq!(millis_from_f64(f64::NAN), 0);
+        assert_eq!(millis_from_f64(12.9), 12);
+        assert_eq!(millis_from_f64(f64::INFINITY), u64::MAX);
+    }
 
     /// Regression (logic audit L3): jitter applied AFTER the cap pushed the
     /// sleep to `max_interval_ms` * 1.2 — the cap must be an upper bound.

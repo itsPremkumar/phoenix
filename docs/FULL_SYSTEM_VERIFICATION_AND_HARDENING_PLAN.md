@@ -1,5 +1,8 @@
 # Phoenix AI Agent — Full Verification & Hardening Plan (Advanced)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Audience:** operator / lead engineer
 **Branch:** `main`
 **Mode:** feature-by-feature, basic → advanced, evidence-driven, no hard-coded values

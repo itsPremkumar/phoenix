@@ -1,5 +1,8 @@
 # Phase 1 Audit — Provider, OAuth, API, Voice, Frontend and Packaging Surfaces
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Scope: `crates/plugins/agents/phoenix-ai-providers/**`, `crates/plugins/agents/phoenix-ai-oauth/**`,
 `crates/hosts/phoenix-api/src/routes/**`, `crates/hosts/phoenix-host-composition/**`,
 `crates/plugins/tools/phoenix-voice/**`, `frontend/src/**`, `scripts/package-production.mjs`,

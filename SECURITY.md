@@ -32,8 +32,9 @@ a fix timeline and credit if you want it.
   with blank values only — CI fails on any secret-looking literal
   (`scripts/model-config/check-model-config.mjs`, invariant I5) and on parity drift between
   the two templates.
-- Dependencies are scanned (OSV-backed) with a committed baseline; CI fails on
-  new high/critical findings. `zip` is pinned to the fixed major (≥ 9).
+- Dependencies are scanned for advisories (`cargo deny check` with an empty
+  ignore list in `deny.toml`, plus a `cargo audit` job in CI); CI fails on new
+  high/critical findings. `zip` is pinned to the fixed major (≥ 9).
 - Most third-party actions are pinned to full commit SHAs (e.g. `oven-sh/setup-bun`, `taiki-e/install-action`); the first-party `actions/checkout@v4`, `actions/setup-node@v4`, and `actions/upload-artifact@v4` steps are still tag-pinned — treat SHA pinning as partial until those are pinned too (see the `uses:` lines in `.github/workflows/*.yml`).
 - Local endpoints default to `127.0.0.1` only (`config/endpoints.json`);
   non-loopback SurrealDB endpoints require `wss://` with credentials.

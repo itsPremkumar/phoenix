@@ -1,5 +1,8 @@
 # Implementing worldwide agent-to-agent messaging (Nostr) in Phoenix
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Analysis date: 2026-11-20. Source: `<user-home>\Videos\kiri-experiment`
 (the proven Rust Nostr client) mapped onto the Phoenix architecture.
 

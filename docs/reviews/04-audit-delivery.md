@@ -1,5 +1,8 @@
 # 04 — Phase 1 Audit: Delivery / Release Readiness
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Scope (read-only):** `docs/**`, `.github/workflows/**`, `scripts/*.test.mjs`, `tests/**`, `deploy/**`,
 `Cargo.toml`, `Cargo.lock`, `frontend/package.json` + `frontend/pnpm-lock.yaml`, `.gitignore`,
 `config/qa/status.json`, `scripts/production-inventory.mjs`.

@@ -1,5 +1,8 @@
 # CRUD coverage audit — main entities
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-12-06
 **Scope:** the 16 main entities named in the task: bot, project, task, run, thread,
 message, memory_item, company, group, war_room, skill, routine, approval,

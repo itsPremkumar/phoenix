@@ -1,6 +1,9 @@
 Historical snapshot as of 2026-11-20. Current status: docs/STATUS.md.
 # Phoenix — Honest Status (what "fully working" really means)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-11-20. This file exists to be straight with the operator.
 
 ## What IS working right now (verified live)

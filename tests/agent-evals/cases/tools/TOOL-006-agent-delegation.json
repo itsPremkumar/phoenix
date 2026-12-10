@@ -30,6 +30,7 @@
     "propose_skill",
     "workforce_roster_query",
     "bot_fleet_manage",
+    "forge_specialist_bot",
     "superagent_route",
     "superagent_reply",
     "superagent_eval",

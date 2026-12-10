@@ -1,3 +1,5 @@
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
 ﻿# 02 â€” Phase 1 Audit: Rust crates (model config, provider contracts, kernel, CLI, models)
 
 **Scope (read-only):** `crates/contracts/phoenix-model-config/**`, `crates/contracts/phoenix-provider-contracts/**`,

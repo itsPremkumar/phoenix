@@ -74,8 +74,8 @@ const RETAINED = [
   [ROSTER, /serverHits/, "server search results"],
   [ROSTER, /messageHits/, "local message search results"],
   // Footer and frame - ThreadSidebar keeps them.
-  [SIDEBAR, /Backup/, "history backup"],
-  [SIDEBAR, /Restore/, "history restore"],
+  [SIDEBAR, /\/> Backup/, "history backup"],
+  [SIDEBAR, /\/> Restore/, "history restore"],
   [SIDEBAR, /Open Settings/, "the settings entry"],
   [SIDEBAR, /Erase local history/, "erase local history"],
   [SIDEBAR, /packageJson\.version/, "the version chip"],

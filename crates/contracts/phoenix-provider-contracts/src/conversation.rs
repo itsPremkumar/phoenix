@@ -1204,7 +1204,7 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.clone()));
 
-        assert_ne!(issues, [] as [String; 0]);
+        assert!(!issues.is_empty());
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
         let fixed_messages = fixed.messages();
@@ -1226,7 +1226,7 @@ mod tests {
             .map(Message::as_concat_text)
             .collect();
 
-        assert_ne!(visible_texts, [] as [String; 0]);
+        assert!(!visible_texts.is_empty());
 
         let mut found_note1 = false;
         let mut found_note2 = false;

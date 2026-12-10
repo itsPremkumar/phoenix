@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::token_usage::{CostSource, ProviderUsage, Usage};
+use crate::utils::counter_as_u64;
 
 /// f64 stand-in for the legacy `JsNumber` cost fields.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -127,7 +128,7 @@ pub fn reported_total_or_sum(usage: &Usage) -> Option<i32> {
 }
 
 fn clamp_to_u64(value: Option<i32>) -> u64 {
-    value.unwrap_or(0).max(0) as u64
+    counter_as_u64(value.unwrap_or(0))
 }
 
 fn clamp_to_i32(value: u64) -> Option<i32> {

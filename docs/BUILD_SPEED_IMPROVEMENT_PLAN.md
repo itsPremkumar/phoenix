@@ -1,5 +1,8 @@
 # Build / compile speed improvement plan
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-17
 **Sources:** Cargo Book (build performance, profiles), Rust Blog "Enabling the
 parallel frontend on nightly" (2026-11-16), InfoWorld, corrode.dev, VegaLoop CI

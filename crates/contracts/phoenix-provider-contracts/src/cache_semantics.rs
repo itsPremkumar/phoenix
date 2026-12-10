@@ -72,9 +72,7 @@ pub fn apply_chat_payload_breakpoints(payload: &mut Value) {
                     .rev()
                     .find(|(index, offset)| {
                         **offset <= target
-                            && messages
-                                .get(*index)
-                                .is_some_and(|message| has_cacheable_content(message))
+                            && messages.get(*index).is_some_and(has_cacheable_content)
                     })
                     .map(|(index, _)| index)
                 {

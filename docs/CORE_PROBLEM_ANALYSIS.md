@@ -1,5 +1,8 @@
 # Core problem analysis — can we remove Boa / heavy crates?
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **Date:** 2026-11-17
 **Question:** deep analysis of the real cause of huge compile time, and whether
 Boa or other heavy dependencies can actually be removed while keeping the working agent.

@@ -17,14 +17,14 @@ overwrites an earlier install):
 phoenix.exe (Windows) / phoenix (Unix)   the built CLI
 frontend/dist/                          production UI assets
 frontend/artifact.json                  verified frontend build receipt
-phoenix.toml.example                    the reviewed production profile
+phoenix.toml.example                    the reviewed production profile (staged from `deploy/phoenix.production.toml` by the packager; not the repo-root example)
 config/models.toml                      model identity, limits, price, aliases
 config/providers.toml                   provider id, base_url, api_key_env, protocol
 config/operator/models.example.toml     operator template (copy to operator.toml)
 config/generated/model-catalog.json     generated runtime model cache
 config/generated/model-pricing.json     generated exact-id price cache
 config/catalogs/voice_models.json       voice catalog
-start.ps1 (Windows) / start.sh (Unix)    installation-local launcher
+start.ps1 (Windows) / start.sh (Unix)    installation-local launcher (`start.sh` is generated at packaging, not in the repo)
 README.md                               these instructions
 build-manifest.json                     file hashes and source provenance
 ```
@@ -90,14 +90,14 @@ $env:PHOENIX_API_KEY = '<your provider credential>'
 ```
 
 On Unix, copy the example to `phoenix.toml`, configure the provider, export its
-credential and run `./start.sh`. A package is specific to the OS/architecture it
+credential and run `start.sh`. A package is specific to the OS/architecture it
 was built on.
 
 The launcher uses its own directory as the installation root:
 
 - `phoenix.toml` beside the launcher - required, operator-owned configuration;
 - `frontend/dist/index.html` - required verified UI;
-- `state/` - `PHOENIX_HOME`, created by the launcher; durable service state;
+- `state/` - `PHOENIX_HOME` (env set by the launcher; created by Phoenix on first run); durable service state;
 - `workspace/` - created by the launcher; the agent's working directory.
 
 It exports `PHOENIX_CONFIG`, `PHOENIX_FRONTEND_DIR` and `PHOENIX_HOME`, changes to
@@ -116,7 +116,8 @@ phoenix.exe service install            # system scope (default)
 phoenix.exe service install --with-tray # per-user scope with the tray icon
 ```
 
-The `[service]` section of `phoenix.toml` owns the restart policy, backoff,
+The `[service]` section of `phoenix.toml` (absent in the shipped reference
+profile — `ServiceConfig` defaults apply) owns the restart policy, backoff,
 health probes, log retention and disk floor; an install that cannot be bounded
 is refused at load time. On Windows the registration is a scheduled task that
 runs without an interactive logon for system scope.
@@ -131,7 +132,9 @@ Configuration is layered, highest precedence first:
 4. `phoenix.toml`;
 5. `config/models.toml` + `config/providers.toml`.
 
-Documented environment names:
+Headline environment names (launchers also set `PHOENIX_CONFIG` and
+`PHOENIX_FRONTEND_DIR`; see also `PHOENIX_HOST`/`PHOENIX_PORT`, `PHOENIX_SURREAL_*`
+and `PHOENIX_LLM_PROFILE` in `phoenix.toml.example`):
 
 | Variable | Effect |
 |---|---|
@@ -154,9 +157,10 @@ service - runtime writes go to the admin store.
 
 Phoenix talks to a SurrealDB service. To use a separately running server, set
 `endpoint`, `username` and `password` in `[database.surreal]` (a non-loopback
-endpoint requires `wss://`). With no endpoint configured, Phoenix starts a
-managed local SurrealDB sidecar and keeps its data under the configured path in
-`state/`.
+endpoint requires `wss://`). With the reference profile's `path` and no endpoint,
+Phoenix starts a managed local SurrealDB sidecar (`serve.rs:329`) keeping data
+under that path (`state/` in the launcher layout). The root `phoenix.toml.example`
+instead expects an external endpoint.
 
 Never open the datastore files directly while the service owns them, and never
 copy an open datastore as a backup. Online operations go through the
@@ -200,3 +204,7 @@ packaging-contract and isolated browser checks, then Windows release packaging
 and a Linux container build. A passing workflow is foundation evidence, not a
 replacement for live-provider, storage-parity, populated upgrade/restore, load
 or operational release acceptance.
+
+Separate desktop-installer path: `.github/workflows/release.yml` runs
+`powershell/entrypoints/package-windows.ps1` (Tauri `.exe`/`.msi`; the root
+`package-windows.ps1` is a shim). That is not the production package above.

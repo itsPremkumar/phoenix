@@ -1,5 +1,8 @@
 # Runtime configuration opportunity analysis - data and asset layer
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. Status: **AUDIT ONLY - no cargo command was run and no source
 file was edited for this document.** Evidence is file reads, `glob` and `rg`
 over the working tree.

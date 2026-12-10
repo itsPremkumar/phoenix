@@ -2,19 +2,21 @@
 
 This document records the largest verified build and runtime bottlenecks found while bringing Phoenix up. It separates observed causes from follow-up work so compile cost does not get mistaken for a feature defect.
 
+> **Snapshot note (2026-12-05 bring-up, with later dated sections).** Host process, RAM and operator-config observations below are host/time-specific, not repo defaults; shipped defaults are cited where they differ.
+
 ## Priority order
 
 ### P0 — Start and verify the latest Phoenix runtime
 
 The first priority is a runnable backend with the React frontend and the external SurrealDB connected. Until those three layers are live together, feature-level checks cannot establish that the full agent works.
 
-The React build exists at `frontend/dist` and has been copied to Phoenix's supported `%APPDATA%/phoenix/frontend/dist` location. The earlier missing-UI page was a real asset-path/deployment problem. A fresh backend build and live HTTP checks are still required to prove the fix end to end.
+The React build exists at `frontend/dist`. Resolution order is `PHOENIX_FRONTEND_DIR`, then repo `frontend/dist`, then `%APPDATA%\phoenix\frontend\dist`, then `$PHOENIX_HOME/frontend/dist` (`crates/hosts/phoenix-api/src/lib.rs:1602` onward), so the repo copy wins when both exist. The earlier missing-UI page was a real asset-path/deployment problem. A fresh backend build and live HTTP checks are still required to prove the fix end to end.
 
 At the latest process inspection for this note, the Phoenix executable was not running. Cargo was running `cargo check --workspace -j 2`; that checks Rust code but does **not** create the runnable Phoenix executable. The SurrealDB server process was present; its health endpoint should be probed before starting Phoenix.
 
 **Observed on this host during the 2026-12-05 bring-up:**
 
-- **Startup time vs. supervisor grace.** Real startup takes 2+ minutes on this machine (the Axum `with_state` attach alone measured 45-124 s), while `[service] startup_grace_seconds = 30` plus three failed health probes restarts the server before it can become ready. Reconcile the supervisor grace with the measured startup, or make startup cheaper. Do not "fix" it by only raising a timeout without evidence, and note that `phoenix.toml` is operator configuration: propose the change, do not edit it from tooling.
+- **Startup time vs. supervisor grace.** Real startup takes 2+ minutes on this machine (the Axum `with_state` attach alone measured 45-124 s), while `[service] startup_grace_seconds = 30` plus three failed health probes restarts the server before it can become ready. (That 30 s value was this host's operator override on 2026-12-05; the shipped default/example is now 120 — `config/defaults/service.toml:61`, `phoenix.toml.example:1063`.) Reconcile the supervisor grace with the measured startup, or make startup cheaper. Do not "fix" it by only raising a timeout without evidence, and note that `phoenix.toml` is operator configuration: propose the change, do not edit it from tooling.
 - **Duplicate service registrations.** Two supervisors ran at once: the SYSTEM-scope `com.phoenix.agent` task (`C:\ProgramData\phoenix`) and a user-scope supervisor (`%APPDATA%\phoenix`) that the tray's `service ensure` fallback spawned after an unelevated `schtasks /Run` failed. They competed for port 8181 (`os error 10048`). One machine must have exactly one service registration, and the tray fallback must never start a second supervisor.
 - **Installed binary skew.** The database had been migrated by a newer build (migration 101) while the user-scope service still ran a December 2 binary, which then refused to start on migration drift. Every installed copy must be updated together, and the rollback set is "the previous binary everywhere", not one file.
 
@@ -24,7 +26,7 @@ The Phoenix target directory had been cleaned to reclaim disk space. Cargo then 
 
 **Practical actions:**
 
-- Keep `C:\phx-t` between builds. Clean it only when disk space is more important than the time needed to rebuild.
+- Keep the build target directory between builds (script default `%TEMP%\phoenix-target`, override `PHOENIX_TARGET_DIR` — `powershell/shared/Phoenix.Config.ps1`; `C:\phx-t` on this host). Clean it only when disk space is more important than the time needed to rebuild.
 - Use `cargo check` for type-checking when a runnable binary is not needed. It cannot be used as proof that Phoenix can start.
 - Keep build parallelism within available RAM. Do not increase `-j` on this machine without checking memory pressure first.
 - Use the repository's changed-file formatting and targeted verification gates rather than launching competing full-workspace commands.
@@ -48,7 +50,7 @@ These are compile-time costs, not evidence that a dependency is unused. The CLI 
 
 ### P3 — Safely split optional CLI features
 
-`phoenix-cli` currently defaults to `code-mode`, `computer`, and `multimodal`. Its manifest explicitly says the source modules are not fully `cfg`-gated and disabling these flags currently breaks compilation. The repository also tracks lean-build work as PA-10.
+`phoenix-cli` currently defaults to `code-mode`, `computer`, `multimodal`, `documents`, and `tree-sitter` (`crates/hosts/phoenix-cli/Cargo.toml` `[features]`). Its manifest explicitly says the source modules are not fully `cfg`-gated and disabling these flags currently breaks compilation. The repository also tracks lean-build work as PA-10.
 
 The durable long-term improvement is to finish feature gating and define supported CLI build profiles, then prove each profile with the relevant build and runtime checks. Simply deleting those dependencies or disabling the flags is not safe today.
 
@@ -60,7 +62,7 @@ The `with_state` attach still deep-clones the router whenever its `Arc` is share
 
 ### P5 — Frontend asset lookup and delivery
 
-Phoenix previously returned a “Phoenix UI build missing” page because the service could not find the React build. The React build and the supported per-user copy are now present. Verify `/`, the referenced hashed JS/CSS assets, and browser rendering against the live backend before treating this as resolved.
+Phoenix previously returned a “Phoenix UI build missing” page because the service could not find the React build. The React build is present at `frontend/dist` (resolution order in P0 above; the `%APPDATA%` copy is a later candidate, not the served-first copy). Verify `/`, the referenced hashed JS/CSS assets, and browser rendering against the live backend before treating this as resolved.
 
 ### P6 — Configuration signals in the logs
 
@@ -75,7 +77,7 @@ The local SurrealDB server is a separate `surreal-db.exe` process. Its persisten
 ## Verification checklist
 
 1. Confirm SurrealDB `/health` and authenticate a harmless read-only query.
-2. Build the runnable CLI (`cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`). A `cargo check` result is not a substitute.
+2. Build the runnable CLI (`cargo build --locked -j 1 --target-dir <short-target-dir> -p phoenix-cli` (this host: `C:\phx-t`)). A `cargo check` result is not a substitute.
 3. Start the newly built Phoenix executable with the existing operator configuration; do not edit or expose secrets in `phoenix.toml`, `.env`, or `operator.toml`.
 4. Confirm API readiness and frontend HTML, then request the hashed JS/CSS assets.
 5. Open the frontend and exercise a benign agent prompt using the configured provider. Confirm persisted run data and realtime updates through the external SurrealDB-backed API.
@@ -105,8 +107,8 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 2. Serialize expensive Rust build commands on the low-memory host. Do not run `cargo check`, Clippy, build, and tests concurrently against separate target directories.
 3. Use the fastest gate that answers the question, but do not confuse gates:
    - Type feedback: `cargo check --workspace --locked -j 1`.
-   - Runnable binary: `cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`.
-   - Changed-file format gate: repository `check-rust-format.ps1 -Changed`.
+   - Runnable binary: `cargo build --locked -j 1 --target-dir <short-target-dir> -p phoenix-cli` (this host: `C:\phx-t`).
+   - Changed-file format gate: `powershell/qa/gates/check-rust-format.ps1 -Changed` (legacy `scripts/check-rust-format.ps1` shim also works).
    - Frontend: `bun --cwd frontend run verify` (Node 24 executes the current `node:test` suites).
    Note that `cargo check` artifacts (metadata only) do not warm the codegen a runnable build needs; the first real build after a check still pays most of the compilation cost, so run the build gate once rather than alternating check and build.
 4. Capture the complete command, exit code, elapsed time, failing crate, and compiler diagnostics. A command that is still running, has no final exit status, or only produced metadata is not a pass.
@@ -187,7 +189,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 The migration path is now an explicit, inspectable release step instead of an implicit side effect of starting the server:
 
 1. **Build one artifact from the intended revision** and keep it identifiable:
-   `cargo build --locked -j 1 --target-dir C:\phx-t -p phoenix-cli`
+   `cargo build --locked -j 1 --target-dir <short-target-dir> -p phoenix-cli` (this host: `C:\phx-t`)
 2. **Preflight, read-only** (never touches the database):
    `phoenix db status`
    - exit 0: database and binary agree, nothing pending

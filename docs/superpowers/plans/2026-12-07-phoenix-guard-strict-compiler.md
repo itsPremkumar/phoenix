@@ -1,5 +1,8 @@
 # Phoenix Guard: Strict Compiler and Zero-Bypass Program
 
+> **Point-in-time document (2026-12-07).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: adopted · Created: 2026-12-07 · Owner: engineering
 
 Goal: a production-ready Phoenix where every compiler diagnostic is fixed at its cause,

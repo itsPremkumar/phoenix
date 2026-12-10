@@ -1,5 +1,8 @@
 # `compat/store.rs` — full explanation
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 **File:** `crates/platform/storage/phoenix-storage-surrealdb/src/compat/store.rs`
 **Size:** 14,384 lines / 459 KB — the single largest Rust file in the workspace.
 

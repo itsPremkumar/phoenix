@@ -11,8 +11,12 @@ the workspace is large and Phoenix development machines may have limited RAM.
 Install the pinned toolchain and stable components:
 
 ```powershell
-rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal
-rustup component add rustfmt clippy
+# Pinned toolchain comes from config/versions.json (source of truth;
+# rust-toolchain.toml channel must agree). Prefer:
+./powershell/build/install-rust-tools.ps1
+# Manual equivalent:
+rustup toolchain install <rust-from-versions.json>-x86_64-pc-windows-msvc --profile minimal
+rustup component add rustfmt clippy rust-src
 cargo install --locked bacon
 cargo install --locked cargo-nextest
 cargo install --locked cargo-deny
@@ -35,9 +39,9 @@ Watchexec supports custom multi-command watches such as
 ```powershell
 cargo fmt --all -- --check
 cargo fmt -p <package-name> -- --check
-./scripts/check-rust-format.ps1 -Changed
+./powershell/qa/gates/check-rust-format.ps1 -Changed   # shim: ./scripts/check-rust-format.ps1
 cargo check --workspace --locked -j 1
-cargo clippy --workspace --all-targets --locked -j 1
+cargo strict-clippy   # alias: cargo clippy --workspace --all-targets --locked -j 1 -- -D warnings (.cargo/config.toml:21); the CI gate. The bacon clippy job is a faster non-denying loop.
 cargo nextest run --profile ci --workspace --locked -j 1
 cargo test --workspace --doc --locked -j 1
 cargo doc --workspace --no-deps --locked -j 1
@@ -45,9 +49,11 @@ cargo audit
 cargo deny check
 ```
 
+For the deny-warnings gate use `cargo strict-clippy` (`.cargo/config.toml:21`).
 For lower-level compiler diagnostics, `RUSTFLAGS="-D warnings" cargo check
 -p <crate-name> --locked -j 1` promotes rustc warnings to errors for that
-package. Clippy is linted separately by the workspace-wide command above.
+package; that is a stricter local probe, not a CI gate. Clippy is linted
+separately by the workspace-wide command above.
 `clippy-driver` is Clippy's compiler wrapper; prefer `cargo clippy` so Cargo
 passes the correct target, feature, and dependency context.
 
@@ -107,14 +113,14 @@ build graph. Run it only in a diagnostics build, never in a production build:
 
 ```powershell
 $env:RUSTFLAGS = '--cfg tokio_unstable'
-cargo run -p phoenix-cli --features tokio-console -- service run
+cargo run -p phoenix-cli --locked -j 1 --features tokio-console -- service run
 ```
 
 Install and connect the Tokio Console client with:
 
 ```powershell
 cargo install --locked tokio-console
-tokio-console http://127.0.0.1:6669
+tokio-console http://127.0.0.1:6669   # port is console-subscriber's default (not pinned in-tree; overridable via its env, which Phoenix reads with with_default_env())
 ```
 
 Rebuild without the feature and unset `RUSTFLAGS` before producing normal
@@ -180,7 +186,7 @@ cargo bench -p <crate-name> --locked
 
 The installer script installs stable tools with `./powershell/build/install-rust-tools.ps1`.
 Pass `-IncludeAdvanced` to install Miri/nightly, cargo-fuzz, cargo-llvm-cov,
-and cargo-mutants. LLVM coverage and mutation testing use stable toolchains;
+cargo-mutants, and tokio-console. LLVM coverage and mutation testing use stable toolchains;
 Miri, cargo-fuzz, and sanitizer builds require nightly. Rust sanitizer support
 is target-specific and should be run on Linux CI, not assumed to work on the
 Windows MSVC developer target.

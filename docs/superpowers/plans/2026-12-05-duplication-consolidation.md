@@ -1,5 +1,8 @@
 # Phoenix Duplication Consolidation Implementation Plan
 
+> **Point-in-time document (2026-12-05).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove the four verified duplications (AI provider stack, task/card execution paths, scheduling logic, model-config validation) by converging each on one canonical implementation with adapters, so every existing feature and plugin surface stays reachable.

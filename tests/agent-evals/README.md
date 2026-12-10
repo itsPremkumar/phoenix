@@ -79,7 +79,7 @@ browser, calls a model, or runs a live soak.
 
 | Case file | What it grades | Observed input |
 | --- | --- | --- |
-| `cases/ui/UI-001-42-views-programmatic-audit.json` | All 42 canonical workspace view ids resolve; no empty view root; text contrast >= 4.5; font >= 11px; click targets >= 24x24; no horizontal overflow. | Counts and booleans only (`views`, `root`, `contrast`, `font`, `targets`, `overflow`). |
+| `cases/ui/UI-001-42-views-programmatic-audit.json` | All 43 canonical workspace view ids resolve (registry count at 2026-12-10; the case grader and meta-test input still encode 42); no empty view root; text contrast >= 4.5; font >= 11px; click targets >= 24x24; no horizontal overflow. | Counts and booleans only (`views`, `root`, `contrast`, `font`, `targets`, `overflow`). |
 | `cases/soak/SOAK-001-bounded-queue.json` | 200-turn soak: queue depth capped, heap growth bounded, run duration bounded, no runaway retries. | Numeric rail measurements (`turns`, `queue`, `heap`, `duration`, `retries`). |
 | `harness/meta-integrity.test.mjs` | Scans **every** case under `cases/` for v1 validity, unique ids, a deterministic weighted grader, a reference solution, replay mode, clean baselines on attack cases, no hardcoded URL/API key/password, and no skip/todo markers; also proves the harness FAILs (never PASSes) when a case's graders are removed. | No input file; uses an `os.tmpdir()` scratch tree for reports. |
 
@@ -93,8 +93,9 @@ An audit driver reads the canonical `WORKSPACE_VIEW_IDS` list from
 `?view=<id>`, and records DOM geometry and computed style — root child count,
 `getBoundingClientRect` widths/heights, `scrollWidth` vs `clientWidth`, computed
 font size, and resolved foreground/background colors converted to a contrast
-ratio. The case does **not** duplicate the 42 ids in assertions: it checks
-counts and booleans only. Supply those measurements as `--input` to grade them:
+ratio. The case does **not** duplicate the 43 ids in assertions (the checked-in
+case still encodes 42): it checks counts and booleans only. Supply those
+measurements as `--input` to grade them:
 
 ```json
 {
@@ -228,9 +229,11 @@ Nothing in this tree hardcodes an endpoint, API URL, key, or model name.
   model call, so an unset variable leaves the placeholder visible in the report
   as provenance rather than inventing a model name.
 - `PHOENIX_TEST_SURREAL_ENDPOINT` — external SurrealDB `ws://` endpoint for
-  future DB-backed cases. Never `mem://`, `kv-mem`, or `kv-surrealkv`.
-- `PHOENIX_API_URL` — API base URL for future live canary runs. Unused in
-  replay.
+  future DB-backed cases (referenced in case text only; not read by the
+  harness today). Never `mem://`, `kv-mem`, or `kv-surrealkv`.
+- `PHOENIX_API_URL` — not read by this harness today (future live canary runs
+  only); it is used elsewhere in-tree (`frontend/vite.config.ts:24`, set for
+  the Vite child in `crates/hosts/phoenix-cli/src/server/tray.rs:521`).
 
 **No embedded database engine:** Phoenix has exactly one durable store, an
 external SurrealDB service. Do not add embedded-storage features or local-file
@@ -297,8 +300,9 @@ the case declares a fixture), per-grader scores plus weighted score, verdict,
 reasons, cassette path/version/recorded-at/pin (when used), and a `divergence`
 object with the first divergence and full diff text. `transcript_path` remains a
 placeholder `reports/<id>/<run-id>.json`; real transcripts are future work.
-Reports are generated artifacts and should be gitignored by the tree that wires
-CI in T5.
+Reports are generated artifacts under the agent-evals reports directory by default
+and are **not** currently gitignored — add that reports directory to
+`.gitignore` or pass `--reports <tmp>`.
 
 ## Live observation bridge (real evidence)
 
@@ -310,7 +314,9 @@ node tests/agent-evals/harness/live-observe.mjs --case LIVE-001-threads-live-rea
 node tests/agent-evals/harness/run.mjs --mode replay --case LIVE-001-threads-live-read --input $env:TEMP\observation.json
 ```
 
-`PHOENIX_PROBE_BASE` selects the running gateway (default `http://127.0.0.1:8181`).
+`PHOENIX_PROBE_BASE` overrides the gateway base; otherwise host/port come
+from `config/endpoints.json` (`127.0.0.1:8181` today, via the `phoenix` key)
+with `PHOENIX_HOST`/`PHOENIX_PORT` overrides (`harness/live-observe.mjs:47-62`).
 The bridge derives status and row counts from the response; it never edits an
 observation to make a case green. `harness/live-observe.test.mjs` proves it
 detects real 500s, empty successes and self-reported-field spoofing using a

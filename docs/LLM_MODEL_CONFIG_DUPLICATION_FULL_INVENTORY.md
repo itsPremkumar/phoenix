@@ -1,5 +1,8 @@
 # Phoenix — Complete LLM / Model-Provider Configuration Duplication Inventory
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > Date: 2026-11-28 · Status: **read-only analysis** — no config or source file was modified.
 > Method: 4 parallel read-only analysis agents, full TOML/JSON parses using the repository's own
 > generator (`scripts/generate-model-config.mjs`), SHA-256 hash verification, set comparisons,

@@ -1,5 +1,8 @@
 # Phoenix — Merge Defect Fix Report
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 This report records the compile-blocking defects found after merging
 `optimize/code-and-build` into `main` (merge commit `f368272`) and the fixes
 applied so `cargo check --workspace --all-targets -j 1` passes.

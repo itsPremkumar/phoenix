@@ -1,5 +1,8 @@
 # Documentation accuracy audit — 2026-12-05
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Read-only audit. No docs were edited, no cargo command was run, nothing was
 committed, and `docs/STATUS.md` was **not** regenerated. This report is the
 only file written.

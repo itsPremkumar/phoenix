@@ -1,5 +1,8 @@
 # Frontend duplication audit — `frontend/`
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-05. READ-ONLY audit (no code edited, no cargo, no tests run).
 Method: `rg` + Node file/symbol inventory over `frontend/src` and `frontend/tests`;
 exact-duplicate detection by whitespace-normalised function bodies (≥80 chars)

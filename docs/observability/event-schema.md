@@ -74,8 +74,9 @@ operation.
 ## Global forbidden fields
 
 These never appear in a message, a field or a span attribute, not even
-truncated. The redactor in `phoenix-security` is the enforcement point; the
-canary test in Task 8.2 is the proof.
+truncated. The redactor in `phoenix-security` (`redact.rs`) is the enforcement
+point. (Unverifiable: no canary test for planted secrets was located in-tree
+at the 2026-12-10 pass.)
 
 | # | Category | Examples that must never be logged |
 |---|---|---|
@@ -95,7 +96,8 @@ Allowed substitutes: a length (`prompt_bytes`), a hash, a redacted marker
 
 The inventory counts `tracing` macro call sites in `crates/**/*.rs`. It is a
 baseline of where logging exists today, not a statement that those sites follow
-this schema: no site currently uses the `phoenix.<subsystem>.<event>` naming.
+this schema: a minority of sites now use `phoenix.<subsystem>.<event>` naming
+(migration and supervisor events below); most do not.
 
 ### Command A - the plan's literal command (grouped by file)
 
@@ -107,8 +109,8 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
 
 Summary of the output:
 
-- **748 matches across 189 files.**
-- Top files: `crates\hosts\phoenix-cli\src\server\serve.rs` 83,
+- **784 matches across 196 files** (recomputed 2026-12-10 with Command A).
+- Top files: `crates\hosts\phoenix-cli\src\server\serve.rs` 79,
   `crates\plugins\agents\phoenix-agent\src\lib.rs` 71,
   `crates\hosts\phoenix-supervisor\src\supervisor.rs` 31,
   `crates\hosts\phoenix-cli\src\server\service.rs` 27,
@@ -124,10 +126,12 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
   Group-Object | Sort-Object Count -Descending
 ```
 
-- **748 matches, 83 distinct crate directories.**
+- **784 matches** (earlier baseline: 748 matches, 83 distinct crate directories;
+  the crate split below was not re-run — rerun Command B for current counts).
 - Counts include `#[cfg(test)]` modules and vendored code
   (`swiftide-indexing` 15 and `swiftide-core` 3 under
-  `crates/plugins/memory/phoenix-graph-engine/vendor`, 18 sites in total).
+  `crates/plugins/memory/phoenix-graph-engine/vendor`, 18 sites in total in the
+  earlier baseline). The per-crate table below is that earlier baseline.
 
 | Subsystem (crate directory) | Sites | Subsystem (crate directory) | Sites |
 |---|---:|---|---:|
@@ -174,14 +178,14 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
 | phoenix-scheduler | 5 | phoenix-memory-support | 1 |
 | | | phoenix-api-core | 1 |
 
-### Level distribution of the 748 sites
+### Level distribution of the 784 sites (rerun Command A to refresh)
 
 | Level | Sites | Share |
 |---|---:|---:|
-| `WARN` | 334 | 45% |
-| `INFO` | 203 | 27% |
-| `ERROR` | 116 | 16% |
-| `DEBUG` | 88 | 12% |
+| `WARN` | 355 | 45% |
+| `INFO` | 215 | 27% |
+| `ERROR` | 113 | 14% |
+| `DEBUG` | 94 | 12% |
 | `TRACE` | 7 | 1% |
 
 `WARN` being the most common level is the baseline the plan's warning-storm
@@ -195,12 +199,19 @@ Every table's **Forbidden** column starts with `GLOBAL`, which expands to
 G1-G7 above: API keys, auth headers, cookies, store password, full operator
 config, prompt text by default and raw payloads.
 
+**Implementation status (2026-12-10):** the `phoenix.startup.*`,
+`phoenix.db.*` (non-migration), `phoenix.api.request.*`, `phoenix.run.*`,
+`phoenix.model.call.*`, `phoenix.tool.*`, `phoenix.plugin.*` and
+`phoenix.ui.*` names below are contract-only — no such named events are
+emitted today. Emitted today: the migration events below,
+`restart.decision`/`startup.waiting`, the `http.request` span, and prose
+startup-phase logs carrying the startup fields. The tables are target schema.
+
 ### startup
 
-Subsystem root: `phoenix.startup.*`. Emitted by `phoenix-cli`'s `serve::run`
-(startup phases) and the API listener. Today the `startup_phase!` macro logs
-`phase`, `phase_ms` and `total_ms` at INFO; `startup_id` and `outcome` are added
-by Task 2.1.
+Subsystem root: `phoenix.startup.*` (contract-only names). `StartupPhaseTracker`
+logs `startup_id`, `phase`, `phase_ms`, `total_ms` and `outcome` under prose
+messages (`serve.rs:240-266`); no `phoenix.startup.*` event names are emitted.
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -216,7 +227,9 @@ bug report needs.
 ### migration
 
 Subsystem root: `phoenix.db.migration.*` (the migration code lives in the
-database layer). The plan defines these events in Task 2.2.
+database layer). `preflight`, `apply.start`, `apply.finish` and `failed` are
+emitted today (`connection/mod.rs:352-363,765-797`); `rebaseline` remains
+contract-only.
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -230,8 +243,10 @@ Retention relevance: rare and audit-critical - keep all, including failures.
 
 ### db
 
-Subsystem root: `phoenix.db.*`, emitted by `phoenix-surreal-engine`. Connection
-retries exist today; slow queries and recovery are Task 3.1.
+Subsystem root: `phoenix.db.*`, emitted by `phoenix-surreal-engine`. None of
+the `phoenix.db.*` (non-migration) names below is emitted today (contract-only;
+0 hits); connection retries exist in prose form, slow queries and recovery are
+not yet named events.
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -246,8 +261,10 @@ dedupe them; keep one line per recovery.
 
 ### api
 
-Subsystem root: `phoenix.api.*`, emitted by `phoenix-api`. Task 1.2 adds the
-`http.request` span with `request_id`; Task 4.1 adds request completion.
+Subsystem root: `phoenix.api.*`, emitted by `phoenix-api`. The `http.request`
+span with `request_id` is implemented (`phoenix-api/src/lib.rs:1657-1669`,
+error-envelope attach `:1695`); the `request.started/completed/panicked`
+named events remain contract-only (0 hits).
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -325,8 +342,9 @@ Retention relevance: one sequence per activation - keep.
 
 ### supervisor
 
-Subsystem root: `phoenix.supervisor.*`, emitted by `phoenix-supervisor`. Task
-2.3 adds restart decisions and startup waiting.
+Subsystem root: `phoenix.supervisor.*`, emitted by `phoenix-supervisor`.
+`restart.decision` and `startup.waiting` are emitted (`supervisor.rs:164,734`);
+`server.started`, `crash_loop`, `recovery` and `stopping` remain contract-only.
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -342,9 +360,10 @@ Retention relevance: restart decisions are low-volume and essential - keep;
 
 ### ui
 
-Subsystem root: `phoenix.ui.*`, emitted by the frontend debug log (Task 7.1)
-and forwarded to tracing only when a host chooses to. These names also apply to
-the browser ring buffer entries.
+Subsystem root: `phoenix.ui.*` — contract-only names (0 hits in `frontend/`).
+The frontend debug log is a bounded (200-entry), redacted in-memory log with
+`info`/`warn`/`error` levels (`frontend/src/lib/debug-log.ts:22,44`); no
+forwarding to tracing was located.
 
 | Event | Level | Required fields | Forbidden |
 |---|---|---|---|
@@ -366,5 +385,6 @@ above for failures only.
 3. List the required fields in the table above (add a row if the event is new).
 4. Prove no forbidden value can reach it: every field that can carry external
    text goes through the `phoenix-security` redactor, and a canary test asserts
-   a planted fake secret is absent from captured output.
+   a planted fake secret is absent from captured output (no such canary test
+   was located in-tree at the 2026-12-10 pass).
 5. Keep the message short; never `format!` a payload into it.

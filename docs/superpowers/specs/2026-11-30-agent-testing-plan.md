@@ -1,5 +1,8 @@
 # Phoenix world-class AI-agent testing plan (2026-11-30)
 
+> **Point-in-time document (2026-11-30).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: **PROPOSED PLAN — not executed.** No test in this document has been written or run yet.
 
 ## 1. Intent

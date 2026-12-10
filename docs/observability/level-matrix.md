@@ -31,8 +31,8 @@ second must be `debug`, rate-limited, or counted in metrics instead.
 Rules that follow from the policy:
 
 - A repeating warning is a `WARN` only if it is deduped or rate-limited;
-  otherwise it is `DEBUG` plus a metric. The current codebase has 334 `WARN`
-  sites against 88 `DEBUG` sites, so the default for a new non-actionable site
+  otherwise it is `DEBUG` plus a metric. The current codebase has 355 `WARN`
+  sites against 94 `DEBUG` sites (784 total, recomputed 2026-12-10), so the default for a new non-actionable site
   is **not** `WARN`.
 - `ERROR` means "a human must act", not "this request failed". A 404 or a
   validation error is `DEBUG`; a 5xx with no automatic recovery is `ERROR`.
@@ -61,7 +61,7 @@ Rules that follow from the policy:
 ### The log filter: `RUST_LOG`
 
 The CLI subscriber is created in `crates/hosts/phoenix-cli/src/main.rs`
-(`init_tracing`, line 913):
+(`init_tracing`, line 914):
 
 ```rust
 let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -84,9 +84,9 @@ $env:RUST_LOG = "phoenix_api=trace,phoenix_models=debug"
 `rg -n "EnvFilter|RUST_LOG|PHOENIX_LOG" crates --glob '*.rs'` returns only:
 
 ```
-crates\hosts\phoenix-cli\src\main.rs:913:    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-crates\platform\observability\phoenix-observability\src\lib.rs:21:    use tracing_subscriber::EnvFilter;
-crates\platform\observability\phoenix-observability\src\lib.rs:22:    let filter = EnvFilter::try_new(level).unwrap_or_else(|_| EnvFilter::new("info"));
+crates\hosts\phoenix-cli\src\main.rs:915:    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+crates\platform\observability\phoenix-observability\src\lib.rs:25:    use tracing_subscriber::EnvFilter;
+crates\platform\observability\phoenix-observability\src\lib.rs:26:    let filter = EnvFilter::try_new(level).unwrap_or_else(|_| EnvFilter::new("info"));
 ```
 
 - **There is no `PHOENIX_LOG` variable today.** A repo-wide search finds only
@@ -125,7 +125,7 @@ On this host (build memory is constrained), run:
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'C:\phx-t'
-cargo run -j 1 --features tokio-console -- serve
+cargo run -p phoenix-cli --locked -j 1 --features tokio-console -- serve
 ```
 
 then, in a second terminal:
@@ -181,10 +181,10 @@ supervisor and the server it manages.
 
 | File | Contents |
 |---|---|
-| `%APPDATA%\phoenix\tray\stdout.log` | PowerShell tray host stdout |
-| `%APPDATA%\phoenix\tray\stderr.log` | PowerShell tray host stderr (the path `phoenix tray status` prints) |
-| `%APPDATA%\phoenix\logs\frontend.stdout.log` | Vite dev server stdout when `phoenix tray --open` starts it |
-| `%APPDATA%\phoenix\logs\frontend.stderr.log` | Vite dev server stderr |
+| `%APPDATA%\phoenix\tray\stdout.log` | PowerShell tray host stdout (path not located in-tree — unverified) |
+| `%APPDATA%\phoenix\tray\stderr.log` | PowerShell tray host stderr (path not located in-tree — unverified) |
+| `%APPDATA%\phoenix\logs\frontend.stdout.log` | Vite dev server stdout when `phoenix tray --open` starts it (`tray.rs:526`) |
+| `%APPDATA%\phoenix\logs\frontend.stderr.log` | Vite dev server stderr (`tray.rs:527`) |
 
 The tray runs in the operator's session, so it always uses the per-user home
 (`%APPDATA%\phoenix\tray`), even when the service itself runs under
@@ -192,15 +192,15 @@ The tray runs in the operator's session, so it always uses the per-user home
 
 ## Current level distribution
 
-From the inventory in [`event-schema.md`](event-schema.md) (748 `tracing` macro
-sites):
+From the inventory in [`event-schema.md`](event-schema.md) (784 `tracing` macro
+sites, recomputed 2026-12-10):
 
 | Level | Sites | Share |
 |---|---:|---:|
-| `WARN` | 334 | 45% |
-| `INFO` | 203 | 27% |
-| `ERROR` | 116 | 16% |
-| `DEBUG` | 88 | 12% |
+| `WARN` | 355 | 45% |
+| `INFO` | 215 | 27% |
+| `ERROR` | 113 | 14% |
+| `DEBUG` | 94 | 12% |
 | `TRACE` | 7 | 1% |
 
 The warning-heavy baseline is the risk the plan's Review Focus names
@@ -217,6 +217,8 @@ distribution toward `DEBUG`/`TRACE` for per-call detail, not toward `WARN`.
 - `supervisor.log` is written under `state_home()\logs` even when
   `[service] log_dir` points elsewhere; `server.log` follows `log_dir`. With a
   custom `log_dir`, `phoenix service logs` therefore does not show
-  `supervisor.log`.
+  `supervisor.log`. (Nuance: supervisor-crate paths honor `log_dir` via
+  `ServicePaths::with_log_dir` (`phoenix-supervisor/src/state.rs:44-48`); the
+  gap is the CLI writer path at `main.rs:980`.)
 - The inventory counts test modules and vendored `swiftide` code; it is a
   baseline of macro sites, not of production-only logging.

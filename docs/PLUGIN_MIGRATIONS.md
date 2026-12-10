@@ -1,12 +1,13 @@
 # Plugin format migrations
 
-Canonical rule (DUPLICATION_CONSOLIDATION_MASTER_PLAN.md sections 0 and 7): a
+Canonical rule: a
 consolidated feature stays a plugin. Its ID, router, health check, tool names,
 service keys and activation semantics survive; a deleted version becomes a thin
 compatibility re-export. No plugin surface is removed silently.
 
-`scripts/qa-plugin-format.ps1` snapshots the plugin surface into
-`config/qa/plugin-format-ledger.json` and compares it to the previous ledger.
+`powershell/qa/gates/qa-plugin-format.ps1` (shim: `scripts/qa/qa-plugin-format.ps1`)
+snapshots the plugin surface into `qa/plugin-format-ledger.json` and compares
+it to the previous ledger.
 Every removed item must have a row in the register below, otherwise the gate
 fails. The row must name the replacement or alias and the removal stage.
 
@@ -17,7 +18,7 @@ fails. The row must name the replacement or alias and the removal stage.
 | Removed item | yes | Exact plugin ID, route path, tool name, service key or health endpoint that left the source snapshot |
 | Kind | yes | `plugin_id`, `route`, `tool`, `service` or `health_endpoint` |
 | Replacement / alias | yes | Canonical ID, alias route or re-export that preserves the wire/API surface |
-| Stage | yes | Removal stage from the master plan (`S1`..`S5`) |
+| Stage | yes | Removal stage (`S1`..`S5`, see `docs/ARCHITECTURE.md` §9) |
 | Evidence | yes | Equivalence test, smoke result or route ledger reference |
 
 Add one row per removed item. Use `->` in the Removed item cell to record an
@@ -39,10 +40,14 @@ not change the plugin-surface ledger gate.
 
 | Removed item | Kind | Replacement / alias | Stage | Evidence |
 |---|---|---|---|---|
-| `phoenix.config.models` | `plugin_id` | new canonical plugin (no removal) | S1 | `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md` §5.4; registered additively in `config/qa/plugin-format-ledger.json` |
+| `phoenix.config.models` | `plugin_id` | new canonical plugin (no removal) | S1 | `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md` §5.4; registered additively in `qa/plugin-format-ledger.json` (`plugin_id` items for `phoenix.config.models` and `phoenix.model-config`) |
 | `/api/config/models` | `route` | new GET route owned by `phoenix.config.models` | S1 | §5.4 route contract; no alias needed, old routes remain |
 | `/api/config/models/reload` | `route` | new POST route owned by `phoenix.config.models` (supports `dry_run`) | S1 | §5.4 route contract; no alias needed, old routes remain |
-| `phoenix.model-config` | `service` | new typed `ServiceKey<ModelConfigHandle>` | S1 | §5.2/§5.4; registered via `context.register_service_key`, gated by `services.read` |
+| `phoenix.model-config` | `service` | new typed `ServiceKey<ModelConfigHandle>` | S1 | §5.2/§5.4; registered via `context.register_service_key` (`model_config_plugin.rs:241`), gated by `services.read`; ledger carries it as a `plugin_id` item |
+
+Ledger note (2026-12-10): the routes above are not ledger-scanned items
+(Wave-2 note below); they are live via the host-mounted `canonical_router`
+merged in `crates/hosts/phoenix-cli/src/server/serve.rs`.
 
 Operator.toml migration note: `default_model`, `eval_model`, `judge_model`, budgets,
 retries and per-profile caps are profile selections and move to
@@ -75,7 +80,8 @@ pinned by the contract tests in `crates/hosts/phoenix-host-composition/src/model
 ## Mirror retirement notes (W3 / M1-M5)
 
 A mirror under `tests/cfg` is retired only through the M1-M5 triage emitted by
-`scripts/qa-mirror-manifest.ps1` into `config/qa/mirror-manifest.json` (field
+`powershell/qa/gates/qa-mirror-manifest.ps1` (shim: `scripts/qa/qa-mirror-manifest.ps1`)
+into `qa/mirror-manifest.json` (field
 `decisions`; the former byte-identical `mirror-triage.json` was removed). That
 file carries a `staged_plan` with `status: PLAN_ONLY` and `deletions_executed: 0`.
 Mirror rows are additive documentation: they do not change the plugin-surface
@@ -89,9 +95,9 @@ ledger gate, whose `Kind` values stay `plugin_id`, `route`, `tool`, `service` or
 | Mirror | yes | Exact `tests/cfg/...` path from `mirror-manifest.json` |
 | Triage class | yes | `M1` duplicate, `M2` unique/source-exists, `M3` unique/stale-source, `M4` zero tests, `M5` drift-allowlisted fixture |
 | Replacement / coverage pointer | yes | Wired `[[test]]` target, source-inline test or canonical test that now covers the case |
-| Stage | yes | Triage class plus master-plan stage, for example `M3/S3` |
+| Stage | yes | Triage class plus migration stage, for example `M3/S3` |
 | Evidence | yes | `mirror-manifest.json` `decisions` entry; for M4 the symbol-usage command output; for all classes a CI run of the wired target |
-| Allowlist update | yes for M5 | Exact `scripts/check-endpoint-drift.ps1` allowlist entry kept/removed in the same PR; `n/a` for M1-M4 |
+| Allowlist update | yes for M5 | Exact `powershell/qa/gates/check-endpoint-drift.ps1` allowlist entry kept/removed in the same PR (shim: `scripts/check-endpoint-drift.ps1`); `n/a` for M1-M4 |
 
 Rules for retirement rows:
 
@@ -105,7 +111,7 @@ Rules for retirement rows:
 4. **M4** - run `staged_plan.m4_symbol_check_commands`; delete only when there
    are zero call sites outside the mirror.
 5. **M5** - keep the endpoint-drift allowlist entry; if the fixture is retired
-   in the same PR, update `scripts/check-endpoint-drift.ps1` in that PR and
+   in the same PR, update `powershell/qa/gates/check-endpoint-drift.ps1` in that PR and
    record the new coverage pointer here.
 
 ### Mirror retirement register
@@ -128,15 +134,19 @@ mode and subagent registries, decisions cache, filesystem tool plugin, goals
 route, stateful-agent service, Phoenix Link, session-format service, subagent
 run store and event sink). `report_composed_surface` emits their mounted state once after
 `mount_composition`, so a plugin without an HTTP route still has an observable
-startup surface. Two tests in the host-composition crate assert that the
-declared keys still equal the plugin crates' constants and that every key the
-reachability checker reported as unconsumed is declared.
+startup surface. Three tests in the host-composition crate
+(`canonical_surface_keys_match_the_plugin_manifests` :1750,
+`every_composed_plugin_public_key_is_declared_once` :1804,
+`dynamic_registration_sites_are_resolved_or_waived` :1832) assert that the
+declared keys still equal the plugin crates' constants, that every key the
+reachability checker reported as unconsumed is declared, and that every
+dynamic registration site is resolved or waived.
 
 Two dispositions remain report-only by design in
-`scripts/qa-plugin-reachability.ps1`:
+`powershell/qa/gates/qa-plugin-reachability.ps1` (shim: `scripts/qa/qa-plugin-reachability.ps1`):
 
 * **Unresolved registration sites** are recorded in
-  `config/qa/registration-waivers.json` with dynamic-factory evidence, a
+  `qa/registration-waivers.json` with dynamic-factory evidence, a
   runtime smoke command and an expiry. A complete, unexpired waiver is an
   accepted governance decision (`83fd297d`): the site stays visible in the
   report — the unresolved count does not fall — and stops blocking the gate;
@@ -147,11 +157,12 @@ Two dispositions remain report-only by design in
   host-composition change scope.
 
 * **`phoenix.session.format`** was unwired and dormant (see
-  `docs/SAFE_TO_REMOVE_ANALYSIS.md`, Tier 1). A triage packet exists at
-  `config/qa/delete-gate/phoenix.session.format.json` with classification
-  `DORMANT` and its three capabilities marked `UNCOVERED`; its decision is
-  `KEEP` because no replacement or signed equivalence evidence exists. No
-  deletion was performed. Because the plugin is retained, its versioned session
+  `docs/SAFE_TO_REMOVE_ANALYSIS.md`, Tier 1). No delete-gate packet exists in
+  `qa/delete-gate/` today (only `README.md`); no deletion was performed and no
+  KEEP/DELETE decision is recorded there — open a packet in `qa/delete-gate/`
+  (evidence + generated JSON via `powershell/qa/gates/qa-delete-gate.ps1`)
+  before claiming either. Because the
+  plugin is retained, its versioned session
   envelope is now an explicit opt-in mount in `build_tooling_with`: it is
   registered only when an operator adds an enabled `phoenix.session.format`
   entry under `[plugins]`, so the default composition is unchanged. Its ID,

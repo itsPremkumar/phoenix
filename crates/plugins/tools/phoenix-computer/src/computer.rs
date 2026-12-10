@@ -120,21 +120,11 @@ pub enum DispatchDecision {
     Refused(DispatchRefusal),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlPolicy {
     pub enabled: bool,
     pub allow_paste: bool,
     pub allowed_windows: Vec<String>,
-}
-
-impl Default for ControlPolicy {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            allow_paste: false,
-            allowed_windows: Vec::new(),
-        }
-    }
 }
 
 pub fn resolve_dispatch(

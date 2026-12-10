@@ -7,7 +7,7 @@
       "title": "Configuration guide — where to change things (historical)",
       "summary": [
         "Where to change ports, keys, catalogs, limits and database definitions.",
-        "See the authority map, override order and operator UX in the canonical architecture document."
+        "Headline settings surface (annotated in `phoenix.toml.example`): `[server]`, `[database.surreal]`, `[llm]`/`[auth]`/`[security]`/`[permissions]`, `[memory]`/`[letta]`/`[agent]`/`[tools]`, `[service]`, `[plugins]`/`[ui]`, plus `PHOENIX_*` env overrides. See the authority map, override order and operator UX in the canonical architecture document."
       ],
       "anchor": "appendix-a-configuration-guide-historical",
       "sourceSha256": "05285F5CAAD224FCDCE8205C3633FD0487447DAD70EC644EDF932D013A89231A"

@@ -1,5 +1,8 @@
 # Runtime Configuration and Secrets Plan (no recompile to add models or keys)
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Status: proposed · Owner: runtime/config · Created: 2026-12-06
 
 ## Goal

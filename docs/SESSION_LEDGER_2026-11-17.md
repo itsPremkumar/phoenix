@@ -1,5 +1,8 @@
 <!-- HISTORICAL SNAPSHOT - NOT THE CURRENT STATUS SOURCE. Current status: docs/STATUS.md. -->
 # SESSION LEDGER — Optimization Mission, 2026-11-17 → 11-18
+
+> **Point-in-time document (2026-11-17).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
 **Branch:** `optimize/code-and-build` · **Worktree:** `<user-home>\Videos\phoenix-opt` · **Base:** `f5d67de` (main)
 **Result:** **55 commits · 132 files changed · +16,991 / −15,178 lines · 2 crates retired · zero functionality removed**
 **Status at writing:** build12 (main tree, 8h50m+, on `phoenix-api`) still holds the machine; the automated pipeline (PID 9068) compiles all 55 commits the moment it lands. Nothing pushed, nothing merged.

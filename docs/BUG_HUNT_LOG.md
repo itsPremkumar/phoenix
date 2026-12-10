@@ -1,5 +1,8 @@
 # Phoenix — Continuous Bug Hunt Log
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Ongoing multi-round bug hunt across frontend, backend, database and runtime.
 Each round: parallel specialist agents audit a slice, parent fixes confirmed bugs,
 then verify with `cargo check`, `tsc`, and unit tests.

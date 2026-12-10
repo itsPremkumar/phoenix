@@ -7,7 +7,7 @@ legacy third-party PrimeIntellect `catalog.v1.json` payload, kept solely so
 `schemaVersion: 1` payload (1,197 entries, 31 providers).
 
 Current authorities are `config/models.toml` and `config/providers.toml`, with the
-generated cache `config/generated/model-catalog.json` (8,874 canonical entries).
+generated cache `config/generated/model-catalog.json` (8,875 canonical entries).
 
 Deletion is blocked because the two formats are **not interchangeable**:
 
@@ -18,10 +18,12 @@ Deletion is blocked because the two formats are **not interchangeable**:
   `provider`, `baseUrl`, `reasoning`, `input`, `cost`, `contextWindow`,
   `maxTokens` (`.../model_catalog/schema.rs:24-46,62-75`).
 - `parity.rs:6` consumes the fixture with `include_str!`, while
-  `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md:70` explicitly requires the
-  generated cache be loaded from disk, never `include_str!`.
-- No cargo run is permitted in this cleanup, so a rewrite of the Rust assertions
-  (1,197/31 counts and the `headers.is_none()` check) cannot be verified.
+  `docs/ARCHITECTURE.md` invariant I7 (`:98`; see also `:75`) requires the
+  generated cache be loaded from disk, never `include_str!` (the former
+  `PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md:70` citation is now a generated
+  stub pointing at Appendix F).
+- A rewrite of the Rust assertions (1,197/31 counts and the
+  `headers.is_none()` check) must be verified by running `parity.rs`.
 
 ## Provenance / integrity note
 

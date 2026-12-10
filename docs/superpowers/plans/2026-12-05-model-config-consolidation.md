@@ -1,5 +1,8 @@
 # Phoenix Model-Configuration Consolidation Plan
 
+> **Point-in-time document (2026-12-05).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** End the duplication in Phoenix's model configuration so every model fact has exactly one authority, every rule has exactly one source, and the Rust and JavaScript validators can never disagree again - without removing a single model, provider, alias, profile or operator choice.

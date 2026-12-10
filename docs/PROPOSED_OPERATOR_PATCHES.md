@@ -4,6 +4,9 @@
 
 # Proposed operator patches (READ-ONLY — nothing applied)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 This report was produced by a **read-only** comparison of live operator config against the tracked authorities. Comparisons are **by name only** (ids, aliases, provider ids, env var names). No live file was written, no secret value was printed, and no `cargo` command was run.
 
 ## Authority inputs

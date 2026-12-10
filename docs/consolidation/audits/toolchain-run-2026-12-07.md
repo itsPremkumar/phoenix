@@ -1,5 +1,8 @@
 # Rust optimization toolchain run - 2026-12-07
 
+> **Point-in-time document (2026-12-07).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Context: subagent run on Windows (win32, PowerShell) in
 `C:\Users\PREM KUMAR\Videos\phoenix`. Active toolchain
 `1.99.1-x86_64-pc-windows-msvc`; `nightly-x86_64-pc-windows-msvc` is also

@@ -1,5 +1,8 @@
 # Backend Rust code-optimization audit
 
+> **Point-in-time document (2026-12-06).** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06. **Read-only audit**: no source edited, no `cargo` command run, no tests run.
 Tree: `c0227844` plus unrelated uncommitted changes from other sessions
 (`Cargo.lock`, `phoenix-storage-live/src/live_hub.rs`,

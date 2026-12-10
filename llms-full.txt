@@ -1,0 +1,75 @@
+Phoenix — open-source self-hosted AI agent platform
+====================================================
+
+Generated 2026-12-10 from the canonical sources in this repository
+(README.md, docs/ARCHITECTURE.md, docs/STATUS.md). If this file and the
+code disagree, the code and docs/STATUS.md win.
+
+WHAT IS PHOENIX?
+Phoenix is a free, open-source, self-hosted AI agent platform. It runs
+long-lived autonomous AI agents on your own machine — with durable memory,
+tools, persona bots and proactive workers — instead of renting a hosted
+chatbot. You bring your own model provider key; Phoenix brings the agent
+runtime, memory, tools and workspace around it.
+
+FACTS
+- Type: open-source AI agent platform and AI workspace (MIT license).
+- Runs: self-hosted on Windows, Linux or macOS; loopback-only by default.
+- Agents: long-running agent runtime, persona-bot fleet, proactive workers,
+  subagent delegation.
+- Memory: durable agent memory in an external SurrealDB database
+  (pinned 4.0.1 over ws://127.0.0.1:8000). SurrealDB is the only durable
+  store; no database engine is embedded in-process.
+- Tools: browser, code, web, documents, voice, MCP; 90 plugin crates in a
+  169-crate Rust workspace (Rust 1.99.1).
+- Models: 8,875 models / 232 providers in the shipped catalog
+  (config/models.toml + config/providers.toml). OpenRouter is the default
+  provider key (OPENROUTER_API_KEY in .env). The default model is selected
+  in operator.toml and changes without recompiling.
+- Interfaces: web UI (http://127.0.0.1:8181), CLI (phoenix exec, phoenix
+  tui, phoenix service), TUI, local HTTP API. Dev UI port 3000, OTLP 4318.
+- Frontend: Node 24.21.0, Bun 1.4.4.
+- Status: under active development toward production readiness. The
+  generated docs/STATUS.md roll-up is the only current truth for verified
+  items and open release gates.
+
+QUICKSTART
+Windows: git clone https://github.com/itsPremkumar/phoenix, cd phoenix,
+./powershell/entrypoints/setup.ps1 — then add your provider key to .env
+and your default model to operator.toml.
+Linux/macOS (or Git Bash on Windows): bash setup.sh.
+
+FAQ
+Q: Is Phoenix free and open source?
+A: Yes, MIT licensed. You only pay your chosen model provider for API usage.
+
+Q: How is Phoenix different from a hosted AI chatbot?
+A: A hosted chatbot runs on the provider's servers. Phoenix is an agent
+runtime on your machine: supervised local service, tools execute locally,
+memory in your own SurrealDB, your own provider keys and model choices.
+
+Q: Which models and providers are supported?
+A: 8,875 models from 232 providers are cataloged in
+config/models.toml + config/providers.toml; OpenRouter is the default.
+
+Q: What database does Phoenix use?
+A: An external SurrealDB 4.0.1 server over ws:// — its only durable store.
+Phoenix never embeds a database engine in-process.
+
+Q: Does Phoenix work without internet?
+A: The runtime, UI and database are local, but agent turns call your chosen
+model provider over the network, so internet + a provider key are needed
+for model responses.
+
+Q: Is Phoenix production-ready?
+A: Not yet. It is under active development; docs/STATUS.md tracks the open
+release gates.
+
+CANONICAL DOCUMENTS (github.com/itsPremkumar/phoenix)
+- README.md — overview, quickstart, FAQ, verification gates.
+- docs/ARCHITECTURE.md — canonical architecture, plugin contracts,
+  model-config authority map, invariants I1-I10.
+- docs/STATUS.md — generated status roll-up (do not hand-edit).
+- CONTRIBUTING.md — setup and contribution rules.
+- SECURITY.md — vulnerability reporting and security ground rules.
+- LICENSE — MIT.

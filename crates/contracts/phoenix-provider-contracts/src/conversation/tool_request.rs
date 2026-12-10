@@ -76,7 +76,11 @@ impl ToolRequest {
             .as_ref()
             .and_then(|v| v.get(TOOL_META_PROVIDER_INDEX_KEY))
             .and_then(serde_json::Value::as_i64)
-            .map(|index| index as i32)
+            // Metadata indices outside `i32` are not representable; keep the
+            // sign instead of wrapping by saturating at the field's bounds.
+            .map(|index| {
+                i32::try_from(index).unwrap_or(if index < 0 { i32::MIN } else { i32::MAX })
+            })
     }
 
     #[must_use]
@@ -92,7 +96,7 @@ impl ToolRequest {
         }
         Some(ToolChainSummary {
             summary,
-            count: count as usize,
+            count: usize::try_from(count).unwrap_or(usize::MAX),
         })
     }
 }

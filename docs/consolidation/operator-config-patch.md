@@ -1,5 +1,8 @@
 # Proposed operator-config cutover patch (not applied by tooling)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Per `AGENTS.md`, `phoenix.toml`, `.env` and `operator.toml` are read-only to tooling.
 This document proposes the exact change for the operator to apply after the model-config
 consolidation phases land. It is not applied by this session.

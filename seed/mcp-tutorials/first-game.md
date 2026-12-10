@@ -1,5 +1,10 @@
 # Building Your First Game
 
+> **Seed-copy note (2026-12-10):** this file lives in `seed/mcp-tutorials/`
+> and is not read at runtime. The tutorial MCP server's `load_tutorial`
+> serves the crate `tutorials/` directory (currently empty), not this file;
+> copy/sync here before expecting the tutorial server to offer it.
+
 This tutorial provides a framework for guiding a user through building their first simple game. The default suggestion is a Flappy Bird clone using Python and Pygame, but you should adapt based on user preferences and experience.
 
 ## Initial Discussion

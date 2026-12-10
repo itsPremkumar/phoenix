@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Phoenix — open-source self-hosted AI agent platform">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1120"/>
+      <stop offset="1" stop-color="#1a1033"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff8a3d"/>
+      <stop offset="1" stop-color="#ff00a8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <circle cx="1120" cy="110" r="180" fill="#ff00a8" opacity="0.14"/>
+  <circle cx="150" cy="560" r="150" fill="#ff8a3d" opacity="0.12"/>
+  <text x="640" y="252" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="118" font-weight="700" fill="#ffffff">Phoenix</text>
+  <rect x="490" y="282" width="300" height="8" rx="4" fill="url(#accent)"/>
+  <text x="640" y="352" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="42" fill="#cbd5e1">Open-source self-hosted AI agent platform</text>
+  <text x="640" y="408" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#94a3b8">Autonomous agents · durable memory · web UI, CLI and API</text>
+  <text x="640" y="520" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#e2e8f0">Rust 1.99.1 • SurrealDB 4.0.1 • 90 plugin crates • MIT</text>
+</svg>

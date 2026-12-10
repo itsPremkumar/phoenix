@@ -8,6 +8,12 @@ use std::collections::BTreeMap;
 
 const DEFAULT_CONTEXT_LIMIT: usize = 128_000;
 
+/// Widens a catalog limit to `usize`, saturating on platforms where it cannot
+/// be represented instead of truncating it.
+fn u64_to_usize(value: u64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
+
 fn normalize_provider_name(provider: &str) -> &str {
     match provider {
         "llama" => "meta-llama",
@@ -112,12 +118,12 @@ fn process_model(
             .get("limit")
             .and_then(|l| l.get("context"))
             .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_CONTEXT_LIMIT as u64) as usize,
+            .map_or(DEFAULT_CONTEXT_LIMIT, u64_to_usize),
         output: model_data
             .get("limit")
             .and_then(|l| l.get("output"))
             .and_then(Value::as_u64)
-            .map(|v| v as usize),
+            .map(u64_to_usize),
     };
 
     let canonical_model = CanonicalModel {

@@ -155,7 +155,9 @@ impl ModelConfig {
                     .limit
                     .output
                     .filter(|&output| output < canonical.limit.context)
-                    .map(|output| output as i32);
+                    // `max_tokens` is `i32`; a catalog value beyond it saturates
+                    // rather than wrapping to a negative limit.
+                    .map(|output| i32::try_from(output).unwrap_or(i32::MAX));
             }
             if self.reasoning.is_none() {
                 self.reasoning = canonical.reasoning;

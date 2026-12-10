@@ -1,5 +1,8 @@
 # SurrealDB query pattern review
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 - **Date:** 2026-12-06
 - **Scope:** `crates/platform/storage/**/src` repositories, `crates/hosts/phoenix-api*/src` routes, and every `db.query(` / `SELECT` call site under those trees. Repository-wide call sites were sampled where a pattern crossed crate boundaries.
 - **Method:** read-only source analysis. No `cargo` run, no datastore queried, no source edited. Query call sites were extracted with a script, normalized, cross-referenced against `DEFINE INDEX` statements in `config/migrations/*.surql` (plus index definitions embedded in Rust), and the highest-signal sites were verified by reading the surrounding code.

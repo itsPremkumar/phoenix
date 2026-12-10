@@ -25,8 +25,8 @@ covers `docs/consolidation/` (top level and `audits/`) and the recent
 
 | Document | Purpose | Status |
 |---|---|---|
-| [`DUPLICATION-REGISTER.md`](DUPLICATION-REGISTER.md) | Single register of duplicate implementations, data, surfaces and stale copies (DUP-01…), each with canonical target and gate. | **authoritative** (living, updated 2026-12-06) |
-| [`BUG-HUNT-2026-12-06-UI.md`](BUG-HUNT-2026-12-06-UI.md) | Living UI/UX/data-reaching bug-hunt ledger; 26 landings recorded, 8 open ladder items as of 2026-12-07. | **authoritative** (living, in progress) |
+| [`DUPLICATION-REGISTER.md`](DUPLICATION-REGISTER.md) | Single register of duplicate implementations, data, surfaces and stale copies (DUP-01…), each with canonical target and gate. | **authoritative** (living, updated 2026-12-07) |
+| [`BUG-HUNT-2026-12-06-UI.md`](BUG-HUNT-2026-12-06-UI.md) | Living UI/UX/data-reaching bug-hunt ledger; 45 landings recorded, 8 open ladder items as of 2026-12-08. | **authoritative** (living, in progress) |
 | [`LIVE-FEATURE-MATRIX.md`](LIVE-FEATURE-MATRIX.md) | Phase 0 probe evidence against the live service (works/broken/not probed), with command and response digests. | **authoritative** snapshot (2026-12-06) |
 
 ## 2. Audits (`docs/consolidation/audits/`)
@@ -42,7 +42,7 @@ covers `docs/consolidation/` (top level and `audits/`) and the recent
 | [`audits/crud-coverage-2026-12-06.md`](audits/crud-coverage-2026-12-06.md) | CRUD coverage audit for the 16 main entities against storage and API surfaces. | **authoritative** |
 | [`audits/surrealdb-index-audit.md`](audits/surrealdb-index-audit.md) | Live SurrealDB index audit using `INFO`, counts and `EXPLAIN` on representative query shapes; read-only. | **authoritative** |
 | [`audits/surrealdb-query-patterns.md`](audits/surrealdb-query-patterns.md) | Query pattern review: unbounded `SELECT`s, N+1 loops, missing pagination, index mismatches. | **authoritative** |
-| [`../../qa/endpoint-manifest.json`](../../qa/endpoint-manifest.json) | Endpoint-manifest status: generated route inventory (1,578 endpoints after the 2026-12-06 regeneration); tracked as DUP-31 and rolled up in [`../STATUS.md`](../STATUS.md). | **generated** |
+| [`../../qa/endpoint-manifest.json`](../../qa/endpoint-manifest.json) | Endpoint-manifest status: generated route inventory (1,578 endpoints; regenerated 2026-12-07); tracked as DUP-31 and rolled up in [`../STATUS.md`](../STATUS.md). | **generated** |
 | [`audits/unsafe-boundary-register.md`](audits/unsafe-boundary-register.md) | Register of `unsafe` boundaries and lint suppressions against the AGENTS.md ratchet baseline (137 unsafe / 1,177 allow+expect). | **authoritative** (living register) |
 | [`audits/pa10-feature-gating-inventory.md`](audits/pa10-feature-gating-inventory.md) | Inventory of `code-mode` / `computer` / `multimodal` gating in `phoenix-cli`, `phoenix-host-composition` and `phoenix-tools`. | **authoritative** |
 | [`audits/duplication-reaudit-2026-12-06.md`](audits/duplication-reaudit-2026-12-06.md) | Duplication re-audit after the 2026-12-06 consolidation; latest duplication evidence. | **authoritative** |
@@ -97,10 +97,10 @@ production-readiness programs for the rest) supersede it.
 
 | Document | Purpose | Status |
 |---|---|---|
-| [`BROWSER-FEATURE-SWEEP.md`](BROWSER-FEATURE-SWEEP.md) | Lane 1 live browser sweep of 15 views with console/network evidence; records the Workforce contract fix. | **authoritative** report (2026-12-06) |
-| [`BROWSER-FEATURE-SWEEP-VIEWS.md`](BROWSER-FEATURE-SWEEP-VIEWS.md) | Lane 2 HTTP sweep of the other 34 registered views (no browser tool in that session). | **authoritative** report (2026-12-06) |
+| [`BROWSER-FEATURE-SWEEP.md`](BROWSER-FEATURE-SWEEP.md) | Lane 1 live browser sweep of the registered views with console/network evidence; records the Workforce contract fix. | **authoritative** report (2026-12-06) |
+| [`BROWSER-FEATURE-SWEEP-VIEWS.md`](BROWSER-FEATURE-SWEEP-VIEWS.md) | Lane 2 HTTP sweep of the other registered views (no browser tool in that session; its 34-view count is against the 43-id registry it records, so Lane 1 covered the remaining 9). | **authoritative** report (2026-12-06) |
 | [`../../qa/`](../../qa/) | QA ledgers: `endpoint-manifest.json`, `plugin-reachability.json`, `plugin-format-ledger.json`, `mirror-manifest.json`, `delete-gate-check-all.json`, `baseline-get.json`, `status.json`, `config-schema.json`, `registration-waivers.json`, `delete-gate/`. | **generated** gate evidence |
-| [`../STATUS.md`](../STATUS.md) | Generated roll-up of the machine reports (regenerated 2026-12-07); explicitly says **not production-ready**. | **generated** |
+| [`../STATUS.md`](../STATUS.md) | Generated roll-up of the machine reports (regenerated 2026-12-10); explicitly says **not production-ready**. | **generated** |
 
 ## 5. Supporting notes and historical records
 

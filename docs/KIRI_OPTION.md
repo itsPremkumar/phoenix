@@ -1,5 +1,8 @@
 # Kiri as an optional container engine (Windows)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Docker Desktop stays installed and remains the default. Kiri is an **additional**
 engine you can opt into for Phoenix; nothing here deletes or reconfigures Docker.
 

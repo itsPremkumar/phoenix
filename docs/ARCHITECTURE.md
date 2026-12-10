@@ -70,7 +70,7 @@ Maps deep-merge with later-wins; arrays replace.
 | Anchors/aliases DoS | **Billion-laughs surface** (CVE-2026-45304, js-yaml 269 MB from 308 bytes) | None | None |
 | Rust support | `serde_yaml` 0.9.34 deprecated/archived | `serde_json` 1.x mature | `toml` 0.8 pinned; `toml_edit` in lockfile |
 | Editor validation | `yaml-language-server` | `$schema` everywhere | `#:schema` directive (Taplo) + JSON Schema on parsed data |
-| Repo alignment | legacy `llm.yaml`, `models.yaml` | generated catalogs, QA reports | `config/defaults/*.toml`, `profiles.toml`, host config |
+| Repo alignment | legacy `llm.yaml`, `models.yaml` | generated catalogs, QA reports | `config/defaults/*.toml`, `config/operator/models.example.toml`, host config |
 
 Consequences: keep one typed Rust schema (`phoenix-model-config`) so format is an adapter concern; generate JSON from TOML; import legacy YAML through a converter with a deprecation warning. Never compile generated config into Rust (`include_str!` / `build.rs` catalog generation are rejected â€” see I7).
 
@@ -80,8 +80,8 @@ Consequences: keep one typed Rust schema (`phoenix-model-config`) so format is a
 2. Legacy live config may use `env:NAME`, `$NAME`, `file:PATH` or `phoenix-auth:PROVIDER`; these are references, not values, and are import-only.
 3. Secret **values** live only in process env / `.env` (gitignored). `.env.example` / `config/secrets.example.env` list names only.
 4. CI gates compare local (gitignored) config to tracked templates **by name only** and report drift without printing values. Any report or proposal that touches a secret-looking value emits `<redacted>`.
-5. Zero literal secrets in tracked config is the convention; code does not yet enforce it (`phoenix-security/secret.rs:70` resolves literals; `DelegationConfig.api_key` is a plain `String`), so I5 exists.
-6. Five production-tooling plaintext writes (`login.rs:76`, `secrets/apply.rs:190,217,289`) plus one encrypted DB and one in-memory site are inventoried; no credential is rotated, read into CI, or committed by architecture work.
+5. Zero literal secrets in tracked config is the convention; code does not yet enforce it (`crates/platform/security/phoenix-security/src/secret.rs:83-85` resolves literals via `resolve_reference`; `DelegationConfig.api_key` is a plain `Option<String>` field), so I5 exists.
+6. Five production-tooling plaintext writes (`login.rs:76`, `secrets/apply.rs:206,278,282`) plus one encrypted DB and one in-memory site are inventoried; no credential is rotated, read into CI, or committed by architecture work.
 
 ## 6. Duplicate-prevention invariants I1â€“I10
 
@@ -102,7 +102,7 @@ Implemented in `scripts/model-config/check-model-config.mjs` (JS gate) and `phoe
 
 Additional operational gate: compare operator local (gitignored) config to tracked templates **by name only** â€” report drift without values. This is implemented read-only by `scripts/propose-live-config-patches.mjs`, which emits proposals but never writes live files.
 
-Additional checker requirement from the audit: case-insensitive uniqueness (I1) is mandatory â€” 8,874 ids currently collapse to 8,872 case-folded keys (`moark/DeepSeek-V4-Flash` vs `moark/deepseek-v4-flash`, `nano-gpt/moonshotai/Kimi-K2-Instruct` vs lowercase), so strict JSON parsers silently drop a price.
+Additional checker requirement from the audit: case-insensitive uniqueness (I1) is mandatory â€” 8,875 ids currently collapse to 8,873 case-folded keys (`moark/DeepSeek-V4-Flash` vs `moark/deepseek-v4-flash`, `nano-gpt/moonshotai/Kimi-K2-Instruct` vs lowercase), so strict JSON parsers silently drop a price.
 
 ## 7. Runtime loader
 
@@ -149,7 +149,7 @@ Patterns to copy from other agents: one provider profile seam; one canonical ali
 
 ## 8. Plugin seam
 
-Registered once in composition: `context.register_service_key(&MODEL_CONFIG_SERVICE, Arc::new(handle))?`. Plugins call `ctx.service_key(&MODEL_CONFIG_SERVICE)` with `services.read`. The `phoenix.config.models` plugin owns `GET /api/config/models` and `POST /api/config/models/reload`, plus `health_check()` = Applied / Degraded(last-good) / NoConfig. All ids/routes/services are added to `config/qa/plugin-format-ledger.json` additively (I10).
+Registered once in composition: `context.register_service_key(&MODEL_CONFIG_SERVICE, Arc::new(handle))?`. Plugins call `ctx.service_key(&MODEL_CONFIG_SERVICE)` with `services.read`. The `phoenix.config.models` plugin owns `GET /api/config/models` and `POST /api/config/models/reload`, plus `health_check()` = Applied / Degraded(last-good) / NoConfig. All ids/routes/services are added to `qa/plugin-format-ledger.json` additively (I10).
 
 Plugin-relative config (Hermes addendum): (a) a plugin-scoped `get_config`/`set_config` that may write **only** `plugins.entries.<id>.settings`, never arbitrary model/provider config; (b) typed registrar methods that snapshot the previous registration and **lease** the slot, so plugin unload restores it. `ctx.llm` remains a lazy, trust-gated facade constructed per plugin id.
 
@@ -160,7 +160,7 @@ Feature flag `PHOENIX_MODEL_CONFIG_V2 = off | shadow | on`.
 | Stage | Action | Gate | Rollback |
 |---|---|---|---|
 | **S0** | Record 20-model cost corpus, plugin ledger snapshot, report-only CI checks, ignored-live-config drift report | G0 artifacts saved | none |
-| **S1** | Author `models.toml` (8,874 canonical ids), `providers.toml` (205 providers), schemas, generator; produce generated JSON | G1 counts 8,874/205; hashes match; zero duplicate ids/aliases/URLs/env names; zero secrets | delete new files |
+| **S1** | Author `models.toml` (8,875 canonical ids), `providers.toml` (232 providers), schemas, generator; produce generated JSON | G1 counts 8,875/232; hashes match; zero duplicate ids/aliases/URLs/env names; zero secrets | delete new files |
 | **S2** | Land loader in `shadow`; service key, watcher, last-good; log diffs | G2 precedence/debounce/atomic/last-good/permission tests green; one full shadow run | flag `off` |
 | **S3** | Remove compile-time embeds; cost by exact id; curated tables â†’ lookups; flag `on` | G3 cost corpus approved (below); zero `include_str!` on model config; zero substring pricing | flag `off` + revert readers |
 | **S4** | Operator profile cutover; collapse 8 `default_model` structs + 9 value sites; operator applies live-file changes | G4 exactly one `default_model` per profile; alias resolves; `eval_model` cannot dangle; doctor clean | `[llm].enabled=false` restores legacy path |
@@ -181,7 +181,7 @@ Earlier consolidation stages map onto these: Stage 0 baseline/guardrails; Stage 
 
 **Never delete:** `config/versions.json`, plugin manifests, plugin-format ledger, historical docs (now canonical ARCHITECTURE.md + appendices), intentional fixtures listed in Â§12.
 
-**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` âˆ’94% (old substring matcher billed 16.7Ã— too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` âˆ’87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` âˆ’76% (1.25/5 vs 0.3/2.5); `claude-opus` âˆ’67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12Ã— undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is deleted. Tool-version pins (`config/versions.json`: node 24.21.0, rust 1.99.1, bun 1.4.4, surrealdb 4.0.1) are already clean and untouched.
+**Cost corrections (G3 corpus, approved before enabling):** `gpt-4o-mini` âˆ’94% (old substring matcher billed 16.7Ã— too high: 2.5/10.0/1.25 vs canonical 0.15/0.60/0.075); `o3`/`o4` âˆ’87% (15/60 vs 2/8 and 1.1/4.4); `gemini-flash` âˆ’76% (1.25/5 vs 0.3/2.5); `claude-opus` âˆ’67% (15/75 vs 5/25); `gpt-5-pro` +1100% (correction of a 12Ã— undercharge: 1.25/10 vs 15/120). One math owner: `phoenix-provider-contracts::cost` + `canonical::Pricing`, with adapters in `phoenix-core` and `phoenix-ai-types`; "unknown stays unknown" is preserved. `phoenix-ai-types::cache_pricing.rs` duplicate is **not yet deleted** (canonical owner is `phoenix-provider-contracts::cost`; the ai-types module remains). Tool-version pins (`config/versions.json`: node 24.21.0, rust 1.99.1, bun 1.4.4, surrealdb 4.0.1) are already clean and untouched.
 
 ## 10. Operator UX â€” where to change a value
 
@@ -196,7 +196,7 @@ phoenix config models build [--check]          # regenerate JSON; --check = CI h
 phoenix config models doctor                   # env names, drift, caps, aliases, freshness
 ```
 
-Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_ALIAS_COLLISION`, `E_PROVIDER_MULTI_URL`, `E_ENV_KEY_SHAPE`, `E_DEFAULT_UNRESOLVED`, `E_EVAL_UNDEFINED`, `E_CAP_OVER_CAP`, `E_HASH_MISMATCH`, `E_STALE_REJECTED`, `E_ENV_AUTHORITATIVE_MISSING`, `E_SUBSTRING_PRICING`, `E_EMBEDDED_CONFIG`, `E_PLUGIN_DENIED`.
+Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_ALIAS_COLLISION`, `E_PROVIDER_MULTI_URL`, `E_ENV_KEY_SHAPE`, `E_DEFAULT_UNRESOLVED`, `E_EVAL_UNDEFINED`, `E_CAP_OVER_CAP`, `E_HASH_MISMATCH`, `E_SUBSTRING_PRICING`, `E_EMBEDDED_CONFIG`.
 
 **Workflow:** edit TOML â†’ `validate` â†’ watcher applies in ~1 s â†’ `status` confirms generation â†’ `explain <alias>` verifies resolution. Invalid edits leave the running system on last-good; never fatal.
 
@@ -212,20 +212,20 @@ Error templates include exact `file:line` and a fix hint: `E_MODEL_DUP_ID`, `E_A
 | A storage key, invite scheme or SSE payload key | `config/protocol.json`, then regenerate `frontend/src/lib/generated/protocol.ts`. Wire/storage contract â€” prefer adding a new key |
 | A schema for a config file | `config/schemas/user-theme.schema.json` (active schema) |
 | A provider/model catalog | `config/providers.toml` + `config/models.toml` (tracked authorities; operator choices go in `$PHOENIX_HOME/operator.toml`) |
-| A default timeout/budget/limit | `config/defaults/*.toml` (199 values), then operator profile; built-in Rust literals are last-resort fallbacks |
+| A default timeout/budget/limit | `config/defaults/*.toml` (201 values), then operator profile; built-in Rust literals are last-resort fallbacks |
 | A database table definition | `crates/platform/storage/phoenix-storage-schema/migrations/*.surql` â€” single source of truth; runtime tracks checksums in `schema_version` |
 
-Shared PowerShell helpers: all build/dev/service scripts dot-source `scripts/config.ps1` (`Get-PhoenixHealthUrl`, `Get-SurrealUrl`, `$script:TargetDir`), removing repeated `8181`, `8000`, `4.0.1` and machine paths from 25+ scripts.
+Shared PowerShell helpers: all build/dev/service scripts dot-source the canonical `powershell/shared/Phoenix.Config.ps1` (legacy `scripts/config.ps1` is a forwarding shim) (`Get-PhoenixHealthUrl`, `Get-SurrealUrl`, `$script:TargetDir`), removing repeated `8181`, `8000`, `4.0.1` and machine paths from 25+ scripts.
 
 Validation / checks:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/check-endpoint-drift.ps1 -ReportOnly
+powershell -ExecutionPolicy Bypass -File powershell/qa/gates/check-endpoint-drift.ps1 -ReportOnly
 phoenix config validate --profile local
 cd frontend; node --test tests/unit/*.test.mjs
 ```
 
-Known remaining hardcodes (tracked separately, not architecture authority): `phoenix-storage-schema/src/schema/mod.rs` ~3,600 lines of DDL (Phase 4); port literals in `phoenix-surreal-engine/src/config.rs`, `phoenix-api-parity-peer/` and two catalog JSONs; redaction prefix lists in 4 crates; `frontend/src-tauri/tauri.conf.json` dev URL should be generated from `endpoints.json`.
+Known remaining hardcodes (tracked separately, not architecture authority): port literals in `phoenix-api-parity-peer/` and two catalog JSONs; redaction prefix lists in 4 crates.
 
 ## 11. Guarantees
 
@@ -243,12 +243,12 @@ Known remaining hardcodes (tracked separately, not architecture authority): `pho
 
 These are deliberate and must be preserved; they are not authority conflicts:
 
-1. **Legacy `catalog.v1.json` fixture** â€” `tests/integration/phoenix-models/fixtures/catalog.v1.json` (608,722 B) included by `parity.rs:6` and `refresh_compat.rs:32,151`: a frozen third-party-format parser fixture, not a live catalog.
-2. **Isolated-runtime fixture** â€” `scripts/isolated-runtime.mjs:34-91`: an inline TOML fixture with a provider/model shape and an `api_key` reference for mock wire-format tests. It is test data, never loaded by production.
-3. **`env:PHOENIX_API_KEY` assertion** â€” `deploy/phoenix.production.toml:55`, `scripts/production-build.test.mjs:65`, `tests/integration/phoenix-config/production_profile.rs:6-7` assert a *name*, not a value; this is a negative/positive control for name-only indirection.
+1. **Legacy `catalog.v1.json` fixture** â€” `tests/integration/phoenix-models/fixtures/catalog.v1.json` (608,722 B) included by `parity.rs:6`: a frozen third-party-format parser fixture, not a live catalog.
+2. **Isolated-runtime fixture** â€” `scripts/isolated-runtime.mjs:36-98` (`fixtureConfig`; provider/model/`api_key` at `:79-88`): an inline TOML fixture with a provider/model shape and an `api_key` reference for mock wire-format tests. It is test data, never loaded by production.
+3. **`env:PHOENIX_API_KEY` assertion** â€” `deploy/phoenix.production.toml:76`, `scripts/packaging/production-build.test.mjs:147`, `tests/integration/phoenix-config/production_profile.rs:6-7` assert a *name*, not a value; this is a negative/positive control for name-only indirection.
 4. **Six deliberately-different capability families** from `docs/DUPLICATE_FEATURES_REPORT.md`: headline counts six families (slugify, duration formatters, `strip_ansi`, `coerce_to_schema`, `safe_record_id`, `home_directory`); the full table also lists `record_id` domain wrappers and excluded brain-agent base64 wrappers. Their observable output contracts differ â€” merging changes stored slugs, UI strings, error text or lookup order. Test-fixture helper duplication (`write_json` Ã—38, `bind` Ã—20) is harmless and left as-is.
 5. **Live-config read-only decision** â€” `phoenix.toml`, `llm.yaml`, `.env`, `.endpoints.env`, `.phoenix-agent-run.toml` are operator-owned; agents only propose patches (see `docs/PROPOSED_OPERATOR_PATCHES.md`).
-6. **Other intentional keepers** from the full audits: 18 `phoenix-api-*` crates; storage re-export split; memory facade chain; two error JSON shapes (`{"detail"}` vs `{"error"}`); Cargo profile overrides; test mirror fixtures; distinct domain panels with similar names; `require_ledger!` macro; `parity_helpers` facade; `phoenix-swarm/src/types.rs:577` seconds-precision timestamps; `tests/support/test-supervision-stub.mjs`, `w2-*` contract tests and `gate_self_test.ps1` negative controls; `tests/fixtures/extract_cfg_tests` excluded fixture crate.
+6. **Other intentional keepers** from the full audits: 18 `phoenix-api-*` crates; storage re-export split; memory facade chain; two error JSON shapes (`{"detail"}` vs `{"error"}`); Cargo profile overrides; test mirror fixtures; distinct domain panels with similar names; `require_ledger!` macro; `parity_helpers` facade; `phoenix-swarm/src/types.rs:577` seconds-precision timestamps; `frontend/tests/support/test-supervision-stub.mjs`, `w2-*` contract tests in `frontend/tests/unit/` and `tests/qa-gates/gate_self_test.ps1` negative controls; `tests/fixtures/extract_cfg_tests` excluded fixture crate.
 7. **Verification/QA counts are snapshot evidence, not live truth** â€” `docs/STATUS.md` is the single generated roll-up; three of six recorded QA hashes were stale in the audit and must be regenerated in the PR that changes a gate, not hand-edited.
 
 ## 13. Resolved conflicts and current status

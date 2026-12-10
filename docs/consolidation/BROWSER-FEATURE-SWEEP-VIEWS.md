@@ -1,5 +1,8 @@
 # Browser feature sweep — lane 2 (remaining workspace views)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Date: 2026-12-06
 Lane: 2 of 2. The other lane (`ses_db4a0fab`) covers Bots roster, one bot
 detail + settings sections, Projects, Companies, Board, Messages, Chat, War

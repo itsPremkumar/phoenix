@@ -1,5 +1,8 @@
 # Build / config / scripts / deployment duplication audit
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Read-only audit, 2026-12-05. No code edited, no `cargo` command run, no commit.
 Method: `rg` / file reads with `file:line` evidence; Cargo dependency edges
 scanned from every `Cargo.toml` (name -> dependent manifests), plus total

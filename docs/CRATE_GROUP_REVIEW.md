@@ -1,5 +1,8 @@
 # CRATE-GROUP REVIEW — what actually needs merging (content-based verdicts)
 
+> **Point-in-time document.** This file is a dated historical snapshot and may not match current code. For current behaviour see `docs/ARCHITECTURE.md`, `docs/STATUS.md`, and the code itself.
+
+
 Survey evidence: Cargo.toml descriptions, source line counts, module surfaces, and
 reverse-dependency graphs for every member of the 11 confusingly-named groups
 (script: `.tmp/group_survey.py`). "used-by 0" = no workspace member depends on the crate.

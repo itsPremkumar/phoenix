@@ -39,12 +39,21 @@ scripts/
 ├── api/                          HTTP surface inventory
 │   ├── endpoint-manifest.mjs     entry: axum route manifest
 │   └── endpoint-manifest.test.mjs
+├── integrity/                    ratchet/integrity baseline check
+│   ├── check-integrity.mjs
+│   ├── check-integrity.test.mjs
+│   ├── integrity-baseline.json
+│   └── pre-commit.ps1
 ├── qa/                           PowerShell shims -> powershell/qa/**
 │   ├── qa-crud-smoke.ps1
 │   ├── qa-delete-gate.ps1
 │   ├── qa-mirror-manifest.ps1
 │   ├── qa-plugin-format.ps1
-│   └── qa-plugin-reachability.ps1
+│   ├── qa-plugin-reachability.ps1
+│   ├── qa-surrealql-validate.ps1
+│   ├── rust-bypass-check.mjs
+│   ├── rust-bypass-check.test.mjs
+│   └── rust-bypass-baseline.json
 ├── hooks/                        harness hooks (not reorganized)
 ├── <root>.mjs / <root>.ps1 / <root>.sh
 │                                 not-yet-reorganized entries and one-release
@@ -70,7 +79,10 @@ scripts/
 
 Every file was classified as **entry**, **shim**, **generator**, **lib** or
 **test**. Only the reorganized families are listed; the remaining root scripts
-are unchanged.
+are unchanged. Root entries not listed here include `config-schema-check.mjs`,
+`isolated-runtime.mjs`, `verify-production.mjs`, `scripted-provider.mjs`,
+`sweep-*.mjs`, `verification-*.mjs`, `phoenix-dev-url.mjs` and the `*.sh`
+helpers — see the directory listing.
 
 | Family | Files | Classification | Consumers (canonical path) |
 |---|---|---|---|
@@ -79,7 +91,7 @@ are unchanged.
 | inventory | `*.test.mjs` | test | `node --test` in CI and CONTRIBUTING |
 | model-config | `model-config.mjs` | entry | `.github/workflows/hardcode-check.yml`, `scripts/model-config/model-config.test.mjs` |
 | model-config | `generate-model-config.mjs`, `generate-model-rules.mjs` | generator | `model-config.mjs`, `check-model-config.mjs`, projection/tests, `.github/workflows/production-verification.yml`, `scripts/packaging/package-production.test.mjs` |
-| model-config | `check-model-config.mjs` | entry/gate | `.github/workflows/hardcode-check.yml`, `tests/qa-gates/model-config.test.mjs` (through the shim), `scripts/model-config-codes.test.mjs` |
+| model-config | `check-model-config.mjs` | entry/gate | `.github/workflows/hardcode-check.yml`, `tests/qa-gates/model-config.test.mjs` (through the shim), `scripts/model-config/model-config-codes.test.mjs` |
 | model-config | `model-config-projection.mjs` | entry | `crates/hosts/phoenix-cli/src/commands/config/models.rs` names the generator path; no direct JS consumer |
 | model-config | `*.test.mjs` | test | `node --test` |
 | packaging | `package-production.mjs` | entry | `powershell/build/build-production.ps1`, its test |
@@ -106,8 +118,9 @@ These root files only forward to the canonical implementations:
 Module shims re-export the real module, so importers keep working; CLI shims
 spawn the real entry point so its main guard still fires.
 
-**Removal:** keep them for one release train. Do not remove them before
-**2027-03-06**, and only after all of the following:
+**Removal:** keep them for one release train, and only after all of the
+following (today `tests/qa-gates/model-config.test.mjs` still imports the root
+shims, so condition 1 is not yet met):
 
 1. `rg 'scripts/(model-config|generate-model|check-model-config|production-inventory|package-production|endpoint-manifest)\.mjs'` finds no consumers outside historical docs.
 2. Generated artifacts that embed the old path (`docs/STATUS.md`, `qa/*.json`,
@@ -132,14 +145,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File powershell/tests/Parse-All.T
   `docs/STATUS.md` / `qa/status.json` banner and generator, `qa/*.json`
   `checker` fields, `config/generated/catalog-manifest.json`, and the rule
   module headers. Regenerate after the shims are removed.
-- Comments in `scripts/lib/fs-walk.mjs`, `scripts/config-schema-check.mjs`,
-  `scripts/lib/qa-source-scan.ps1` and `crates/hosts/phoenix-cli/src/commands/config/models.rs`
-  still point at legacy paths; they were left untouched while those files carry
-  unrelated in-flight edits, and the shims keep them valid.
-- `node scripts/model-config/model-config.mjs check` can fail on drift while
-  `config/spec/model-config-invariants.json` has an uncommitted path edit and
-  the generated rule modules have not been regenerated. With the spec at the
-  committed revision the command prints `model-rules: ok` / `model-config: ok`.
-- `node scripts/api/endpoint-manifest.mjs --check` reports the checked-in
-  manifest stale against the current source; regenerate with `--write` when
-  the manifest is meant to move.
+- Legacy-path comments remain in `scripts/lib/fs-walk.mjs`,
+  `scripts/config-schema-check.mjs` and
+  `crates/hosts/phoenix-cli/src/commands/config/models.rs`
+  (`CHECK_SCRIPT`/`GENERATOR` still name root shim paths);
+  `scripts/lib/qa-source-scan.ps1` is a shim to
+  `powershell/qa/lib/qa-source-scan.ps1`.
+- `node scripts/model-config/model-config.mjs check` and
+  `node scripts/api/endpoint-manifest.mjs --check` outcomes were not re-run in
+  the 2026-12-10 documentation pass; run both `--check` commands at
+  regeneration time rather than relying on a recorded drift state.
